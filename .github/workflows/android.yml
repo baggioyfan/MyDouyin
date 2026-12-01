@@ -117,6 +117,52 @@ jobs:
           PY
           grep -n 'window is WebWindow' "$k"
 
+      # 框架的吸附（ScrollSnap）只在「滚轮一格」和「拖滚动条」时触发：
+      # 手指滑动走的是 pan + 惯性那条路，松手后没有任何人调用 snap.scrolled，
+      # 于是安卓上每次上滑都停在两条之间（桌面用滚轮，所以看不出来）。
+      # 这里让触摸松手、以及惯性停下时，都去吸附到最近的一页。
+      - name: 打补丁：触摸滑动后吸附（验证用）
+        run: |
+          set -euo pipefail
+          t=$(ls -d "$(go env GOMODCACHE)"/github.com/egoist/mygo@*)/ui/touch.go
+          chmod u+w "$t"
+          python3 - "$t" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+
+          old1 = "\tif !f.on {\n\t\treturn\n\t}\n\tms := float32"
+          new1 = ("\tif !f.on {\n\t\treturn\n\t}\n"
+                  "\t// A container that snaps rests at a place once the fling is over:\n"
+                  "\t// touch has no notch to land on, as a wheel's does.\n"
+                  "\tdefer func() {\n\t\tif !f.on {\n\t\t\trt.settleSnap(f.target)\n\t\t}\n\t}()\n"
+                  "\tms := float32")
+          assert old1 in s, '未命中 flingStep'
+          s = s.replace(old1, new1, 1)
+
+          old2 = "\t\t\trt.requestFrame()\n\t\t}\n\t\treturn true"
+          new2 = ("\t\t\trt.requestFrame()\n\t\t}\n"
+                  "\t\tif !rt.flinging.on {\n"
+                  "\t\t\trt.settleSnap(was.target)\n"
+                  "\t\t}\n"
+                  "\t\treturn true")
+          assert s.count(old2) == 1, '未命中 PointerUp'
+          s = s.replace(old2, new2, 1)
+
+          s += ("\n// settleSnap lets the scroll container id rest at the place nearest where\n"
+                "// a finger, and the momentum of its fling, left it. A wheel's notch lands\n"
+                "// there on its own (snapNotch); touch has no notch, so it asks once the\n"
+                "// movement has stopped.\n"
+                "func (rt *engine) settleSnap(id uint64) {\n"
+                "\tif s := rt.states[id]; s != nil && s.snap != nil {\n"
+                "\t\ts.snap.scrolled(rt, s, snapSettle)\n"
+                "\t}\n"
+                "}\n")
+          open(p, 'w', encoding='utf-8').write(s)
+          print('patched ok')
+          PY
+          grep -n 'settleSnap' "$t"
+
       - name: 编 Go（android/arm64 或全部）
         run: |
           set -euo pipefail

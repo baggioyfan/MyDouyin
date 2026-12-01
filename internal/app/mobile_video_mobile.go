@@ -56,4 +56,11 @@ func (s *mobilePhoneSurface) position() (time.Duration, time.Duration) {
 	return st.Position, st.Duration
 }
 
+// seek goes to a position: the proxy serves a VOD playlist, so the platform
+// player can jump anywhere in it.
+func (s *mobilePhoneSurface) seek(to time.Duration) { s.p.Seek(to) }
+
+// setRate plays it faster or slower, as the source's own app lets it.
+func (s *mobilePhoneSurface) setRate(r float64) { s.p.SetRate(r) }
+
 func (s *mobilePhoneSurface) close() { s.p.Destroy() }

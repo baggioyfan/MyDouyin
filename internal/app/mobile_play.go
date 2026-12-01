@@ -83,6 +83,20 @@ var mobPlay struct {
 	eps    []mobEpRef
 	ep     int
 	drawer bool // the 选集 sheet is up
+
+	rate     float64   // how fast it plays, 0 until one is picked: 1 is normal
+	rateOpen bool      // the 倍速 sheet is up
+	scrub    float64   // the second the seek bar shows
+	scrubAt  time.Time // when a drag on that bar last set it
+}
+
+// mobileRates are what the 倍速 sheet offers: what a phone's player does,
+// so a series watches at the speed it is watched at elsewhere.
+var mobileRates = []float64{0.75, 1, 1.25, 1.5, 2, 3}
+
+// mobileRateLabel writes a rate the way the sheet and its button show it.
+func mobileRateLabel(r float64) string {
+	return strconv.FormatFloat(r, 'f', -1, 64) + "x"
 }
 
 // mobilePlayableFrom is the closure an item carries: it resolves that item's
@@ -314,6 +328,19 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			if surf != nil && paused {
 				mobilePlayMark(c)
 			}
+			// The chrome a phone's player keeps at its foot: where it is,
+			// where it goes, and how fast. A surface that cannot seek or
+			// change speed leaves them out rather than showing dead buttons.
+			if surf != nil && dur > 0 {
+				if _, ok := surf.(interface{ seek(time.Duration) }); ok {
+					mobilePlayScrubber(c, surf, at, dur)
+				}
+			}
+			if surf != nil {
+				if _, ok := surf.(interface{ setRate(float64) }); ok {
+					mobilePlayRate(c, surf)
+				}
+			}
 			if drawer && len(episodes) > 0 {
 				a.mobileEpisodeSheet(c, episodes, ep)
 			}
@@ -331,6 +358,102 @@ func mobileTapToPause(c *ui.Context, surf mobileSurface) {
 			mobPlay.mu.Unlock()
 			c.Invalidate()
 		})
+}
+
+// mobilePlayScrubber is the search bar every phone player keeps at its foot:
+// drag it, and the player goes where it points. The bar owns the second it
+// shows while a finger is on it, so the player's clock does not drag it back.
+func mobilePlayScrubber(c *ui.Context, surf mobileSurface, at, dur time.Duration) {
+	total := dur.Seconds()
+	if total <= 0 {
+		return
+	}
+	mobPlay.mu.Lock()
+	v := mobPlay.scrub
+	held := !mobPlay.scrubAt.IsZero() && time.Since(mobPlay.scrubAt) < 800*time.Millisecond
+	mobPlay.mu.Unlock()
+	if !held {
+		v = at.Seconds()
+		if v > total {
+			v = total
+		}
+		mobPlay.mu.Lock()
+		mobPlay.scrub = v
+		mobPlay.mu.Unlock()
+	}
+	ui.Row(c.Key("mob-play-scrub")).Absolute().Left(14).Right(14).Bottom(12).Height(38).
+		Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, mobileClock(time.Duration(v*float64(time.Second)))).
+			FontSize(11).TextColor(white)
+		bar := ui.SliderBase(c, &v, 0, total).Height(26).Grow(1).PaddingX(9).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				y := r.Y + r.H/2 - 1.5
+				p.Fill(ui.Rect{X: r.X + 9, Y: y, W: r.W - 18, H: 3},
+					ui.RGBA(255, 255, 255, 0.3), 1.5)
+				if v > 0 {
+					w := (r.W - 18) * float32(v/total)
+					p.Fill(ui.Rect{X: r.X + 9, Y: y, W: w, H: 3}, pal.accent, 1.5)
+					p.Fill(ui.Rect{X: r.X + 9 + w - 5, Y: y - 4, W: 10, H: 11},
+						pal.accent, 5)
+				}
+			})
+		if bar.Changed() {
+			mobPlay.mu.Lock()
+			mobPlay.scrub, mobPlay.scrubAt = v, time.Now()
+			mobPlay.mu.Unlock()
+			if s, ok := surf.(interface{ seek(time.Duration) }); ok {
+				s.seek(time.Duration(v * float64(time.Second)))
+			}
+			c.Invalidate()
+		}
+		ui.Text(c, mobileClock(dur)).FontSize(11).TextColor(mobDim)
+	})
+}
+
+// mobilePlayRate is the 倍速 button and its sheet: a phone watches a series
+// at the speed it wants, as the source's own app does.
+func mobilePlayRate(c *ui.Context, surf mobileSurface) {
+	mobPlay.mu.Lock()
+	rate, open := mobPlay.rate, mobPlay.rateOpen
+	mobPlay.mu.Unlock()
+	if rate <= 0 {
+		rate = 1
+	}
+	ui.Row(c.Key("mob-play-rate")).Absolute().Right(14).Bottom(52).Height(30).
+		Padding(12, 0).Radius(15).Background(ui.RGBA(0, 0, 0, 0.5)).
+		AlignItems(ui.Center).OnClick(func() {
+		mobPlay.mu.Lock()
+		mobPlay.rateOpen = !mobPlay.rateOpen
+		mobPlay.mu.Unlock()
+		c.Invalidate()
+	}).Children(func() {
+		ui.Text(c, mobileRateLabel(rate)).FontSize(12).TextColor(white)
+	})
+	if !open {
+		return
+	}
+	ui.Column(c.Key("mob-play-rates")).Absolute().Right(14).Bottom(90).Padding(6).
+		Radius(12).Background(ui.RGBA(20, 20, 22, 0.94)).Gap(2).Children(func() {
+		for _, r := range mobileRates {
+			r := r
+			on := mobileRateLabel(r) == mobileRateLabel(rate)
+			ui.Row(c.Key("mob-rate-"+mobileRateLabel(r))).Height(30).Padding(16, 0).
+				Radius(8).AlignItems(ui.Center).
+				Background(ui.RGBA(255, 255, 255, onOff(on, 0.18, 0))).
+				OnClick(func() {
+					mobPlay.mu.Lock()
+					mobPlay.rate, mobPlay.rateOpen = r, false
+					mobPlay.mu.Unlock()
+					if s, ok := surf.(interface{ setRate(float64) }); ok {
+						s.setRate(r)
+					}
+					c.Invalidate()
+				}).Children(func() {
+				ui.Text(c, mobileRateLabel(r)).FontSize(12.5).
+					TextColor(onOff(on, pal.accent, white))
+			})
+		}
+	})
 }
 
 // mobilePlayFailed is a stream that would not resolve, and one way to ask again.
