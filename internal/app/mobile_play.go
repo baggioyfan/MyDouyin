@@ -94,6 +94,11 @@ var mobPlay struct {
 // so a series watches at the speed it is watched at elsewhere.
 var mobileRates = []float64{0.75, 1, 1.25, 1.5, 2, 3}
 
+// mobPlayTick is how often the player's page is built again while a stream
+// plays: often enough for the clock and the bar to look like they move, and
+// cheap enough to be nothing next to decoding.
+const mobPlayTick = 400 * time.Millisecond
+
 // mobileRateLabel writes a rate the way the sheet and its button show it.
 func mobileRateLabel(r float64) string {
 	return strconv.FormatFloat(r, 'f', -1, 64) + "x"
@@ -259,9 +264,11 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 	at, dur := time.Duration(0), time.Duration(0)
 	if surf != nil {
 		at, dur = surf.position()
-		if !mobileDevice() {
-			c.AnimationFrame()
-		}
+		// The player's clock, and the bar that follows it, are the only things
+		// that change while it plays. A device draws nothing on its own, so ask
+		// for the next frame: without it the page is built once, with at=0 and
+		// dur=0, and the scrubber never appears at all.
+		c.After(mobPlayTick)
 	}
 
 	ui.Box(c.Key("mob-play-page")).Width(mob.w).Grow(1).Clip().
@@ -304,12 +311,10 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, title).FontSize(14.5).FontWeight(600).
 						TextColor(white).MaxLines(1)
-					line := sub
-					if surf != nil && dur > 0 {
-						line += "   " + mobileClock(at) + " / " + mobileClock(dur)
-					}
-					if line != "" {
-						ui.Text(c, line).FontSize(11.5).TextColor(mobDim).MaxLines(1)
+					// Where it is and how long it is are on the bar at the foot,
+					// so the sub line keeps what the source said about it.
+					if sub != "" {
+						ui.Text(c, sub).FontSize(11.5).TextColor(mobDim).MaxLines(1)
 					}
 				})
 				if len(episodes) > 0 {
@@ -419,20 +424,20 @@ func mobilePlayRate(c *ui.Context, surf mobileSurface) {
 	if rate <= 0 {
 		rate = 1
 	}
-	ui.Row(c.Key("mob-play-rate")).Absolute().Right(14).Bottom(52).Height(30).
-		Padding(12, 0).Radius(15).Background(ui.RGBA(0, 0, 0, 0.5)).
+	ui.Row(c.Key("mob-play-rate")).Absolute().Right(14).Bottom(56).Height(38).
+		Padding(18, 0).Radius(19).Background(ui.RGBA(0, 0, 0, 0.5)).
 		AlignItems(ui.Center).OnClick(func() {
 		mobPlay.mu.Lock()
 		mobPlay.rateOpen = !mobPlay.rateOpen
 		mobPlay.mu.Unlock()
 		c.Invalidate()
 	}).Children(func() {
-		ui.Text(c, mobileRateLabel(rate)).FontSize(12).TextColor(white)
+		ui.Text(c, mobileRateLabel(rate)).FontSize(13).TextColor(white)
 	})
 	if !open {
 		return
 	}
-	ui.Column(c.Key("mob-play-rates")).Absolute().Right(14).Bottom(90).Padding(6).
+	ui.Column(c.Key("mob-play-rates")).Absolute().Right(14).Bottom(100).Padding(6).
 		Radius(12).Background(ui.RGBA(20, 20, 22, 0.94)).Gap(2).Children(func() {
 		for _, r := range mobileRates {
 			r := r
