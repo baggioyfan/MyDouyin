@@ -30,6 +30,12 @@ func mobileMakeSurface(a *app, url string, opts media.StreamOptions, gen int) {
 		a.mobilePlayAdopt(gen, nil, err)
 		return
 	}
+	// The page is built from the player's state, and the player is the only one
+	// that knows when that state changes: it prepared, it started, it hit the
+	// end. A device draws nothing on its own, so each report asks for a frame --
+	// without this the page keeps the one it was built with before the surface
+	// existed, which has no clock on it and never learns the episode ended.
+	p.OnState(func(videoplayer.State) { a.redraw() })
 	a.mobilePlayAdopt(gen, &mobilePhoneSurface{p: p}, nil)
 }
 
@@ -52,8 +58,17 @@ func (s *mobilePhoneSurface) toggle() {
 func (s *mobilePhoneSurface) playing() bool { return s.p.State().Playing }
 
 // ended is the platform's own report: it plays to the last frame and stops, and
-// the page can take that as the moment to go on to the next one.
-func (s *mobilePhoneSurface) ended() bool { return s.p.State().Ended }
+// the page can take that as the moment to go on to the next one. A finger that
+// drags the bar to the end is the same wish, but the platform seeks there and
+// stops without calling it a completion, so the last half second counts too.
+func (s *mobilePhoneSurface) ended() bool {
+	st := s.p.State()
+	if st.Ended {
+		return true
+	}
+	return st.Ready && !st.Playing && st.Duration > 0 &&
+		st.Position >= st.Duration-500*time.Millisecond
+}
 
 func (s *mobilePhoneSurface) position() (time.Duration, time.Duration) {
 	st := s.p.State()

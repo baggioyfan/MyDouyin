@@ -100,6 +100,13 @@ var mobPlay struct {
 	scrub    float64   // the second the seek bar shows
 	scrubAt  time.Time // when a drag on that bar last set it
 
+	// A drag on the bar moves the second it shows on every frame, but asks the
+	// player to jump only now and then: a finger crossing the bar in half a
+	// second is forty moves, and forty seeks make it stutter instead of land.
+	seeking  bool      // a finger is on the bar
+	seekAt   time.Time // when the player was last asked to jump
+	seekPend bool      // the finger let go: land it on the last second shown
+
 	qualities []string // the definitions the stream is offered in, best first
 	quality   string   // the one it plays in now
 	qualOpen  bool     // the 清晰度 sheet is up
@@ -517,11 +524,29 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 					}
 				})
 			if bar.Changed() {
+				now := time.Now()
 				mobPlay.mu.Lock()
-				mobPlay.scrub, mobPlay.scrubAt = vv, time.Now()
+				mobPlay.scrub, mobPlay.scrubAt = vv, now
+				// The bar follows the finger on every frame; the player is asked
+				// to jump a few times during the drag and once more as it ends.
+				ask := now.Sub(mobPlay.seekAt) >= 250*time.Millisecond
+				if ask {
+					mobPlay.seekAt = now
+				}
+				if !bar.Pressed() { // let go on this frame: land it here
+					ask, mobPlay.seekPend = true, false
+				} else if ask {
+					mobPlay.seekPend = true
+				}
 				mobPlay.mu.Unlock()
-				log.Printf("mobPlay seek: %.1fs of %.0fs", vv, total)
-				seeker.seek(time.Duration(vv * float64(time.Second)))
+				if ask {
+					log.Printf("mobPlay seek: %.1fs of %.0fs", vv, total)
+					seeker.seek(time.Duration(vv * float64(time.Second)))
+				}
+				c.Invalidate()
+			} else if land, ok := mobileSeekLanded(bar); ok {
+				log.Printf("mobPlay seek: %.1fs of %.0fs", land, total)
+				seeker.seek(time.Duration(land * float64(time.Second)))
 				c.Invalidate()
 			}
 			ui.Text(c, mobileClock(dur)).FontSize(11).TextColor(mobDim)
@@ -631,6 +656,23 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 			}
 		})
 	}
+}
+
+// mobileSeekLanded reports the second a drag on the bar ended at, when the
+// finger let go after a jump that the bar did not ask the player for: the drag
+// moves the second it shows on every frame, and the player lands on the last
+// one once it is let go.
+func mobileSeekLanded(bar ui.Element) (float64, bool) {
+	mobPlay.mu.Lock()
+	pend, at := mobPlay.seekPend, mobPlay.scrub
+	mobPlay.mu.Unlock()
+	if !pend || bar.Pressed() {
+		return 0, false
+	}
+	mobPlay.mu.Lock()
+	mobPlay.seekPend = false
+	mobPlay.mu.Unlock()
+	return at, true
 }
 
 // mobilePlayFailed is a stream that would not resolve, and one way to ask again.
