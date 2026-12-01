@@ -63,6 +63,14 @@ var (
 )
 
 func (a *app) view(c *ui.Context) {
+	// fork(mobile): phones take the page tree in mobile.go, which shares the
+	// clients and player state but none of the layout below. Keeping the fork
+	// to this one branch is what makes upstream merges cheap -- the other 3000
+	// lines of this function stay exactly as upstream wrote them.
+	if mobilePlatform() {
+		a.mobileView(c)
+		return
+	}
 	pal = paletteFor(a.orbitIsDark(), a.mode)
 	t := onOff(pal.dark, baseDark, baseLight)
 	t.Background, t.Text, t.TextMuted = ui.Color{}, pal.text, pal.muted

@@ -1,0 +1,401 @@
+package app
+
+import (
+	"os"
+	"runtime"
+	"strconv"
+
+	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/hg"
+)
+
+// The phone build draws the pages in this file and the mobile_*.go ones.
+// Desktop keeps view (ui.go) untouched; the only change there is the branch at
+// its top. Everything below reads the same clients and player state the
+// desktop uses, so upstream's business fixes reach the phone for free -- what
+// it does not reach is layout, which is why the layout lives here.
+//
+// The frame keeps what the desktop already has and moves it where a phone puts
+// it, rather than inventing a structure of its own:
+//
+//	top     the seven sources, a row of pills to switch between
+//	middle  the chosen source's page, one screen tall
+//	bottom  that source's left dock, laid along the foot of the frame
+//
+// The desktop's floating dock is a column of roots down the left edge; a phone
+// has no left edge to spare, so the same roots become the bottom bar, in the
+// same order, with the same marks. mobileRoots below is the one place that
+// lists them: it is data copied from each source's dock, not layout, so an
+// upstream root added there is one line to add here.
+
+// mobilePlatform reports whether this build runs the phone's frame.
+//
+// DY_FORCE_MOBILE=1 takes the phone path on a desktop build, which is how the
+// tree gets looked at without flashing a phone first.
+func mobilePlatform() bool {
+	return mobileDevice() || os.Getenv("DY_FORCE_MOBILE") != ""
+}
+
+// mobileDevice tells a phone from the desktop preview: the preview draws a
+// phone-sized frame in a window, a phone fills its screen.
+func mobileDevice() bool {
+	if os.Getenv("DY_FORCE_MOBILE") != "" {
+		return false
+	}
+	return runtime.GOOS == "android" || runtime.GOOS == "ios"
+}
+
+// mobileRoot is one entry of a source's dock, as the phone's bottom bar shows
+// it: the mark, the word, and the key this file dispatches on.
+type mobileRoot struct {
+	key   string
+	icon  *ui.SVG
+	label string
+}
+
+// mobileSource is one of the seven surfaces the app can show, with its docks.
+// The roots copy each source's dock in the desktop's order; "history" sits
+// above a divider there and is left out here, since the phone opens it from
+// 「我的」.
+var mobileSources = []struct {
+	mode  appMode
+	label string
+	roots []mobileRoot
+}{
+	// The desktop's 引力场 is its search hub, drawn around a pointer; a phone
+	// opens on its feed instead, so the feed heads each bar and 引力场 is left
+	// to the desktop.
+	{modeDouyin, "抖音", []mobileRoot{
+		{"feed", iconSpark, "推荐"},
+		{"picks", iconCompass, "精选"},
+		{"follow", iconFollow, "关注"},
+		{"friends", iconFriends, "朋友"},
+		{"live", iconLive, "直播"},
+		{"drama", iconDrama, "短剧"},
+	}},
+	{modeHongguo, "红果", []mobileRoot{
+		{"discover", iconCompass, "发现"},
+		{"rank", iconTrend, "榜单"},
+		{"filter", iconGrid, "分类"},
+		{"new", iconSpark, "上新"},
+		{"track", iconDrama, "追剧"},
+	}},
+	{modeTikTok, "TikTok", []mobileRoot{
+		{"feed", iconSpark, "推荐"},
+		{"follow", iconFollow, "关注"},
+		{"live", iconLive, "直播"},
+	}},
+	{modeBili, "B站", []mobileRoot{
+		{"home", iconCompass, "首页"},
+		{"dynamic", iconFollow, "动态"},
+		{"popular", iconSpark, "热门"},
+		{"rank", iconTrend, "排行榜"},
+		{"pgc", iconDrama, "番剧"},
+		{"live", iconLive, "直播"},
+		{"mine", iconUser, "我的"},
+	}},
+	{modeYouTube, "YouTube", []mobileRoot{
+		{"home", iconCompass, "首页"},
+		{"explore", iconSpark, "探索"},
+		{"subs", iconFollow, "订阅"},
+		{"live", iconLive, "直播"},
+		{"mine", iconUser, "我的"},
+	}},
+	{modeRenren, "人人", []mobileRoot{
+		{"home", iconCompass, "首页"},
+		{"filter", iconGrid, "分类"},
+		{"rank", iconTrend, "榜单"},
+		{"mine", iconUser, "我的"},
+	}},
+	{modeTVBox, "TVBox", []mobileRoot{
+		{"discover", iconCompass, "发现"},
+		{"vod", iconGrid, "片库"},
+		{"remote", iconFolder, "网盘"},
+		{"live", iconLive, "直播"},
+		{"mine", iconUser, "我的"},
+	}},
+}
+
+// The frame's fixed measures in DIPs: the source row, the bottom bar, and the
+// width a desktop preview draws so the frame is seen at phone size rather than
+// stretched across a 1280 window.
+const (
+	mobSourceH  float32 = 46
+	mobTabH     float32 = 56
+	mobPreviewW float32 = 414
+	mobMinBodyH float32 = 200
+)
+
+var (
+	// mobInk is what the frame draws on. The native short-video apps stay dark
+	// over their video whatever the system theme, so this is not in the
+	// palette: the source row and the bottom bar are chrome over content.
+	mobInk  = ui.Hex("#0A0A0B")
+	mobDim  = ui.RGBA(255, 255, 255, 0.45)
+	mobRail = ui.RGBA(255, 255, 255, 0.92)
+)
+
+// mob is the phone's own state. A package variable rather than an app field:
+// app lives in app.go, and adding a field there is one more line to reconcile
+// against upstream on every merge.
+var mob struct {
+	src     int // index into mobileSources, derived from a.mode
+	root    int // index into that source's roots
+	srcOpen bool
+	detail  *hg.Series
+	w, h    float32 // the frame's size, set by mobileView
+	feed    ui.ScrollState
+}
+
+// mobileSourceIndex is where m sits in mobileSources, or 0 if it is not there.
+func mobileSourceIndex(m appMode) int {
+	for i, s := range mobileSources {
+		if s.mode == m {
+			return i
+		}
+	}
+	return 0
+}
+
+// mobileView is the phone's root. It never reads a layout meant for a
+// 1280-wide window, so nothing here can regress when the desktop is reflowed.
+func (a *app) mobileView(c *ui.Context) {
+	a.mobileTheme(c)
+	// The source the app is on is the truth; the local index follows it, and a
+	// switch through the pills moves that index through switchMode.
+	if i := mobileSourceIndex(a.mode); i != mob.src {
+		mob.src, mob.root = i, 0
+	}
+	w, h := c.Size()
+	top, _, bottom, _ := c.SafeArea()
+	mob.w, mob.h = w, h-top-bottom
+	if !mobileDevice() && w > 560 {
+		mob.w = mobPreviewW // the preview's phone, centered in the window
+	}
+	ui.Column(c.Key("mob-root")).Fill().Background(mobInk).
+		AlignItems(ui.Center).Children(func() {
+		ui.Column(c.Key("mob-frame")).Width(mob.w).Height(mob.h).Clip().
+			Background(mobInk).Children(func() {
+			if s := mob.detail; s != nil {
+				a.mobileDetailPage(c, s)
+				return
+			}
+			if mob.root == 0 {
+				a.mobileTopBar(c)
+			}
+			a.mobileBody(c)
+			a.mobileTabBar(c)
+			a.mobileSourceMenu(c)
+		})
+	})
+}
+
+// mobileTopBar is the line the native apps keep over a home page: the source
+// in use, and a chevron saying another is a tap away. It shows on a source's
+// home root only -- a deeper root is a place inside that source, where
+// switching away would be the odd thing to offer.
+func (a *app) mobileTopBar(c *ui.Context) {
+	src := mobileSources[mob.src]
+	ui.Row(c.Key("mob-topbar")).Width(mob.w).Height(mobSourceH).
+		AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("mob-topbar-pick")).Padding(12, 8).Gap(5).Radius(9).
+			AlignItems(ui.Center).OnClick(func() {
+			mob.srcOpen = !mob.srcOpen
+			c.Invalidate()
+		}).Children(func() {
+			ui.Text(c, src.label).FontSize(15.5).FontWeight(600).TextColor(white)
+			ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(mobRail)
+		})
+	})
+}
+
+// mobileSourceMenu is the dropdown the chevron opens: the seven sources, the
+// one in use marked, each a tap from taking over the frame.
+//
+// The backdrop comes first so a tap anywhere else closes it, as a phone's menu
+// does, and the panel over it so its rows keep their own taps.
+func (a *app) mobileSourceMenu(c *ui.Context) {
+	if !mob.srcOpen {
+		return
+	}
+	ui.Box(c.Key("mob-src-veil")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+		Background(ui.RGBA(0, 0, 0, 0.35)).
+		OnClick(func() {
+			mob.srcOpen = false
+			c.Invalidate()
+		})
+	ui.Column(c.Key("mob-src-menu")).Absolute().Top(mobSourceH+4).Left(10).
+		Width(186).Padding(6, 6).Radius(14).Gap(1).Clip().
+		Background(ui.Hex("#1B1B1F")).Border(1, ui.RGBA(255, 255, 255, 0.08)).
+		Shadow(0, 18, 40, -10, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
+		for i, s := range mobileSources {
+			mode, idx := s.mode, i
+			on := idx == mob.src
+			ui.Row(c.Key("mob-src-row-"+strconv.Itoa(i))).Height(40).Padding(11, 0).
+				Gap(8).Radius(9).AlignItems(ui.Center).
+				Background(onOff(on, ui.RGBA(255, 255, 255, 0.07), ui.Transparent)).
+				OnClick(func() {
+					mob.srcOpen = false
+					if idx != mob.src {
+						mob.src, mob.root = idx, 0
+						a.switchMode(mode)
+					}
+					c.Invalidate()
+				}).Children(func() {
+				ui.Text(c, s.label).FontSize(14).
+					TextColor(onOff(on, white, mobRail)).
+					FontWeight(onOff(on, 600, 400))
+				ui.Box(c).Grow(1)
+				if on {
+					ui.Icon(c, iconCheck).Size(13, 13).TextColor(pal.accent)
+				}
+			})
+		}
+	})
+}
+
+// mobileChromeH is what the frame's own chrome takes: the bottom bar always,
+// the source line on a home root only.
+func mobileChromeH() float32 {
+	if mob.root == 0 {
+		return mobSourceH + mobTabH
+	}
+	return mobTabH
+}
+
+func (a *app) mobileBody(c *ui.Context) {
+	src := mobileSources[mob.src]
+	ui.Box(c.Key("mob-body")).Width(mob.w).Grow(1).Children(func() {
+		if mob.root < 0 || mob.root >= len(src.roots) {
+			mob.root = 0
+		}
+		root := src.roots[mob.root]
+		// What the phone can draw today: 红果's discover feed and its grid.
+		// Every other root says which source and root it is, rather than
+		// showing a page drawn for a desktop window.
+		if src.mode == modeHongguo {
+			switch root.key {
+			case "discover":
+				a.mobileFeedPage(c)
+				return
+			case "track":
+				a.mobileTheaterPage(c)
+				return
+			}
+		}
+		a.mobilePlaceholder(c, src.label+" · "+root.label, mobileRootNote(src.mode, root.key))
+	})
+}
+
+// mobileRootNote says what a root that has no phone page yet will draw.
+func mobileRootNote(m appMode, key string) string {
+	if m == modeHongguo {
+		return "该根页待接"
+	}
+	return "待接 " + string(m.String()) + "/" + key
+}
+
+func (a *app) mobileTabBar(c *ui.Context) {
+	ui.Column(c.Key("mob-tabs")).Width(mob.w).Height(mobTabH).Background(mobInk).Children(func() {
+		ui.Box(c).Height(1).Background(ui.RGBA(255, 255, 255, 0.07))
+		ui.Row(c.Key("mob-tabs-row")).Width(mob.w).Height(mobTabH - 1).
+			AlignItems(ui.Center).Children(func() { a.mobileTabItems(c) })
+	})
+}
+
+// mobileTabItems draws the bottom bar's entries: one dock root each, its mark
+// over its word, marked when it is the one shown.
+func (a *app) mobileTabItems(c *ui.Context) {
+	src := mobileSources[mob.src]
+	for i, r := range src.roots {
+		idx := i
+		on := idx == mob.root
+		ink := onOff(on, white, mobDim)
+		ui.Column(c.Key("mob-tab-" + strconv.Itoa(i))).Height(mobTabH - 1).
+			Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(3).
+			OnClick(func() {
+				mob.root = idx
+				c.Invalidate()
+			}).Children(func() {
+			ui.Icon(c, r.icon).Size(21, 21).TextColor(ink)
+			ui.Text(c, r.label).FontSize(10.5).TextColor(ink).MaxLines(1)
+		})
+	}
+}
+
+// mobileDetailPage is the series page: cover, title and the episode list.
+// Playback lands here next; until then it proves navigation and the back path
+// work, and it covers the frame whole, bars included, as the native apps do.
+func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
+	var im *images
+	if h := a.ensureHG(); h.img != nil {
+		im = h.img
+		defer im.sweep()
+	}
+	ui.Box(c.Key("mob-detail-page")).Width(mob.w).Grow(1).Children(func() {
+		ui.Scroll(c.Key("mob-detail")).Grow(1).Padding(18, 62).Gap(12).Children(func() {
+			ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
+				ui.Box(c).Size(96, 128).Radius(10).Clip().Background(pal.well).Children(func() {
+					if im != nil && s.CoverURL != "" {
+						if bmp := im.getSized(s.CoverURL, coverEdge); bmp != nil {
+							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+								Fit(ui.Cover).Transition(coverFade)
+						}
+					}
+				})
+				ui.Column(c).Grow(1).Gap(6).Children(func() {
+					ui.Text(c, s.Title).FontSize(19).FontWeight(600).TextColor(pal.strong).MaxLines(2)
+					if s.Score != "" {
+						ui.Text(c, "评分 "+s.Score).FontSize(12).TextColor(pal.faint)
+					}
+					if s.EpisodeCount > 0 {
+						ui.Text(c, strconv.Itoa(s.EpisodeCount)+" 集").FontSize(12).TextColor(pal.muted)
+					}
+					if s.DisplayStatus() != "" {
+						ui.Text(c, s.DisplayStatus()).FontSize(12).TextColor(pal.muted)
+					}
+				})
+			})
+			if s.Abstract != "" {
+				ui.Text(c, s.Abstract).FontSize(13).TextColor(pal.muted).MaxLines(8)
+			}
+			ui.Text(c, "待接：选集列表与播放").FontSize(12).TextColor(pal.faint)
+		})
+		a.mobileBack(c)
+	})
+}
+
+// mobileBack floats the back mark over a full-bleed page, as the native apps
+// do, instead of taking a row off the top of the frame.
+func (a *app) mobileBack(c *ui.Context) {
+	ui.Row(c.Key("mob-back")).Absolute().Top(16).Left(14).Size(34, 34).
+		Radius(17).Background(ui.RGBA(0, 0, 0, 0.42)).
+		AlignItems(ui.Center).Justify(ui.Center).
+		OnClick(func() {
+			mob.detail = nil
+			c.Invalidate()
+		}).Children(func() {
+		ui.Icon(c, iconBack).Size(18, 18).TextColor(white)
+	})
+}
+
+// mobilePlaceholder is scaffolding for the roots not wired yet.
+func (a *app) mobilePlaceholder(c *ui.Context, title, sub string) {
+	ui.Column(c.Key("mob-ph")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(8).Padding(24, 0).Children(func() {
+		ui.Text(c, title).FontSize(19).FontWeight(600).TextColor(pal.strong).MaxLines(2).TextAlign(ui.Center)
+		ui.Text(c, sub).FontSize(12).TextColor(pal.muted).MaxLines(2).TextAlign(ui.Center)
+	})
+}
+
+// mobileTheme paints the phone dark, as the native short-video apps stay over
+// their video whatever the system theme. The palette is the app's, so the
+// accent and the series pages keep their own colors.
+func (a *app) mobileTheme(c *ui.Context) {
+	pal = paletteFor(true, a.mode)
+	t := baseDark
+	t.Background, t.Text, t.TextMuted = mobInk, pal.text, pal.muted
+	t.Accent, t.AccentText = pal.accent, white
+	t.Font = appFont
+	c.SetTheme(&t)
+}
