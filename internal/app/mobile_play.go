@@ -439,7 +439,7 @@ func mobilePlayRate(c *ui.Context, surf mobileSurface) {
 			on := mobileRateLabel(r) == mobileRateLabel(rate)
 			ui.Row(c.Key("mob-rate-"+mobileRateLabel(r))).Height(30).Padding(16, 0).
 				Radius(8).AlignItems(ui.Center).
-				Background(ui.RGBA(255, 255, 255, onOff(on, 0.18, 0))).
+				Background(ui.RGBA(255, 255, 255, onOff(on, float32(0.18), float32(0)))).
 				OnClick(func() {
 					mobPlay.mu.Lock()
 					mobPlay.rate, mobPlay.rateOpen = r, false
