@@ -1,0 +1,154 @@
+//go:build !darwin && !windows
+
+package media
+
+import (
+	"context"
+	"errors"
+	"image"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// The platforms this file is for -- a phone -- build none of the desktop's
+// decoders. What a phone plays through is its own player: internal/app hands
+// the loopback URL that ExposeProxy returns to Android's MediaPlayer / iOS's
+// AVPlayer (mobile_video_mobile.go), and only the proxy part of this package
+// runs there. That proxy is platform-neutral, which is the whole point of the
+// split -- the 17k lines of DASH/CENC/SABR bridging above run unchanged.
+//
+// Everything below exists so that the app's shared code, which is written
+// against the desktop's API, compiles on a phone without dragging AVFoundation
+// or Media Foundation in. Every entry point says so rather than pretending:
+// a caller that reaches one has asked the wrong layer for a picture.
+//
+// The two constants are the ones that carry meaning:
+//
+//	NativeAvailable  false -- never ask for a layer or a pixel stream; the
+//	                 phone's player owns the screen, not this package.
+//	PreferH264       true  -- phone hardware decodes H.264 everywhere; the
+//	                 stream pickers upstream read this and comply.
+
+const (
+	// NativeAvailable is false: no native layer exists to draw into.
+	NativeAvailable = false
+	// PreferH264 asks the stream pickers for H.264, which every phone decodes.
+	PreferH264 = true
+)
+
+// ErrNoSystemPlayer is what every decoder here answers with.
+var ErrNoSystemPlayer = errors.New("media: this platform plays video through its own player, not through internal/media")
+
+// Live is the desktop player's handle. On a phone nothing opens one.
+type Live struct{}
+
+func OpenLiveWithOptions(context.Context, string, StreamOptions) (*Live, error) {
+	return nil, ErrNoSystemPlayer
+}
+
+func OpenVideo(context.Context, string, map[string]string) (*Live, error) {
+	return nil, ErrNoSystemPlayer
+}
+
+func OpenNative(context.Context, string, map[string]string, bool) (*Live, error) {
+	return nil, ErrNoSystemPlayer
+}
+
+func OpenVideoWithOptions(context.Context, string, StreamOptions) (*Live, error) {
+	return nil, ErrNoSystemPlayer
+}
+
+func OpenNativeWithOptions(context.Context, string, StreamOptions, bool) (*Live, error) {
+	return nil, ErrNoSystemPlayer
+}
+
+func (l *Live) Play()                                  {}
+func (l *Live) Pause()                                 {}
+func (l *Live) SetSpeed(float64)                       {}
+func (l *Live) SetMuted(bool)                          {}
+func (l *Live) SetVolume(float64)                      {}
+func (l *Live) SetLoop(bool)                           {}
+func (l *Live) Sync()                                  {}
+func (l *Live) Player() *ui.VideoPlayer                { return nil }
+func (l *Live) Position() time.Duration                { return 0 }
+func (l *Live) Duration() time.Duration                { return 0 }
+func (l *Live) UntilEnd() time.Duration                { return 0 }
+func (l *Live) Seeking() bool                          { return false }
+func (l *Live) Seek(time.Duration)                     {}
+func (l *Live) Rewind() error                          { return ErrNoSystemPlayer }
+func (l *Live) UsePixels() error                       { return ErrNoSystemPlayer }
+func (l *Live) NewLayer() (*Layer, error)              { return nil, ErrNoSystemPlayer }
+func (l *Live) WaitReady() (int, int, error)            { return 0, 0, ErrNoSystemPlayer }
+func (l *Live) Frame() (ui.VideoFrame, error)           { return ui.VideoFrame{}, ErrNoSystemPlayer }
+func (l *Live) Next() (ui.VideoFrame, error)            { return ui.VideoFrame{}, ErrNoSystemPlayer }
+func (l *Live) Snapshot() (*image.RGBA, error)          { return nil, ErrNoSystemPlayer }
+func (l *Live) Close() error                            { return nil }
+
+// Layer is a native view placed in the window; a phone's player draws itself.
+type Layer struct{}
+
+func (v *Layer) Place(uintptr, float64, float64, float64, float64, bool) error {
+	return ErrNoSystemPlayer
+}
+
+func (v *Layer) PlaceIn(uintptr, ui.Rect, ui.Rect, bool, float32) error {
+	return ErrNoSystemPlayer
+}
+
+func (v *Layer) Ready() bool                { return false }
+func (v *Layer) VisibleIn(uintptr) bool     { return false }
+func (v *Layer) AttachedTo(uintptr) bool    { return false }
+func (v *Layer) Hidden() bool               { return true }
+func (v *Layer) Hide(uintptr)               {}
+func (v *Layer) Close()                     {}
+
+// File is a local file the desktop decodes itself.
+type File struct{}
+
+func Open(string) (*File, error) { return nil, ErrNoSystemPlayer }
+
+func (f *File) Close()                        {}
+func (f *File) Video() (*VideoDecoder, error) { return nil, ErrNoSystemPlayer }
+func (f *File) Audio() (*AudioDecoder, error) { return nil, ErrNoSystemPlayer }
+
+// VideoDecoder is a frame source off a local file.
+type VideoDecoder struct{}
+
+func (v *VideoDecoder) Rewind() error                     { return ErrNoSystemPlayer }
+func (v *VideoDecoder) RewindTo(time.Duration) error      { return ErrNoSystemPlayer }
+func (v *VideoDecoder) Next() (ui.VideoFrame, error)      { return ui.VideoFrame{}, ErrNoSystemPlayer }
+func (v *VideoDecoder) Close() error                      { return nil }
+
+// AudioDecoder is a sample source off a local file.
+type AudioDecoder struct{}
+
+func (a *AudioDecoder) SampleRate() int              { return 48000 }
+func (a *AudioDecoder) Channels() int                { return 2 }
+func (a *AudioDecoder) Len() int64                   { return 0 }
+func (a *AudioDecoder) SetPosition(int64) error      { return ErrNoSystemPlayer }
+func (a *AudioDecoder) Read([]float32) (int, error)  { return 0, ErrNoSystemPlayer }
+func (a *AudioDecoder) Close() error                 { return nil }
+
+// WarmVideo is a stream preloaded ahead of a tap. The phone's player does its
+// own buffering, so this keeps the call shape and nothing else.
+type WarmVideo struct {
+	source string
+	opts   StreamOptions
+}
+
+func PreloadVideo(source string, headers map[string]string) *WarmVideo {
+	return &WarmVideo{source: source, opts: StreamOptions{Headers: headers}}
+}
+
+func PreloadStream(_ context.Context, source string, opts StreamOptions) *WarmVideo {
+	return &WarmVideo{source: source, opts: opts}
+}
+
+func (w *WarmVideo) Open() (*Live, error) { return nil, ErrNoSystemPlayer }
+
+func (w *WarmVideo) OpenContext(context.Context, bool) (*Live, error) {
+	return nil, ErrNoSystemPlayer
+}
+
+func (w *WarmVideo) Close() {}
