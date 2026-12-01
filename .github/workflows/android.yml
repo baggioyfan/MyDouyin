@@ -75,6 +75,27 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('go.mod') }}
 
+      # 手机端的播放流全是 Go 侧回环代理吐的 http://127.0.0.1，而 targetSdk>=28
+      # 默认禁明文，MediaPlayer 在连 socket 之前就被拦（error (1, -2147483648)）。
+      # 这是框架 androidManifest() 缺的能力，先在这里补一刀验证播放链路，
+      # 确认后把属性做进 mygo 上游再删掉本步。
+      - name: 打补丁：允许回环明文（验证用）
+        run: |
+          set -euo pipefail
+          go mod download
+          f=$(ls -d "$(go env GOMODCACHE)"/github.com/egoist/mygo@*)/cmd/mygo/android.go
+          chmod u+w "$f"
+          python3 - "$f" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+          old = '        android:enableOnBackInvokedCallback="true"\n'
+          assert old in s, '未命中 androidManifest 模板'
+          open(p, 'w', encoding='utf-8').write(
+              s.replace(old, old + '        android:usesCleartextTraffic="true"\n', 1))
+          PY
+          grep -n 'usesCleartextTraffic' "$f"
+
       - name: 编 Go（android/arm64 或全部）
         run: |
           set -euo pipefail
