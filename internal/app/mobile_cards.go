@@ -46,6 +46,7 @@ type mobList struct {
 	cursor  string
 	more    bool
 	loaded  bool
+	pages   int // pages taken, which a grid uses to pace its next call
 }
 
 // snapshot copies what a build needs, so the frame is drawn without the lock.
@@ -58,7 +59,7 @@ func (l *mobList) snapshot() (loading bool, errMsg string, items []mobileItem, l
 // reset drops everything, for a retry or a filter change.
 func (l *mobList) reset() {
 	l.mu.Lock()
-	l.err, l.items, l.loaded, l.more, l.cursor = "", nil, false, false, ""
+	l.err, l.items, l.loaded, l.more, l.cursor, l.pages = "", nil, false, false, "", 0
 	l.mu.Unlock()
 }
 
@@ -96,6 +97,7 @@ func mobileFetch(a *app, l *mobList, cursor string, fetch func(ctx context.Conte
 				l.items = append(l.items, items...)
 			}
 			l.cursor, l.more, l.loaded, l.err = next, more, true, ""
+			l.pages++
 		}
 		l.mu.Unlock()
 
@@ -109,8 +111,12 @@ func mobileFetch(a *app, l *mobList, cursor string, fetch func(ctx context.Conte
 
 // mobileGrid draws items two to a row, the last row padded so its poster keeps
 // the width the others have.
-func mobileGrid(c *ui.Context, items []mobileItem, im *images) {
-	ui.Scroll(c.Key("mob-grid")).Grow(1).Padding(14, 14).Gap(14).Children(func() {
+func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollState) {
+	grid := ui.Scroll(c.Key("mob-grid")).Grow(1).Padding(14, 14).Gap(14)
+	if st != nil {
+		grid = grid.TrackScroll(st)
+	}
+	grid.Children(func() {
 		for i := 0; i < len(items); i += 2 {
 			ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
 				for j := i; j < i+2; j++ {

@@ -22,11 +22,12 @@ import (
 const mobileHGChannel = "推荐"
 
 var mobHG struct {
-	discover mobList
-	rank     mobList
-	newRel   mobList
-	track    mobList
-	feed     ui.ScrollState
+	discover              mobList
+	rank                  mobList
+	newRel                mobList
+	track                 mobList
+	feed                  ui.ScrollState
+	rankScroll, newScroll ui.ScrollState
 
 	rankContent, rankBoard string
 	newDate                string
@@ -106,7 +107,7 @@ func (a *app) mobileHGRank(c *ui.Context) {
 	case len(items) == 0:
 		a.mobileLoading(c, "正在加载榜单…")
 	default:
-		mobileGrid(c, items, im)
+		mobileGrid(c, items, im, &mobHG.rankScroll)
 	}
 }
 
@@ -165,7 +166,7 @@ func (a *app) mobileHGNew(c *ui.Context) {
 	case len(items) == 0:
 		a.mobileLoading(c, "正在加载上新…")
 	default:
-		mobileGrid(c, items, im)
+		mobileGrid(c, items, im, &mobHG.newScroll)
 	}
 }
 
@@ -227,7 +228,7 @@ func (a *app) mobileHGTrack(c *ui.Context) {
 			open:  a.mobileSeriesOpener(s),
 		})
 	}
-	mobileGrid(c, items, im)
+	mobileGrid(c, items, im, nil)
 }
 
 // mobileSeriesOpener is what a tap on a series does: open its page over the

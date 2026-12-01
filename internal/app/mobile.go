@@ -276,6 +276,8 @@ func (a *app) mobileBody(c *ui.Context) {
 			a.mobileHGRoot(c, root.key)
 		case modeDouyin:
 			a.mobileDYRoot(c, root.key)
+		case modeBili:
+			a.mobileBiliRoot(c, root.key)
 		default:
 			a.mobilePlaceholder(c, src.label+" · "+root.label, "待接 "+src.mode.String()+"/"+root.key)
 		}
