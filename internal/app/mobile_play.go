@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log"
 	"strconv"
 	"sync"
 	"time"
@@ -151,6 +152,7 @@ func (a *app) mobilePlayStart(resolve mobilePlayableFrom, title, sub string) {
 // mobilePlayAdopt takes the surface a platform made, or the reason it could
 // not. It runs on the frame's goroutine, so the page is rebuilt right after.
 func (a *app) mobilePlayAdopt(gen int, surf mobileSurface, err error) {
+	log.Printf("mobPlay adopt gen=%d surf=%v err=%v", gen, surf != nil, err)
 	mobPlay.mu.Lock()
 	if mobPlay.gen != gen {
 		mobPlay.mu.Unlock()
@@ -252,7 +254,8 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 		Children(func() {
 			// The poster is under the surface: a phone's player fills over it,
 			// and a loading or failed page still has something to show.
-			if cover != "" {
+			// 暂时只在没有播放面时画封面，验证「封面是否盖住了原生视频视图」。
+			if cover != "" && surf == nil {
 				mobileCover(c, cover, a.mobileImages())
 			}
 			// The surface next: a view of the platform is under the frame's
