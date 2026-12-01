@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/dy"
 )
 
 // The phone's 抖音 roots. 推荐 is the one that matters: Douyin's own feed, one
@@ -96,9 +99,53 @@ func (a *app) mobileDYFeedPage(ctx context.Context, cursor string) ([]mobileItem
 			comments: v.Comments,
 			collects: v.Collects,
 			shares:   v.Shares,
+			open:     a.mobileDYPlayTap(v),
 		})
 	}
 	return items, "next", true, nil
+}
+
+// mobileDYPlayTap plays one video of the feed. Douyin's feed plays on the tap
+// itself, which is the one thing a phone feed must do.
+func (a *app) mobileDYPlayTap(v dy.Video) func() {
+	return func() {
+		sub := ""
+		if v.Duration > 0 {
+			sub = mobileClock(v.Duration)
+		}
+		a.mobilePlayStart(a.mobileDYPlayable(v), v.Desc, sub)
+	}
+}
+
+// mobileDYPlayable resolves a video's stream: the URL the client returned, and
+// the headers its CDN wants, which the proxy folds in so the phone's player
+// sees a plain URL.
+func (a *app) mobileDYPlayable(v dy.Video) mobilePlayableFrom {
+	return func(ctx context.Context) (*mobilePlayable, error) {
+		url := v.PlayURL
+		if q := videoQuality(v, "").URL; q != "" {
+			url = q
+		}
+		if url == "" {
+			return nil, errors.New("这条视频没有播放地址")
+		}
+		sub := ""
+		if v.Duration > 0 {
+			sub = mobileClock(v.Duration)
+		}
+		cover := v.Poster
+		if cover == "" {
+			cover = v.Cover
+		}
+		return &mobilePlayable{
+			source: url,
+			opts:   a.videoOptions(v),
+			vod:    true,
+			title:  v.Desc,
+			sub:    sub,
+			cover:  cover,
+		}, nil
+	}
 }
 
 func mobileClock(d time.Duration) string {

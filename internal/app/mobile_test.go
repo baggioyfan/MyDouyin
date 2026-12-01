@@ -2,7 +2,10 @@ package app
 
 import (
 	"runtime"
+	"strings"
 	"testing"
+
+	"douyin/internal/dy"
 )
 
 // TestMobilePlatform pins the one decision the fork adds to view(): which page
@@ -82,5 +85,63 @@ func TestMobileChromeH(t *testing.T) {
 	mob.root = 1
 	if got := mobileChromeH(); got != mobTabH {
 		t.Errorf("inner chrome = %v, want %v", got, mobTabH)
+	}
+}
+
+// TestMobileEverySourceHasMine pins that 我的 is reachable from every bar: it is
+// where the account and the way in live, and the native apps all keep it.
+func TestMobileEverySourceHasMine(t *testing.T) {
+	for _, s := range mobileSources {
+		found := false
+		for _, r := range s.roots {
+			if r.key == "me" || r.key == "mine" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s has no 我的 root, so its account is unreachable", s.mode)
+		}
+	}
+}
+
+// TestMobileAuthOf pins what 我的 says about each source: a way in where the
+// app has a login, and words instead of a dead button where it has not.
+func TestMobileAuthOf(t *testing.T) {
+	a := &app{}
+	cases := []struct {
+		mode   appMode
+		open   bool
+		wantAt string
+	}{
+		{modeDouyin, true, ""},
+		{modeBili, true, ""},
+		{modeRenren, true, ""},
+		{modeHongguo, false, "匿名身份"},
+		{modeYouTube, false, "Google"},
+		{modeTVBox, false, "桌面端"},
+	}
+	for _, c := range cases {
+		a.mode = c.mode
+		au := a.mobileAuthOf(c.mode)
+		if got := au.open != nil; got != c.open {
+			t.Errorf("%s: opens a login = %v, want %v", c.mode, got, c.open)
+		}
+		if !c.open && !strings.Contains(au.note, c.wantAt) {
+			t.Errorf("%s: note %q does not explain itself with %q", c.mode, au.note, c.wantAt)
+		}
+		if au.name == "" {
+			t.Errorf("%s: the account page would have no name", c.mode)
+		}
+	}
+}
+
+// TestMobilePlayableEmptyURL pins that a resolver which answers nothing is an
+// error the player shows, not a blank page.
+func TestMobilePlayableEmptyURL(t *testing.T) {
+	a := &app{}
+	drain := a.mobileDYPlayable(dy.Video{})
+	if _, err := drain(t.Context()); err == nil {
+		t.Fatal("a video with no address must report an error")
 	}
 }

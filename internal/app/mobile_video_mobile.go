@@ -1,0 +1,59 @@
+//go:build android || ios
+
+package app
+
+import (
+	"errors"
+	"time"
+
+	"github.com/egoist/mygo/plugins/videoplayer"
+	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/media"
+)
+
+// mobileMakeSurface plays the proxy's URL with the system's own player. That is
+// the whole reason the phone build exists: MediaPlayer decodes H.264/HEVC in
+// hardware from an HLS playlist, and the proxy has already made the source into
+// one -- headers folded in, segments rewritten, CENC decrypted.
+//
+// It shows through ui.WebView, which paints a hole in the frame for a view of
+// the platform; the player's chrome paints over it. New makes the view at once,
+// so this stays on the frame's goroutine, where a view of the platform belongs.
+func mobileMakeSurface(a *app, url string, opts media.StreamOptions, gen int) {
+	if a.win == nil {
+		a.mobilePlayAdopt(gen, nil, errors.New("窗口未就绪"))
+		return
+	}
+	p, err := videoplayer.New(a.win, url, videoplayer.Options{AutoPlay: true})
+	if err != nil {
+		a.mobilePlayAdopt(gen, nil, err)
+		return
+	}
+	a.mobilePlayAdopt(gen, &mobilePhoneSurface{p: p}, nil)
+}
+
+type mobilePhoneSurface struct {
+	p *videoplayer.Player
+}
+
+func (s *mobilePhoneSurface) view(c *ui.Context) ui.Element {
+	return ui.WebView(c, s.p).Fill()
+}
+
+func (s *mobilePhoneSurface) toggle() {
+	if s.p.State().Playing {
+		s.p.Pause()
+		return
+	}
+	s.p.Play()
+}
+
+func (s *mobilePhoneSurface) playing() bool { return s.p.State().Playing }
+
+func (s *mobilePhoneSurface) position() (time.Duration, time.Duration) {
+	st := s.p.State()
+	return st.Position, st.Duration
+}
+
+func (s *mobilePhoneSurface) close() { s.p.Destroy() }

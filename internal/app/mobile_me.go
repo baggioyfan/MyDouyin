@@ -1,0 +1,296 @@
+package app
+
+import (
+	"strconv"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// 我的 on a phone: who the source in use is signed in as, and the way in or out.
+// The login itself is the source's own -- Douyin's scanned page, Bilibili's
+// code, TikTok's web view -- so this file draws the state those flows already
+// keep (a.login, biliApp.qrBmp, rrApp.qrBmp, ttWeb) in a phone-shaped sheet
+// instead of writing a second login of its own.
+//
+// That is the same split as the pages: the flow is upstream's, the frame is
+// this fork's.
+
+// mobileAuth is one source's account, as the frame needs it.
+type mobileAuth struct {
+	signedIn bool
+	name     string
+	detail   string
+	avatar   string
+
+	// open starts the source's own login; close drops it.
+	open  func()
+	close func()
+
+	// A source logs in through a code it draws, or through a page.
+	qr      *ui.Bitmap
+	status  string
+	web     bool // a page is showing: ui.WebView of webView()
+	webView func(c *ui.Context) ui.Element
+
+	// what to say when the source has no account at all
+	note string
+}
+
+// mobileAuthOf reads the account of the source in use from the app's own state.
+func (a *app) mobileAuthOf(mode appMode) mobileAuth {
+	switch mode {
+	case modeDouyin, modeTikTok:
+		au := mobileAuth{
+			open: func() {
+				if mode == modeTikTok {
+					a.openTikTokLogin()
+					return
+				}
+				a.openLogin()
+			},
+			close: func() {
+				if mode == modeTikTok {
+					a.ttWeb.layout, a.ttWeb.login = false, false
+					return
+				}
+				a.loginOpen = false
+				a.login.verify = false
+			},
+			name: "抖音",
+		}
+		if a.dySnap != nil {
+			au.signedIn = a.dySnap.signedIn
+			if au.signedIn {
+				au.name = mobileFirst(a.dySnap.me.Name, "抖音用户")
+				au.avatar = a.dySnap.me.Avatar
+				au.detail = mobileJoin(a.dySnap.me.Handle, a.dySnap.me.Place)
+			}
+		}
+		if mode == modeTikTok {
+			au.name = "TikTok"
+			if a.ttWeb.v != nil && a.ttWeb.layout {
+				au.web = true
+				au.webView = func(c *ui.Context) ui.Element {
+					return ui.WebView(c.Key("mob-tt-web"), a.ttWeb.v).Grow(1)
+				}
+			}
+		} else {
+			au.qr, au.status = a.login.qr, a.login.status
+			if a.web.v != nil && a.login.verify {
+				au.web = true
+				au.webView = func(c *ui.Context) ui.Element {
+					return ui.WebView(c.Key("mob-dy-web"), a.web.v).Grow(1)
+				}
+			}
+		}
+		return au
+	case modeBili:
+		au := mobileAuth{
+			open:  a.biliOpenLogin,
+			close: a.biliCloseLogin,
+			name:  "B站",
+			note:  "登录后才有 1080P+/4K、动态和我的",
+		}
+		if a.bili != nil {
+			acc := a.bili.account
+			au.signedIn = acc.MID != 0
+			if au.signedIn {
+				au.name = biliFirstNonEmpty(acc.Name, "B 站用户")
+				au.avatar = acc.Avatar
+				if acc.Level > 0 {
+					au.detail = "LV" + strconv.Itoa(acc.Level)
+					if acc.IsVIP() {
+						au.detail += " · " + biliFirstNonEmpty(acc.VIPLabel, "大会员")
+					}
+				}
+			}
+			au.qr, au.status = a.bili.qrBmp, biliFirstNonEmpty(a.bili.qrMsg, "等待扫码…")
+		}
+		return au
+	case modeRenren:
+		au := mobileAuth{
+			open:  a.rrOpenLogin,
+			close: a.rrCloseLogin,
+			name:  "人人",
+			note:  "登录后可以看会员剧集与收藏",
+		}
+		if a.rr != nil {
+			acc := a.rr.account
+			au.signedIn = a.rr.signedIn
+			if au.signedIn {
+				au.name = mobileFirst(acc.Nickname, "人人用户")
+				au.avatar = acc.Avatar
+				if acc.IsVIP {
+					au.detail = "会员"
+				}
+			}
+			au.qr, au.status = a.rr.qrBmp, mobileFirst(a.rr.qrMsg, "等待扫码…")
+		}
+		return au
+	case modeHongguo:
+		return mobileAuth{
+			name: "红果",
+			note: "红果不用账号：这台设备本身就是一个匿名身份，看得见的都能看",
+		}
+	case modeYouTube:
+		return mobileAuth{
+			name: "YouTube",
+			note: "YouTube 的登录要过 Google 的账号验证，手机端还没接；桌面端可以登",
+		}
+	case modeTVBox:
+		return mobileAuth{
+			name: "网盘",
+			note: "网盘登录要在桌面端的设置里添加",
+		}
+	}
+	return mobileAuth{name: "账号"}
+}
+
+// mobileAccountPage is 我的: the account of the source in use, the way in, and
+// the 追剧 the phone keeps for 红果.
+func (a *app) mobileAccountPage(c *ui.Context) {
+	au := a.mobileAuthOf(a.mode)
+	ui.Scroll(c.Key("mob-me")).Grow(1).Padding(18, 64).Gap(16).Children(func() {
+		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(56, 56).Radius(28).Clip().Background(pal.raised).
+				Children(func() {
+					if au.avatar != "" {
+						mobileCover(c, au.avatar, a.mobileImages())
+					}
+				})
+			ui.Column(c).Grow(1).Gap(4).Children(func() {
+				ui.Text(c, au.name).FontSize(17).FontWeight(600).
+					TextColor(pal.strong).MaxLines(1)
+				line := "免登录"
+				if au.open != nil {
+					line = "未登录"
+				}
+				if au.signedIn {
+					line = "已登录"
+					if au.detail != "" {
+						line += " · " + au.detail
+					}
+				}
+				ui.Text(c, line).FontSize(12).TextColor(pal.muted).MaxLines(1)
+			})
+		})
+		if au.open == nil {
+			ui.Text(c, au.note).FontSize(12.5).TextColor(pal.muted).MaxLines(4)
+			return
+		}
+		if au.signedIn {
+			mobileAction(c, "退出登录", false, func() {
+				switch a.mode {
+				case modeDouyin:
+					a.logout()
+				case modeTikTok:
+					a.logout()
+				case modeBili:
+					a.biliLogout()
+				case modeRenren:
+					a.rrLogout()
+				}
+				a.redraw()
+			})
+			return
+		}
+		if au.note != "" {
+			ui.Text(c, au.note).FontSize(12.5).TextColor(pal.muted).MaxLines(3)
+		}
+		mobileAction(c, "登录", true, func() {
+			au.open()
+			a.redraw()
+		})
+	})
+}
+
+// mobileAction is a full-width button of the account page.
+func mobileAction(c *ui.Context, label string, primary bool, tap func()) {
+	bg, ink := pal.raised, pal.strong
+	if primary {
+		bg, ink = pal.accent, white
+	}
+	ui.Row(c.Key("mob-act-" + label)).Height(44).Radius(12).Background(bg).
+		AlignItems(ui.Center).Justify(ui.Center).OnClick(tap).Children(func() {
+		ui.Text(c, label).FontSize(14).FontWeight(600).TextColor(ink)
+	})
+}
+
+// mobileLoginSheet is the source's own login, full frame: the code it draws, or
+// the page it opens, with the one line that says what it waits for.
+func (a *app) mobileLoginSheet(c *ui.Context) {
+	au := a.mobileAuthOf(a.mode)
+	if au.open == nil {
+		return
+	}
+	on := false
+	switch a.mode {
+	case modeDouyin:
+		on = a.loginOpen
+	case modeTikTok:
+		on = a.ttWeb.layout && a.ttWeb.login
+	case modeBili:
+		on = a.bili != nil && a.bili.loginOpen
+	case modeRenren:
+		on = a.rr != nil && a.rr.loginOpen
+	}
+	if !on {
+		return
+	}
+	ui.Column(c.Key("mob-login")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+		Background(ui.Hex("#0C0C0E")).Children(func() {
+		ui.Row(c).Height(52).Padding(10, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("mob-login-close")).Size(34, 34).Radius(17).
+				Background(ui.RGBA(255, 255, 255, 0.08)).AlignItems(ui.Center).
+				Justify(ui.Center).OnClick(func() {
+				if au.close != nil {
+					au.close()
+				}
+				a.redraw()
+			}).Children(func() {
+				ui.Icon(c, iconClose).Size(15, 15).TextColor(mobRail)
+			})
+			ui.Text(c, "登录 "+au.name).FontSize(15).FontWeight(600).
+				TextColor(white).Grow(1)
+		})
+		if au.web {
+			au.webView(c)
+			return
+		}
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
+			Gap(14).Padding(24, 0).Children(func() {
+			ui.Box(c).Size(232, 232).Padding(14).Radius(16).Background(white).
+				Center().Children(func() {
+				if au.qr != nil {
+					ui.Image(c, au.qr).Size(204, 204).Fit(ui.Contain)
+				} else {
+					ui.Spinner(c).TextColor(ui.Hex("#6b7280"))
+				}
+			})
+			ui.Text(c, au.status).FontSize(13).TextColor(mobRail).
+				TextAlign(ui.Center).MaxLines(3)
+		})
+	})
+}
+
+// mobileFirst is mobile's own first-non-empty: bili's helper returns a default,
+// this one returns "" so the caller keeps its own words.
+func mobileFirst(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// mobileJoin writes the two halves of a profile line, the one there is.
+func mobileJoin(a, b string) string {
+	switch {
+	case a != "" && b != "":
+		return a + " · " + b
+	case a != "":
+		return a
+	}
+	return b
+}

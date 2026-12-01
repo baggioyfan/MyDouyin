@@ -73,6 +73,7 @@ var mobileSources = []struct {
 		{"friends", iconFriends, "朋友"},
 		{"live", iconLive, "直播"},
 		{"drama", iconDrama, "短剧"},
+		{"me", iconUser, "我的"},
 	}},
 	{modeHongguo, "红果", []mobileRoot{
 		{"discover", iconCompass, "发现"},
@@ -80,11 +81,13 @@ var mobileSources = []struct {
 		{"filter", iconGrid, "分类"},
 		{"new", iconSpark, "上新"},
 		{"track", iconDrama, "追剧"},
+		{"me", iconUser, "我的"},
 	}},
 	{modeTikTok, "TikTok", []mobileRoot{
 		{"feed", iconSpark, "推荐"},
 		{"follow", iconFollow, "关注"},
 		{"live", iconLive, "直播"},
+		{"me", iconUser, "我的"},
 	}},
 	{modeBili, "B站", []mobileRoot{
 		{"home", iconCompass, "首页"},
@@ -162,6 +165,11 @@ func mobileSourceIndex(m appMode) int {
 // 1280-wide window, so nothing here can regress when the desktop is reflowed.
 func (a *app) mobileView(c *ui.Context) {
 	a.mobileTheme(c)
+	// The window's one presentation slot, which the desktop's stage also uses.
+	// A phone has a single picture at a time and it is the player's, or none.
+	a.mainVideo.begin(a.win)
+	defer a.mainVideo.end()
+	a.mainVideo.off = !mobPlay.open
 	// The source the app is on is the truth; the local index follows it, and a
 	// switch through the pills moves that index through switchMode.
 	if i := mobileSourceIndex(a.mode); i != mob.src {
@@ -173,10 +181,17 @@ func (a *app) mobileView(c *ui.Context) {
 	if !mobileDevice() && w > 560 {
 		mob.w = mobPreviewW // the preview's phone, centered in the window
 	}
-	ui.Column(c.Key("mob-root")).Fill().Background(mobInk).
+	ui.Column(c.Key("mob-root")).Fill().
+		Background(onOff(mobPlay.open, ui.Transparent, mobInk)).
 		AlignItems(ui.Center).Children(func() {
 		ui.Column(c.Key("mob-frame")).Width(mob.w).Height(mob.h).Clip().
-			Background(mobInk).Children(func() {
+			Background(onOff(mobPlay.open, ui.Transparent, mobInk)).Children(func() {
+			// The player covers everything: a video on a phone is the whole
+			// screen, its own back mark the only way out.
+			if mobPlay.open {
+				a.mobilePlayerPage(c)
+				return
+			}
 			if s := mob.detail; s != nil {
 				a.mobileDetailPage(c, s)
 				return
@@ -187,6 +202,7 @@ func (a *app) mobileView(c *ui.Context) {
 			a.mobileBody(c)
 			a.mobileTabBar(c)
 			a.mobileSourceMenu(c)
+			a.mobileLoginSheet(c)
 		})
 	})
 }
@@ -271,6 +287,12 @@ func (a *app) mobileBody(c *ui.Context) {
 	}
 	root := src.roots[mob.root]
 	ui.Box(c.Key("mob-body")).Width(mob.w).Grow(1).Children(func() {
+		// 我的 is one page for all seven: what it says is the source's account,
+		// read from the state that source already keeps.
+		if root.key == "me" || root.key == "mine" {
+			a.mobileAccountPage(c)
+			return
+		}
 		switch src.mode {
 		case modeHongguo:
 			a.mobileHGRoot(c, root.key)
@@ -328,25 +350,19 @@ func (a *app) mobileTabItems(c *ui.Context) {
 	}
 }
 
-// mobileDetailPage is the series page: cover, title and the episode list.
-// Playback lands here next; until then it proves navigation and the back path
-// work, and it covers the frame whole, bars included, as the native apps do.
+// mobileDetailPage is the series page: cover, title, and the episode list. A
+// tap on an episode plays it, with the rest in the player's 选集 sheet.
 func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
-	var im *images
-	if h := a.ensureHG(); h.img != nil {
-		im = h.img
-		defer im.sweep()
+	im := a.mobileImages()
+	eps, loading, errMsg := mobHG.detailSnapshot(s.ID)
+	if len(eps) == 0 && !loading && errMsg == "" {
+		a.mobileHGDetailLoad(*s)
 	}
 	ui.Box(c.Key("mob-detail-page")).Width(mob.w).Grow(1).Children(func() {
-		ui.Scroll(c.Key("mob-detail")).Grow(1).Padding(18, 62).Gap(12).Children(func() {
+		ui.Scroll(c.Key("mob-detail")).Grow(1).Padding(18, 62).Gap(14).Children(func() {
 			ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
 				ui.Box(c).Size(96, 128).Radius(10).Clip().Background(pal.well).Children(func() {
-					if im != nil && s.CoverURL != "" {
-						if bmp := im.getSized(s.CoverURL, coverEdge); bmp != nil {
-							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-								Fit(ui.Cover).Transition(coverFade)
-						}
-					}
+					mobileCover(c, s.CoverURL, im)
 				})
 				ui.Column(c).Grow(1).Gap(6).Children(func() {
 					ui.Text(c, s.Title).FontSize(19).FontWeight(600).TextColor(pal.strong).MaxLines(2)
@@ -364,7 +380,27 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 			if s.Abstract != "" {
 				ui.Text(c, s.Abstract).FontSize(13).TextColor(pal.muted).MaxLines(8)
 			}
-			ui.Text(c, "待接：选集列表与播放").FontSize(12).TextColor(pal.faint)
+			switch {
+			case loading:
+				ui.Text(c, "正在读取选集…").FontSize(12).TextColor(pal.faint)
+			case errMsg != "":
+				ui.Text(c, errMsg).FontSize(12).TextColor(pal.accent).MaxLines(3)
+			case len(eps) > 0:
+				ui.Text(c, "选集").FontSize(14).FontWeight(600).TextColor(pal.strong)
+				ui.Row(c).Wrap().Gap(8).Children(func() {
+					for i := range eps {
+						idx := i
+						ui.Row(c.Key("mob-detail-ep-"+strconv.Itoa(i))).Size(56, 42).Radius(9).
+							AlignItems(ui.Center).Justify(ui.Center).
+							Background(pal.raised).Border(1, pal.hairline).
+							OnClick(func() {
+								a.mobileHGPlay(*s, eps, idx)
+							}).Children(func() {
+							ui.Text(c, strconv.Itoa(i+1)).FontSize(13).TextColor(pal.text)
+						})
+					}
+				})
+			}
 		})
 		a.mobileBack(c)
 	})

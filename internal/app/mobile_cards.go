@@ -33,6 +33,8 @@ type mobileItem struct {
 	author                            string
 	likes, comments, collects, shares int
 
+	// open is what a tap does. A series' cell opens its episode list; a feed's
+	// page plays it, as the native feeds do.
 	open func()
 }
 

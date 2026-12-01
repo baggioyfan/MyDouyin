@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -21,7 +22,8 @@ import (
 
 const mobileHGChannel = "推荐"
 
-var mobHG struct {
+// mobHGState is 红果's page state on the phone.
+type mobHGState struct {
 	discover              mobList
 	rank                  mobList
 	newRel                mobList
@@ -32,6 +34,50 @@ var mobHG struct {
 	rankContent, rankBoard string
 	newDate                string
 	trackFavs              bool // true: 我的追剧, false: 最近观看
+
+	// The series page's episodes: kept for the one series open, so a rebuild
+	// does not ask again and a second series does not read the first's list.
+	detailFor     string
+	detailEps     []hg.Episode
+	detailLoading bool
+	detailErr     string
+}
+
+var mobHG mobHGState
+
+// detailSnapshot is the series page's episodes, for the series asked about. A
+// page for another series reads as empty, so it asks for its own.
+func (h *mobHGState) detailSnapshot(id string) ([]hg.Episode, bool, string) {
+	if h.detailFor != id {
+		return nil, false, ""
+	}
+	return h.detailEps, h.detailLoading, h.detailErr
+}
+
+// mobileHGDetailLoad reads a series' episodes for its page, once per series.
+func (a *app) mobileHGDetailLoad(s hg.Series) {
+	if mobHG.detailFor == s.ID && (mobHG.detailLoading || len(mobHG.detailEps) > 0) {
+		return
+	}
+	mobHG.detailFor, mobHG.detailLoading = s.ID, true
+	mobHG.detailEps, mobHG.detailErr = nil, ""
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		eps, err := a.mobileHGEpisodes(ctx, s)
+		a.post(func() {
+			if mobHG.detailFor != s.ID {
+				return
+			}
+			mobHG.detailLoading = false
+			if err != nil {
+				mobHG.detailErr = err.Error()
+			} else {
+				mobHG.detailEps = eps
+			}
+			a.redraw()
+		})
+	}()
 }
 
 // mobileHGRoot draws the root the bottom bar is on.
@@ -87,7 +133,22 @@ func (a *app) mobileHGDiscoverPage(ctx context.Context, cursor string) ([]mobile
 	if err != nil {
 		return nil, "", false, err
 	}
-	return a.mobileHGItems(p.Items), p.Cursor, p.HasMore, nil
+	items := a.mobileHGItems(p.Items)
+	// 发现 plays on the tap: the native feed starts the drama there, and
+	// opening a page first is the desktop's shape, not a phone's.
+	for i := range items {
+		if i < len(p.Items) {
+			items[i].open = a.mobileHGFeedTap(p.Items[i])
+		}
+	}
+	return items, p.Cursor, p.HasMore, nil
+}
+
+// mobileHGFeedTap plays a drama from its first episode.
+func (a *app) mobileHGFeedTap(s hg.Series) func() {
+	return func() {
+		a.mobilePlayStart(a.mobileHGFeedPlay(s), s.Title, "")
+	}
 }
 
 // mobileHGRank is 榜单: the rank board's series as a grid, the place each one
