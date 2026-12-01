@@ -1,0 +1,279 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+
+	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/hg"
+)
+
+// The phone's 红果 roots. Each one fetches through the same hg.Service the
+// desktop does and maps what comes back to mobileItem -- the layout is
+// mobileGrid's or mobileStreamFeed's, never one of its own.
+//
+// They keep their own list state rather than reading the desktop's (hgApp's
+// discPages/rankItems/...): those are bound to the desktop's columns and
+// scroll positions, and sharing a cursor between a 1280-wide window and a
+// phone would make the two fight over what page comes next.
+
+const mobileHGChannel = "推荐"
+
+var mobHG struct {
+	discover mobList
+	rank     mobList
+	newRel   mobList
+	track    mobList
+	feed     ui.ScrollState
+
+	rankContent, rankBoard string
+	newDate                string
+	trackFavs              bool // true: 我的追剧, false: 最近观看
+}
+
+// mobileHGRoot draws the root the bottom bar is on.
+func (a *app) mobileHGRoot(c *ui.Context, key string) {
+	switch key {
+	case "discover":
+		a.mobileHGFeed(c)
+	case "rank":
+		a.mobileHGRank(c)
+	case "new":
+		a.mobileHGNew(c)
+	case "track":
+		a.mobileHGTrack(c)
+	default:
+		a.mobilePlaceholder(c, "红果 · "+key, "该根页待接")
+	}
+}
+
+// mobileHGFeed is 发现: the full-screen swipe feed over Discover's pages.
+func (a *app) mobileHGFeed(c *ui.Context) {
+	im := a.mobileImages()
+	loading, errMsg, items, loaded, more, cursor := mobHG.discover.snapshot()
+	if !loaded && !loading && errMsg == "" {
+		mobileFetch(a, &mobHG.discover, "", a.mobileHGDiscoverPage)
+	}
+	switch {
+	case errMsg != "":
+		a.mobileError(c, errMsg, func() {
+			mobHG.discover.reset()
+			a.redraw()
+		})
+		return
+	case len(items) == 0:
+		a.mobileLoading(c, "正在加载推荐…")
+		return
+	}
+	// Fetch on as the end comes into view, so a swipe never stops on the last.
+	if more && !loading && cursor != "" && mobHG.feed.Y > 0 {
+		_, h := mob.w, mob.h-mobileChromeH()
+		if int(mobHG.feed.Y/h) >= len(items)-3 {
+			mobileFetch(a, &mobHG.discover, cursor, a.mobileHGDiscoverPage)
+		}
+	}
+	mobileStreamFeed(c, items, im, &mobHG.feed)
+}
+
+func (a *app) mobileHGDiscoverPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	h := a.ensureHG()
+	if h.svc == nil {
+		return nil, "", false, mobileHGNotReady(h)
+	}
+	p, err := h.svc.Discover(ctx, mobileHGChannel, cursor)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return a.mobileHGItems(p.Items), p.Cursor, p.HasMore, nil
+}
+
+// mobileHGRank is 榜单: the rank board's series as a grid, the place each one
+// holds written on its poster.
+func (a *app) mobileHGRank(c *ui.Context) {
+	im := a.mobileImages()
+	loading, errMsg, items, loaded, _, _ := mobHG.rank.snapshot()
+	if !loaded && !loading && errMsg == "" {
+		mobileFetch(a, &mobHG.rank, "", a.mobileHGRankPage)
+	}
+	switch {
+	case errMsg != "":
+		a.mobileError(c, errMsg, func() {
+			mobHG.rank.reset()
+			a.redraw()
+		})
+	case len(items) == 0:
+		a.mobileLoading(c, "正在加载榜单…")
+	default:
+		mobileGrid(c, items, im)
+	}
+}
+
+func (a *app) mobileHGRankPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	h := a.ensureHG()
+	if h.svc == nil {
+		return nil, "", false, mobileHGNotReady(h)
+	}
+	p, err := h.svc.ShortRank(ctx, mobHG.rankContent, mobHG.rankBoard, cursor)
+	if err != nil {
+		return nil, "", false, err
+	}
+	// The board the client picked is the one its next page belongs to.
+	if p.Content != "" {
+		mobHG.rankContent = p.Content
+	}
+	if p.Board != "" {
+		mobHG.rankBoard = p.Board
+	}
+	items := make([]mobileItem, 0, len(p.Items))
+	for i, it := range p.Items {
+		s := hg.Series{
+			ID: it.SeriesID, Title: it.Title, CoverURL: it.CoverURL,
+			Score: it.Score, EpisodeCount: it.EpisodeCount, Abstract: it.Intro,
+		}
+		badge := strconv.Itoa(it.Position)
+		if it.EpisodeCount > 0 {
+			badge = strconv.Itoa(it.Position) + " · " + strconv.Itoa(it.EpisodeCount) + " 集"
+		}
+		items = append(items, mobileItem{
+			key:   it.SeriesID + "-" + strconv.Itoa(i),
+			cover: it.CoverURL,
+			title: it.Title,
+			desc:  it.Actor,
+			badge: badge,
+			open:  a.mobileSeriesOpener(s),
+		})
+	}
+	return items, p.Cursor, p.HasMore, nil
+}
+
+// mobileHGNew is 上新: the day's new series. The client answers with the days
+// it offers, so the first call takes today's from that list and asks again.
+func (a *app) mobileHGNew(c *ui.Context) {
+	im := a.mobileImages()
+	loading, errMsg, items, loaded, _, _ := mobHG.newRel.snapshot()
+	if !loaded && !loading && errMsg == "" {
+		mobileFetch(a, &mobHG.newRel, "", a.mobileHGNewPage)
+	}
+	switch {
+	case errMsg != "":
+		a.mobileError(c, errMsg, func() {
+			mobHG.newRel.reset()
+			a.redraw()
+		})
+	case len(items) == 0:
+		a.mobileLoading(c, "正在加载上新…")
+	default:
+		mobileGrid(c, items, im)
+	}
+}
+
+func (a *app) mobileHGNewPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	h := a.ensureHG()
+	if h.svc == nil {
+		return nil, "", false, mobileHGNotReady(h)
+	}
+	p, err := h.svc.NewReleases(ctx, mobHG.newDate, cursor)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if cursor == "" && len(p.Items) == 0 && len(p.Days) > 0 {
+		// No date given: the client lists the days first, so take the first.
+		next := p.Days[0].Date
+		if next != "" && next != mobHG.newDate {
+			mobHG.newDate = next
+			q, err := h.svc.NewReleases(ctx, next, "")
+			if err != nil {
+				return nil, "", false, err
+			}
+			p = q
+		}
+	}
+	return a.mobileHGItems(p.Items), p.Cursor, p.HasMore, nil
+}
+
+// mobileHGTrack is 追剧: what this phone has watched and kept, from the same
+// history store the desktop writes.
+func (a *app) mobileHGTrack(c *ui.Context) {
+	im := a.mobileImages()
+	h := a.ensureHG()
+	var entries []hg.WatchEntry
+	if h.hist != nil {
+		if mobHG.trackFavs {
+			entries = h.hist.Favorites()
+		} else {
+			entries = h.hist.Recent()
+		}
+	}
+	if len(entries) == 0 {
+		a.mobilePlaceholder(c, "还没有追剧", "看过的剧集会出现在这里")
+		return
+	}
+	items := make([]mobileItem, 0, len(entries))
+	for i := range entries {
+		e := entries[i]
+		s := hg.Series{ID: e.SeriesID, Title: e.Title, CoverURL: e.CoverURL, EpisodeCount: e.EpisodeCount}
+		badge := ""
+		if e.EpisodeIndex > 0 {
+			badge = "看到第 " + strconv.Itoa(e.EpisodeIndex) + " 集"
+		}
+		items = append(items, mobileItem{
+			key:   e.SeriesID + "-" + strconv.Itoa(i),
+			cover: e.CoverURL,
+			title: e.Title,
+			desc:  e.UpdatedAt.Format("01-02 15:04"),
+			badge: badge,
+			open:  a.mobileSeriesOpener(s),
+		})
+	}
+	mobileGrid(c, items, im)
+}
+
+// mobileSeriesOpener is what a tap on a series does: open its page over the
+// frame. It reads a.redraw rather than the build's context so the fetchers,
+// which run off the frame's goroutine, can make one too.
+func (a *app) mobileSeriesOpener(s hg.Series) func() {
+	return func() {
+		open := s
+		mob.detail = &open
+		a.redraw()
+	}
+}
+
+// mobileHGItems maps the series a client returns to the page's items.
+func (a *app) mobileHGItems(list []hg.Series) []mobileItem {
+	items := make([]mobileItem, 0, len(list))
+	for i := range list {
+		s := list[i]
+		badge := ""
+		if s.EpisodeCount > 0 {
+			badge = strconv.Itoa(s.EpisodeCount) + " 集"
+		}
+		author := ""
+		if s.Category != "" {
+			author = "@" + s.Category
+		} else if len(s.Actors) > 0 {
+			author = "@" + s.Actors[0]
+		}
+		items = append(items, mobileItem{
+			key:    s.ID,
+			cover:  s.CoverURL,
+			title:  s.Title,
+			desc:   s.Abstract,
+			badge:  badge,
+			author: author,
+			open:   a.mobileSeriesOpener(s),
+		})
+	}
+	return items
+}
+
+// mobileHGNotReady is the error a 红果 root reports when its client failed to
+// come up: the reason hgApp carries, or a plain one.
+func mobileHGNotReady(h *hgApp) error {
+	if h != nil && h.err != "" {
+		return fmt.Errorf("%s", h.err)
+	}
+	return fmt.Errorf("红果客户端未就绪")
+}

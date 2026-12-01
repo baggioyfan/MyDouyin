@@ -266,36 +266,23 @@ func mobileChromeH() float32 {
 
 func (a *app) mobileBody(c *ui.Context) {
 	src := mobileSources[mob.src]
+	if mob.root < 0 || mob.root >= len(src.roots) {
+		mob.root = 0
+	}
+	root := src.roots[mob.root]
 	ui.Box(c.Key("mob-body")).Width(mob.w).Grow(1).Children(func() {
-		if mob.root < 0 || mob.root >= len(src.roots) {
-			mob.root = 0
+		switch src.mode {
+		case modeHongguo:
+			a.mobileHGRoot(c, root.key)
+		case modeDouyin:
+			a.mobileDYRoot(c, root.key)
+		default:
+			a.mobilePlaceholder(c, src.label+" · "+root.label, "待接 "+src.mode.String()+"/"+root.key)
 		}
-		root := src.roots[mob.root]
-		// What the phone can draw today: 红果's discover feed and its grid.
-		// Every other root says which source and root it is, rather than
-		// showing a page drawn for a desktop window.
-		if src.mode == modeHongguo {
-			switch root.key {
-			case "discover":
-				a.mobileFeedPage(c)
-				return
-			case "track":
-				a.mobileTheaterPage(c)
-				return
-			}
-		}
-		a.mobilePlaceholder(c, src.label+" · "+root.label, mobileRootNote(src.mode, root.key))
 	})
 }
 
 // mobileRootNote says what a root that has no phone page yet will draw.
-func mobileRootNote(m appMode, key string) string {
-	if m == modeHongguo {
-		return "该根页待接"
-	}
-	return "待接 " + string(m.String()) + "/" + key
-}
-
 func (a *app) mobileTabBar(c *ui.Context) {
 	ui.Column(c.Key("mob-tabs")).Width(mob.w).Height(mobTabH).Background(mobInk).Children(func() {
 		ui.Box(c).Height(1).Background(ui.RGBA(255, 255, 255, 0.07))
