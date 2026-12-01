@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/bili"
+	"douyin/internal/media"
 )
 
 // The phone's B站 roots. 首页 is the recommendation feed, 热门 the popular
@@ -75,7 +77,7 @@ func (a *app) mobileBiliHomePage(ctx context.Context, cursor string) ([]mobileIt
 		return nil, "", false, err
 	}
 	mobBili.batch++
-	return mobileBiliItems(vids), strconv.Itoa(mobBili.batch), true, nil
+	return a.mobileBiliItems(vids), strconv.Itoa(mobBili.batch), true, nil
 }
 
 func (a *app) mobileBiliPopPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
@@ -91,7 +93,7 @@ func (a *app) mobileBiliPopPage(ctx context.Context, cursor string) ([]mobileIte
 	if err != nil {
 		return nil, "", false, err
 	}
-	return mobileBiliItems(vids), strconv.Itoa(page + 1), more, nil
+	return a.mobileBiliItems(vids), strconv.Itoa(page + 1), more, nil
 }
 
 func (a *app) mobileBiliRankPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
@@ -103,12 +105,12 @@ func (a *app) mobileBiliRankPage(ctx context.Context, cursor string) ([]mobileIt
 	if err != nil {
 		return nil, "", false, err
 	}
-	return mobileBiliItems(vids), "next", false, nil
+	return a.mobileBiliItems(vids), "next", false, nil
 }
 
 // mobileBiliItems maps B站's videos to the page's tiles: the duration on the
 // poster, the UP and the play count under it.
-func mobileBiliItems(list []bili.Video) []mobileItem {
+func (a *app) mobileBiliItems(list []bili.Video) []mobileItem {
 	items := make([]mobileItem, 0, len(list))
 	for i := range list {
 		v := list[i]
@@ -116,20 +118,108 @@ func mobileBiliItems(list []bili.Video) []mobileItem {
 		if v.Duration > 0 {
 			badge = mobileClock(v.Duration)
 		}
-		desc := v.Owner.Name
-		if n := v.Stat.View; n > 0 {
-			if desc != "" {
-				desc += " · "
-			}
-			desc += mobileCount(int(n)) + " 播放"
-		}
 		items = append(items, mobileItem{
 			key:   v.BVID + "-" + strconv.Itoa(i),
 			cover: v.Cover,
 			title: v.Title,
-			desc:  desc,
+			desc:  mobileBiliDesc(v),
 			badge: badge,
+			open:  a.mobileBiliOpen(v),
 		})
 	}
 	return items
+}
+
+// mobileBiliDesc is the line under a video: the UP and how many saw it.
+func mobileBiliDesc(v bili.Video) string {
+	desc := v.Owner.Name
+	if n := v.Stat.View; n > 0 {
+		if desc != "" {
+			desc += " · "
+		}
+		desc += mobileCount(int(n)) + " 播放"
+	}
+	return desc
+}
+
+// mobileBiliOpen is what a tap on a B站 tile does: resolve the video and play
+// it. The resolve runs off the frame, so the tap is immediate.
+func (a *app) mobileBiliOpen(v bili.Video) func() {
+	return func() {
+		a.mobilePlayStart(a.mobileBiliPlayable(v), v.Title, mobileBiliDesc(v))
+	}
+}
+
+// mobileBiliPlayable resolves one B站 video. The client answers with either a
+// split DASH pair (a signed-in session) or a single-file durl (a guest); both
+// go to the proxy -- DASH through its split-track bridge, durl as a plain URL
+// -- so the phone's player only ever reads a loopback stream and never learns
+// what B站 is.
+func (a *app) mobileBiliPlayable(v bili.Video) mobilePlayableFrom {
+	return func(ctx context.Context) (*mobilePlayable, error) {
+		b := a.ensureBili()
+		if b == nil || b.svc == nil {
+			return nil, errors.New("B站客户端未就绪")
+		}
+		cid := v.CID
+		if cid <= 0 {
+			d, err := b.svc.VideoDetail(ctx, v.BVID)
+			if err != nil {
+				return nil, err
+			}
+			cid = d.CID
+			if cid <= 0 && len(d.Pages) > 0 {
+				cid = d.Pages[0].CID
+			}
+		}
+		if cid <= 0 {
+			return nil, errors.New("这条视频没有可播放的分P")
+		}
+		pb, err := b.svc.PlayURL(ctx, v.BVID, cid, 0)
+		if err != nil {
+			return nil, err
+		}
+		pl := &mobilePlayable{
+			vod:   true,
+			title: v.Title,
+			sub:   mobileBiliDesc(v),
+			cover: v.Cover,
+		}
+		if cand := mobileBiliDASH(pb); cand != nil {
+			ds := toMediaDASH(cand)
+			ds.Duration = pb.Duration
+			pl.source = cand.Video.URLs[0]
+			pl.opts = media.StreamOptions{
+				Headers: pb.MediaHeaders,
+				Client:  b.svc.MediaClient(),
+				DASH:    ds,
+			}
+			return pl, nil
+		}
+		primary, backups := pb.URL, pb.BackupURLs
+		if pb.DurlURL != "" {
+			primary, backups = pb.DurlURL, pb.DurlBackupURLs
+		}
+		urls := biliOrderedMediaURLs(primary, backups)
+		if len(urls) == 0 {
+			return nil, errors.New("没有可用的播放地址")
+		}
+		pl.source = urls[0]
+		pl.opts = media.StreamOptions{Headers: pb.MediaHeaders, Client: b.svc.MediaClient()}
+		return pl, nil
+	}
+}
+
+// mobileBiliDASH picks the track to play: playurl's own when it has URLs, else
+// the first fallback codec that does -- a phone has no codec menu.
+func mobileBiliDASH(pb bili.Playback) *bili.DASHStream {
+	if pb.DASH != nil && toMediaDASH(pb.DASH) != nil {
+		return pb.DASH
+	}
+	for _, cand := range pb.FallbackDASH {
+		if toMediaDASH(cand) != nil {
+			return cand
+		}
+	}
+	return nil
 }

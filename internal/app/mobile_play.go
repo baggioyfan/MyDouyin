@@ -27,9 +27,9 @@ import (
 // handset -- which is how it was built.
 
 // mobilePlayable is what a tap resolves to: where the stream is, what the proxy
-// needs to fetch it, and what the player writes over it. episodes and index are
-// a series', whose player offers 选集; a single video leaves them empty and the
-// drawer does not show.
+// needs to fetch it, and what the player writes over it. eps and index are the
+// 选集 list, when the thing playing has one; a single video leaves them empty
+// and the drawer does not show.
 type mobilePlayable struct {
 	source string
 	opts   media.StreamOptions
@@ -37,9 +37,29 @@ type mobilePlayable struct {
 
 	title, sub string
 	cover      string
-	series     hg.Series
-	episodes   []hg.Episode
+	eps        []mobEpRef
 	index      int
+}
+
+// mobEpRef is one entry of a 选集 list: the word the player writes and what a
+// tap plays. Each source fills it from its own episode type -- 红果's series,
+// 人人's drama, B站's pages -- so the player and its drawer stay source-blind,
+// and a source gains 选集 by filling a list, not by teaching the player about
+// itself.
+type mobEpRef struct {
+	label string
+	play  func()
+}
+
+// mobileSeriesRefs is the common case: a list of episodes of one series, each
+// a label and the call that starts it.
+func mobileSeriesRefs(n int, play func(idx int)) []mobEpRef {
+	refs := make([]mobEpRef, n)
+	for i := 0; i < n; i++ {
+		idx := i
+		refs[i] = mobEpRef{label: strconv.Itoa(idx + 1), play: func() { play(idx) }}
+	}
+	return refs
 }
 
 // mobPlay is the one thing the frame plays. A phone has one screen and one
@@ -59,10 +79,9 @@ var mobPlay struct {
 	surface    mobileSurface
 	paused     bool
 
-	series   hg.Series
-	episodes []hg.Episode
-	ep       int
-	drawer   bool // the 选集 sheet is up
+	eps    []mobEpRef
+	ep     int
+	drawer bool // the 选集 sheet is up
 }
 
 // mobilePlayableFrom is the closure an item carries: it resolves that item's
@@ -80,7 +99,7 @@ func (a *app) mobilePlayStart(resolve mobilePlayableFrom, title, sub string) {
 	mobPlay.open, mobPlay.loading, mobPlay.err = true, true, ""
 	mobPlay.url, mobPlay.title, mobPlay.sub = "", title, sub
 	mobPlay.cover = ""
-	mobPlay.episodes, mobPlay.ep, mobPlay.drawer = nil, 0, false
+	mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
 	mobPlay.paused = false
 	mobPlay.mu.Unlock()
 	if oldRelease != nil {
@@ -122,8 +141,7 @@ func (a *app) mobilePlayStart(resolve mobilePlayableFrom, title, sub string) {
 			}
 			mobPlay.url, mobPlay.release = url, release
 			mobPlay.title, mobPlay.sub, mobPlay.cover = pl.title, pl.sub, pl.cover
-			mobPlay.series = pl.series
-			mobPlay.episodes, mobPlay.ep = pl.episodes, pl.index
+			mobPlay.eps, mobPlay.ep = pl.eps, pl.index
 			mobPlay.mu.Unlock()
 			mobileMakeSurface(a, url, media.StreamOptions{}, gen)
 		})
@@ -157,7 +175,7 @@ func (a *app) mobilePlayClose() {
 	mobPlay.gen++
 	mobPlay.open, mobPlay.loading, mobPlay.err = false, false, ""
 	mobPlay.url, mobPlay.release, mobPlay.surface = "", nil, nil
-	mobPlay.episodes, mobPlay.ep, mobPlay.drawer = nil, 0, false
+	mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
 	mobPlay.mu.Unlock()
 	if release != nil {
 		release()
@@ -168,21 +186,22 @@ func (a *app) mobilePlayClose() {
 	a.redraw()
 }
 
-// mobilePlayEpisode steps a series to another episode, resolving it afresh:
-// each one is its own playback, with its own key and its own expiry.
+// mobilePlayEpisode steps to another entry of the 选集 list, resolving it
+// afresh: each one is its own playback, with its own key and its own expiry.
+// What the entry plays was decided by the source that filled the list, so this
+// works the same for a 红果 drama, an 人人 drama and a multi-part B站 video.
 func (a *app) mobilePlayEpisode(idx int) {
 	mobPlay.mu.Lock()
-	episodes, series := mobPlay.episodes, mobPlay.series
+	eps := mobPlay.eps
 	mobPlay.drawer = false
-	mobPlay.mu.Unlock()
-	if idx < 0 || idx >= len(episodes) {
-		return
+	// A step replaces the playback, and whatever refusal it meets belongs to
+	// the old one, not this: mobilePlayStart clears it.
+	play := func() {}
+	if idx >= 0 && idx < len(eps) && eps[idx].play != nil {
+		play = eps[idx].play
 	}
-	ep := episodes[idx]
-	a.mobilePlayStart(
-		a.mobileHGPlayable(series, episodes, idx),
-		series.Title, mobileEpisodeLine(ep, idx),
-	)
+	mobPlay.mu.Unlock()
+	play()
 }
 
 // mobileHGPlay starts a series at one of its episodes.
@@ -213,7 +232,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 	mobPlay.mu.Lock()
 	loading, errMsg, url := mobPlay.loading, mobPlay.err, mobPlay.url
 	surf, title, sub, paused := mobPlay.surface, mobPlay.title, mobPlay.sub, mobPlay.paused
-	episodes, ep, drawer := mobPlay.episodes, mobPlay.ep, mobPlay.drawer
+	episodes, ep, drawer := mobPlay.eps, mobPlay.ep, mobPlay.drawer
 	cover := mobPlay.cover
 	mobPlay.mu.Unlock()
 
@@ -326,9 +345,10 @@ func (a *app) mobilePlayFailed(c *ui.Context, msg string) {
 	})
 }
 
-// mobileEpisodeSheet is 选集: the series' episodes as a sheet over the player,
-// the one playing marked.
-func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []hg.Episode, cur int) {
+// mobileEpisodeSheet is 选集: the list as a sheet over the player, the one
+// playing marked. The entries' words are the source's; the player only draws
+// them and hands a tap back.
+func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int) {
 	ui.Box(c.Key("mob-ep-veil")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		Background(ui.RGBA(0, 0, 0, 0.45)).OnClick(func() {
 		mobPlay.mu.Lock()
@@ -359,7 +379,11 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []hg.Episode, cur int) 
 							OnClick(func() {
 								a.mobilePlayEpisode(idx)
 							}).Children(func() {
-							ui.Text(c, strconv.Itoa(i+1)).FontSize(13).
+							label := episodes[i].label
+							if label == "" {
+								label = strconv.Itoa(i + 1)
+							}
+							ui.Text(c, label).FontSize(13).
 								TextColor(onOff(on, white, mobRail))
 						})
 					}
@@ -401,15 +425,16 @@ func (a *app) mobileHGPlayable(series hg.Series, episodes []hg.Episode, idx int)
 			return nil, errors.New("没有可用的播放地址")
 		}
 		return &mobilePlayable{
-			source:   candidates[0],
-			opts:     opts,
-			vod:      true,
-			title:    series.Title,
-			sub:      mobileEpisodeLine(ep, idx),
-			cover:    series.CoverURL,
-			series:   series,
-			episodes: episodes,
-			index:    idx,
+			source: candidates[0],
+			opts:   opts,
+			vod:    true,
+			title:  series.Title,
+			sub:    mobileEpisodeLine(ep, idx),
+			cover:  series.CoverURL,
+			eps: mobileSeriesRefs(len(episodes), func(i int) {
+				a.mobileHGPlay(series, episodes, i)
+			}),
+			index: idx,
 		}, nil
 	}
 }

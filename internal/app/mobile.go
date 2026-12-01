@@ -196,6 +196,10 @@ func (a *app) mobileView(c *ui.Context) {
 				a.mobileDetailPage(c, s)
 				return
 			}
+			if p := mobPick; p != nil {
+				a.mobilePickView(c, p)
+				return
+			}
 			if mob.root == 0 {
 				a.mobileTopBar(c)
 			}
@@ -414,6 +418,7 @@ func (a *app) mobileBack(c *ui.Context) {
 		AlignItems(ui.Center).Justify(ui.Center).
 		OnClick(func() {
 			mob.detail = nil
+			a.mobilePickClose()
 			c.Invalidate()
 		}).Children(func() {
 		ui.Icon(c, iconBack).Size(18, 18).TextColor(white)
