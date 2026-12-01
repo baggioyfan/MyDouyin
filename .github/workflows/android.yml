@@ -1,0 +1,102 @@
+name: android
+
+# 手机端包在 GitHub 的机器上编，本机不需要 NDK / Android Studio。
+# 手动触发（Actions › android › Run workflow），代码推上来不会自动跑 ——
+# 这是刻意的：一条提交不该顺手拉起一整套 Gradle。
+on:
+  workflow_dispatch:
+    inputs:
+      abi:
+        description: "编译哪个 ABI（arm64 = 真机；all = 三种都出）"
+        type: choice
+        default: arm64
+        options:
+          - arm64
+          - all
+      full:
+        description: "同时把 Windows 桌面版也编一遍（验证跨平台没被改坏）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: APK（${{ inputs.abi }}）
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # mygo 找 SDK / NDK / JDK 只看这三个环境变量
+      ANDROID_SDK_ROOT: ${{ github.workspace }}/.android-sdk
+      ANDROID_HOME: ${{ github.workspace }}/.android-sdk
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Go 版本
+        run: go version
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 装 Android SDK / NDK
+        run: |
+          set -euo pipefail
+          mkdir -p "$ANDROID_SDK_ROOT"
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline.zip
+          unzip -q /tmp/cmdline.zip -d /tmp/cmdline
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+          mv /tmp/cmdline/cmdline-tools "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          # mygo 生成的工程是 compileSdk 36 / AGP 8.12，NDK 供 Go 的 cgo 用 clang
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+      - name: 缓存 Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('go.mod') }}
+
+      - name: 编 Go（android/arm64 或全部）
+        run: |
+          set -euo pipefail
+          target=android/arm64
+          [ "${{ inputs.abi }}" = "all" ] && target=android
+          go tool mygo build -platform "$target"
+
+      - name: 编 Windows 桌面版（可选）
+        if: ${{ inputs.full }}
+        run: go tool mygo build -platform windows/amd64
+
+      - name: 收集产物
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find build.noindex/android -type f \( -name '*.apk' -o -name '*.aab' \) -exec cp {} dist/ \;
+          ls -lh dist
+          # 让日志里直接能看到编译错误以外的关键结果
+          for f in dist/*.apk; do echo "APK: $f $(stat -c%s "$f") bytes"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mydouyin-android-${{ inputs.abi }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
