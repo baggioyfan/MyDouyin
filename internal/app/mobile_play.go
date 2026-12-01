@@ -267,8 +267,11 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 		// The player's clock, and the bar that follows it, are the only things
 		// that change while it plays. A device draws nothing on its own, so ask
 		// for the next frame: without it the page is built once, with at=0 and
-		// dur=0, and the scrubber never appears at all.
-		c.After(mobPlayTick)
+		// dur=0, and the scrubber never appears at all. A held player asks for
+		// none, so a still page goes idle, as the system's own players do.
+		if surf.playing() {
+			c.After(mobPlayTick)
+		}
 	}
 
 	ui.Box(c.Key("mob-play-page")).Width(mob.w).Grow(1).Clip().
@@ -386,7 +389,12 @@ func mobilePlayScrubber(c *ui.Context, surf mobileSurface, at, dur time.Duration
 		mobPlay.scrub = v
 		mobPlay.mu.Unlock()
 	}
-	ui.Row(c.Key("mob-play-scrub")).Absolute().Left(14).Right(14).Bottom(12).Height(38).
+	// The bar sits above the system's own bottom bar, and off the edge where
+	// its swipe-up lives, so a drag on it is a seek and not a trip home.
+	_, _, inset, _ := c.SafeArea()
+	foot := 14 + inset
+	ui.Row(c.Key("mob-play-scrub")).Absolute().Left(14).Right(14).Bottom(foot).Height(38).
+		Padding(12, 0).Radius(12).Background(ui.RGBA(0, 0, 0, 0.34)).
 		Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, mobileClock(time.Duration(v*float64(time.Second)))).
 			FontSize(11).TextColor(white)
@@ -406,6 +414,7 @@ func mobilePlayScrubber(c *ui.Context, surf mobileSurface, at, dur time.Duration
 			mobPlay.mu.Lock()
 			mobPlay.scrub, mobPlay.scrubAt = v, time.Now()
 			mobPlay.mu.Unlock()
+			log.Printf("mobPlay seek: %.1fs of %.0fs", v, total)
 			if s, ok := surf.(interface{ seek(time.Duration) }); ok {
 				s.seek(time.Duration(v * float64(time.Second)))
 			}
@@ -424,12 +433,17 @@ func mobilePlayRate(c *ui.Context, surf mobileSurface) {
 	if rate <= 0 {
 		rate = 1
 	}
-	ui.Row(c.Key("mob-play-rate")).Absolute().Right(14).Bottom(56).Height(38).
-		Padding(18, 0).Radius(19).Background(ui.RGBA(0, 0, 0, 0.5)).
+	// Over the search bar, and as far in from the edge as it is.
+	_, _, inset, _ := c.SafeArea()
+	foot := 14 + inset + 46
+	ui.Row(c.Key("mob-play-rate")).Absolute().Right(14).Bottom(foot).Height(44).
+		Padding(20, 0).Radius(22).Background(ui.RGBA(0, 0, 0, 0.5)).
 		AlignItems(ui.Center).OnClick(func() {
 		mobPlay.mu.Lock()
 		mobPlay.rateOpen = !mobPlay.rateOpen
+		now := mobPlay.rateOpen
 		mobPlay.mu.Unlock()
+		log.Printf("mobPlay rate tap: open=%v", now)
 		c.Invalidate()
 	}).Children(func() {
 		ui.Text(c, mobileRateLabel(rate)).FontSize(13).TextColor(white)
@@ -437,7 +451,7 @@ func mobilePlayRate(c *ui.Context, surf mobileSurface) {
 	if !open {
 		return
 	}
-	ui.Column(c.Key("mob-play-rates")).Absolute().Right(14).Bottom(100).Padding(6).
+	ui.Column(c.Key("mob-play-rates")).Absolute().Right(14).Bottom(foot + 50).Padding(6).
 		Radius(12).Background(ui.RGBA(20, 20, 22, 0.94)).Gap(2).Children(func() {
 		for _, r := range mobileRates {
 			r := r
@@ -449,6 +463,7 @@ func mobilePlayRate(c *ui.Context, surf mobileSurface) {
 					mobPlay.mu.Lock()
 					mobPlay.rate, mobPlay.rateOpen = r, false
 					mobPlay.mu.Unlock()
+					log.Printf("mobPlay rate set: %s", mobileRateLabel(r))
 					if s, ok := surf.(interface{ setRate(float64) }); ok {
 						s.setRate(r)
 					}
