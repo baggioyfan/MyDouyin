@@ -59,7 +59,8 @@ jobs:
           unzip -q /tmp/cmdline.zip -d /tmp/cmdline
           mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
           mv /tmp/cmdline/cmdline-tools "$ANDROID_SDK_ROOT/cmdline-tools/latest"
-          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          # sdkmanager 收完许可证就退出，yes 会因 broken pipe 非零；这不是错
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           # mygo 生成的工程是 compileSdk 36 / AGP 8.12，NDK 供 Go 的 cgo 用 clang
           "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
