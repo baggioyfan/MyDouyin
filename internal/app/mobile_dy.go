@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -119,11 +120,14 @@ func (a *app) mobileDYPlayTap(v dy.Video) func() {
 
 // mobileDYPlayable resolves a video's stream: the URL the client returned, and
 // the headers its CDN wants, which the proxy folds in so the phone's player
-// sees a plain URL.
+// sees a plain URL. Douyin hands back every definition the video comes in, so
+// the player can switch gear without leaving the video; 智能 is Douyin's own
+// pick, and what the feed plays when nothing is chosen.
 func (a *app) mobileDYPlayable(v dy.Video) mobilePlayableFrom {
-	return func(ctx context.Context) (*mobilePlayable, error) {
+	var at func(quality string) (*mobilePlayable, error)
+	at = func(quality string) (*mobilePlayable, error) {
 		url := v.PlayURL
-		if q := videoQuality(v, "").URL; q != "" {
+		if q := videoQuality(v, quality).URL; q != "" {
 			url = q
 		}
 		if url == "" {
@@ -137,15 +141,44 @@ func (a *app) mobileDYPlayable(v dy.Video) mobilePlayableFrom {
 		if cover == "" {
 			cover = v.Cover
 		}
+		label := quality
+		if label == "" || label == "智能" {
+			label = "智能"
+		}
+		quals := mobileDYQualities(v)
 		return &mobilePlayable{
-			source: url,
-			opts:   a.videoOptions(v),
-			vod:    true,
-			title:  v.Desc,
-			sub:    sub,
-			cover:  cover,
+			source:    url,
+			opts:      a.videoOptions(v),
+			vod:       true,
+			title:     v.Desc,
+			sub:       sub,
+			cover:     cover,
+			qualities: quals,
+			quality:   label,
+			requal:    func(ctx context.Context, q string) (*mobilePlayable, error) { return at(q) },
 		}, nil
 	}
+	return func(ctx context.Context) (*mobilePlayable, error) { return at("") }
+}
+
+// mobileDYQualities is the definitions a video comes in as Douyin names them,
+// with 智能 first. One definition means nothing to choose, so it says so by
+// returning nothing.
+func mobileDYQualities(v dy.Video) []string {
+	out := []string{"智能"}
+	seen := map[string]bool{"智能": true}
+	for _, q := range v.Qualities {
+		name := strings.TrimSpace(q.Name)
+		if name == "" || q.URL == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
 }
 
 func mobileClock(d time.Duration) string {

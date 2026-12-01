@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,6 +42,15 @@ type mobilePlayable struct {
 	cover      string
 	eps        []mobEpRef
 	index      int
+
+	// qualities are the definitions this stream is offered in, the best first,
+	// and quality is the one it was resolved at. requal resolves the same thing
+	// at another definition, so the player switches gear without leaving the
+	// page. A source that offers one definition leaves both empty and the page
+	// shows no switch, rather than a button that cannot do anything.
+	qualities []string
+	quality   string
+	requal    func(ctx context.Context, quality string) (*mobilePlayable, error)
 }
 
 // mobEpRef is one entry of a 选集 list: the word the player writes and what a
@@ -88,6 +99,12 @@ var mobPlay struct {
 	rateOpen bool      // the 倍速 sheet is up
 	scrub    float64   // the second the seek bar shows
 	scrubAt  time.Time // when a drag on that bar last set it
+
+	qualities []string // the definitions the stream is offered in, best first
+	quality   string   // the one it plays in now
+	qualOpen  bool     // the 清晰度 sheet is up
+	requal    func(ctx context.Context, quality string) (*mobilePlayable, error)
+	after     time.Duration // where to land once a switched stream is ready
 }
 
 // mobileRates are what the 倍速 sheet offers: what a phone's player does,
@@ -111,16 +128,31 @@ type mobilePlayableFrom func(ctx context.Context) (*mobilePlayable, error)
 // mobilePlayStart is the one entry every play goes through: a feed's tap, a
 // grid cell's episode pick, or the next episode as one ends.
 func (a *app) mobilePlayStart(resolve mobilePlayableFrom, title, sub string) {
+	a.mobilePlayResolve(resolve, title, sub, 0)
+}
+
+// mobilePlayResolve opens a stream and lands it at after once it is ready. A
+// change of definition comes through here too: same page, same second, new
+// gear, which is what a phone's player does instead of starting over.
+func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, after time.Duration) {
+	switching := after > 0
 	mobPlay.mu.Lock()
 	mobPlay.gen++
 	gen := mobPlay.gen
 	oldRelease, oldSurface := mobPlay.release, mobPlay.surface
 	mobPlay.release, mobPlay.surface = nil, nil
-	mobPlay.open, mobPlay.loading, mobPlay.err = true, true, ""
-	mobPlay.url, mobPlay.title, mobPlay.sub = "", title, sub
-	mobPlay.cover = ""
-	mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
+	mobPlay.open, mobPlay.err = true, ""
+	// A switch keeps the page it is on, so it does not show the resolve.
+	mobPlay.loading = !switching
+	mobPlay.after = after
+	mobPlay.url = ""
+	mobPlay.title, mobPlay.sub = title, sub
+	if !switching {
+		mobPlay.cover = ""
+		mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
+	}
 	mobPlay.paused = false
+	mobPlay.qualOpen, mobPlay.rateOpen = false, false
 	mobPlay.mu.Unlock()
 	if oldRelease != nil {
 		oldRelease()
@@ -160,8 +192,15 @@ func (a *app) mobilePlayStart(resolve mobilePlayableFrom, title, sub string) {
 				return
 			}
 			mobPlay.url, mobPlay.release = url, release
-			mobPlay.title, mobPlay.sub, mobPlay.cover = pl.title, pl.sub, pl.cover
-			mobPlay.eps, mobPlay.ep = pl.eps, pl.index
+			if pl.title != "" {
+				mobPlay.title = pl.title
+			}
+			mobPlay.sub, mobPlay.cover = pl.sub, pl.cover
+			if pl.eps != nil {
+				mobPlay.eps, mobPlay.ep = pl.eps, pl.index
+			}
+			mobPlay.qualities, mobPlay.quality = pl.qualities, pl.quality
+			mobPlay.requal = pl.requal
 			mobPlay.mu.Unlock()
 			mobileMakeSurface(a, url, media.StreamOptions{}, gen)
 		})
@@ -184,9 +223,33 @@ func (a *app) mobilePlayAdopt(gen int, surf mobileSurface, err error) {
 		mobPlay.err = err.Error()
 	} else {
 		mobPlay.surface = surf
+		// A changed definition lands where the old one had got to.
+		if after := mobPlay.after; surf != nil && after > 0 {
+			mobPlay.after = 0
+			if s, ok := surf.(interface{ seek(time.Duration) }); ok {
+				s.seek(after)
+			}
+		}
 	}
 	mobPlay.mu.Unlock()
 	a.redraw()
+}
+
+// mobilePlayQuality plays what is playing at another definition, keeping the
+// second it had reached: a phone's player switches gear in place.
+func (a *app) mobilePlayQuality(label string) {
+	mobPlay.mu.Lock()
+	if !mobPlay.open || mobPlay.requal == nil || label == "" || label == mobPlay.quality {
+		mobPlay.mu.Unlock()
+		return
+	}
+	requal, title, sub := mobPlay.requal, mobPlay.title, mobPlay.sub
+	at := time.Duration(mobPlay.scrub * float64(time.Second))
+	mobPlay.mu.Unlock()
+	log.Printf("mobPlay quality: %s at %.0fs", label, at.Seconds())
+	a.mobilePlayResolve(func(ctx context.Context) (*mobilePlayable, error) {
+		return requal(ctx, label)
+	}, title, sub, at)
 }
 
 // mobilePlayClose ends playback and takes the page away.
@@ -336,18 +399,11 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			if surf != nil && paused {
 				mobilePlayMark(c)
 			}
-			// The chrome a phone's player keeps at its foot: where it is,
-			// where it goes, and how fast. A surface that cannot seek or
-			// change speed leaves them out rather than showing dead buttons.
-			if surf != nil && dur > 0 {
-				if _, ok := surf.(interface{ seek(time.Duration) }); ok {
-					mobilePlayScrubber(c, surf, at, dur)
-				}
-			}
+			// The foot a phone's player keeps: where it is, where it goes, the
+			// definition it plays in, and how fast. A surface that cannot seek
+			// or change speed leaves those out rather than dead buttons.
 			if surf != nil {
-				if _, ok := surf.(interface{ setRate(float64) }); ok {
-					mobilePlayRate(c, surf)
-				}
+				a.mobilePlayFoot(c, surf, at, dur)
 			}
 			if drawer && len(episodes) > 0 {
 				a.mobileEpisodeSheet(c, episodes, ep)
@@ -368,112 +424,161 @@ func mobileTapToPause(c *ui.Context, surf mobileSurface) {
 		})
 }
 
-// mobilePlayScrubber is the search bar every phone player keeps at its foot:
-// drag it, and the player goes where it points. The bar owns the second it
-// shows while a finger is on it, so the player's clock does not drag it back.
-func mobilePlayScrubber(c *ui.Context, surf mobileSurface, at, dur time.Duration) {
+// mobilePlayFoot is the bar every phone's player keeps at its foot: the second
+// it is at, the bar that moves it, the definition it plays in, and how fast.
+// The bar owns the second it shows while a finger is on it, so the player's
+// clock does not drag it back.
+func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Duration) {
+	seeker, canSeek := surf.(interface{ seek(time.Duration) })
+	rater, canRate := surf.(interface{ setRate(float64) })
+
 	total := dur.Seconds()
-	if total <= 0 {
-		return
+	if !canSeek {
+		total = 0
 	}
 	mobPlay.mu.Lock()
 	v := mobPlay.scrub
 	held := !mobPlay.scrubAt.IsZero() && time.Since(mobPlay.scrubAt) < 800*time.Millisecond
+	quals, quality, qualOpen := mobPlay.qualities, mobPlay.quality, mobPlay.qualOpen
+	rate, rateOpen := mobPlay.rate, mobPlay.rateOpen
 	mobPlay.mu.Unlock()
-	if !held {
+	if rate <= 0 {
+		rate = 1
+	}
+	if total > 0 && !held {
 		v = at.Seconds()
 		if v > total {
 			v = total
+		}
+		if v < 0 {
+			v = 0
 		}
 		mobPlay.mu.Lock()
 		mobPlay.scrub = v
 		mobPlay.mu.Unlock()
 	}
-	// The bar sits above the system's own bottom bar, and off the edge where
-	// its swipe-up lives, so a drag on it is a seek and not a trip home.
+
+	// Above the system's own bottom bar, and off the edge where its swipe-up
+	// lives: a drag on the bar is a seek, not a trip home.
 	_, _, inset, _ := c.SafeArea()
 	foot := 14 + inset
-	ui.Row(c.Key("mob-play-scrub")).Absolute().Left(14).Right(14).Bottom(foot).Height(38).
-		Padding(12, 0).Radius(12).Background(ui.RGBA(0, 0, 0, 0.34)).
-		Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, mobileClock(time.Duration(v*float64(time.Second)))).
-			FontSize(11).TextColor(white)
-		bar := ui.SliderBase(c, &v, 0, total).Height(26).Grow(1).PaddingX(9).
-			Draw(func(p *ui.Painter, r ui.Rect) {
-				y := r.Y + r.H/2 - 1.5
-				p.Fill(ui.Rect{X: r.X + 9, Y: y, W: r.W - 18, H: 3},
-					ui.RGBA(255, 255, 255, 0.3), 1.5)
-				if v > 0 {
-					w := (r.W - 18) * float32(v/total)
-					p.Fill(ui.Rect{X: r.X + 9, Y: y, W: w, H: 3}, pal.accent, 1.5)
-					p.Fill(ui.Rect{X: r.X + 9 + w - 5, Y: y - 4, W: 10, H: 11},
-						pal.accent, 5)
-				}
-			})
-		if bar.Changed() {
-			mobPlay.mu.Lock()
-			mobPlay.scrub, mobPlay.scrubAt = v, time.Now()
-			mobPlay.mu.Unlock()
-			log.Printf("mobPlay seek: %.1fs of %.0fs", v, total)
-			if s, ok := surf.(interface{ seek(time.Duration) }); ok {
-				s.seek(time.Duration(v * float64(time.Second)))
-			}
-			c.Invalidate()
-		}
-		ui.Text(c, mobileClock(dur)).FontSize(11).TextColor(mobDim)
-	})
-}
 
-// mobilePlayRate is the 倍速 button and its sheet: a phone watches a series
-// at the speed it wants, as the source's own app does.
-func mobilePlayRate(c *ui.Context, surf mobileSurface) {
-	mobPlay.mu.Lock()
-	rate, open := mobPlay.rate, mobPlay.rateOpen
-	mobPlay.mu.Unlock()
-	if rate <= 0 {
-		rate = 1
-	}
-	// Over the search bar, and as far in from the edge as it is.
-	_, _, inset, _ := c.SafeArea()
-	foot := 14 + inset + 46
-	ui.Row(c.Key("mob-play-rate")).Absolute().Right(14).Bottom(foot).Height(44).
-		Padding(20, 0).Radius(22).Background(ui.RGBA(0, 0, 0, 0.5)).
-		AlignItems(ui.Center).OnClick(func() {
-		mobPlay.mu.Lock()
-		mobPlay.rateOpen = !mobPlay.rateOpen
-		now := mobPlay.rateOpen
-		mobPlay.mu.Unlock()
-		log.Printf("mobPlay rate tap: open=%v", now)
-		c.Invalidate()
-	}).Children(func() {
-		ui.Text(c, mobileRateLabel(rate)).FontSize(13).TextColor(white)
-	})
-	if !open {
-		return
-	}
-	ui.Column(c.Key("mob-play-rates")).Absolute().Right(14).Bottom(foot + 50).Padding(6).
-		Radius(12).Background(ui.RGBA(20, 20, 22, 0.94)).Gap(2).Children(func() {
-		for _, r := range mobileRates {
-			r := r
-			on := mobileRateLabel(r) == mobileRateLabel(rate)
-			ui.Row(c.Key("mob-rate-"+mobileRateLabel(r))).Height(30).Padding(16, 0).
-				Radius(8).AlignItems(ui.Center).
-				Background(ui.RGBA(255, 255, 255, onOff(on, float32(0.18), float32(0)))).
+	ui.Row(c.Key("mob-play-foot")).Absolute().Left(14).Right(14).Bottom(foot).Height(44).
+		Padding(12, 0).Radius(12).Background(ui.RGBA(0, 0, 0, 0.38)).
+		Gap(10).AlignItems(ui.Center).Children(func() {
+		if total > 0 {
+			ui.Text(c, mobileClock(time.Duration(v*float64(time.Second)))).
+				FontSize(11).TextColor(white)
+			vv := v
+			bar := ui.SliderBase(c, &vv, 0, total).Height(28).Grow(1).PaddingX(9).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					y := r.Y + r.H/2 - 1.5
+					p.Fill(ui.Rect{X: r.X + 9, Y: y, W: r.W - 18, H: 3},
+						ui.RGBA(255, 255, 255, 0.3), 1.5)
+					if vv > 0 {
+						w := (r.W - 18) * float32(vv/total)
+						p.Fill(ui.Rect{X: r.X + 9, Y: y, W: w, H: 3}, pal.accent, 1.5)
+						p.Fill(ui.Rect{X: r.X + 9 + w - 5, Y: y - 4, W: 10, H: 11},
+							pal.accent, 5)
+					}
+				})
+			if bar.Changed() {
+				mobPlay.mu.Lock()
+				mobPlay.scrub, mobPlay.scrubAt = vv, time.Now()
+				mobPlay.mu.Unlock()
+				log.Printf("mobPlay seek: %.1fs of %.0fs", vv, total)
+				seeker.seek(time.Duration(vv * float64(time.Second)))
+				c.Invalidate()
+			}
+			ui.Text(c, mobileClock(dur)).FontSize(11).TextColor(mobDim)
+		} else {
+			ui.Box(c).Grow(1)
+		}
+		// The definition, when the source offers more than one: a phone's own
+		// app switches gear in the middle of a video, so this one does too.
+		if len(quals) > 0 {
+			label := quality
+			if label == "" {
+				label = "清晰度"
+			}
+			ui.Row(c.Key("mob-play-qual")).Height(30).Padding(11, 0).Radius(15).
+				Background(ui.RGBA(255, 255, 255, 0.16)).AlignItems(ui.Center).
 				OnClick(func() {
 					mobPlay.mu.Lock()
-					mobPlay.rate, mobPlay.rateOpen = r, false
+					mobPlay.qualOpen = !mobPlay.qualOpen
+					mobPlay.rateOpen = false
+					now := mobPlay.qualOpen
 					mobPlay.mu.Unlock()
-					log.Printf("mobPlay rate set: %s", mobileRateLabel(r))
-					if s, ok := surf.(interface{ setRate(float64) }); ok {
-						s.setRate(r)
-					}
+					log.Printf("mobPlay quality tap: open=%v", now)
 					c.Invalidate()
 				}).Children(func() {
-				ui.Text(c, mobileRateLabel(r)).FontSize(12.5).
-					TextColor(onOff(on, pal.accent, white))
+				ui.Text(c, label).FontSize(11.5).TextColor(white)
+			})
+		}
+		if canRate {
+			ui.Row(c.Key("mob-play-rate")).Height(30).Padding(11, 0).Radius(15).
+				Background(ui.RGBA(255, 255, 255, 0.16)).AlignItems(ui.Center).
+				OnClick(func() {
+					mobPlay.mu.Lock()
+					mobPlay.rateOpen = !mobPlay.rateOpen
+					mobPlay.qualOpen = false
+					now := mobPlay.rateOpen
+					mobPlay.mu.Unlock()
+					log.Printf("mobPlay rate tap: open=%v", now)
+					c.Invalidate()
+				}).Children(func() {
+				ui.Text(c, mobileRateLabel(rate)).FontSize(11.5).TextColor(white)
 			})
 		}
 	})
+
+	// The sheets open upwards from the bar, one at a time.
+	top := foot + 52
+	if qualOpen && len(quals) > 0 {
+		ui.Column(c.Key("mob-play-quals")).Absolute().Right(14).Bottom(top).Padding(6).
+			Radius(12).Background(ui.RGBA(20, 20, 22, 0.94)).Gap(2).Children(func() {
+			for _, q := range quals {
+				q := q
+				on := q == quality
+				ui.Row(c.Key("mob-qual-"+q)).Height(34).Padding(16, 0).Radius(8).
+					AlignItems(ui.Center).
+					Background(ui.RGBA(255, 255, 255, onOff(on, float32(0.18), float32(0)))).
+					OnClick(func() {
+						mobPlay.mu.Lock()
+						mobPlay.qualOpen = false
+						mobPlay.mu.Unlock()
+						log.Printf("mobPlay quality pick: %s", q)
+						c.Invalidate()
+						a.mobilePlayQuality(q)
+					}).Children(func() {
+					ui.Text(c, q).FontSize(12.5).TextColor(onOff(on, pal.accent, white))
+				})
+			}
+		})
+	}
+	if rateOpen && canRate {
+		ui.Column(c.Key("mob-play-rates")).Absolute().Right(14).Bottom(top).Padding(6).
+			Radius(12).Background(ui.RGBA(20, 20, 22, 0.94)).Gap(2).Children(func() {
+			for _, r := range mobileRates {
+				r := r
+				on := mobileRateLabel(r) == mobileRateLabel(rate)
+				ui.Row(c.Key("mob-rate-"+mobileRateLabel(r))).Height(34).Padding(16, 0).
+					Radius(8).AlignItems(ui.Center).
+					Background(ui.RGBA(255, 255, 255, onOff(on, float32(0.18), float32(0)))).
+					OnClick(func() {
+						mobPlay.mu.Lock()
+						mobPlay.rate, mobPlay.rateOpen = r, false
+						mobPlay.mu.Unlock()
+						log.Printf("mobPlay rate set: %s", mobileRateLabel(r))
+						rater.setRate(r)
+						c.Invalidate()
+					}).Children(func() {
+					ui.Text(c, mobileRateLabel(r)).FontSize(12.5).
+						TextColor(onOff(on, pal.accent, white))
+				})
+			}
+		})
+	}
 }
 
 // mobilePlayFailed is a stream that would not resolve, and one way to ask again.
@@ -540,9 +645,11 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int) {
 
 // mobileHGPlayable resolves one episode of a series. The client hands back the
 // stream URLs and, for a protected one, the key the proxy decrypts with; both
-// go to ExposeProxy, so nothing here deals with CENC.
+// go to ExposeProxy, so nothing here deals with CENC. A series comes in several
+// definitions, so the player can switch gear without leaving the episode.
 func (a *app) mobileHGPlayable(series hg.Series, episodes []hg.Episode, idx int) mobilePlayableFrom {
-	return func(ctx context.Context) (*mobilePlayable, error) {
+	var at func(ctx context.Context, quality string) (*mobilePlayable, error)
+	at = func(ctx context.Context, quality string) (*mobilePlayable, error) {
 		if idx < 0 || idx >= len(episodes) {
 			return nil, errors.New("没有这一集")
 		}
@@ -566,23 +673,90 @@ func (a *app) mobileHGPlayable(series hg.Series, episodes []hg.Episode, idx int)
 			}
 			opts.DecryptKey = key
 		}
-		_, candidates := hg.SelectStream(pb, "", media.PreferH264)
+		_, candidates := hg.SelectStream(pb, quality, media.PreferH264)
 		if len(candidates) == 0 {
 			return nil, errors.New("没有可用的播放地址")
 		}
+		quals := mobileHGQualities(pb)
+		label := quality
+		if label == "" && len(quals) > 0 {
+			label = quals[0]
+		}
 		return &mobilePlayable{
-			source: candidates[0],
-			opts:   opts,
-			vod:    true,
-			title:  series.Title,
-			sub:    mobileEpisodeLine(ep, idx),
-			cover:  series.CoverURL,
+			source:    candidates[0],
+			opts:      opts,
+			vod:       true,
+			title:     series.Title,
+			sub:       mobileEpisodeLine(ep, idx),
+			cover:     series.CoverURL,
+			qualities: quals,
+			quality:   label,
+			requal:    at,
 			eps: mobileSeriesRefs(len(episodes), func(i int) {
 				a.mobileHGPlay(series, episodes, i)
 			}),
 			index: idx,
 		}, nil
 	}
+	return func(ctx context.Context) (*mobilePlayable, error) { return at(ctx, "") }
+}
+
+// mobileHGQualities is the definitions a service offers a stream in, finest
+// first, named the way it names them. A service with one definition returns
+// nothing, so the player shows no switch.
+func mobileHGQualities(pb hg.Playback) []string {
+	type def struct {
+		label string
+		rank  int
+	}
+	var all []def
+	seen := map[string]bool{}
+	for _, s := range pb.Streams {
+		label := strings.TrimSpace(s.Definition)
+		if label == "" {
+			label = strings.TrimSpace(s.Quality)
+		}
+		if label == "" && s.Height > 0 {
+			label = strconv.Itoa(s.Height) + "P"
+		}
+		if label == "" {
+			continue
+		}
+		key := strings.ToLower(label)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		rank := s.Height
+		if rank <= 0 {
+			rank = s.Width
+		}
+		if rank <= 0 {
+			rank = mobileLeadingDigits(label)
+		}
+		all = append(all, def{label: label, rank: rank})
+	}
+	if len(all) < 2 {
+		return nil
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].rank > all[j].rank })
+	labels := make([]string, len(all))
+	for i, d := range all {
+		labels[i] = d.label
+	}
+	return labels
+}
+
+// mobileLeadingDigits reads the height out of a name like "720P".
+func mobileLeadingDigits(s string) int {
+	n := 0
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			break
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
 }
 
 // mobileHGEpisodes loads a series' episodes.
