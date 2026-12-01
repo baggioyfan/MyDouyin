@@ -105,6 +105,9 @@ var mobPlay struct {
 	qualOpen  bool     // the 清晰度 sheet is up
 	requal    func(ctx context.Context, quality string) (*mobilePlayable, error)
 	after     time.Duration // where to land once a switched stream is ready
+
+	noAuto    bool // 连播 turned off: an episode that ends stays where it is
+	advancing bool // the next episode is being opened, so it opens once
 }
 
 // mobileRates are what the 倍速 sheet offers: what a phone's player does,
@@ -153,6 +156,7 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	}
 	mobPlay.paused = false
 	mobPlay.qualOpen, mobPlay.rateOpen = false, false
+	mobPlay.advancing = false
 	mobPlay.mu.Unlock()
 	if oldRelease != nil {
 		oldRelease()
@@ -233,6 +237,17 @@ func (a *app) mobilePlayAdopt(gen int, surf mobileSurface, err error) {
 	}
 	mobPlay.mu.Unlock()
 	a.redraw()
+}
+
+// mobPlayNext is the episode 连播 would go on to, or -1 when there is none or
+// it was turned off.
+func mobPlayNext() int {
+	mobPlay.mu.Lock()
+	defer mobPlay.mu.Unlock()
+	if mobPlay.noAuto || mobPlay.advancing || mobPlay.ep+1 >= len(mobPlay.eps) {
+		return -1
+	}
+	return mobPlay.ep + 1
 }
 
 // mobilePlayQuality plays what is playing at another definition, keeping the
@@ -331,9 +346,27 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 		// that change while it plays. A device draws nothing on its own, so ask
 		// for the next frame: without it the page is built once, with at=0 and
 		// dur=0, and the scrubber never appears at all. A held player asks for
-		// none, so a still page goes idle, as the system's own players do.
-		if surf.playing() {
+		// none, so a still page goes idle, as the system's own players do. The
+		// end asks for one more, because that is a moment to act on.
+		switch {
+		case surf.playing():
 			c.After(mobPlayTick)
+		case surf.ended() && mobPlayNext() >= 0:
+			c.After(mobPlayTick)
+		}
+	}
+
+	// 连播: an episode that ends goes on to the next, as the source's own app
+	// does, unless it was turned off. The flag keeps the build that lands while
+	// the next one resolves from opening it again.
+	if surf != nil && surf.ended() {
+		if next := mobPlayNext(); next >= 0 {
+			mobPlay.mu.Lock()
+			mobPlay.advancing = true
+			play := mobPlay.eps[next].play
+			mobPlay.mu.Unlock()
+			log.Printf("mobPlay auto-next: %d", next+1)
+			go play()
 		}
 	}
 
@@ -441,6 +474,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 	held := !mobPlay.scrubAt.IsZero() && time.Since(mobPlay.scrubAt) < 800*time.Millisecond
 	quals, quality, qualOpen := mobPlay.qualities, mobPlay.quality, mobPlay.qualOpen
 	rate, rateOpen := mobPlay.rate, mobPlay.rateOpen
+	eps, noAuto := len(mobPlay.eps), mobPlay.noAuto
 	mobPlay.mu.Unlock()
 	if rate <= 0 {
 		rate = 1
@@ -493,6 +527,24 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 			ui.Text(c, mobileClock(dur)).FontSize(11).TextColor(mobDim)
 		} else {
 			ui.Box(c).Grow(1)
+		}
+		// 连播, when there is a next episode to go on to.
+		if eps > 1 {
+			fg, bg := white, ui.RGBA(255, 255, 255, 0.16)
+			if noAuto {
+				fg, bg = mobDim, ui.RGBA(255, 255, 255, 0.06)
+			}
+			ui.Row(c.Key("mob-play-auto")).Height(30).Padding(11, 0).Radius(15).
+				Background(bg).AlignItems(ui.Center).OnClick(func() {
+				mobPlay.mu.Lock()
+				mobPlay.noAuto = !mobPlay.noAuto
+				now := mobPlay.noAuto
+				mobPlay.mu.Unlock()
+				log.Printf("mobPlay auto-next tap: off=%v", now)
+				c.Invalidate()
+			}).Children(func() {
+				ui.Text(c, "连播").FontSize(11.5).TextColor(fg)
+			})
 		}
 		// The definition, when the source offers more than one: a phone's own
 		// app switches gear in the middle of a video, so this one does too.

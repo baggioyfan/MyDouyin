@@ -64,6 +64,16 @@ func (s *mobileDeskSurface) toggle() {
 
 func (s *mobileDeskSurface) playing() bool { return s.p.Playing() }
 
+// ended is where a stream that has played to its last frame sits: the preview
+// has no flag of its own, so the clock says it.
+func (s *mobileDeskSurface) ended() bool {
+	d := s.p.live.Duration()
+	if d <= 0 || s.p.Playing() {
+		return false
+	}
+	return s.p.live.Position() >= d-300*time.Millisecond
+}
+
 func (s *mobileDeskSurface) position() (time.Duration, time.Duration) {
 	return s.p.live.Position(), s.p.live.Duration()
 }

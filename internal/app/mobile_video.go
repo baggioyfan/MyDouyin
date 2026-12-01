@@ -22,6 +22,8 @@ type mobileSurface interface {
 	toggle()
 	// playing tells whether it moves on.
 	playing() bool
+	// ended tells whether it reached its end and stopped there.
+	ended() bool
 	// position is where it is, and how long what it plays runs.
 	position() (time.Duration, time.Duration)
 	// close stops it and takes its resources away.

@@ -51,6 +51,10 @@ func (s *mobilePhoneSurface) toggle() {
 
 func (s *mobilePhoneSurface) playing() bool { return s.p.State().Playing }
 
+// ended is the platform's own report: it plays to the last frame and stops, and
+// the page can take that as the moment to go on to the next one.
+func (s *mobilePhoneSurface) ended() bool { return s.p.State().Ended }
+
 func (s *mobilePhoneSurface) position() (time.Duration, time.Duration) {
 	st := s.p.State()
 	return st.Position, st.Duration
