@@ -38,7 +38,7 @@ func (a *app) mobileBiliRoot(c *ui.Context, key string) {
 	case "rank":
 		a.mobileBiliList(c, &mobBili.rank, &mobBili.rankScroll, "正在加载排行榜…", a.mobileBiliRankPage)
 	default:
-		a.mobilePlaceholder(c, "B站 · "+key, "该根页待接（需登录态或播放器）")
+		a.mobilePlaceholder(c, "B站 · "+mobileRootLabel(key), "该根页待接（需登录态或播放器）")
 	}
 }
 

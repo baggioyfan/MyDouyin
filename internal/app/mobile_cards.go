@@ -284,13 +284,34 @@ func mobileCount(n int) string {
 	return strconv.Itoa(n)
 }
 
-// mobileImages is the cover client, or nil when the source's images are not
-// ready: a page then draws its placeholders and fills them in on a later frame.
+// mobileImages is the cover client of the source in use. Each source fetches
+// its own covers, with its own headers and cache: a YouTube thumbnail does not
+// come back through 红果's client, and asking 红果's for one would both fail and
+// start a client the frame is not showing.
 func (a *app) mobileImages() *images {
-	if h := a.ensureHG(); h != nil && h.img != nil {
-		return h.img
+	switch a.mode {
+	case modeHongguo:
+		if a.hg != nil {
+			return a.hg.img
+		}
+	case modeBili:
+		if a.bili != nil {
+			return a.bili.img
+		}
+	case modeYouTube:
+		if a.yt != nil {
+			return a.yt.img
+		}
+	case modeRenren:
+		if a.rr != nil {
+			return a.rr.img
+		}
+	case modeTVBox:
+		if a.tv != nil {
+			return a.tv.img
+		}
 	}
-	return nil
+	return a.img
 }
 
 // mobileLoading is a one-line message centred in the body while a page fetches.

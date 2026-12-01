@@ -27,7 +27,7 @@ func (a *app) mobileDYRoot(c *ui.Context, key string) {
 	case "feed":
 		a.mobileDYFeed(c)
 	default:
-		a.mobilePlaceholder(c, "抖音 · "+key, "该根页待接")
+		a.mobilePlaceholder(c, "抖音 · "+mobileRootLabel(key), "该根页待接")
 	}
 }
 

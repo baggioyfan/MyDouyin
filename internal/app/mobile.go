@@ -278,10 +278,25 @@ func (a *app) mobileBody(c *ui.Context) {
 			a.mobileDYRoot(c, root.key)
 		case modeBili:
 			a.mobileBiliRoot(c, root.key)
+		case modeYouTube:
+			a.mobileYTRoot(c, root.key)
+		case modeRenren:
+			a.mobileRRRoot(c, root.key)
 		default:
 			a.mobilePlaceholder(c, src.label+" · "+root.label, "待接 "+src.mode.String()+"/"+root.key)
 		}
 	})
+}
+
+// mobileRootLabel is a root's own word for itself, which is what a placeholder
+// page writes: the key is for dispatch, not for the frame.
+func mobileRootLabel(key string) string {
+	for _, r := range mobileSources[mob.src].roots {
+		if r.key == key {
+			return r.label
+		}
+	}
+	return key
 }
 
 // mobileRootNote says what a root that has no phone page yet will draw.

@@ -46,7 +46,7 @@ func (a *app) mobileHGRoot(c *ui.Context, key string) {
 	case "track":
 		a.mobileHGTrack(c)
 	default:
-		a.mobilePlaceholder(c, "红果 · "+key, "该根页待接")
+		a.mobilePlaceholder(c, "红果 · "+mobileRootLabel(key), "该根页待接")
 	}
 }
 
