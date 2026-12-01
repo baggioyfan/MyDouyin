@@ -96,6 +96,27 @@ jobs:
           PY
           grep -n 'usesCleartextTraffic' "$f"
 
+      # 手机端的视频是插件给的原生 SurfaceView，挂在 GL 表面下面。框架让手指
+      # 落到它上面时把整个手势交给它（SurfaceWindow.dispatchTouchEvent 返回
+      # false），而播放器那个 View 不处理触摸：于是 UI 收不到按下和抬起，
+      # 返回箭头点不动、播放页滑不动。只有真正需要输入的原生页面（WebView）
+      # 才该拿走手势，插件给的媒体视图不该。
+      - name: 打补丁：媒体视图不吞触摸（验证用）
+        run: |
+          set -euo pipefail
+          k=$(ls -d "$(go env GOMODCACHE)"/github.com/egoist/mygo@*)/internal/mobile/android/mygo/src/main/java/dev/mygo/SurfaceWindow.kt
+          chmod u+w "$k"
+          python3 - "$k" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+          old = 'fun takes(x: Int, y: Int) = clip.visibility == View.VISIBLE'
+          new = 'fun takes(x: Int, y: Int) = window is WebWindow && clip.visibility == View.VISIBLE'
+          assert old in s, '未命中 takes'
+          open(p, 'w', encoding='utf-8').write(s.replace(old, new, 1))
+          PY
+          grep -n 'window is WebWindow' "$k"
+
       - name: 编 Go（android/arm64 或全部）
         run: |
           set -euo pipefail

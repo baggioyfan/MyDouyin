@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"log"
 	"strconv"
 	"sync"
 	"time"
@@ -168,6 +169,10 @@ func mobileCover(c *ui.Context, url string, im *images) {
 		Fit(ui.Cover).Transition(coverFade)
 }
 
+// feedLoggedH remembers the page height last logged, so the diagnostic below
+// says its line once per size rather than once a frame.
+var feedLoggedH float32
+
 // mobileStreamFeed is the pager a feed root draws: one item to a screen, the
 // container snapping to one per swipe, and the next page asked for as the end
 // comes into view.
@@ -175,6 +180,12 @@ func mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, st *ui.Scro
 	w, h := mob.w, mob.h-mobileChromeH()
 	if h < mobMinBodyH {
 		h = mobMinBodyH
+	}
+	// Temporary: the pager lands between two items on a phone, so what the page
+	// and the frame each measure is worth a line until it is fixed.
+	if h != feedLoggedH {
+		feedLoggedH = h
+		log.Printf("feed page: page h=%v, frame %vx%v, chrome %v", h, mob.w, mob.h, mobileChromeH())
 	}
 	ui.Scroll(c.Key("mob-feed")).Width(w).Height(h).Grow(1).
 		ScrollSnap(ui.SnapMandatory).TrackScroll(st).Children(func() {

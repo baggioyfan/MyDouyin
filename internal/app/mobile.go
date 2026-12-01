@@ -165,6 +165,9 @@ func mobileSourceIndex(m appMode) int {
 // 1280-wide window, so nothing here can regress when the desktop is reflowed.
 func (a *app) mobileView(c *ui.Context) {
 	a.mobileTheme(c)
+	// The phone's back gesture walks the app's own stack before the app is
+	// left, as a native app does.
+	a.mobileKeys(c)
 	// The window's one presentation slot, which the desktop's stage also uses.
 	// A phone has a single picture at a time and it is the player's, or none.
 	a.mainVideo.begin(a.win)
@@ -209,6 +212,35 @@ func (a *app) mobileView(c *ui.Context) {
 			a.mobileLoginSheet(c)
 		})
 	})
+}
+
+// mobileKeys wires the phone's back key to the app's own stack. Android's back
+// arrives as Escape and then Back; a page that takes one keeps the app open,
+// where nothing taking it leaves the app, as it did before.
+func (a *app) mobileKeys(c *ui.Context) {
+	pop := func() { a.mobilePop(c) }
+	c.OnWindowShortcut(0, ui.KeyEscape, pop)
+	c.OnWindowShortcut(0, ui.KeyBack, pop)
+}
+
+// mobilePop takes one step back through what the phone shows: the player, a
+// detail page, a pick, the source menu, a deeper root, and the source's home at
+// the bottom of it.
+func (a *app) mobilePop(c *ui.Context) {
+	switch {
+	case mobPlay.open:
+		a.mobilePlayClose()
+	case mob.detail != nil:
+		mob.detail = nil
+		a.mobilePickClose()
+	case mobPick != nil:
+		a.mobilePickClose()
+	case mob.srcOpen:
+		mob.srcOpen = false
+	case mob.root != 0:
+		mob.root = 0
+	}
+	c.Invalidate()
 }
 
 // mobileTopBar is the line the native apps keep over a home page: the source
