@@ -34,18 +34,18 @@ const mobileBiliRankRID = 0 // 0 is the whole-site board
 func (a *app) mobileBiliRoot(c *ui.Context, key string) {
 	switch key {
 	case "home":
-		a.mobileBiliList(c, &mobBili.home, &mobBili.homeScroll, "正在加载首页…", a.mobileBiliHomePage)
+		a.mobilePagedGrid(c, &mobBili.home, &mobBili.homeScroll, "正在加载首页…", a.mobileBiliHomePage)
 	case "popular":
-		a.mobileBiliList(c, &mobBili.pop, &mobBili.popScroll, "正在加载热门…", a.mobileBiliPopPage)
+		a.mobilePagedGrid(c, &mobBili.pop, &mobBili.popScroll, "正在加载热门…", a.mobileBiliPopPage)
 	case "rank":
-		a.mobileBiliList(c, &mobBili.rank, &mobBili.rankScroll, "正在加载排行榜…", a.mobileBiliRankPage)
+		a.mobilePagedGrid(c, &mobBili.rank, &mobBili.rankScroll, "正在加载排行榜…", a.mobileBiliRankPage)
 	default:
 		a.mobilePlaceholder(c, "B站 · "+mobileRootLabel(key), "该根页待接（需登录态或播放器）")
 	}
 }
 
-// mobileBiliList is the shape all three share: fetch, then a grid.
-func (a *app) mobileBiliList(c *ui.Context, l *mobList, st *ui.ScrollState, loadingMsg string, fetch func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error)) {
+// mobilePagedGrid is the shape every paged root shares: fetch, then a grid.
+func (a *app) mobilePagedGrid(c *ui.Context, l *mobList, st *ui.ScrollState, loadingMsg string, fetch func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error)) {
 	im := a.mobileImages()
 	loading, errMsg, items, loaded, more, cursor := l.snapshot()
 	if !loaded && !loading && errMsg == "" {

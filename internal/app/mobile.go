@@ -342,6 +342,8 @@ func (a *app) mobileBody(c *ui.Context) {
 			a.mobileRRRoot(c, root.key)
 		case modeTikTok:
 			a.mobileTTRoot(c, root.key)
+		case modeTVBox:
+			a.mobileTVRoot(c, root.key)
 		default:
 			a.mobilePlaceholder(c, src.label+" · "+root.label, "待接 "+src.mode.String()+"/"+root.key)
 		}
