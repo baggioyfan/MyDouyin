@@ -67,25 +67,30 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
-      # mygo 不给 keystore 就用系统的调试密钥签名，而 ~/.android/debug.keystore
-      # 是每个 runner 自己现生成的：换一台机器、缓存过期一次，签名就变了，手机
-      # 上只能卸载重装（登录态和源配置全丢）。把 ~/.android 一起缓存住，同一份
-      # 缓存期内签名就固定。缓存键带 v2：旧缓存里没有这把密钥，换键才会重新存。
-      - name: 缓存 Gradle 与调试密钥
+      - name: 缓存 Gradle
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-            ~/.android
           key: gradle-v2-${{ runner.os }}-${{ hashFiles('go.mod') }}
 
       # 签名必须固定：手机上新包装不上去（INSTALL_FAILED_UPDATE_INCOMPATIBLE）
-      # 时只能卸载重装，登录态和源配置一起丢。让 runner 自动生成的密钥不行——
-      # 它每个 runner 都新生一把；这里显式建一把，路径就是 AGP 默认读的那个，
-      # 随 ~/.android 一起进缓存，之后每次构建都用同一把。
+      # 时只能卸载重装，登录态和源配置一起丢。让 runner 自己生成调试密钥不行——
+      # 它每台机器都新生一把；这里显式建一把，放在 AGP 默认读的位置。
+      #
+      # 恢复用固定键 + 前缀，保存用带 run id 的唯一键：缓存内容一旦写定就不再
+      # 变，用固定键保存的话「第一次存进去的内容」会永远压住后来生成的密钥。
       # 打印的 sha256 是证据：两次构建这一行一样，签名就没变。
-      - name: 固定调试签名密钥
+      - name: 恢复调试签名密钥
+        id: ks
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.android
+          key: android-keystore-v1
+          restore-keys: android-keystore-
+
+      - name: 生成或复用调试签名密钥
         run: |
           set -euo pipefail
           k="$HOME/.android/debug.keystore"
@@ -98,6 +103,12 @@ jobs:
           fi
           sha256sum "$k"
 
+      - name: 保存调试签名密钥
+        if: steps.ks.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.android
+          key: android-keystore-v1-${{ github.run_id }}
       # 手机端的播放流全是 Go 侧回环代理吐的 http://127.0.0.1，而 targetSdk>=28
       # 默认禁明文，MediaPlayer 在连 socket 之前就被拦（error (1, -2147483648)）。
       # 这是框架 androidManifest() 缺的能力，先在这里补一刀验证播放链路，
