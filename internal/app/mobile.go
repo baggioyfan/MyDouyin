@@ -340,6 +340,8 @@ func (a *app) mobileBody(c *ui.Context) {
 			a.mobileYTRoot(c, root.key)
 		case modeRenren:
 			a.mobileRRRoot(c, root.key)
+		case modeTikTok:
+			a.mobileTTRoot(c, root.key)
 		default:
 			a.mobilePlaceholder(c, src.label+" · "+root.label, "待接 "+src.mode.String()+"/"+root.key)
 		}
