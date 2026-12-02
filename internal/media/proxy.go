@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -33,6 +34,16 @@ const (
 )
 
 var m3u8URIAttr = regexp.MustCompile(`URI="([^"]+)"`)
+
+// mobilePlatform is a phone build. Its player is the platform's own
+// (MediaPlayer on Android, AVPlayer on iOS), which reads a response body on a
+// connection it did not open, and stops -- without reporting an error -- when
+// the bytes stop coming. So the phone keeps the bounded preflight (#30): the
+// head cache is served from RAM and the tail is a request of its own, which is
+// the shape a phone has always played. The desktop's handover of the
+// preflight's connection (#28) stays where it was measured.
+var mobilePlatform = runtime.GOOS == "android" || runtime.GOOS == "ios"
+
 
 // StreamOptions configures custom HTTP headers and optional ISO-BMFF CENC
 // (AES-128-CTR) streaming decryption for a media stream. Client, when set,
@@ -531,7 +542,13 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		wantManifest := ext == ".m3u8" || ext == ".mpd"
 		if !wantManifest {
 			if vod {
-				req.Header.Set("Range", "bytes=0-")
+				// The phone asks for exactly the head it caches, so the
+				// preflight ends on its own and nothing is left to hand over.
+				if mobilePlatform {
+					req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", vodHeadCacheSize-1))
+				} else {
+					req.Header.Set("Range", "bytes=0-")
+				}
 			} else {
 				req.Header.Set("Range", "bytes=0-0")
 			}
@@ -634,7 +651,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 					if finalURL := resp.Request.URL.String(); finalURL != "" {
 						route.source = finalURL
 					}
-					if int64(len(head)) < total && wholeResponse(resp) && detach() {
+					if int64(len(head)) < total && !mobilePlatform && wholeResponse(resp) && detach() {
 						route.headRest = resp.Body
 					}
 				}
@@ -1158,7 +1175,7 @@ func (p *streamProxy) serveCachedHead(w http.ResponseWriter, r *http.Request, ro
 	}
 	pos := headLen
 	if rest := route.takeHeadRest(); rest != nil {
-		n, _ := io.CopyN(w, rest, end-pos+1)
+		n, rerr := io.CopyN(w, rest, end-pos+1)
 		rest.Close()
 		pos += n
 		// Short of end, the upstream dropped the connection while it
@@ -1166,6 +1183,9 @@ func (p *streamProxy) serveCachedHead(w http.ResponseWriter, r *http.Request, ro
 		if pos > end || r.Context().Err() != nil {
 			return true
 		}
+		// A player that is waiting for the rest of a declared length has
+		// nothing to show while this is retried, so say why it happened.
+		log.Printf("media: proxy tail handed over %d of %d bytes past the head (upstream: %v)", n, end-headLen+1, rerr)
 	}
 	reqCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -1174,6 +1194,7 @@ func (p *streamProxy) serveCachedHead(w http.ResponseWriter, r *http.Request, ro
 
 	upReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, route.source, nil)
 	if err != nil {
+		log.Printf("media: proxy tail request at %d: %v", pos, err)
 		return true
 	}
 	for k, v := range route.headers {
@@ -1182,15 +1203,24 @@ func (p *streamProxy) serveCachedHead(w http.ResponseWriter, r *http.Request, ro
 	upReq.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", pos, end))
 	resp, err := fetch(route.client, upReq)
 	if err != nil {
+		log.Printf("media: proxy tail fetch at %d of %d: %v", pos, total, err)
 		return true
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusPartialContent {
-		_, _ = io.CopyN(w, resp.Body, end-pos+1)
+		if n, _ := io.CopyN(w, resp.Body, end-pos+1); pos+n <= end {
+			log.Printf("media: proxy tail stopped at %d of %d", pos+n, total)
+		}
 	} else if resp.StatusCode == http.StatusOK {
 		if _, err := io.CopyN(io.Discard, resp.Body, pos); err == nil {
-			_, _ = io.CopyN(w, resp.Body, end-pos+1)
+			if n, _ := io.CopyN(w, resp.Body, end-pos+1); pos+n <= end {
+				log.Printf("media: proxy tail stopped at %d of %d", pos+n, total)
+			}
+		} else {
+			log.Printf("media: proxy tail skip to %d: %v", pos, err)
 		}
+	} else {
+		log.Printf("media: proxy tail HTTP %d at %d of %d", resp.StatusCode, pos, total)
 	}
 	return true
 }

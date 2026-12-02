@@ -528,8 +528,9 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 	_, _, inset, _ := c.SafeArea()
 	foot := 14 + inset
 
+	// No backing box: the bar, the clock and the switches sit on the picture
+	// itself, the way a phone's own player leaves them (#30).
 	ui.Row(c.Key("mob-play-foot")).Absolute().Left(14).Right(14).Bottom(foot).Height(44).
-		Padding(12, 0).Radius(12).Background(ui.RGBA(0, 0, 0, 0.38)).
 		Gap(10).AlignItems(ui.Center).Children(func() {
 		if total > 0 {
 			ui.Text(c, mobileClock(time.Duration(v*float64(time.Second)))).
@@ -577,9 +578,9 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 		} else {
 			ui.Box(c).Grow(1)
 		}
-		// 连播, when there is a next episode to go on to. The foot is already a
-		// dark bar, so these read as words on it rather than boxes in it: a
-		// chip per switch looked like a row of buttons over the video.
+		// 连播, when there is a next episode to go on to. These read as words
+		// beside the bar rather than boxes of their own: a chip per switch
+		// looked like a row of buttons over the video.
 		if eps > 1 {
 			fg := white
 			if noAuto {
