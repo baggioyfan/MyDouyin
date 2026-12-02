@@ -447,6 +447,7 @@ type app struct {
 	installHEVCExt       func(context.Context, func(int)) (bool, error) // test hook; nil means media.InstallHEVC
 	douyinStarted        bool
 	newHGService         func(hg.Config) (hg.Service, error) // test hook for lazy Hongguo service creation
+	newHGAccount         func(hg.Service) hgAccountAPI       // test hook for the Hongguo account service
 	openHGStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	newBiliService       func(bili.Config) bili.Service // test hook for lazy Bilibili service creation
 	openBiliStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
@@ -1432,6 +1433,9 @@ func (a *app) escape() {
 		return
 	}
 	if a.mode == modeHongguo {
+		if a.hgCloseAuthDialogs() {
+			return
+		}
 		if a.theater || a.fullScreen() {
 			a.setFullScreen(false)
 			return
@@ -2987,6 +2991,19 @@ func Run() error {
 	if os.Getenv("DY_LIVE_WRITE") != "" {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)
 	}
+	// A click on a notification of a reserved series coming out opens it; one
+	// that launched the app comes before the window, which opens it then.
+	var launchNotice string
+	mygo.App.OnNotificationClick(func(id string) {
+		if a.win == nil {
+			launchNotice = id
+			return
+		}
+		if a.hgOpenReleaseNotice(id) {
+			mygo.App.Focus()
+			a.win.Invalidate()
+		}
+	})
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     a.windowTitle(),
@@ -3003,7 +3020,9 @@ func Run() error {
 			BackgroundColor:      onOff(a.orbit.theme == "dark" || a.orbit.theme == "" && mygo.Theme.IsDark(), darkPal.bgHex, lightPal.bgHex),
 			Content:              ui.View(a.view),
 		})
+		stopReleases := a.hgWatchReleases()
 		a.win.OnClosed(func() {
+			stopReleases()
 			a.hgClose()
 			a.biliClose()
 			a.ytClose()
@@ -3057,6 +3076,9 @@ func Run() error {
 			a.switchMode(modeTikTok)
 		default:
 			a.startDouyinServices()
+		}
+		if launchNotice != "" {
+			a.hgOpenReleaseNotice(launchNotice)
 		}
 		a.watchUpdates()
 		if f := settingsFile(); f != "" {

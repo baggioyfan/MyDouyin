@@ -24,7 +24,6 @@ const (
 	hgCheckpointInterval = 2 * time.Second
 	hgDrawerDefaultMinW  = 1060
 	hgDrawerWidth        = 340
-	hgDashUnsupportedMsg = "该电影为音画分离 DASH 格式，当前版本暂不支持双轨合流播放"
 )
 
 // hgClockPlayer is an optional interface implemented by test doubles for
@@ -94,15 +93,14 @@ type hgPlayer struct {
 	listErr     hg.ErrorInfo
 	listGen     int
 
-	pb              hg.Playback
-	quality         string
-	pl              players
-	loading         bool
-	cancel          context.CancelFunc
-	loadGen         int
-	errInfo         hg.ErrorInfo
-	dashUnsupported bool
-	autoRetried     bool
+	pb          hg.Playback
+	quality     string
+	pl          players
+	loading     bool
+	cancel      context.CancelFunc
+	loadGen     int
+	errInfo     hg.ErrorInfo
+	autoRetried bool
 
 	paused     bool
 	resume     time.Duration
@@ -202,6 +200,56 @@ func (hp *hgPlayer) closePrefetch() {
 	hp.prefetchURL = ""
 	hp.prefetchBusy = false
 	hp.prefetchGen++
+}
+
+func hgNonEmptyURLs(urls ...string) []string {
+	var out []string
+	for _, raw := range urls {
+		u := strings.TrimSpace(raw)
+		if u == "" || slices.Contains(out, u) {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+// hgDASHCandidates builds one split-track DASHSource per playable rendition in
+// quality order, keeping each candidate's URLs to mirrors of a single rendition
+// so init/index/sidx byte ranges stay consistent on failover.
+func hgDASHCandidates(pb hg.Playback, quality string, preferH264 bool, key []byte) []*media.DASHSource {
+	audioURLs := hgNonEmptyURLs(pb.AudioURL, pb.AudioBackupURL)
+	if len(audioURLs) == 0 {
+		return nil
+	}
+	ordered := hg.OrderedStreams(pb, quality, preferH264)
+	out := make([]*media.DASHSource, 0, len(ordered))
+	for _, st := range ordered {
+		videoURLs := hgNonEmptyURLs(st.URL, st.BackupURL)
+		if len(videoURLs) == 0 {
+			continue
+		}
+		out = append(out, &media.DASHSource{
+			Video: media.DASHTrack{
+				URLs:       videoURLs,
+				InitRange:  st.InitRange,
+				IndexRange: st.IndexRange,
+				Bandwidth:  int(st.Bitrate),
+				Codecs:     st.Codec,
+				Width:      st.Width,
+				Height:     st.Height,
+				DecryptKey: key,
+			},
+			Audio: &media.DASHTrack{
+				URLs:       audioURLs,
+				InitRange:  pb.AudioInitRange,
+				IndexRange: pb.AudioIndexRange,
+				DecryptKey: key,
+			},
+			Duration: pb.Duration,
+		})
+	}
+	return out
 }
 
 func hgStartPrewarm(pb hg.Playback, quality string, client *http.Client) (string, *media.WarmVideo) {
@@ -415,7 +463,7 @@ func (hp *hgPlayer) qualityOptions() []string {
 	if hp == nil {
 		return out
 	}
-	for _, st := range hp.pb.Streams {
+	for _, st := range hg.PlayableStreams(hp.pb) {
 		label := strings.TrimSpace(hgFirstNonEmpty(st.Definition, st.Quality))
 		if label == "" {
 			continue
@@ -434,7 +482,7 @@ func (h *hgApp) savedPosition(seriesID string, ep hg.Episode) time.Duration {
 	if h == nil || h.hist == nil || seriesID == "" {
 		return 0
 	}
-	entry, ok := h.hist.Get(seriesID)
+	entry, ok := hgMergedProgress(h, seriesID)
 	if !ok {
 		return 0
 	}
@@ -613,7 +661,7 @@ func (a *app) hgFetchPlayerEpisodes(hp *hgPlayer) {
 			}
 			idx := 0
 			if h.hist != nil {
-				if entry, ok := h.hist.Get(id); ok {
+				if entry, ok := hgMergedProgress(h, id); ok {
 					idx = hgResumeEpisodeIndex(eps, entry)
 				}
 			}
@@ -652,7 +700,6 @@ func (a *app) hgPlayEpisode(idx int) {
 
 	hp.pb = hg.Playback{}
 	hp.errInfo = hg.ErrorInfo{}
-	hp.dashUnsupported = false
 	hp.autoRetried = false
 	hp.finished = false
 	hp.paused = false
@@ -712,7 +759,6 @@ func (a *app) hgRetryPlayback() {
 	}
 	hp.releasePlayer()
 	hp.errInfo = hg.ErrorInfo{}
-	hp.dashUnsupported = false
 	hp.autoRetried = false
 	hp.finished = false
 	a.hgLoadEpisodeStream(hp, ep, nil, nil, "", pos)
@@ -752,7 +798,6 @@ func (a *app) hgSetQuality(q string) {
 	}
 	hp.releasePlayer()
 	hp.errInfo = hg.ErrorInfo{}
-	hp.dashUnsupported = false
 	hp.autoRetried = false
 	a.hgLoadEpisodeStream(hp, ep, cachedPB, nil, "", pos)
 }
@@ -789,7 +834,6 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season) {
 	hp.epGroup = 0
 	hp.pb = hg.Playback{}
 	hp.errInfo = hg.ErrorInfo{}
-	hp.dashUnsupported = false
 	hp.autoRetried = false
 	hp.finished = false
 	hp.resume = 0
@@ -897,7 +941,6 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 	hp.loading = true
 	hp.loadGen++
 	hp.errInfo = hg.ErrorInfo{}
-	hp.dashUnsupported = false
 
 	gen := hp.loadGen
 	svc := h.svc
@@ -911,26 +954,55 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 
 	go func() {
 		defer warm.Close()
-		openFromPlayback := func(pb hg.Playback) (players, bool, error) {
-			if strings.TrimSpace(pb.AudioURL) != "" {
-				return players{}, true, nil
-			}
-			opts := media.StreamOptions{Client: svc.MediaClient()}
+		openFromPlayback := func(pb hg.Playback) (players, error) {
+			var key []byte
 			if pb.Protected {
-				key, err := hg.DecodeKeyHex(pb.KeyHex)
+				var err error
+				key, err = hg.DecodeKeyHex(pb.KeyHex)
 				if err != nil {
-					return players{}, false, err
+					return players{}, err
 				}
-				opts.DecryptKey = key
 			}
+			if strings.TrimSpace(pb.AudioURL) != "" {
+				dashCandidates := hgDASHCandidates(pb, quality, media.PreferH264, key)
+				if len(dashCandidates) == 0 {
+					return players{}, errors.New("hg: 没有可用的播放流地址")
+				}
+				var lastErr error
+				for i, dashSrc := range dashCandidates {
+					if err := ctx.Err(); err != nil {
+						return players{}, err
+					}
+					attemptCtx := ctx
+					var attemptCancel context.CancelFunc
+					if i < len(dashCandidates)-1 {
+						attemptCtx, attemptCancel = context.WithTimeout(ctx, 12*time.Second)
+					}
+					opts := media.StreamOptions{Client: svc.MediaClient(), DASH: dashSrc}
+					pl, err := openFn(attemptCtx, dashSrc.Video.URLs[0], opts, native)
+					if attemptCancel != nil {
+						attemptCancel()
+					}
+					if err == nil {
+						return pl, nil
+					}
+					lastErr = err
+					if ctx.Err() != nil {
+						return players{}, ctx.Err()
+					}
+				}
+				return players{}, lastErr
+			}
+
+			opts := media.StreamOptions{Client: svc.MediaClient(), DecryptKey: key}
 			_, candidates := hg.SelectStream(pb, quality, media.PreferH264)
 			if len(candidates) == 0 {
-				return players{}, false, errors.New("hg: 没有可用的播放流地址")
+				return players{}, errors.New("hg: 没有可用的播放流地址")
 			}
 			var lastErr error
 			for i, u := range candidates {
 				if err := ctx.Err(); err != nil {
-					return players{}, false, err
+					return players{}, err
 				}
 				attemptCtx := ctx
 				var attemptCancel context.CancelFunc
@@ -956,14 +1028,14 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 					attemptCancel()
 				}
 				if err == nil {
-					return pl, false, nil
+					return pl, nil
 				}
 				lastErr = err
 				if ctx.Err() != nil {
-					return players{}, false, ctx.Err()
+					return players{}, ctx.Err()
 				}
 			}
-			return players{}, false, lastErr
+			return players{}, lastErr
 		}
 
 		resolveFresh := func() (hg.Playback, error) {
@@ -973,10 +1045,9 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 		}
 
 		var (
-			pb              hg.Playback
-			pl              players
-			dashUnsupported bool
-			err             error
+			pb  hg.Playback
+			pl  players
+			err error
 		)
 		if cachedPB != nil && !hg.IsExpired(*cachedPB, time.Now()) {
 			pb = *cachedPB
@@ -984,13 +1055,13 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			pb, err = resolveFresh()
 		}
 		if err == nil {
-			pl, dashUnsupported, err = openFromPlayback(pb)
+			pl, err = openFromPlayback(pb)
 			// If opening every candidate failed (e.g. cached or signed URL expired),
 			// do one fresh ResolvePlayback retry before surfacing the error.
-			if err != nil && !dashUnsupported && ctx.Err() == nil {
+			if err != nil && ctx.Err() == nil {
 				if freshPB, ferr := resolveFresh(); ferr == nil {
 					pb = freshPB
-					pl, dashUnsupported, err = openFromPlayback(pb)
+					pl, err = openFromPlayback(pb)
 				} else {
 					err = ferr
 				}
@@ -1007,12 +1078,6 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			hp.cancel = nil
 			cancel()
 			hp.pb = pb
-			if dashUnsupported {
-				pl.close()
-				hp.dashUnsupported = true
-				hp.errInfo = hg.ErrorInfo{}
-				return
-			}
 			if err != nil {
 				pl.close()
 				hp.errInfo = hg.ClassifyError(err)
@@ -1020,7 +1085,6 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			}
 			hp.pl = pl
 			hp.errInfo = hg.ErrorInfo{}
-			hp.dashUnsupported = false
 			hp.finished = false
 
 			startPos := resume
@@ -1054,7 +1118,7 @@ func (a *app) hgEnsurePlayerResumed() {
 		return
 	}
 	hp := h.player
-	if hp.pl.vp != nil || hp.loading || hp.listLoading || hp.errInfo.Kind != hg.ErrKindNone || hp.dashUnsupported || hp.finished {
+	if hp.pl.vp != nil || hp.loading || hp.listLoading || hp.errInfo.Kind != hg.ErrKindNone || hp.finished {
 		return
 	}
 	ep, ok := hp.currentEpisode()
@@ -1097,6 +1161,7 @@ func (a *app) hgCheckpoint(force bool) {
 	hp.savedAt = now
 	_ = h.hist.RecordProgressAsync(hp.series, ep, pos)
 	a.hgRecordWatch(hp.series, ep, pos)
+	a.hgSyncProgress(hp.series, ep, pos, hp.duration(), force)
 }
 
 // hgStopPlayer checkpoints progress, releases active media, clears hp, and exits theater.
@@ -1269,7 +1334,6 @@ func (a *app) hgTick(hp *hgPlayer, at, dur time.Duration) {
 					}
 					hp.releasePlayer()
 					hp.errInfo = hg.ErrorInfo{}
-					hp.dashUnsupported = false
 					hp.finished = false
 					a.hgLoadEpisodeStream(hp, ep, nil, nil, "", pos)
 				})
@@ -1467,7 +1531,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		overOverlay := over && !a.clear && hp.hud.overlayHovered
-		pinned := hp.paused || hp.dragging || hp.loading || hp.listLoading || hp.dashUnsupported ||
+		pinned := hp.paused || hp.dragging || hp.loading || hp.listLoading ||
 			(len(hp.episodes) == 0 && (hp.series.IsUpcoming() || hp.listLoaded)) ||
 			hp.errInfo.Kind != hg.ErrKindNone || hp.listErr.Kind != hg.ErrKindNone ||
 			hp.qualityOpen || hp.speedOpen || hp.volumeOpen || hp.dmSettingsOpen || overBar || overOverlay
@@ -1491,7 +1555,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 				a.hgPlaybackCover(c, h, hp.coverOf(hp.epIdx))
 			}
 			a.slideIn(c, epKey, hp.coverOf(hp.epIdx), h.img, bounds.H)
-			if hp.paused && hp.pl.vp != nil && !hp.dashUnsupported && hp.errInfo.Kind == hg.ErrKindNone {
+			if hp.paused && hp.pl.vp != nil && hp.errInfo.Kind == hg.ErrKindNone {
 				ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
 					ui.Icon(c, iconPlay).Size(60, 60).TextColor(white).Opacity(0.85)
 				})
@@ -1553,7 +1617,7 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 	if alpha <= 0.01 && !active {
 		return false
 	}
-	fav := h != nil && h.hist != nil && hp.series.ID != "" && h.hist.IsFavorited(hp.series.ID)
+	fav := hgIsFavorited(h, hp.series.ID)
 	epNum := hp.episodeNumber(hp.epIdx)
 	padL, padR := a.windowButtonsInset(c, 16)
 	row := ui.Row(c.Key("hg-stage-top")).Absolute().Top(0).Left(0).Right(0).Padding(14, padR, 28, padL).Gap(10).
@@ -1606,19 +1670,6 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 }
 
 func (a *app) hgStageStatusOverlay(c *ui.Context, hp *hgPlayer) {
-	if hp.dashUnsupported {
-		ui.Column(c.Key("hg-dash-notice")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(24).Children(func() {
-			ui.Column(c).MaxWidth(420).Padding(20, 24).Gap(12).Radius(14).AlignItems(ui.Center).
-				Background(ui.RGBA(20, 22, 30, 0.9)).Border(1, ui.RGBA(255, 255, 255, 0.16)).Children(func() {
-				ui.Text(c, hgDashUnsupportedMsg).FontSize(14).FontWeight(600).TextColor(white).TextAlign(ui.Center)
-				if ui.Button(c.Key("hg-dash-back"), "返回").Clicked() {
-					a.hgPop()
-				}
-			})
-		})
-		return
-	}
-
 	var errInfo hg.ErrorInfo
 	var onRetry func()
 	switch {
@@ -1673,7 +1724,8 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 	if alpha <= 0.01 && !active {
 		return
 	}
-	show := hgBarFit(w - a.fitWidth(c, hp.pl.vp, w))
+	fit := a.fitFor(c, hp.pl.vp, w, hgBarBase, sidePanel(&hp.drawerOpen, hgDrawerWidth))
+	show := hgBarFit(w - fit.width())
 	col := ui.Column(c.Key("hg-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
 		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.65), 180)
@@ -1739,7 +1791,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 				a.hgSpeedMenu(c, hp)
 			}
 			a.hgVolumeButton(c, hp)
-			a.fitButton(c, "hg-fit", hp.pl.vp, w)
+			a.fitButton(c, "hg-fit", fit)
 
 			if iconButton(c.Key("hg-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
@@ -1784,9 +1836,13 @@ const (
 // laid out (measured 2026-11-29; the definition's as barWidth's, 1080P).
 var hgBarWidth = [hgBarItems]float32{70, 49, 49, 36, 49, 76, 34, 73}
 
+// hgBarBase is what the bar always shows: padding, play, the time, the
+// volume, the two fills, gaps, the least room between.
+const hgBarBase = 20 + 32 + 88 + 33 + 32 + 32 + 5*4 + 8
+
 // hgBarFit is which items a bar w wide shows.
 func hgBarFit(w float32) []bool {
-	return fitBar(w, 20+32+88+33+32+32+5*4+8, hgBarWidth[:]) // padding, play, time, volume, the two fills, gaps, the least room between
+	return fitBar(w, hgBarBase, hgBarWidth[:])
 }
 
 // fitBar is which of a bar's items show in w: as many as fit after base,
@@ -1994,8 +2050,8 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 	)
 	if h != nil && h.hist != nil && hp.series.ID != "" {
 		histEntry, hasHist = h.hist.Get(hp.series.ID)
-		fav = h.hist.IsFavorited(hp.series.ID)
 	}
+	fav = hgIsFavorited(h, hp.series.ID)
 
 	ui.Column(c.Key("hg-drawer")).Width(hgDrawerWidth).Radius(12).Clip().Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
 		// Series header
@@ -2111,7 +2167,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		if len(hp.seasons) > 1 {
 			ui.ScrollHorizontal(c.Key("hg-drawer-seasons")).Height(34+barGutter).Padding(6, 14, barGutter, 14).Gap(6).AlignItems(ui.Center).Children(func() {
 				for i, sn := range hp.seasons {
-					label := hgSeasonPillLabel(sn, i)
+					label := a.hgSeasonLabel(sn, i)
 					on := sn.SeriesID == hp.series.ID
 					if a.hgSeasonPill(c, fmt.Sprintf("pseason:%s:%d", sn.SeriesID, i), label, on, sn.IsUpcoming()) {
 						a.hgPlayerSwitchSeason(sn)

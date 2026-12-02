@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -697,37 +698,89 @@ func TestHGPlayerModeSwitchSuspendsReleasesAndResumes(t *testing.T) {
 	}
 }
 
-func TestHGPlayerDashDualTrackUnsupportedNotice(t *testing.T) {
+func TestHGPlayerDashDualTrackBridgesToMediaDASH(t *testing.T) {
+	const keyHex = "00112233445566778899aabbccddeeff"
 	svc := &playerStubHGService{
 		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
 			return hg.Playback{
-				EpisodeID: epID,
-				AudioURL:  "https://cdn.example/audio.m4a",
-				Duration:  3600 * time.Second,
-				Streams:   []hg.Stream{{Definition: "1080p", URL: "https://cdn.example/video.m4s", Dash: true}},
+				EpisodeID:       epID,
+				AudioURL:        "https://cdn.example/audio.m4a",
+				AudioBackupURL:  "https://cdn2.example/audio.m4a",
+				AudioInitRange:  "0-1022",
+				AudioIndexRange: "1023-2048",
+				Duration:        3600 * time.Second,
+				Protected:       true,
+				KeyHex:          keyHex,
+				Streams: []hg.Stream{
+					{Definition: "720p", Codec: "bytevc2", URL: "https://cdn.example/v720.m4s", Height: 720, Dash: true},
+					{Definition: "1080p", Codec: "bytevc1", URL: "https://cdn.example/v1080.m4s", BackupURL: "https://cdn2.example/v1080.m4s", Height: 1080, Width: 1920, Bitrate: 1200000, Dash: true, InitRange: "0-1518", IndexRange: "1519-4096"},
+				},
 			}, nil
 		},
 	}
 
-	a, tt, opened, mu := newHGPlayerTestEnv(t, svc, 3600*time.Second)
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 3600*time.Second)
+	var (
+		gotMu   sync.Mutex
+		gotOpts []media.StreamOptions
+		gotURLs []string
+	)
+	origOpen := a.openHGStream
+	a.openHGStream = func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error) {
+		gotMu.Lock()
+		gotURLs = append(gotURLs, rawURL)
+		gotOpts = append(gotOpts, opts)
+		gotMu.Unlock()
+		return origOpen(ctx, rawURL, opts, native)
+	}
+
 	a.switchMode(modeHongguo)
 	tt.Frame()
 
 	a.hgOpenPlayer(hg.Series{ID: "mov-1", Title: "双轨电影"}, []hg.Episode{{ID: "ep-m1", Index: 1}}, 0)
 	tt.Frame()
 
-	waitUntil(t, a, tt, "dash unsupported surfaced", func() bool {
-		return a.hg.player != nil && !a.hg.player.loading && a.hg.player.dashUnsupported
+	waitUntil(t, a, tt, "dash playback opened", func() bool {
+		return a.hg.player != nil && !a.hg.player.loading && a.hg.player.pl.vp != nil
 	})
 
-	mu.Lock()
-	nOpened := len(*opened)
-	mu.Unlock()
-	if nOpened != 0 {
-		t.Fatalf("expected openHGStream NOT called for DASH dual-track stream, got %d calls", nOpened)
+	gotMu.Lock()
+	defer gotMu.Unlock()
+	if len(gotOpts) != 1 {
+		t.Fatalf("expected 1 openHGStream call for DASH movie, got %d", len(gotOpts))
 	}
-	if !tt.HasText(hgDashUnsupportedMsg) {
-		t.Fatalf("missing DASH unsupported notice in UI: %q", tt.Texts())
+	if gotURLs[0] != "https://cdn.example/v1080.m4s" {
+		t.Fatalf("expected 1080p bytevc1 stream selected (skipping 720p bytevc2), got %q", gotURLs[0])
+	}
+	opts := gotOpts[0]
+	if opts.DASH == nil {
+		t.Fatalf("expected opts.DASH set for dual-track DASH playback")
+	}
+	if len(opts.DecryptKey) != 0 {
+		t.Fatalf("expected top-level opts.DecryptKey empty when DASH tracks carry key, got %d bytes", len(opts.DecryptKey))
+	}
+	if len(opts.DASH.Video.URLs) != 2 || opts.DASH.Video.URLs[1] != "https://cdn2.example/v1080.m4s" {
+		t.Fatalf("unexpected DASH video URLs: %#v", opts.DASH.Video.URLs)
+	}
+	if opts.DASH.Video.InitRange != "0-1518" || opts.DASH.Video.IndexRange != "1519-4096" {
+		t.Fatalf("unexpected DASH video ranges: %q / %q", opts.DASH.Video.InitRange, opts.DASH.Video.IndexRange)
+	}
+	if len(opts.DASH.Video.DecryptKey) != 16 {
+		t.Fatalf("expected 16-byte video DecryptKey, got %d", len(opts.DASH.Video.DecryptKey))
+	}
+	if opts.DASH.Audio == nil || len(opts.DASH.Audio.URLs) != 2 || opts.DASH.Audio.URLs[0] != "https://cdn.example/audio.m4a" {
+		t.Fatalf("unexpected DASH audio track: %#v", opts.DASH.Audio)
+	}
+	if len(opts.DASH.Audio.DecryptKey) != 16 {
+		t.Fatalf("expected 16-byte audio DecryptKey, got %d", len(opts.DASH.Audio.DecryptKey))
+	}
+	if opts.DASH.Duration != 3600*time.Second {
+		t.Fatalf("unexpected DASH duration: %v", opts.DASH.Duration)
+	}
+	// Quality menu must also hide the bytevc2-only 720p option.
+	qOpts := a.hg.player.qualityOptions()
+	if !slices.Equal(qOpts, []string{"智能", "1080p"}) {
+		t.Fatalf("qualityOptions = %v, want [智能 1080p]", qOpts)
 	}
 }
 
@@ -1530,5 +1583,121 @@ func TestHGPlayerNarrowTheaterBar(t *testing.T) {
 	tt.Frame()
 	if bar, ok := tt.Access("进度"); !ok || bar.Bounds.W < w-40 {
 		t.Fatalf("the episodes open squeeze the video to %+v in a %d px window", bar.Bounds, w)
+	}
+}
+
+func TestPlanFit(t *testing.T) {
+	const tall, taller, wide = 9.0 / 16, 9.0 / 20, 16.0 / 9
+	screen := [2]float32{1920, 1080}
+	for _, tc := range []struct {
+		name        string
+		win         [2]float32
+		r, side     float32
+		room        [2]float32
+		w, h        float32
+		closePanel  bool
+		gainAtLeast float32
+	}{
+		{"landscape loses the bars above", [2]float32{1280, 900}, wide, 0, screen, 1280, 720, false, 180},
+		{"9:16 narrower than the least grows taller", [2]float32{960, 620}, tall, 0, screen, 400, 711.11, false, 600},
+		{"the screen caps the growth", [2]float32{960, 620}, tall, 0, [2]float32{960, 620}, 400, 620, false, 500},
+		{"a panel that keeps the picture theaterVideoW stays", [2]float32{1280, 700}, tall, hgDrawerWidth, screen, 765.75, 700, false, 500},
+		{"a panel that would float closes", [2]float32{1280, 560}, tall, hgDrawerWidth, screen, 400, 711.11, true, 500},
+		{"9:20 closes the panel and grows", [2]float32{1280, 700}, taller, hgDrawerWidth, screen, 400, 888.89, true, 500},
+		{"a floating panel closes", [2]float32{600, 700}, tall, hgDrawerWidth, screen, 400, 711.11, true, 150},
+		{"too low for the least grows wider", [2]float32{400, 300}, 21.0 / 9, 0, screen, 466.67, 200, false, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, gain := planFit(tc.win, tc.r, tc.side, tc.room)
+			if math.Abs(float64(p.w-tc.w)) > 0.01 || math.Abs(float64(p.h-tc.h)) > 0.01 || p.closePanel != tc.closePanel {
+				t.Fatalf("plan = %+v, want %.2f×%.2f close %v", p, tc.w, tc.h, tc.closePanel)
+			}
+			if gain < tc.gainAtLeast {
+				t.Fatalf("gain = %.2f, want at least %.0f", gain, tc.gainAtLeast)
+			}
+			if !p.closePanel && tc.side > 0 && !panelBeside(p.w, tc.side) {
+				t.Fatalf("the panel kept at %.2f px floats over the picture", p.w)
+			}
+		})
+	}
+	if w, h := (fitPlan{w: 400, h: 711.11}).pixels(1.25); w != 500 || h != 889 {
+		t.Fatalf("pixels at 1.25 = %d×%d, want 500×889", w, h)
+	}
+}
+
+// 去黑边 in 网页全屏, from the window sizes that broke it: the episodes never
+// end up over the picture, and once the window fits, the button goes and the
+// bar keeps its buttons inside the stage.
+func TestHGTheaterFitWindow(t *testing.T) {
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{EpisodeID: epID, Duration: 90 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "1080p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 1080}}}, nil
+		},
+	}
+	const fitLabel = "去黑边：窗口贴合视频比例"
+	for _, tc := range []struct {
+		name      string
+		w, h      int
+		zoom      float32
+		drawer    bool
+		keepsOpen bool
+	}{
+		{"1280x700 with the episodes", 1280, 700, 1, true, true},
+		{"1280x560 with the episodes", 1280, 560, 1, true, false},
+		{"960x620 without", 960, 620, 1, false, false},
+		{"1280x1000 zoomed 2", 1280, 1000, 2, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+			a.switchMode(modeHongguo)
+			tt.Frame()
+			a.hgOpenPlayer(hg.Series{ID: "ser-fit", Title: "竖屏短剧"}, []hg.Episode{{ID: "ep-1", Index: 1, Duration: 90 * time.Second}, {ID: "ep-2", Index: 2, Duration: 90 * time.Second}}, 0)
+			tt.Frame()
+			waitUntil(t, a, tt, "player ready", func() bool { return a.hg.player != nil && a.hg.player.pl.vp != nil && !a.hg.player.loading })
+			hp := a.hg.player
+			hp.drawerOpen, hp.drawerInit, hp.paused, a.theater = tc.drawer, true, true, true
+			tt.SetZoom(tc.zoom)
+			tt.SetSize(tc.w, tc.h)
+			tt.Frame()
+			tt.Frame()
+
+			if err := tt.Click(fitLabel); err != nil {
+				t.Fatalf("去黑边 missing: %v; texts=%q", err, tt.Texts())
+			}
+			tt.Frame()
+			if hp.drawerOpen != tc.keepsOpen {
+				t.Fatalf("after 去黑边 drawerOpen = %v, want %v", hp.drawerOpen, tc.keepsOpen)
+			}
+			// The window takes the plan: the tester has no window to resize.
+			view := [2]float32{float32(tc.w) / tc.zoom, float32(tc.h) / tc.zoom}
+			p, _ := planFit(view, 720.0/1280, onOff(tc.drawer, float32(hgDrawerWidth), 0), view)
+			tt.SetSize(p.pixels(tc.zoom))
+			tt.Frame()
+			tt.Frame()
+
+			stageW := p.w
+			if hp.drawerOpen {
+				if !panelBeside(p.w, hgDrawerWidth) {
+					t.Fatalf("the episodes float over the picture in a %.0f px window", p.w)
+				}
+				stageW -= hgDrawerWidth + 32
+			}
+			if _, ok := tt.Access(fitLabel); ok {
+				t.Fatalf("去黑边 still shows at %.0f×%.0f, where it does nothing", p.w, p.h)
+			}
+			for _, name := range []string{"上一集", "下一集", "选集", "网页全屏", "全屏"} {
+				if name == "网页全屏" {
+					name = "退出网页全屏"
+				}
+				ai, ok := tt.Access(name)
+				if !ok {
+					t.Fatalf("%s gone from a %.0f px stage; texts=%q", name, stageW, tt.Texts())
+				}
+				if ai.Bounds.X+ai.Bounds.W > stageW*tc.zoom+0.5 { // bounds are in pixels
+					t.Fatalf("%s at %+v, past the %.0f px stage", name, ai.Bounds, stageW)
+				}
+			}
+		})
 	}
 }

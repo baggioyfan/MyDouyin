@@ -1716,7 +1716,9 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 	}
 	hasMulti := len(bp.detail.Pages) > 1 || (bp.pgc != nil && len(bp.pgc.Episodes) > 1)
 	hasSubs := len(bp.subtitles) > 0 || bp.needLoginSubtitle
-	show := fitBar(w-a.fitWidth(c, bp.pl.vp, w), biliBarBase, []float32{
+	winW, _ := c.Size()
+	fit := a.fitFor(c, bp.pl.vp, w, biliBarBase, sidePanel(&bp.drawerOpen, sideW(winW)))
+	show := fitBar(w-fit.width(), biliBarBase, []float32{
 		biliBarNav: onOff(hasMulti, float32(70), 0), biliBarDrawer: 61, biliBarDanmaku: 36, biliBarQuality: 82,
 		biliBarSpeed: 49, biliBarSubtitle: onOff(hasSubs, float32(49), 0), biliBarDanmakuSet: 34, biliBarClear: 73,
 	})
@@ -1788,7 +1790,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 				a.biliSpeedMenu(c, bp)
 			}
 			a.biliVolumeButton(c, bp)
-			a.fitButton(c, "bili-fit", bp.pl.vp, w)
+			a.fitButton(c, "bili-fit", fit)
 
 			if iconButton(c.Key("bili-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()

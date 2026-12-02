@@ -941,7 +941,8 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 			if !wantControls {
 				bar.PassThrough()
 			}
-			show := fitBar(bounds.W-a.fitWidth(c, lp.pl.vp, bounds.W), biliLiveBarBase, []float32{
+			fit := a.fitFor(c, lp.pl.vp, bounds.W, biliLiveBarBase, sidePanel(&lp.drawerOpen, 332))
+			show := fitBar(bounds.W-fit.width(), biliLiveBarBase, []float32{
 				biliLiveBarDrawer: 63, biliLiveBarDanmaku: 38, biliLiveBarQuality: 82, biliLiveBarReload: 37, biliLiveBarDanmakuSet: 36, biliLiveBarClear: 75,
 			})
 			bar.Children(func() {
@@ -985,7 +986,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 				}
 				// Volume slider popover (consistent with VOD player)
 				a.biliLiveVolumeButton(c, lp)
-				a.fitButton(c, "blive-fit", lp.pl.vp, bounds.W)
+				a.fitButton(c, "blive-fit", fit)
 				if iconButton(c.Key("blive-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, "网页全屏").Clicked() {
 					a.toggleTheater()
 				}

@@ -1,5 +1,11 @@
 # 更新说明
 
+## 0.2.55
+
+- 支持 Intel 芯片的 Mac：新增 `mydouyin-0.2.55-amd64.dmg`，需要 macOS 13 Ventura 及以上（2017 年及以后的 Intel Mac）。Apple Silicon 用户仍然用 `arm64.dmg`，自动更新不受影响。MyTV 的安卓源引擎也有了 Intel 版，在「设置 → MyTV」点「一键安装」即可。
+- 修复 MyTV 的 TMDB 密钥测试一直超时（感谢 @aiwenhan2012-star，#19）：「海外代理」留空时，以前 TMDB 请求不读 macOS 的系统代理，在国内直连 `api.themoviedb.org` 会超时。现在 TMDB 的片单、海报和密钥测试会和 TikTok、YouTube 一样自动跟随系统代理，其他片源接口仍然直连。
+- README 补充 Clash 分流说明（#19）：抖音的验证码和登录页会用到 `zijieapi.com`、`bytedance.com` 等字节跳动公共域名，只直连 `GEOSITE,douyin` 不够，需要把 `GEOSITE,bytedance` 整个设为直连，否则展开回复时验证码会报「网络环境较差 [5014]」。
+
 ## 0.2.54
 
 - 修复 MyTikTok 封面和头像一直是灰的（感谢 @aiwenhan2012-star，#19）：以前 TikTok 的图片走的是抖音那条请求通道，它不认 macOS 的系统代理，只开系统代理的话就会直连 TikTok 图片服务器，然后连接超时。现在改走 TikTok 自己的通道，和视频一样经过代理。图片还是加载不出来时，会弹一次提示说明原因。

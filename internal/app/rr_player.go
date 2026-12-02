@@ -1990,7 +1990,9 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 	}
 	hasMulti := len(rp.detail.Episodes) > 1 && !rp.playingTrailer
 	hasQuality := len(rp.pb.Qualities) > 0 || rp.pb.Quality != ""
-	show := fitBar(w-a.fitWidth(c, rp.pl.vp, w), rrPlayerBarBase, []float32{
+	winW, _ := c.Size()
+	fit := a.fitFor(c, rp.pl.vp, w, rrPlayerBarBase, sidePanel(&rp.drawerOpen, sideW(winW)))
+	show := fitBar(w-fit.width(), rrPlayerBarBase, []float32{
 		rrPlayerBarDrawer:     61,
 		rrPlayerBarNav:        onOff(hasMulti, float32(70), 0),
 		rrPlayerBarDanmaku:    onOff(!rp.playingTrailer, float32(36), 0),
@@ -2064,7 +2066,7 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 				a.rrSpeedMenu(c, rp)
 			}
 			a.rrVolumeButton(c, rp)
-			a.fitButton(c, "rr-fit", rp.pl.vp, w)
+			a.fitButton(c, "rr-fit", fit)
 
 			if iconButton(c.Key("rr-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()

@@ -127,8 +127,9 @@ func (a *app) hgConfig() hg.Config {
 	}
 }
 
-// ensureHG lazily creates the MyHongguo service and history store on first entry
-// into MyHongguo mode. Staying in MyDouyin mode never calls this.
+// ensureHG lazily creates the MyHongguo service and its stores on first entry
+// into MyHongguo mode, or for a timed check of reservations still to come
+// (hgReleaseTick). Staying in MyDouyin mode without them never calls this.
 func (a *app) ensureHG() *hgApp {
 	if a.hg != nil {
 		return a.hg
@@ -160,6 +161,18 @@ func (a *app) ensureHG() *hgApp {
 		hist, _ = hg.NewHistoryStore("")
 	}
 	h.hist = hist
+	resPath := ""
+	if dir := a.hgDir(); dir != "" {
+		resPath = filepath.Join(dir, hgReservationsFile)
+	}
+	res, rerr := hg.NewReservationStore(resPath)
+	if rerr != nil {
+		if h.err == "" {
+			h.err = rerr.Error()
+		}
+		res, _ = hg.NewReservationStore("")
+	}
+	h.res = res
 	for _, ch := range hgDiscoverChannels {
 		a.loadHGDiscoverCache(h, ch)
 	}
@@ -184,6 +197,9 @@ func (a *app) reconfigureHG() {
 		}
 		a.hg.cfg = cfg
 		a.hg.err = ""
+		if api := a.hg.auth.api; api != nil {
+			api.Reconfigure(cfg)
+		}
 		a.hg.initImages(a)
 		a.hgRetryIfErrored()
 		return
@@ -238,6 +254,7 @@ func (a *app) resetHGDevice() {
 // so returning to MyHongguo resumes at the saved position.
 func (a *app) hgSuspend() {
 	if a.hg != nil {
+		a.hgCloseAuthDialogs()
 		a.hg.closeStackPrefetch()
 		if a.hg.player != nil {
 			hp := a.hg.player

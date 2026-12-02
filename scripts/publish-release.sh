@@ -72,8 +72,15 @@ all_files=()
 
 collect_file() {
   local f=$1
-  local base
+  local base seen
   base=$(basename "$f")
+  # Both darwin-arm64 and darwin-amd64 get the same install.sh; R2 and GitHub
+  # assets are keyed by name, so publish one and refuse names that differ.
+  for seen in ${all_files[@]+"${all_files[@]}"}; do
+    [[ $(basename "$seen") == "$base" ]] || continue
+    cmp -s "$seen" "$f" || die "$base differs between $seen and $f"
+    return 0
+  done
   case "$base" in
     SOURCE_COMMIT|.DS_Store|*.app|*.exe.sig) return 0 ;;
     update-*.json|SHA256SUMS|install.sh|install.ps1)
