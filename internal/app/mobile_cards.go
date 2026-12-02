@@ -139,16 +139,23 @@ func (a *app) mobileFeedGrow(l *mobList, fetch func(ctx context.Context, cursor 
 // mobileGrid draws items two to a row, the last row padded so its poster keeps
 // the width the others have.
 func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollState) {
-	grid := ui.Scroll(c.Key("mob-grid")).Grow(1).Padding(14, 14).Gap(14)
+	const pad, gap = 14, 12
+	cols := mobGridCols(mob.w)
+	// The poster keeps a poster's shape whatever the row holds: on a phone
+	// held upright that is two of them, on a tablet on its side four or five,
+	// and the picture grows or shrinks with the cell rather than being cut.
+	w := (mob.w - 2*pad - float32(cols-1)*gap) / float32(cols)
+	poster := w * 1.4
+	grid := ui.Scroll(c.Key("mob-grid")).Grow(1).Padding(pad, pad).Gap(pad)
 	if st != nil {
 		grid = grid.TrackScroll(st)
 	}
 	grid.Children(func() {
-		for i := 0; i < len(items); i += 2 {
-			ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
-				for j := i; j < i+2; j++ {
+		for i := 0; i < len(items); i += cols {
+			ui.Row(c).Gap(gap).AlignItems(ui.Start).Children(func() {
+				for j := i; j < i+cols; j++ {
 					if j < len(items) {
-						mobileGridCell(c, items[j], im)
+						mobileGridCell(c, items[j], im, poster)
 						continue
 					}
 					ui.Box(c).Grow(1)
@@ -158,13 +165,28 @@ func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollStat
 	})
 }
 
-func mobileGridCell(c *ui.Context, it mobileItem, im *images) {
+// mobGridCols is how many posters a row holds: as many as fit side by side at
+// a width a poster is still readable at, two at least -- a phone held upright
+// -- and five at most, which is a tablet on its side.
+func mobGridCols(w float32) int {
+	const pad, gap, minW = 14, 12, 168
+	n := int((w - 2*pad + gap) / (minW + gap))
+	if n < 2 {
+		n = 2
+	}
+	if n > 5 {
+		n = 5
+	}
+	return n
+}
+
+func mobileGridCell(c *ui.Context, it mobileItem, im *images, poster float32) {
 	ui.Column(c.Key("mob-cell-" + it.key)).Grow(1).Gap(6).OnClick(func() {
 		if it.open != nil {
 			it.open()
 		}
 	}).Children(func() {
-		ui.Box(c).Height(210).Radius(10).Clip().Background(pal.well).Children(func() {
+		ui.Box(c).Height(poster).Radius(10).Clip().Background(pal.well).Children(func() {
 			mobileCover(c, it.cover, im)
 			if it.badge != "" {
 				ui.Row(c).Absolute().Right(6).Bottom(6).Padding(6, 2).Radius(6).

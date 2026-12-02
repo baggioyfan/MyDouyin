@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strconv"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/hg"
@@ -163,6 +164,10 @@ func mobileSourceIndex(m appMode) int {
 
 // mobileView is the phone's root. It never reads a layout meant for a
 // 1280-wide window, so nothing here can regress when the desktop is reflowed.
+// mobBars is whether the phone's system bars have been asked to stay hidden:
+// the host keeps the setting, one ask is enough.
+var mobBars bool
+
 func (a *app) mobileView(c *ui.Context) {
 	a.mobileTheme(c)
 	// The phone's back gesture walks the app's own stack before the app is
@@ -178,11 +183,18 @@ func (a *app) mobileView(c *ui.Context) {
 	if i := mobileSourceIndex(a.mode); i != mob.src {
 		mob.src, mob.root = i, 0
 	}
+	// A phone's own app draws the whole screen and keeps the system's bars out
+	// of the way: the status bar over a video is the one thing no player shows.
+	// Asked once; the host keeps the setting.
+	if !mobBars {
+		mobBars = true
+		mygo.SystemBars.SetHidden(true)
+	}
 	w, h := c.Size()
-	// The frame is the whole screen: mygo keeps the system's bars hidden, so
-	// what the safe area reports for them is space nothing occupies. Reserving
-	// it left a black strip above the top bar that a phone's own app does not
-	// have, so the page starts at the very edge.
+	// The frame is the whole screen: with those bars hidden, what the safe area
+	// reports for them is space nothing occupies. Reserving it left a black
+	// strip above the top bar that a phone's own app does not have, so the page
+	// starts at the very edge.
 	top, _, bottom, _ := c.SafeArea()
 	mob.w, mob.h = w, h
 	// The preview is a window on a desktop, where those bars are the desktop's
