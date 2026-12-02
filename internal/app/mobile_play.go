@@ -152,6 +152,12 @@ var mobPlay struct {
 	noAuto    bool // 连播 turned off: an episode that ends stays where it is
 	advancing bool // the next episode is being opened, so it opens once
 
+	// chrome is whether the player's own bar and title are up, and chromeAt
+	// when they were last raised: a video that plays untouched puts them away
+	// after mobChromeIdle, as every player does, and a tap brings them back.
+	chrome   bool
+	chromeAt time.Time
+
 	// keepPanel asks the next resolve to leave the drawer and the lists it
 	// shows alone: switching 播放源 is another stream of the same episode, and
 	// the panel that asked for it should still be up when it lands.
@@ -226,6 +232,33 @@ func (a *app) mobileSwipeSettle() {
 // plays: often enough for the clock and the bar to look like they move, and
 // cheap enough to be nothing next to decoding.
 const mobPlayTick = 400 * time.Millisecond
+
+// mobChromeIdle is how long a playing video keeps its title and its bar up
+// without being touched. The page is rebuilt every mobPlayTick while the stream
+// plays, so the clock that hides them is the same one that draws the bar.
+const mobChromeIdle = 3500 * time.Millisecond
+
+// mobileChromeUp says whether the player's title and bar are up now: while the
+// video is held, while a sheet is open, and otherwise for a few seconds after
+// the last tap.
+func (a *app) mobileChromeUp(playing, sheet bool) bool {
+	if !playing || sheet {
+		return true
+	}
+	mobPlay.mu.Lock()
+	defer mobPlay.mu.Unlock()
+	return mobPlay.chrome && time.Since(mobPlay.chromeAt) < mobChromeIdle
+}
+
+// mobileRaiseChrome notes a tap and says whether it landed on a hidden page,
+// which is the tap that only brings the chrome back rather than acting.
+func (a *app) mobileRaiseChrome() bool {
+	mobPlay.mu.Lock()
+	defer mobPlay.mu.Unlock()
+	wasUp := mobPlay.chrome && time.Since(mobPlay.chromeAt) < mobChromeIdle
+	mobPlay.chrome, mobPlay.chromeAt = true, time.Now()
+	return !wasUp
+}
 
 // mobileRateLabel writes a rate the way the sheet and its button show it.
 func mobileRateLabel(r float64) string {
@@ -327,6 +360,9 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	oldRelease, oldSurface := mobPlay.release, mobPlay.surface
 	mobPlay.release, mobPlay.surface = nil, nil
 	mobPlay.open, mobPlay.err = true, ""
+	// A video opens with its title and bar up, as a player's does: they are
+	// what say what is playing before the picture settles.
+	mobPlay.chrome, mobPlay.chromeAt = true, time.Now()
 	// A switch keeps the page it is on, so it does not show the resolve.
 	mobPlay.loading = !switching
 	mobPlay.after = after
@@ -563,8 +599,14 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 	surf, title, sub := mobPlay.surface, mobPlay.title, mobPlay.sub
 	episodes, ep, drawer := mobPlay.eps, mobPlay.ep, mobPlay.drawer
 	lines := mobPlay.lines
+	sheet := mobPlay.qualOpen || mobPlay.rateOpen
 	cover := mobPlay.cover
 	mobPlay.mu.Unlock()
+
+	// A playing video keeps its title and bar for a moment and then gets out of
+	// its own way; the player's apps do the same, and a tap brings them back.
+	playing := surf != nil && surf.playing()
+	showChrome := a.mobileChromeUp(playing, sheet || drawer)
 
 	// A phone's player draws its own surface over everything; the frame only
 	// needs the clock. The desktop preview draws the video through the app's
@@ -617,7 +659,17 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 				// to the video either side. It comes after the surface so it
 				// takes the presses, and before the chrome so that keeps its
 				// own.
-				a.mobileSwipeStage(c, surf.toggle)
+				a.mobileSwipeStage(c, func() {
+					// A tap on a hidden page only brings the chrome back: the
+					// press that finds the bar is not the press that holds the
+					// video.
+					if a.mobileRaiseChrome() {
+						c.Invalidate()
+						return
+					}
+					surf.toggle()
+					c.Invalidate()
+				})
 			}
 			switch {
 			case surf != nil:
@@ -628,46 +680,48 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			default:
 				a.mobileLoading(c, "正在打开…")
 			}
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(mobS(150)).
-				Gradient(ui.RGBA(0, 0, 0, 0.55), ui.RGBA(0, 0, 0, 0), 180)
-			ui.Row(c.Key("mob-play-top")).Absolute().Top(mobS(10)).Left(mobS(10)).Right(mobS(10)).
-				Height(mobS(38)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
-				ui.Row(c.Key("mob-play-back")).Size(mobS(44), mobS(44)).Radius(mobS(22)).
-					Background(ui.RGBA(0, 0, 0, 0.4)).AlignItems(ui.Center).
-					Justify(ui.Center).OnClick(func() {
-					log.Printf("mobPlay back tap")
-					a.mobilePlayClose()
-				}).Children(func() {
-					ui.Icon(c, iconBack).Size(mobS(19), mobS(19)).TextColor(white)
-				})
-				ui.Column(c).Grow(1).Gap(mobS(2)).Children(func() {
-					ui.Text(c, title).FontSize(mobS(14.5)).FontWeight(600).
-						TextColor(white).MaxLines(1)
-					// Where it is and how long it is are on the bar at the foot,
-					// so the sub line keeps what the source said about it.
-					if sub != "" {
-						ui.Text(c, sub).FontSize(mobS(11.5)).TextColor(mobDim).MaxLines(1)
+			if showChrome {
+				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(mobS(150)).
+					Gradient(ui.RGBA(0, 0, 0, 0.55), ui.RGBA(0, 0, 0, 0), 180)
+				ui.Row(c.Key("mob-play-top")).Absolute().Top(mobS(10)).Left(mobS(10)).Right(mobS(10)).
+					Height(mobS(38)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
+					ui.Row(c.Key("mob-play-back")).Size(mobS(44), mobS(44)).Radius(mobS(22)).
+						Background(ui.RGBA(0, 0, 0, 0.4)).AlignItems(ui.Center).
+						Justify(ui.Center).OnClick(func() {
+						log.Printf("mobPlay back tap")
+						a.mobilePlayClose()
+					}).Children(func() {
+						ui.Icon(c, iconBack).Size(mobS(19), mobS(19)).TextColor(white)
+					})
+					ui.Column(c).Grow(1).Gap(mobS(2)).Children(func() {
+						ui.Text(c, title).FontSize(mobS(14.5)).FontWeight(600).
+							TextColor(white).MaxLines(1)
+						// Where it is and how long it is are on the bar at the foot,
+						// so the sub line keeps what the source said about it.
+						if sub != "" {
+							ui.Text(c, sub).FontSize(mobS(11.5)).TextColor(mobDim).MaxLines(1)
+						}
+					})
+					if len(episodes) > 0 || len(lines) > 1 {
+						ui.Row(c.Key("mob-play-list")).Height(mobS(32)).Padding(12, 0).Radius(mobS(16)).
+							Background(ui.RGBA(0, 0, 0, 0.42)).AlignItems(ui.Center).
+							OnClick(func() {
+								mobPlay.mu.Lock()
+								mobPlay.drawer = !mobPlay.drawer
+								mobPlay.mu.Unlock()
+								c.Invalidate()
+							}).Children(func() {
+							// The panel holds whichever lists this title has: the
+							// routes it is offered on, and its episodes.
+							word := "选集"
+							if len(episodes) <= 1 {
+								word = "播放源"
+							}
+							ui.Text(c, word).FontSize(mobS(12.5)).TextColor(white)
+						})
 					}
 				})
-				if len(episodes) > 0 || len(lines) > 1 {
-					ui.Row(c.Key("mob-play-list")).Height(mobS(32)).Padding(12, 0).Radius(mobS(16)).
-						Background(ui.RGBA(0, 0, 0, 0.42)).AlignItems(ui.Center).
-						OnClick(func() {
-							mobPlay.mu.Lock()
-							mobPlay.drawer = !mobPlay.drawer
-							mobPlay.mu.Unlock()
-							c.Invalidate()
-						}).Children(func() {
-						// The panel holds whichever lists this title has: the
-						// routes it is offered on, and its episodes.
-						word := "选集"
-						if len(episodes) <= 1 {
-							word = "播放源"
-						}
-						ui.Text(c, word).FontSize(mobS(12.5)).TextColor(white)
-					})
-				}
-			})
+			}
 			// A held player shows where to start it again, and only then: the
 			// surface's own word, read as the page is built, so a mark left on
 			// a playing video (what a stale flag did) cannot happen.
@@ -677,7 +731,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			// The foot a phone's player keeps: where it is, where it goes, the
 			// definition it plays in, and how fast. A surface that cannot seek
 			// or change speed leaves those out rather than dead buttons.
-			if surf != nil {
+			if surf != nil && showChrome {
 				a.mobilePlayFoot(c, surf, at, dur)
 			}
 			if drawer && (len(episodes) > 0 || len(lines) > 1) {

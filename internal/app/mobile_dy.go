@@ -41,8 +41,8 @@ var mobDY struct {
 // scrolled to, and the pager that takes the next page of it.
 type mobPickFeed struct {
 	list  mobList
-	pager mobPager             // where the feed's pages rest
-	walk  dy.Pager[dy.Video]   // the list's own walk, which counts its pages
+	pager mobPager           // where the feed's pages rest
+	walk  dy.Pager[dy.Video] // the list's own walk, which counts its pages
 }
 
 // mobileDYPickFeed is the held state of one list, made on first use.
@@ -194,14 +194,14 @@ func (a *app) mobileDYItems(vids []dy.Video) []mobileItem {
 		key := v.ID + "-" + strconv.Itoa(i)
 		play := a.mobileDYPlayable(key, v)
 		items = append(items, mobileItem{
-			key:      key,
-			cover:    cover,
-			title:    v.Desc,
-			badge:    badge,
-			author:   author,
-			open:     a.mobileDYPlayTap(key, v),
-			play:     play,
-			warm:     a.mobileWarmStart(key, play),
+			key:    key,
+			cover:  cover,
+			title:  v.Desc,
+			badge:  badge,
+			author: author,
+			open:   a.mobileDYPlayTap(key, v),
+			play:   play,
+			warm:   a.mobileWarmStart(key, play),
 		})
 	}
 	return items

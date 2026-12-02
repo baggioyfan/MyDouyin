@@ -217,14 +217,14 @@ func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 		ttKey := "tt-" + v.ID + "-" + strconv.Itoa(i)
 		play := a.mobileTTPlayable(ttKey, v)
 		items = append(items, mobileItem{
-			key:      ttKey,
-			cover:    mobileTTCover(v),
-			title:    v.Desc,
-			badge:    badge,
-			author:   mobileTTHandle(v.Author),
-			open:     a.mobileTTTap(ttKey, v),
-			play:     play,
-			warm:     a.mobileWarmStart(ttKey, play),
+			key:    ttKey,
+			cover:  mobileTTCover(v),
+			title:  v.Desc,
+			badge:  badge,
+			author: mobileTTHandle(v.Author),
+			open:   a.mobileTTTap(ttKey, v),
+			play:   play,
+			warm:   a.mobileWarmStart(ttKey, play),
 		})
 	}
 	return items
