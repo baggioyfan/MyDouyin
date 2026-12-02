@@ -294,3 +294,42 @@ func TestMobileHGFilterDrawsItsDimensions(t *testing.T) {
 		t.Errorf("search genre = %q, want the option the panel marked selected", got)
 	}
 }
+
+// TestMobileEveryRootIsWired walks every root of every source this test can
+// stand up with a stub, and pins that none of them lands on the "待接"
+// placeholder: the bar's tabs must lead somewhere.
+func TestMobileEveryRootIsWired(t *testing.T) {
+	cases := []struct {
+		mode appMode
+		wire func(a *app)
+	}{
+		{modeHongguo, func(a *app) { a.hg = &hgApp{svc: &fakeHGService{}} }},
+		{modeBili, func(a *app) { a.bili = &biliApp{svc: &stubBiliService{}} }},
+		{modeYouTube, func(a *app) { a.yt = &ytApp{svc: &stubYTService{}} }},
+		{modeRenren, func(a *app) { a.rr = &rrApp{svc: &stubRRService{}} }},
+	}
+	savedW, savedH := mob.w, mob.h
+	t.Cleanup(func() { mob.w, mob.h = savedW, savedH })
+	mob.w, mob.h = 414, 800
+
+	for _, c := range cases {
+		for _, src := range mobileSources {
+			if src.mode != c.mode {
+				continue
+			}
+			for i, root := range src.roots {
+				a := &app{mode: c.mode}
+				c.wire(a)
+				a.posted = make(chan func(), 64)
+				mob.src, mob.root = mobileSourceIndex(c.mode), i
+				tt := ui.NewTester(func(ctx *ui.Context) { a.mobileBody(ctx) }, 414, 800)
+				tt.Frame()
+				for _, text := range tt.Texts() {
+					if strings.Contains(text, "待接") {
+						t.Errorf("%s/%s shows %q; every tab must lead somewhere", c.mode, root.key, text)
+					}
+				}
+			}
+		}
+	}
+}
