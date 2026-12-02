@@ -249,12 +249,19 @@ func (c *Client) PGCSeasonDetail(ctx context.Context, seasonID, epID int64) (PGC
 			}
 		}
 	}
+	// Bilibili lists a trailer beside the episode it trails, both under the same
+	// number: 守护解放西3 comes back as 19 entries for 10 episodes -- one 限免
+	// opening, nine 预告, then the nine 会员 episodes behind them. A phone that
+	// draws one button per entry then offers 1..10 and 2..10, and half of those
+	// play a trailer. Keep the first entry of a number and let the real episode
+	// take the slot when it arrives.
+	at := make(map[string]int, len(rawEps))
 	for _, ep := range rawEps {
 		if ep.ID <= 0 || ep.CID <= 0 {
 			continue
 		}
 		dur := time.Duration(int64(ep.Duration)) * time.Millisecond
-		season.Episodes = append(season.Episodes, PGCEpisode{
+		one := PGCEpisode{
 			EPID:      int64(ep.ID),
 			AID:       int64(ep.AID),
 			CID:       int64(ep.CID),
@@ -264,9 +271,29 @@ func (c *Client) PGCSeasonDetail(ctx context.Context, seasonID, epID int64) (PGC
 			Cover:     NormalizeImageURL(ep.Cover),
 			Badge:     strings.TrimSpace(ep.Badge),
 			Duration:  dur,
-		})
+		}
+		// A season with nothing but promos (间谍过家家 第三季 is three PVs) has
+		// no episode to prefer, and its entries are all distinct anyway.
+		if one.Title == "" {
+			season.Episodes = append(season.Episodes, one)
+			continue
+		}
+		if i, dup := at[one.Title]; dup {
+			if isTrailer(season.Episodes[i].Badge) && !isTrailer(one.Badge) {
+				season.Episodes[i] = one
+			}
+			continue
+		}
+		at[one.Title] = len(season.Episodes)
+		season.Episodes = append(season.Episodes, one)
 	}
 	return season, nil
+}
+
+// isTrailer tells a preview from the episode it previews. Bilibili marks them
+// with a badge word so the web player can group them apart.
+func isTrailer(badge string) bool {
+	return strings.Contains(badge, "预告")
 }
 
 // PGCPlayURL resolves playable DASH or durl media streams for a Bangumi / PGC
