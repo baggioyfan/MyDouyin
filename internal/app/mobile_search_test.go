@@ -235,3 +235,55 @@ func waitMobileSearchItems(t *testing.T, want int) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// TestMobileTVMergedPosterAsksForSource pins the other half of the merge: one
+// poster from two sites opens the source list instead of guessing, and the
+// list carries the sites themselves rather than their names alone.
+func TestMobileTVMergedPosterAsksForSource(t *testing.T) {
+	resetMobileFrame(t)
+	resetMobileSearch(t)
+	savedW, savedH := mob.w, mob.h
+	t.Cleanup(func() { mob.w, mob.h = savedW, savedH })
+	mob.w, mob.h = 414, 800
+
+	svc := newFakeTVService()
+	svc.hits = []tvbox.SearchHit{
+		{SiteKey: "alist", SiteName: "Alist T4", Items: []tvbox.Vod{{ID: "1", Title: "沙丘"}}},
+		{SiteKey: "cms", SiteName: "量子CMS", Items: []tvbox.Vod{{ID: "2", Title: "沙丘"}}},
+	}
+	a, _ := mobileTVApp(t, svc)
+	mobSearch.mode, mobSearch.open = modeTVBox, true
+	mobSearch.query = "沙丘"
+
+	a.mobileSearchRun()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		for drained := false; !drained; {
+			select {
+			case fn := <-a.posted:
+				fn()
+			default:
+				drained = true
+			}
+		}
+		if !mobTVSearch.run && len(mobTVSearch.hits) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sites never answered: %q", mobTVSearch.err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	items := a.mobileTVSearchItems()
+	if len(items) != 1 {
+		t.Fatalf("posters = %d, want the two sites' copies merged into one", len(items))
+	}
+	items[0].open()
+	if !mobTVSrc.open {
+		t.Fatal("a poster with two sites must ask which one to play")
+	}
+	if len(mobTVSrc.hits) != 2 {
+		t.Fatalf("the source list holds %d, want 2", len(mobTVSrc.hits))
+	}
+}
