@@ -28,6 +28,13 @@ var mobDY struct {
 	// lists, drawn as the feed is. Each keeps its own state, so going from one
 	// to another and back lands where it was.
 	picks map[string]*mobPickFeed
+
+	// 直播 is a wall of rooms rather than a list of videos: two covers a row,
+	// with the room's own pager kept so leaving and coming back does not
+	// restart the walk.
+	live     mobList
+	liveSC   ui.ScrollState
+	livePage dy.Pager[dy.Video]
 }
 
 // mobPickFeed is one tagged list of Douyin's: what arrived, where it was left
@@ -64,6 +71,8 @@ func (a *app) mobileDYRoot(c *ui.Context, key string) {
 		a.mobileDYList(c, "friends", "朋友", func() dy.Pager[dy.Video] { return a.c.FriendFeed() })
 	case "drama":
 		a.mobileDYList(c, "drama", "短剧", func() dy.Pager[dy.Video] { return a.c.Picks(mobileDYDramaTab) })
+	case "live":
+		a.mobileDYLive(c)
 	default:
 		a.mobilePlaceholder(c, "抖音 · "+mobileRootLabel(key), "该根页待接")
 	}
@@ -273,6 +282,150 @@ func mobileDYQualities(v dy.Video) []string {
 		return nil
 	}
 	return out
+}
+
+// mobileDYLive is 直播: the rooms broadcasting now, two covers to a row, who is
+// on and how many watch under each -- what Douyin's own phone draws for it.
+func (a *app) mobileDYLive(c *ui.Context) {
+	if a.c == nil {
+		a.mobileError(c, "抖音客户端还没就绪", func() { a.redraw() })
+		return
+	}
+	im := a.mobileImages()
+	loading, errMsg, items, loaded, more, cursor := mobDY.live.snapshot()
+	if !loaded && !loading && errMsg == "" {
+		mobileFetch(a, &mobDY.live, "", a.mobileDYLivePage)
+	}
+	switch {
+	case errMsg != "":
+		a.mobileError(c, errMsg, func() {
+			mobDY.live.reset()
+			a.redraw()
+		})
+	case len(items) == 0 && !loading:
+		a.mobileLoading(c, "现在没有人在直播，或者没能取到列表")
+	case len(items) == 0:
+		a.mobileLoading(c, "正在看看谁在直播…")
+	default:
+		if more && !loading && mobDY.liveSC.Y > float32(mobDY.live.pages)*1400 {
+			mobileFetch(a, &mobDY.live, cursor, a.mobileDYLivePage)
+		}
+		mobileGrid(c, items, im, &mobDY.liveSC)
+	}
+}
+
+func (a *app) mobileDYLivePage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	if a.c == nil {
+		return nil, "", false, fmt.Errorf("抖音客户端未就绪")
+	}
+	if cursor == "" || mobDY.livePage == nil {
+		mobDY.livePage = a.c.LiveRooms()
+	}
+	vids, err := mobDY.livePage()
+	if err != nil {
+		return nil, "", false, err
+	}
+	return a.mobileDYLiveItems(vids), "next", len(vids) > 0, nil
+}
+
+// mobileDYLiveItems maps the rooms to tiles. An ended room is not on the wall,
+// and the list's own entry carries the host and the viewer count.
+func (a *app) mobileDYLiveItems(vids []dy.Video) []mobileItem {
+	items := make([]mobileItem, 0, len(vids))
+	for i := range vids {
+		v := vids[i]
+		if v.Live == nil || v.Live.Ended {
+			continue
+		}
+		desc := ""
+		if v.Author != "" {
+			desc = "@" + v.Author
+		}
+		if v.Live.Viewers != "" {
+			if desc != "" {
+				desc += " · "
+			}
+			desc += v.Live.Viewers + " 在看"
+		}
+		items = append(items, mobileItem{
+			key:   "dylive-" + v.ID + "-" + strconv.Itoa(i),
+			cover: mobileFirst(v.Poster, v.Cover),
+			title: v.Desc,
+			desc:  desc,
+			badge: "直播",
+			open:  a.mobileDYLivePlay(v),
+		})
+	}
+	return items
+}
+
+// mobileDYLivePlay opens a room. The wall's entry carries the stream it had
+// when the list was fetched; asking the room again is what keeps a wall left
+// open from playing an address that has since moved, and what tells an ended
+// room from a broken one.
+func (a *app) mobileDYLivePlay(v dy.Video) func() {
+	return func() {
+		a.mobilePlayStart(func(ctx context.Context) (*mobilePlayable, error) {
+			fresh := v
+			if rid := mobileDYRoomRef(v); rid != "" && a.c != nil {
+				fv, err := a.c.LiveRoom(ctx, rid)
+				switch {
+				case errors.Is(err, dy.ErrLiveEnded):
+					return nil, errors.New("这场直播已经结束")
+				case err == nil:
+					fresh = fv
+				}
+			}
+			url := mobileDYLiveURL(fresh)
+			if url == "" {
+				return nil, errors.New("这场直播暂时没有可用的流")
+			}
+			return &mobilePlayable{
+				source: url,
+				opts:   a.liveOptions(),
+				vod:    false,
+				title:  fresh.Desc,
+				sub:    "直播",
+				cover:  mobileFirst(fresh.Poster, fresh.Cover),
+			}, nil
+		}, v.Desc, "直播")
+	}
+}
+
+// mobileDYRoomRef is the room's address on live.douyin.com, which is what
+// LiveRoom takes; the numeric id is the fallback when the list had no web id.
+func mobileDYRoomRef(v dy.Video) string {
+	if v.Live == nil {
+		return ""
+	}
+	return mobileFirst(v.Live.WebRID, v.Live.RoomID)
+}
+
+// mobileDYLiveURL picks the stream a room plays through: H.264 first, because
+// the phone's own player takes it without being asked about codecs. The same
+// order the desktop prefers, minus its fallback chain -- one URL per room here,
+// since a phone cannot quietly switch candidates mid-stream.
+func mobileDYLiveURL(v dy.Video) string {
+	if v.Live == nil {
+		return v.PlayURL
+	}
+	if v.Live.H264HLS != "" {
+		return v.Live.H264HLS
+	}
+	for _, st := range v.Live.Streams {
+		if st.H264 && st.URL != "" {
+			return st.URL
+		}
+	}
+	if v.Live.HLS != "" {
+		return v.Live.HLS
+	}
+	for _, st := range v.Live.Streams {
+		if st.URL != "" {
+			return st.URL
+		}
+	}
+	return ""
 }
 
 func mobileClock(d time.Duration) string {

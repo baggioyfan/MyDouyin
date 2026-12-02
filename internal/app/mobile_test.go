@@ -145,3 +145,40 @@ func TestMobilePlayableEmptyURL(t *testing.T) {
 		t.Fatal("a video with no address must report an error")
 	}
 }
+
+// TestMobileDYLiveItems pins what 抖音's room wall keeps and drops: an ended
+// room is off the wall, and a tile names the host and the viewers the list
+// returned.
+func TestMobileDYLiveItems(t *testing.T) {
+	a := &app{}
+	got := a.mobileDYLiveItems([]dy.Video{
+		{ID: "1", Desc: "在播的", Author: "someone", Cover: "https://example.test/c.jpg",
+			Live: &dy.Live{RoomID: "1", Viewers: "41"}},
+		{ID: "2", Desc: "结束了的", Live: &dy.Live{RoomID: "2", Ended: true}},
+		{ID: "3", Desc: "不是直播"},
+	})
+	if len(got) != 1 {
+		t.Fatalf("kept %d tiles, want 1: %+v", len(got), got)
+	}
+	if got[0].desc != "@someone · 41 在看" {
+		t.Errorf("desc = %q, want the host and the viewer count", got[0].desc)
+	}
+	if got[0].open == nil {
+		t.Error("a room on the wall must be tappable")
+	}
+}
+
+// TestMobileDYLiveURL pins the order 抖音's room stream is picked in, the same
+// one TikTok's wall uses: H.264 before anything the phone might not decode.
+func TestMobileDYLiveURL(t *testing.T) {
+	v := dy.Video{Live: &dy.Live{
+		HLS:     "hls",
+		Streams: []dy.LiveStream{{URL: "hevc"}, {URL: "avc", H264: true}},
+	}}
+	if got := mobileDYLiveURL(v); got != "avc" {
+		t.Errorf("mobileDYLiveURL = %q, want the H.264 stream", got)
+	}
+	if got := mobileDYLiveURL(dy.Video{Live: &dy.Live{}}); got != "" {
+		t.Errorf("a room with no stream = %q, want empty so the player says so", got)
+	}
+}
