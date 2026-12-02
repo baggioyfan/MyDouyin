@@ -82,8 +82,10 @@ func (a *app) mobileTTFeed(c *ui.Context) {
 		a.mobileLoading(c, "正在加载 TikTok 推荐…")
 		return
 	}
-	if idx := mobileStreamFeed(c, items, im, &mobTT.pager); more && !loading && cursor != "" &&
-		idx >= len(items)-3 {
+	if idx := a.mobileStreamFeed(c, items, im, &mobTT.pager, &mobFeed{
+		list: &mobTT.feed,
+		grow: a.mobileFeedGrow(&mobTT.feed, a.mobileTTFeedPage),
+	}); more && !loading && cursor != "" && idx >= len(items)-3 {
 		mobileFetch(a, &mobTT.feed, cursor, a.mobileTTFeedPage)
 	}
 }
@@ -131,8 +133,10 @@ func (a *app) mobileTTFollow(c *ui.Context) {
 		a.mobileLoading(c, "正在加载关注…")
 		return
 	}
-	if idx := mobileStreamFeed(c, items, im, &mobTT.followPager); more && !loading && cursor != "" &&
-		idx >= len(items)-3 {
+	if idx := a.mobileStreamFeed(c, items, im, &mobTT.followPager, &mobFeed{
+		list: &mobTT.follow,
+		grow: a.mobileFeedGrow(&mobTT.follow, a.mobileTTFollowPage),
+	}); more && !loading && cursor != "" && idx >= len(items)-3 {
 		mobileFetch(a, &mobTT.follow, cursor, a.mobileTTFollowPage)
 	}
 }
@@ -211,6 +215,7 @@ func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 			badge = mobileClock(v.Duration)
 		}
 		ttKey := "tt-" + v.ID + "-" + strconv.Itoa(i)
+		play := a.mobileTTPlayable(ttKey, v)
 		items = append(items, mobileItem{
 			key:      ttKey,
 			cover:    mobileTTCover(v),
@@ -222,7 +227,8 @@ func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 			collects: v.Collects,
 			shares:   v.Shares,
 			open:     a.mobileTTTap(ttKey, v),
-			warm:     a.mobileWarmStart(ttKey, a.mobileTTPlayable(ttKey, v)),
+			play:     play,
+			warm:     a.mobileWarmStart(ttKey, play),
 		})
 	}
 	return items

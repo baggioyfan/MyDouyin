@@ -16,7 +16,7 @@ func pagerView(items []mobileItem, p *mobPager, opened *int) func(c *ui.Context)
 	return func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
 			ui.Box(c).Width(mob.w).Height(mobSourceH)
-			mobileStreamFeed(c, items, nil, p)
+			(&app{}).mobileStreamFeed(c, items, nil, p, nil)
 			ui.Box(c).Width(mob.w).Height(mobTabH)
 		})
 	}

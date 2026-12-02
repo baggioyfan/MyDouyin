@@ -38,6 +38,12 @@ type mobileItem struct {
 	// page plays it, as the native feeds do.
 	open func()
 
+	// play is the stream behind the cell, for the items a feed plays where
+	// they stand: the player keeps the list they came from, so a swipe on the
+	// video goes to the next item instead of leaving to the wall and back.
+	// A cell that opens a page instead leaves it nil.
+	play mobilePlayableFrom
+
 	// warm primes this item's stream route while its page rests, so the tap
 	// finds the proxy's reach check and the head of the stream already done.
 	// Only a feed that plays on the tap carries one; nil elsewhere.
@@ -115,6 +121,19 @@ func mobileFetch(a *app, l *mobList, cursor string, fetch func(ctx context.Conte
 			}
 		})
 	}()
+}
+
+// mobileFeedGrow is the call that takes a feed's next page, kept for the
+// player's swipes: the cursor is read when a swipe needs it, so a page that
+// landed after the tap still moves the walk on instead of stalling at what
+// the tap saw.
+func (a *app) mobileFeedGrow(l *mobList, fetch func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error)) func() {
+	return func() {
+		_, _, _, _, more, cursor := l.snapshot()
+		if more && cursor != "" {
+			mobileFetch(a, l, cursor, fetch)
+		}
+	}
 }
 
 // mobileGrid draws items two to a row, the last row padded so its poster keeps
@@ -230,12 +249,23 @@ func (p *mobPager) places(n int, h float32) []ui.Point {
 	return pts
 }
 
+// mobFeed is what a feed page hands its pager: the list the pages came from,
+// and the call that takes its next one. The player walks that same list when a
+// finger swipes the video it opened, so a swipe goes on into the videos that
+// arrive after the tap rather than stopping at the list the tap saw. A wall
+// whose cells open a page each passes nil.
+type mobFeed struct {
+	list *mobList
+	grow func()
+}
+
 // mobileStreamFeed is the pager a feed root draws: one item to a screen, the
 // column of pages dragged by the finger and coming to rest on one page, and the
 // page a tap plays handed back as the index it rests on -- which is also how far
 // through the list the feed is, so the next page is asked for as the end comes
-// into view.
-func mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p *mobPager) int {
+// into view. f is the feed behind the pages; nil for a wall that plays nothing
+// in place.
+func (a *app) mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p *mobPager, f *mobFeed) int {
 	w, h := mob.w, mob.h-mobileChromeH()
 	if h < mobMinBodyH {
 		h = mobMinBodyH
@@ -267,7 +297,17 @@ func mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p *mobPager
 		pages.OnClick(func() {
 			// A press that moved the pages is no click (Draggable), so this is
 			// a tap: it plays the page the pager rests on.
-			if i := p.page(h); i >= 0 && i < len(items) && items[i].open != nil {
+			i := p.page(h)
+			if i < 0 || i >= len(items) {
+				return
+			}
+			// A feed's page plays where it stands, and the player keeps the
+			// list it came from: that list is what a swipe on the video walks.
+			if f != nil && f.list != nil && items[i].play != nil {
+				a.mobilePlayFeed(&mobQueue{list: f.list, at: i, grow: f.grow}, items[i])
+				return
+			}
+			if items[i].open != nil {
 				items[i].open()
 			}
 		})

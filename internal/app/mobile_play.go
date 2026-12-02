@@ -102,6 +102,16 @@ var mobPlay struct {
 	ep     int
 	drawer bool // the 选集 sheet is up
 
+	// queue is the feed the video was opened from, when one was: a swipe on
+	// the video walks it. A single video played from a page of its own leaves
+	// it nil and the swipe has nothing to go to.
+	queue *mobQueue
+	qidx  int
+
+	// resolve is what opened the video, kept so a failed one is one tap from
+	// another try rather than a page to back out of.
+	resolve mobilePlayableFrom
+
 	rate     float64   // how fast it plays, 0 until one is picked: 1 is normal
 	rateOpen bool      // the 倍速 sheet is up
 	scrub    float64   // the second the seek bar shows
@@ -128,6 +138,64 @@ var mobPlay struct {
 // so a series watches at the speed it is watched at elsewhere.
 var mobileRates = []float64{0.75, 1, 1.25, 1.5, 2, 3}
 
+// mobQueue is the feed an open video came from: the list itself, where in it
+// the video sits, and how to ask for another page of it. The player walks the
+// list, so a finger that swipes the video goes to the next one as the native
+// feeds do -- the one gesture a short-video feed is.
+type mobQueue struct {
+	list *mobList
+	at   int
+	grow func() // asks for the list's next page; nil for a feed that does not page
+}
+
+// near is the playable item delta steps from the video, and its place in the
+// list. A cell with nothing to play -- an ad, a photo -- is stepped over: a
+// swipe should land on a video, not on a hole.
+func (q *mobQueue) near(delta int) (mobileItem, int, bool) {
+	if q == nil || q.list == nil || delta == 0 {
+		return mobileItem{}, 0, false
+	}
+	_, _, items, _, _, _ := q.list.snapshot()
+	for i := q.at + delta; i >= 0 && i < len(items); i += delta {
+		if items[i].play != nil {
+			return items[i], i, true
+		}
+	}
+	return mobileItem{}, 0, false
+}
+
+// mobSwipe is the player's own pager, three pages tall: the video playing in
+// the middle, the feed's previous and next either side. A finger drags it and
+// lets go on a neighbour, and that video opens; a press that does not move is
+// the play/pause switch.
+//
+// It is a Draggable and not a pair of handlers on purpose: a press that moves
+// is a drag and so no click, which is what stopped a swipe from landing on the
+// play/pause switch and pausing the video instead of going on to the next one.
+var mobSwipe struct {
+	at   ui.Point // where the pages rest: -h is the middle, the video
+	h    float32  // the page height the offset was measured at
+	gen  int      // the playback that offset belongs to
+	want int      // the step the last let-go asked for, taken once
+}
+
+// mobileSwipeSettle takes the step a let-go asked for and puts the pages back
+// on the video playing. It runs before the frame is built, so what is drawn is
+// the video being opened rather than the one that was swiped away.
+func (a *app) mobileSwipeSettle() {
+	if d := mobSwipe.want; d != 0 {
+		mobSwipe.want = 0
+		a.mobilePlayStep(d)
+	}
+	mobPlay.mu.Lock()
+	gen := mobPlay.gen
+	mobPlay.mu.Unlock()
+	if mobSwipe.gen != gen || mobSwipe.h != mob.h {
+		mobSwipe.gen, mobSwipe.h = gen, mob.h
+		mobSwipe.at = ui.Point{Y: -mob.h}
+	}
+}
+
 // mobPlayTick is how often the player's page is built again while a stream
 // plays: often enough for the clock and the bar to look like they move, and
 // cheap enough to be nothing next to decoding.
@@ -142,10 +210,80 @@ func mobileRateLabel(r float64) string {
 // stream when a tap asks for it, off the frame.
 type mobilePlayableFrom func(ctx context.Context) (*mobilePlayable, error)
 
-// mobilePlayStart is the one entry every play goes through: a feed's tap, a
-// grid cell's episode pick, or the next episode as one ends.
+// mobilePlayStart is the one entry every play goes through: a grid cell's
+// episode pick, a search result, or the next episode as one ends. It drops the
+// feed the player was walking, since what it opens is not one of its videos.
 func (a *app) mobilePlayStart(resolve mobilePlayableFrom, title, sub string) {
+	mobPlay.mu.Lock()
+	mobPlay.queue, mobPlay.qidx = nil, 0
+	mobPlay.mu.Unlock()
 	a.mobilePlayResolve(resolve, title, sub, 0)
+}
+
+// mobilePlayFeed opens a video a feed's page offered, with the list it came
+// from: the player then walks that list, so a swipe on the video goes to the
+// next one. It is mobilePlayStart with the queue kept, which is the whole
+// difference between a feed and everything else.
+func (a *app) mobilePlayFeed(q *mobQueue, it mobileItem) {
+	mobPlay.mu.Lock()
+	mobPlay.queue, mobPlay.qidx = q, q.at
+	mobPlay.mu.Unlock()
+	a.mobilePlayResolve(it.play, it.title, mobileItemSub(it), 0)
+	mobilePlayPoster(it.cover)
+}
+
+// mobilePlayPoster puts the video's poster under the resolve, so a swipe shows
+// what it is going to while the stream opens, instead of a black frame.
+func mobilePlayPoster(cover string) {
+	if cover == "" {
+		return
+	}
+	mobPlay.mu.Lock()
+	mobPlay.cover = cover
+	mobPlay.mu.Unlock()
+}
+
+// mobilePlayStep goes delta videos along the feed the open one came from: +1 is
+// the next, as a swipe up asks, and -1 the one before.
+func (a *app) mobilePlayStep(delta int) {
+	mobPlay.mu.Lock()
+	q := mobPlay.queue
+	mobPlay.mu.Unlock()
+	it, at, ok := q.near(delta)
+	if !ok {
+		// The list ran out under the swipe: ask for the next page, so the
+		// swipe after this one goes on where this one could not.
+		if q != nil && delta > 0 && q.grow != nil {
+			q.grow()
+		}
+		return
+	}
+	q.at = at
+	mobPlay.mu.Lock()
+	mobPlay.qidx = at
+	mobPlay.mu.Unlock()
+	log.Printf("mobPlay swipe: %+d to %d", delta, at)
+	a.mobilePlayResolve(it.play, it.title, mobileItemSub(it), 0)
+	mobilePlayPoster(it.cover)
+}
+
+// mobileItemSub is what the player writes under a video's title: the duration
+// the feed put on its badge, or the cell's own line when it has none.
+func mobileItemSub(it mobileItem) string {
+	if it.badge != "" && it.badge != "直播" {
+		return it.badge
+	}
+	return it.desc
+}
+
+// mobilePlayNeighbour is the video delta steps along the queue, when the feed
+// has one: what the page either side of the video shows.
+func (a *app) mobilePlayNeighbour(delta int) (mobileItem, bool) {
+	mobPlay.mu.Lock()
+	q := mobPlay.queue
+	mobPlay.mu.Unlock()
+	it, _, ok := q.near(delta)
+	return it, ok
 }
 
 // mobilePlayResolve opens a stream and lands it at after once it is ready. A
@@ -163,6 +301,7 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	mobPlay.loading = !switching
 	mobPlay.after = after
 	mobPlay.url = ""
+	mobPlay.resolve = resolve
 	mobPlay.title, mobPlay.sub = title, sub
 	if !switching {
 		mobPlay.cover = ""
@@ -303,6 +442,7 @@ func (a *app) mobilePlayClose() {
 	mobPlay.open, mobPlay.loading, mobPlay.err = false, false, ""
 	mobPlay.url, mobPlay.release, mobPlay.surface = "", nil, nil
 	mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
+	mobPlay.queue, mobPlay.qidx = nil, 0
 	mobPlay.mu.Unlock()
 	if release != nil {
 		release()
@@ -356,6 +496,9 @@ func mobileEpisodeLine(ep hg.Episode, idx int) string {
 // the stream under the chrome, the title over it, and the 选集 sheet a series
 // opens.
 func (a *app) mobilePlayerPage(c *ui.Context) {
+	// A let-go pager asked for the next video; take it before anything is
+	// read, so this frame draws the video being opened.
+	a.mobileSwipeSettle()
 	mobPlay.mu.Lock()
 	loading, errMsg, url := mobPlay.loading, mobPlay.err, mobPlay.url
 	surf, title, sub := mobPlay.surface, mobPlay.title, mobPlay.sub
@@ -410,10 +553,11 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			// painting, so everything below shows over it.
 			if surf != nil {
 				surf.view(c)
-				// The stage is a play/pause switch, as every phone player's is. It
-				// comes after the surface so it takes the taps, and before the
-				// chrome so that keeps its own.
-				mobileTapToPause(c, surf)
+				// The stage is the player's grip: a tap holds it, a swipe goes
+				// to the video either side. It comes after the surface so it
+				// takes the presses, and before the chrome so that keeps its
+				// own.
+				a.mobileSwipeStage(c, surf.toggle)
 			}
 			switch {
 			case surf != nil:
@@ -476,15 +620,86 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 		})
 }
 
-// mobileTapToPause makes the whole stage a play/pause switch. What the page
-// shows of that is the surface's own state, read as the page is built: the
-// player reports the change (OnState) and the frame follows, where reading the
-// state on the press itself answers with the one before it.
-func mobileTapToPause(c *ui.Context, surf mobileSurface) {
-	ui.Box(c.Key("mob-play-tap")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-		OnClick(func() {
-			surf.toggle()
-			c.Invalidate()
+// mobileSwipeStage is the grip over the video. It is three pages tall and rests
+// on the middle one, which is the video and draws nothing: the pages either
+// side are the feed's neighbours, their posters, so a finger sees what it is
+// pulling in. Letting go on one opens it; a press that does not move is the
+// play/pause switch.
+//
+// Being a Draggable is what makes that true. A press that moves is a drag, and
+// a drag is no click, so a swipe cannot land on the switch -- which is what it
+// did when the switch was the whole stage.
+func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
+	h := mob.h
+	if h <= 0 {
+		h = mobMinBodyH
+	}
+	prev, hasPrev := a.mobilePlayNeighbour(-1)
+	next, hasNext := a.mobilePlayNeighbour(1)
+	// A fifth of a page is a wish; anything less is a finger that brushed the
+	// video. The middle point is where it rests, so a small drag comes back.
+	wish := h / 5
+	col := ui.Column(c.Key("mob-play-swipe")).Absolute().Top(0).Left(0).
+		Width(mob.w).Height(3*h).
+		Draggable(&mobSwipe.at, ui.DraggableOptions{
+			Axis:   ui.Vertical,
+			Bounds: &ui.Rect{Y: -2 * h, H: 2 * h},
+			Snap: ui.Nearest(
+				ui.Point{Y: -2 * h},
+				ui.Point{Y: -h - wish},
+				ui.Point{Y: -h},
+				ui.Point{Y: -h + wish},
+				ui.Point{},
+			),
+		})
+	_, _, held := col.Dragged()
+	col.OnClick(func() {
+		toggle()
+		c.Invalidate()
+	})
+	// Read after Draggable: a let-go has already snapped the offset to one of
+	// the five places above, so anything off the middle is a video asked for.
+	if d := mobileSwipeStep(mobSwipe.at.Y, h); !held && d != 0 {
+		mobSwipe.want = d
+		mobSwipe.at.Y = -h
+		c.Invalidate()
+	}
+	col.Children(func() {
+		a.mobileSwipePage(c, prev, hasPrev, h, "已经是第一个")
+		// The page playing: an empty box, so the surface under it shows.
+		ui.Box(c).Width(mob.w).Height(h).Shrink(0)
+		a.mobileSwipePage(c, next, hasNext, h, "已经是最后一个")
+	})
+}
+
+// mobileSwipeStep is the video a pager offset asks for at a page height: +1 for
+// the one further on, -1 for the one before, and 0 while it rests on the video
+// playing.
+func mobileSwipeStep(at, h float32) int {
+	switch {
+	case h <= 0:
+		return 0
+	case at < -h:
+		return 1
+	case at > -h:
+		return -1
+	}
+	return 0
+}
+
+// mobileSwipePage is one of the pages either side of the video: the neighbour's
+// poster, or the end of the feed saying so rather than a black screen.
+func (a *app) mobileSwipePage(c *ui.Context, it mobileItem, ok bool, h float32, end string) {
+	ui.Box(c).Width(mob.w).Height(h).Shrink(0).Clip().Background(mobInk).
+		Children(func() {
+			if !ok {
+				ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).
+					Children(func() {
+						ui.Text(c, end).FontSize(13).TextColor(mobDim)
+					})
+				return
+			}
+			mobileCover(c, it.cover, a.mobileImages())
 		})
 }
 
@@ -702,19 +917,43 @@ func mobileSeekLanded(bar ui.Element) (float64, bool) {
 	return at, true
 }
 
-// mobilePlayFailed is a stream that would not resolve, and one way to ask again.
+// mobilePlayFailed is a stream that would not resolve, and the two ways out:
+// ask again, or leave.
 func (a *app) mobilePlayFailed(c *ui.Context, msg string) {
 	ui.Column(c.Key("mob-play-err")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		AlignItems(ui.Center).Justify(ui.Center).Gap(14).Padding(30, 0).Children(func() {
 		ui.Text(c, "播放失败").FontSize(15).FontWeight(600).TextColor(white)
 		ui.Text(c, msg).FontSize(12).TextColor(mobDim).MaxLines(4).TextAlign(ui.Center)
-		ui.Row(c).Padding(20, 9).Radius(10).Background(ui.RGBA(255, 255, 255, 0.14)).
-			OnClick(func() {
-				a.mobilePlayClose()
-			}).Children(func() {
-			ui.Text(c, "返回").FontSize(13).TextColor(white)
+		ui.Row(c).Gap(10).Children(func() {
+			ui.Row(c).Padding(20, 9).Radius(10).Background(pal.accent).
+				OnClick(func() {
+					a.mobilePlayRetry()
+				}).Children(func() {
+				ui.Text(c, "重试").FontSize(13).TextColor(white)
+			})
+			ui.Row(c).Padding(20, 9).Radius(10).Background(ui.RGBA(255, 255, 255, 0.14)).
+				OnClick(func() {
+					a.mobilePlayClose()
+				}).Children(func() {
+				ui.Text(c, "返回").FontSize(13).TextColor(white)
+			})
 		})
 	})
+}
+
+// mobilePlayRetry opens the same video again. A stream a source revoked under
+// the player, or one its CDN refused once, is a tap from playing rather than a
+// page to back out of and find again.
+func (a *app) mobilePlayRetry() {
+	mobPlay.mu.Lock()
+	resolve, title, sub := mobPlay.resolve, mobPlay.title, mobPlay.sub
+	mobPlay.mu.Unlock()
+	if resolve == nil {
+		a.mobilePlayClose()
+		return
+	}
+	log.Printf("mobPlay retry: %s", title)
+	a.mobilePlayResolve(resolve, title, sub, 0)
 }
 
 // mobileEpisodeSheet is 选集: the list as a sheet over the player, the one

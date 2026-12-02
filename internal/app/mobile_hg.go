@@ -230,7 +230,9 @@ func (a *app) mobileHGFeed(c *ui.Context) {
 		a.mobileLoading(c, "正在加载推荐…")
 		return
 	}
-	if idx := mobileStreamFeed(c, items, im, &mobHG.feed); more && !loading && cursor != "" &&
+	// 发现 is a wall of dramas, each opening its own page: nothing plays where
+	// it stands, so the pager has no feed to walk (nil).
+	if idx := a.mobileStreamFeed(c, items, im, &mobHG.feed, nil); more && !loading && cursor != "" &&
 		idx >= len(items)-3 {
 		mobileFetch(a, &mobHG.discover, cursor, a.mobileHGDiscoverPage)
 	}
