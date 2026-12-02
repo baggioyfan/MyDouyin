@@ -63,27 +63,33 @@ func OpenNativeWithOptions(context.Context, string, StreamOptions, bool) (*Live,
 	return nil, ErrNoSystemPlayer
 }
 
-func (l *Live) Play()                                  {}
-func (l *Live) Pause()                                 {}
-func (l *Live) SetSpeed(float64)                       {}
-func (l *Live) SetMuted(bool)                          {}
-func (l *Live) SetVolume(float64)                      {}
-func (l *Live) SetLoop(bool)                           {}
-func (l *Live) Sync()                                  {}
-func (l *Live) Player() *ui.VideoPlayer                { return nil }
-func (l *Live) Position() time.Duration                { return 0 }
-func (l *Live) Duration() time.Duration                { return 0 }
-func (l *Live) UntilEnd() time.Duration                { return 0 }
-func (l *Live) Seeking() bool                          { return false }
-func (l *Live) Seek(time.Duration)                     {}
-func (l *Live) Rewind() error                          { return ErrNoSystemPlayer }
-func (l *Live) UsePixels() error                       { return ErrNoSystemPlayer }
-func (l *Live) NewLayer() (*Layer, error)              { return nil, ErrNoSystemPlayer }
-func (l *Live) WaitReady() (int, int, error)            { return 0, 0, ErrNoSystemPlayer }
-func (l *Live) Frame() (ui.VideoFrame, error)           { return ui.VideoFrame{}, ErrNoSystemPlayer }
-func (l *Live) Next() (ui.VideoFrame, error)            { return ui.VideoFrame{}, ErrNoSystemPlayer }
-func (l *Live) Snapshot() (*image.RGBA, error)          { return nil, ErrNoSystemPlayer }
-func (l *Live) Close() error                            { return nil }
+func (l *Live) Play()                          {}
+func (l *Live) Pause()                         {}
+func (l *Live) SetSpeed(float64)               {}
+func (l *Live) SetMuted(bool)                  {}
+func (l *Live) SetVolume(float64)              {}
+func (l *Live) SetLoop(bool)                   {}
+func (l *Live) Sync()                          {}
+func (l *Live) Player() *ui.VideoPlayer        { return nil }
+func (l *Live) Position() time.Duration        { return 0 }
+func (l *Live) Duration() time.Duration        { return 0 }
+func (l *Live) UntilEnd() time.Duration        { return 0 }
+func (l *Live) Seeking() bool                  { return false }
+func (l *Live) Seek(time.Duration)             {}
+func (l *Live) Rewind() error                  { return ErrNoSystemPlayer }
+func (l *Live) UsePixels() error               { return ErrNoSystemPlayer }
+func (l *Live) NewLayer() (*Layer, error)      { return nil, ErrNoSystemPlayer }
+func (l *Live) WaitReady() (int, int, error)   { return 0, 0, ErrNoSystemPlayer }
+func (l *Live) Frame() (ui.VideoFrame, error)  { return ui.VideoFrame{}, ErrNoSystemPlayer }
+func (l *Live) Next() (ui.VideoFrame, error)   { return ui.VideoFrame{}, ErrNoSystemPlayer }
+func (l *Live) Snapshot() (*image.RGBA, error) { return nil, ErrNoSystemPlayer }
+func (l *Live) Close() error                   { return nil }
+
+// Loudness levelling (issue #21) is driven by the desktop engine that plays the
+// sound. On a phone the URL goes to MediaPlayer, which mixes its own audio, so
+// there is nothing here to level -- the calls are taken and ignored.
+func (l *Live) SetLoudnessNorm(bool)         {}
+func (l *Live) SetLoudnessMeta(LoudnessMeta) {}
 
 // Layer is a native view placed in the window; a phone's player draws itself.
 type Layer struct{}
@@ -96,12 +102,12 @@ func (v *Layer) PlaceIn(uintptr, ui.Rect, ui.Rect, bool, float32) error {
 	return ErrNoSystemPlayer
 }
 
-func (v *Layer) Ready() bool                { return false }
-func (v *Layer) VisibleIn(uintptr) bool     { return false }
-func (v *Layer) AttachedTo(uintptr) bool    { return false }
-func (v *Layer) Hidden() bool               { return true }
-func (v *Layer) Hide(uintptr)               {}
-func (v *Layer) Close()                     {}
+func (v *Layer) Ready() bool             { return false }
+func (v *Layer) VisibleIn(uintptr) bool  { return false }
+func (v *Layer) AttachedTo(uintptr) bool { return false }
+func (v *Layer) Hidden() bool            { return true }
+func (v *Layer) Hide(uintptr)            {}
+func (v *Layer) Close()                  {}
 
 // File is a local file the desktop decodes itself.
 type File struct{}
@@ -115,20 +121,20 @@ func (f *File) Audio() (*AudioDecoder, error) { return nil, ErrNoSystemPlayer }
 // VideoDecoder is a frame source off a local file.
 type VideoDecoder struct{}
 
-func (v *VideoDecoder) Rewind() error                     { return ErrNoSystemPlayer }
-func (v *VideoDecoder) RewindTo(time.Duration) error      { return ErrNoSystemPlayer }
-func (v *VideoDecoder) Next() (ui.VideoFrame, error)      { return ui.VideoFrame{}, ErrNoSystemPlayer }
-func (v *VideoDecoder) Close() error                      { return nil }
+func (v *VideoDecoder) Rewind() error                { return ErrNoSystemPlayer }
+func (v *VideoDecoder) RewindTo(time.Duration) error { return ErrNoSystemPlayer }
+func (v *VideoDecoder) Next() (ui.VideoFrame, error) { return ui.VideoFrame{}, ErrNoSystemPlayer }
+func (v *VideoDecoder) Close() error                 { return nil }
 
 // AudioDecoder is a sample source off a local file.
 type AudioDecoder struct{}
 
-func (a *AudioDecoder) SampleRate() int              { return 48000 }
-func (a *AudioDecoder) Channels() int                { return 2 }
-func (a *AudioDecoder) Len() int64                   { return 0 }
-func (a *AudioDecoder) SetPosition(int64) error      { return ErrNoSystemPlayer }
-func (a *AudioDecoder) Read([]float32) (int, error)  { return 0, ErrNoSystemPlayer }
-func (a *AudioDecoder) Close() error                 { return nil }
+func (a *AudioDecoder) SampleRate() int             { return 48000 }
+func (a *AudioDecoder) Channels() int               { return 2 }
+func (a *AudioDecoder) Len() int64                  { return 0 }
+func (a *AudioDecoder) SetPosition(int64) error     { return ErrNoSystemPlayer }
+func (a *AudioDecoder) Read([]float32) (int, error) { return 0, ErrNoSystemPlayer }
+func (a *AudioDecoder) Close() error                { return nil }
 
 // WarmVideo is a stream preloaded ahead of a tap. The phone's player does its
 // own buffering, so this keeps the call shape and nothing else.
