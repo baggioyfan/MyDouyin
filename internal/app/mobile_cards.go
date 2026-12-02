@@ -287,7 +287,7 @@ func (a *app) mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p 
 	}
 	ui.Box(c.Key("mob-feed")).Width(w).Height(h).Grow(1).Clip().Children(func() {
 		pages := ui.Column(c.Key("mob-feed-pages")).Absolute().Top(0).Left(0).
-			Width(w).Height(float32(n) * h).
+			Width(w).Height(float32(n)*h).
 			Draggable(&p.at, ui.DraggableOptions{
 				Axis: ui.Vertical,
 				// Every page is a place, and the first is where it starts.
@@ -349,10 +349,15 @@ func mobileStreamPage(c *ui.Context, it mobileItem, w, h float32, im *images) {
 // mobilePlayMark sits where the native player's own mark shows before it
 // starts, and is what a tap on the frame answers with until the video plays.
 func mobilePlayMark(c *ui.Context) {
+	// Painted, never taken. The mark covers the whole stage, and a box that
+	// takes the pointer swallows the very tap that would resume playback:
+	// pause once and nothing plays again. HitTest(false) keeps it a picture,
+	// so the press falls through to the stage and the video goes on.
+	still := func(x, y float32, r ui.Rect) bool { return false }
 	ui.Column(c.Key("mob-play-mark")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		AlignItems(ui.Center).Justify(ui.Center).HitTest(still).Children(func() {
 		ui.Row(c).Size(62, 62).Radius(31).Background(ui.RGBA(0, 0, 0, 0.36)).
-			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			AlignItems(ui.Center).Justify(ui.Center).HitTest(still).Children(func() {
 			ui.Icon(c, iconPlay).Size(26, 26).TextColor(mobRail)
 		})
 	})
