@@ -432,10 +432,12 @@ func mobileStreamMeta(c *ui.Context, it mobileItem) {
 }
 
 func mobileChip(c *ui.Context, text string) {
+	// As wide as its word: the column it sits in stretches its children, which
+	// drew a timer as a bar across the foot of the video.
 	ui.Row(c).Padding(mobS(10), mobS(5)).Radius(mobS(13)).Background(ui.RGBA(255, 255, 255, 0.14)).
-		Children(func() {
-			ui.Text(c, text).FontSize(mobS(11.5)).TextColor(mobRail)
-		})
+		AlignSelf(ui.Start).Children(func() {
+		ui.Text(c, text).FontSize(mobS(11.5)).TextColor(mobRail)
+	})
 }
 
 // mobileCount writes a count the way the native apps do: 1.2万, 3.4亿, or the
