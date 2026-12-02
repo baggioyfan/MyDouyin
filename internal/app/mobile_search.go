@@ -76,6 +76,7 @@ func (a *app) mobileSearchShow() {
 	mobSearch.list.reset()
 	mobSearch.scroll = ui.ScrollState{}
 	mobTVSearch.reset()
+	mobTVSrc.close()
 	a.redraw()
 }
 
@@ -85,6 +86,7 @@ func (a *app) mobileSearchHide() {
 	mobSearch.pager = nil
 	mobSearch.list.reset()
 	mobTVSearch.reset()
+	mobTVSrc.close()
 }
 
 // mobileSearchRun asks the source for what the field says. The list starts over
@@ -309,6 +311,87 @@ func (a *app) mobileSearchView(c *ui.Context) {
 			}
 		})
 		a.mobileSearchResults(c, src.label)
+		if mobSearch.mode == modeTVBox {
+			a.mobileTVSourceSheet(c, a.ensureTV())
+		}
+	})
+}
+
+// mobileTVSourceSheet is the list a merged poster opens when more than one
+// site had it: a site that cannot play the episode is a dead end, and the
+// phone has no detail page to fall back to, so the sources are the fallback.
+type mobTVSrcState struct {
+	open  bool
+	title string
+	hits  []tvbox.Vod
+}
+
+var mobTVSrc mobTVSrcState
+
+func (s *mobTVSrcState) close() { *s = mobTVSrcState{} }
+
+// mobileTVOpenMerged is what a tap on a poster does: play the one site that
+// had it, or ask which of them to play.
+func (a *app) mobileTVOpenMerged(t *tvApp, g tvbox.MergedVod) func() {
+	return func() {
+		switch len(g.Hits) {
+		case 0:
+			return
+		case 1:
+			v := g.Hits[0]
+			a.mobileTVOpenVod(t, tvbox.Site{Key: v.SiteKey, Name: v.SiteName}, v)()
+		default:
+			mobTVSrc.open = true
+			mobTVSrc.title = tvFirst(g.Title, "选一个来源")
+			mobTVSrc.hits = append([]tvbox.Vod(nil), g.Hits...)
+			a.redraw()
+		}
+	}
+}
+
+// mobileTVSourceSheet draws the veil under the list and the list itself.
+func (a *app) mobileTVSourceSheet(c *ui.Context, t *tvApp) {
+	if !mobTVSrc.open {
+		return
+	}
+	ui.Box(c.Key("mob-tvsrc-veil")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+		Background(ui.RGBA(0, 0, 0, 0.55)).OnClick(func() {
+		mobTVSrc.close()
+		a.redraw()
+	})
+	ui.Column(c.Key("mob-tvsrc")).Absolute().Left(0).Right(0).Bottom(0).
+		Padding(14, 18).Gap(2).Radius(18).
+		Background(ui.Hex("#1B1B1F")).Children(func() {
+		ui.Text(c, mobTVSrc.title).FontSize(14).FontWeight(600).TextColor(white).
+			MaxLines(1)
+		ui.Text(c, fmt.Sprintf("%d 个来源，点一个播放", len(mobTVSrc.hits))).
+			FontSize(11.5).TextColor(mobDim)
+		ui.Box(c).Height(6)
+		// A subscription can have the same series on a dozen sites: the list
+		// scrolls inside a cap rather than running off the frame.
+		listH := float32(len(mobTVSrc.hits))*45 + 8
+		if cap := mob.h * 0.55; listH > cap {
+			listH = cap
+		}
+		ui.Scroll(c.Key("mob-tvsrc-list")).Height(listH).Children(func() {
+			for i, v := range mobTVSrc.hits {
+				idx := i
+				ui.Row(c.Key("mob-tvsrc-row-"+strconv.Itoa(idx))).Height(44).Padding(12, 0).
+					Gap(8).Radius(10).AlignItems(ui.Center).Margin(0, 1).
+					Background(ui.RGBA(255, 255, 255, 0.05)).OnClick(func() {
+					v := mobTVSrc.hits[idx]
+					mobTVSrc.close()
+					a.mobileTVOpenVod(t, tvbox.Site{Key: v.SiteKey, Name: v.SiteName}, v)()
+				}).Children(func() {
+					ui.Text(c, tvFirst(v.SiteName, "来源 "+strconv.Itoa(idx+1))).
+						FontSize(13.5).TextColor(white).MaxLines(1)
+					ui.Box(c).Grow(1)
+					if v.Remarks != "" {
+						ui.Text(c, v.Remarks).FontSize(11).TextColor(mobDim).MaxLines(1)
+					}
+				})
+			}
+		})
 	})
 }
 
@@ -416,7 +499,7 @@ func (a *app) mobileTVSearchItems() []mobileItem {
 			title: tvFirst(g.Title, "未命名"),
 			desc:  mobileTVJoin(g.Year, g.Area, mobileTVSourceCount(len(g.Hits))),
 			badge: g.Remarks,
-			open:  a.mobileTVOpenVod(t, site, v),
+			open:  a.mobileTVOpenMerged(t, g),
 		})
 	}
 	return items

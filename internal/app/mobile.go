@@ -260,7 +260,7 @@ func (a *app) mobileKeys(c *ui.Context) {
 
 // mobileCanPop says whether back has somewhere to go on this frame.
 func (a *app) mobileCanPop() bool {
-	if a.mobileLoginOn() || mobPlay.open || mobSearch.open {
+	if a.mobileLoginOn() || mobPlay.open || mobSearch.open || mobTVSrc.open {
 		return true
 	}
 	return mob.detail != nil || mobPick != nil || mob.srcOpen || mob.root != 0
@@ -274,6 +274,9 @@ func (a *app) mobilePop(c *ui.Context) {
 	case a.mobileLoginOn():
 		// The sheet covers the frame; back closes it before anything under it.
 		a.mobileLoginOff()
+	case mobTVSrc.open:
+		// The sources are over the field: back puts them away first.
+		mobTVSrc.close()
 	case mobSearch.open:
 		// The field is over the frame: back puts it away first.
 		a.mobileSearchHide()
