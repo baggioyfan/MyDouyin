@@ -138,22 +138,24 @@ jobs:
       - name: 打补丁：媒体视图不吞触摸（验证用）
         run: |
           set -euo pipefail
-          k=$(ls -d "$(go env GOMODCACHE)"/github.com/margbug01/mygo@*)/internal/mobile/android/mygo/src/main/java/dev/mygo/SurfaceWindow.kt
+          k=$(ls -dt "$(go env GOMODCACHE)"/github.com/margbug01/mygo@*/internal/mobile/android/mygo/src/main/java/dev/mygo/SurfaceWindow.kt | head -1)
+          echo "SURFACE=$k"
+          grep -n 'fun takes' "$k" || echo "（文件里没有 fun takes）"
           chmod u+w "$k"
           python3 - "$k" <<'PY'
           import re, sys
           p = sys.argv[1]
           s = open(p, encoding='utf-8').read()
-          # mygo 的 takes 一行写完：可见、落在框里、不在挖掉的洞里，就把整个
-          # 手势交给这个原生窗口。换个版本换一种折行也认得，靠的是正则而不是
-          # 抄一整行——0.11.2 把它从三行并成了一行。
-          pat = re.compile(r'fun takes\(x: Int, y: Int\) = (?!window is WebWindow)([^\n]*)')
+          # 改的是「谁拿手势」这一句的守卫，不抄整行：mygo 0.11.2 把 takes
+          # 从三行并成了一行，抄整行的补丁一升级就失效。只要认得签名，后面
+          # 怎么折行都跟着走，重复执行也不会加第二遍。
+          pat = re.compile(r'fun takes\(x: Int, y: Int\) = (?!\s*window is WebWindow)')
           m = pat.search(s)
-          assert m, '未命中 takes'
-          s = s[:m.start()] + 'fun takes(x: Int, y: Int) = window is WebWindow && ' + m.group(1) + s[m.end():]
+          assert m, '未命中 takes：签名变了，看上面的 grep'
+          s = s[:m.end()] + ' window is WebWindow && ' + s[m.end():]
           open(p, 'w', encoding='utf-8').write(s)
           PY
-          grep -n 'window is WebWindow &&' "$k"
+          grep -n 'window is WebWindow' "$k"
 
       - name: 编 Go（android/arm64 或全部）
         run: |
