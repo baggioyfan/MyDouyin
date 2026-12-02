@@ -203,6 +203,12 @@ func (a *app) mobileView(c *ui.Context) {
 				a.mobilePickView(c, p)
 				return
 			}
+			// The field is a page of its own: it covers the frame the way a
+			// native app's search does, so what is under it is not drawn twice.
+			if mobSearch.open {
+				a.mobileSearchView(c)
+				return
+			}
 			if mob.root == 0 {
 				a.mobileTopBar(c)
 			}
@@ -233,7 +239,7 @@ func (a *app) mobileKeys(c *ui.Context) {
 
 // mobileCanPop says whether back has somewhere to go on this frame.
 func (a *app) mobileCanPop() bool {
-	if a.mobileLoginOn() || mobPlay.open {
+	if a.mobileLoginOn() || mobPlay.open || mobSearch.open {
 		return true
 	}
 	return mob.detail != nil || mobPick != nil || mob.srcOpen || mob.root != 0
@@ -247,6 +253,9 @@ func (a *app) mobilePop(c *ui.Context) {
 	case a.mobileLoginOn():
 		// The sheet covers the frame; back closes it before anything under it.
 		a.mobileLoginOff()
+	case mobSearch.open:
+		// The field is over the frame: back puts it away first.
+		a.mobileSearchHide()
 	case mobPlay.open && mobPlay.drawer:
 		// 选集 is over the video: back steps out of the list, not the film.
 		mobPlay.mu.Lock()
@@ -283,6 +292,19 @@ func (a *app) mobileTopBar(c *ui.Context) {
 			ui.Text(c, src.label).FontSize(15.5).FontWeight(600).TextColor(white)
 			ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(mobRail)
 		})
+		ui.Box(c).Grow(1)
+		// 搜索 sits at the far end of the line, where the native apps keep it.
+		// TVBox asks its sites one at a time and needs a pick first, so it gets
+		// no field rather than one that refuses to work.
+		if mobileSearchable(src.mode) {
+			ui.Box(c.Key("mob-topbar-search")).Size(34, 34).Radius(17).
+				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+				a.mobileSearchShow()
+			}).Children(func() {
+				ui.Icon(c, iconSearch).Size(16, 16).TextColor(mobRail)
+			})
+		}
+		ui.Box(c).Width(6)
 	})
 }
 

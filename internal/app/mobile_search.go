@@ -1,0 +1,253 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/dy"
+)
+
+// 手机搜索：当前源里的关键词搜索。
+//
+// The desktop's 引力场 is a search hub drawn around a pointer -- covers orbit
+// the field and every source answers at once. A phone has no pointer and one
+// column, so this is the page native apps draw instead: a field at the top, the
+// source's own results under it, two covers a row, a tap plays.
+//
+// The service calls are the desktop's, unchanged: the phone only adds the field
+// that was missing.
+var mobSearch struct {
+	open   bool
+	query  string
+	input  ui.Handle
+	list   mobList
+	scroll ui.ScrollState
+	mode   appMode // the source it was opened on, so switching cannot move it
+
+	// focus asks for the keyboard once per opening. AutoFocus on every build
+	// would take the field back whenever a tap moved focus elsewhere.
+	focus bool
+
+	// 抖音 and TikTok search through a pager that walks its own pages, so the
+	// walk is kept here: "" starts it over, every later page is its next step.
+	pager dy.Pager[dy.Video]
+}
+
+// mobileSearchShow opens the field on the source in use, empty.
+func (a *app) mobileSearchShow() {
+	mobSearch.open = true
+	mobSearch.mode = a.mode
+	mobSearch.query = ""
+	mobSearch.pager = nil
+	mobSearch.focus = true
+	mobSearch.list.reset()
+	mobSearch.scroll = ui.ScrollState{}
+	a.redraw()
+}
+
+// mobileSearchHide drops the page and what it found.
+func (a *app) mobileSearchHide() {
+	mobSearch.open = false
+	mobSearch.pager = nil
+	mobSearch.list.reset()
+}
+
+// mobileSearchRun asks the source for what the field says. The list starts over
+// so a second word does not append to the first one's results.
+func (a *app) mobileSearchRun() {
+	q := strings.TrimSpace(mobSearch.query)
+	mobSearch.pager = nil
+	mobSearch.list.reset()
+	if q == "" {
+		a.redraw()
+		return
+	}
+	mobileFetch(a, &mobSearch.list, "", a.mobileSearchPage(q))
+	a.redraw()
+}
+
+// mobileSearchPage is one page of the source's answer to q, in the shape every
+// paged grid already takes.
+func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	mode := mobSearch.mode
+	return func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+		switch mode {
+		case modeDouyin:
+			if a.c == nil {
+				return nil, "", false, fmt.Errorf("抖音客户端未就绪")
+			}
+			if cursor == "" || mobSearch.pager == nil {
+				mobSearch.pager = a.c.Search(q)
+			}
+			vids, err := mobSearch.pager()
+			if err != nil {
+				return nil, "", false, err
+			}
+			// An empty page is the end of the list: the pager keeps no word of it.
+			return a.mobileDYItems(vids), "next", len(vids) > 0, nil
+
+		case modeTikTok:
+			if a.tt == nil {
+				return nil, "", false, fmt.Errorf("TikTok 客户端未就绪")
+			}
+			if cursor == "" || mobSearch.pager == nil {
+				mobSearch.pager = a.tt.Search(q)
+			}
+			vids, err := mobSearch.pager()
+			if err != nil {
+				return nil, "", false, err
+			}
+			return a.mobileTTItems(vids), "next", len(vids) > 0, nil
+
+		case modeBili:
+			b := a.ensureBili()
+			if b == nil || b.svc == nil {
+				return nil, "", false, fmt.Errorf("B站客户端未就绪")
+			}
+			page := 1
+			if n, err := strconv.Atoi(cursor); err == nil && n > 0 {
+				page = n
+			}
+			vids, more, err := b.svc.Search(ctx, q, page)
+			if err != nil {
+				return nil, "", false, err
+			}
+			return a.mobileBiliItems(vids), strconv.Itoa(page + 1), more, nil
+
+		case modeYouTube:
+			y := a.ensureYT()
+			if y == nil || y.svc == nil {
+				return nil, "", false, fmt.Errorf("YouTube 客户端未就绪")
+			}
+			p, err := y.svc.Search(ctx, q, cursor)
+			if err != nil {
+				return nil, "", false, err
+			}
+			return a.mobileYTItems(p), p.Continuation, p.HasMore, nil
+
+		case modeHongguo:
+			h := a.ensureHG()
+			if h == nil || h.svc == nil {
+				return nil, "", false, fmt.Errorf("红果客户端未就绪")
+			}
+			p, err := h.svc.Search(ctx, q, cursor, nil)
+			if err != nil {
+				return nil, "", false, err
+			}
+			return a.mobileHGItems(p.Items), p.Cursor, p.HasMore, nil
+
+		case modeRenren:
+			r := a.ensureRR()
+			if r == nil || r.svc == nil {
+				return nil, "", false, fmt.Errorf("人人客户端未就绪")
+			}
+			p, err := r.svc.Search(ctx, q, cursor, 20)
+			if err != nil {
+				return nil, "", false, err
+			}
+			return a.mobileRRItems(p.Items), p.NextCursor, p.HasMore, nil
+		}
+		return nil, "", false, fmt.Errorf("%s 没有搜索", mode.String())
+	}
+}
+
+// mobileSearchable says whether the source in use has a search to open. TVBox
+// asks its sites one at a time and needs a pick first, so its field is not
+// offered rather than offered and refused.
+func mobileSearchable(mode appMode) bool {
+	switch mode {
+	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren:
+		return true
+	}
+	return false
+}
+
+// mobileSearchView is the page: the field over the source's answers.
+func (a *app) mobileSearchView(c *ui.Context) {
+	src := mobileSources[mobileSourceIndex(mobSearch.mode)]
+	ui.Column(c.Key("mob-search")).Width(mob.w).Height(mob.h).
+		Background(mobInk).Children(func() {
+		ui.Row(c.Key("mob-search-bar")).Width(mob.w).Height(58).
+			Padding(8, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c.Key("mob-search-back")).Size(34, 34).Radius(17).
+				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+				a.mobileSearchHide()
+				a.redraw()
+			}).Children(func() {
+				ui.Icon(c, iconBack).Size(16, 16).TextColor(mobRail)
+			})
+			ui.Row(c.Key("mob-search-field")).Grow(1).Height(36).Radius(18).
+				Padding(12, 0, 6, 0).Gap(6).AlignItems(ui.Center).
+				Background(ui.RGBA(255, 255, 255, 0.09)).Children(func() {
+				ui.Icon(c, iconSearch).Size(14, 14).TextColor(mobDim)
+				in := ui.TextInputBase(c.Key("mob-search-input"), &mobSearch.query).
+					Bind(&mobSearch.input).Grow(1).MinWidth(0).
+					Placeholder("搜索" + src.label).FontSize(14).Label("搜索")
+				if mobSearch.focus {
+					// The field is asking for the keyboard on the frame it
+					// opened, and stops asking once it has it.
+					in = in.AutoFocus()
+					mobSearch.focus = false
+				}
+				if in.Submitted() {
+					a.mobileSearchRun()
+				}
+				if mobSearch.query != "" {
+					ui.Box(c.Key("mob-search-clear")).Size(24, 24).Radius(12).
+						AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+						mobSearch.query = ""
+						mobSearch.list.reset()
+						a.redraw()
+					}).Children(func() {
+						ui.Icon(c, iconClose).Size(12, 12).TextColor(mobDim)
+					})
+				}
+			})
+			if mobSearch.query != "" {
+				ui.Box(c.Key("mob-search-go")).Height(34).Padding(10, 0).Radius(17).
+					AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+					a.mobileSearchRun()
+				}).Children(func() {
+					ui.Text(c, "搜索").FontSize(13.5).FontWeight(600).TextColor(white)
+				})
+			}
+		})
+		a.mobileSearchResults(c, src.label)
+	})
+}
+
+// mobileSearchResults draws what the source answered: the two-column grid the
+// rest of the phone draws, or the word for why there is none.
+func (a *app) mobileSearchResults(c *ui.Context, source string) {
+	loading, errMsg, items, _, more, cursor := mobSearch.list.snapshot()
+	q := strings.TrimSpace(mobSearch.query)
+	switch {
+	case q == "":
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
+			Gap(8).Padding(28, 0).Children(func() {
+			ui.Icon(c, iconSearch).Size(34, 34).TextColor(mobDim)
+			ui.Text(c, "搜索"+source).FontSize(15).FontWeight(600).TextColor(mobRail)
+			ui.Text(c, "输入关键词，结果会按两列铺开，点开就播。").
+				FontSize(12).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
+		})
+	case errMsg != "":
+		a.mobileError(c, errMsg, func() {
+			mobSearch.list.reset()
+			a.mobileSearchRun()
+		})
+	case len(items) == 0:
+		a.mobileLoading(c, "正在搜索…")
+	default:
+		if more && !loading && cursor != "" {
+			_, h := mob.w, mob.h-58
+			if int(mobSearch.scroll.Y/h) >= len(items)-3 {
+				mobileFetch(a, &mobSearch.list, cursor, a.mobileSearchPage(q))
+			}
+		}
+		mobileGrid(c, items, a.mobileImages(), &mobSearch.scroll)
+	}
+}
