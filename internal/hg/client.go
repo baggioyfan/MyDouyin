@@ -60,13 +60,14 @@ type clientRuntime struct {
 	remoteProfilePath string
 	// profiles is the local SDK's device store, so the playback fallback
 	// signs as the device the SDK registered, on disk or in memory.
-	profiles      sdk.ProfileStore
+	profiles       sdk.ProfileStore
 	sdk            *sdk.Client
 	remoteSDK      *sdk.Client
 	imgClient      *http.Client
 	commentClient  *http.Client
 	mediaClient    *http.Client
 	fallbackClient *http.Client
+	playbackCfg    *playbackConfigStore
 }
 
 func New(cfg Config) (*Client, error) {
@@ -140,6 +141,25 @@ func (c *Client) MediaClient() *http.Client {
 	return hc
 }
 
+func (c *Client) playbackConfigStore() *playbackConfigStore {
+	c.mu.RLock()
+	store := c.playbackCfg
+	c.mu.RUnlock()
+	return store
+}
+
+// CurrentPlaybackConfig returns the active signed/default playback route and
+// signing parameters.
+func (c *Client) CurrentPlaybackConfig() PlaybackConfig {
+	return c.playbackConfigStore().Current()
+}
+
+// RefreshPlaybackConfig fetches, verifies, and activates the latest signed
+// remote playback config immediately.
+func (c *Client) RefreshPlaybackConfig(ctx context.Context) (PlaybackConfig, error) {
+	return c.playbackConfigStore().RefreshNow(ctx)
+}
+
 func buildRuntime(cfg Config) (clientRuntime, error) {
 	signerURL := strings.TrimSpace(cfg.SignerURL)
 	signerToken := strings.TrimSpace(cfg.SignerToken)
@@ -176,6 +196,17 @@ func buildRuntime(cfg Config) (clientRuntime, error) {
 		}
 	}
 
+	var playbackCfgPath string
+	if dir := strings.TrimSpace(cfg.ProfileDir); dir != "" {
+		playbackCfgPath = filepath.Join(dir, playbackConfigFile)
+	}
+	playbackCfg := newPlaybackConfigStore(
+		cfg.PlaybackConfigURL,
+		cfg.PlaybackConfigPublicKey,
+		playbackCfgPath,
+		newPlaybackConfigHTTPClient(),
+	)
+
 	return clientRuntime{
 		profilePath:       localPath,
 		remoteProfilePath: remotePath,
@@ -186,6 +217,7 @@ func buildRuntime(cfg Config) (clientRuntime, error) {
 		commentClient:     newCommentHTTPClient(cfg.Direct),
 		mediaClient:       newMediaHTTPClient(cfg.Direct),
 		fallbackClient:    newFallbackHTTPClient(cfg.Direct),
+		playbackCfg:       playbackCfg,
 	}, nil
 }
 
@@ -270,6 +302,13 @@ func newFallbackHTTPClient(direct bool) *http.Client {
 	return &http.Client{
 		Timeout:   20 * time.Second,
 		Transport: tr,
+	}
+}
+
+func newPlaybackConfigHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout:   playbackConfigFetchTimeout,
+		Transport: cloneDefaultHTTPTransport(),
 	}
 }
 
@@ -690,36 +729,30 @@ func resolvePlaybackWith(ctx context.Context, sc *sdk.Client, episodeID string) 
 
 const maxLocalBudgetWithRemote = 10 * time.Second
 
-// ResolvePlayback asks the SDK first, which requests every episode as a
-// motion comic (1004). Content of another type answers that with
-// ErrContentUnavailable, so it is retried on the anonymous fallback under its
-// own type. A known PUGC video goes to the fallback first and skips the
-// certain miss.
+// ResolvePlayback resolves episodeID through the unified local playback route
+// table (hgsign + signed PlaybackConfig), refreshes the signed remote config
+// once on gateway empty-200 failure, and falls back to the optional remote
+// signer SDK when configured.
 func (c *Client) ResolvePlayback(ctx context.Context, episodeID string) (Playback, error) {
-	ct := c.contentType(episodeID)
-	if ct == ContentTypePUGC {
-		if pb, err := c.resolveFallbackPlayback(ctx, episodeID, ct); err == nil {
-			return pb, nil
-		}
-		if ctx.Err() != nil {
-			return Playback{}, ctx.Err()
-		}
+	if strings.TrimSpace(episodeID) == "" {
+		return Playback{}, errors.New("hg: empty episode ID")
 	}
-	pb, err := c.resolveSDKPlayback(ctx, episodeID)
-	if err == nil || !errors.Is(err, sdk.ErrContentUnavailable) || ct == ContentTypePUGC {
-		return pb, err
+	if err := ctx.Err(); err != nil {
+		return Playback{}, err
 	}
-	if fpb, ferr := c.resolveFallbackPlayback(ctx, episodeID, ct); ferr == nil {
-		return fpb, nil
-	}
-	if ctx.Err() != nil {
-		return Playback{}, ctx.Err()
-	}
-	return Playback{}, err
-}
 
-func (c *Client) resolveSDKPlayback(ctx context.Context, episodeID string) (Playback, error) {
-	localSC, remoteSC := c.playbackClients()
+	c.mu.RLock()
+	remoteSC := c.remoteSDK
+	cfgStore := c.playbackCfg
+	fallbackBase := c.fallbackBase
+	cfgURL := strings.TrimSpace(c.cfg.PlaybackConfigURL)
+	ct := c.contentTypes[episodeID]
+	c.mu.RUnlock()
+
+	if fallbackBase == "" && cfgStore != nil {
+		cfgStore.MaybeRefreshAsync()
+	}
+
 	localCtx := ctx
 	var localCancel context.CancelFunc
 	if remoteSC != nil {
@@ -731,22 +764,40 @@ func (c *Client) resolveSDKPlayback(ctx context.Context, episodeID string) (Play
 		}
 		localCtx, localCancel = context.WithTimeout(ctx, budget)
 	}
-	pb, err := resolvePlaybackWith(localCtx, localSC, episodeID)
+
+	cfg := cfgStore.Current()
+	pb, err := c.resolveLocalPlayback(localCtx, episodeID, ct, cfg)
+	if err != nil && localCtx.Err() == nil {
+		var gwErr *PlaybackGatewayError
+		if errors.As(err, &gwErr) && (fallbackBase == "" || cfgURL != "") && cfgStore != nil {
+			if newCfg, changed := cfgStore.RefreshOnFailure(localCtx); changed {
+				pb, err = c.resolveLocalPlayback(localCtx, episodeID, ct, newCfg)
+			}
+		}
+	}
 	if localCancel != nil {
 		localCancel()
 	}
-	if err != nil && remoteSC != nil && ctx.Err() == nil &&
+	if err == nil {
+		return pb, nil
+	}
+
+	if remoteSC != nil && ctx.Err() == nil &&
 		(shouldFallbackToRemoteSigner(err) || errors.Is(err, context.DeadlineExceeded)) {
-		if rpb, rerr := resolvePlaybackWith(ctx, remoteSC, episodeID); rerr == nil {
-			pb, err = rpb, nil
+		if rpb, rerr := c.resolveRemotePlayback(ctx, remoteSC, episodeID); rerr == nil {
+			return rpb, nil
 		} else {
 			err = rerr
 		}
 	}
+	return Playback{}, err
+}
+
+func (c *Client) resolveRemotePlayback(ctx context.Context, remoteSC *sdk.Client, episodeID string) (Playback, error) {
+	pb, err := resolvePlaybackWith(ctx, remoteSC, episodeID)
 	if err != nil {
 		return Playback{}, err
 	}
-
 	out := mapPlayback(pb, episodeID)
 	if pb.Protected {
 		key, kerr := sdk.ContentKey(pb)

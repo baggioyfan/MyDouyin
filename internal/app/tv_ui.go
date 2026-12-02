@@ -1543,6 +1543,12 @@ func (a *app) tvSettings(c *ui.Context, group func(string, func()), row func(str
 				a.tvSetExternalPlayer(id)
 			}
 		})
+		row("默认使用外部播放器打开", "点播影片选集后直接交给外部播放器，不再先在内置播放器里打开；直播频道不受影响", func() {
+			on := t.state.DefaultExternalPlayer
+			if ui.Switch(c.Key("tv-set-ext-default"), &on).Label("默认使用外部播放器打开开关").Changed() {
+				a.tvToggleDefaultExternal()
+			}
+		})
 	})
 	group("发现页（可选）", func() { a.tvTMDBSetting(c, t) })
 	if t.companion() != nil {

@@ -1001,6 +1001,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 				}
 			})
 		}
+		a.stageIndicator(c)
 	})
 }
 

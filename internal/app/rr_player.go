@@ -1870,6 +1870,7 @@ func (a *app) rrStage(c *ui.Context, r *rrApp, rp *rrPlayer, attachFooter bool) 
 		}
 
 		a.rrStageStatusOverlay(c, rp)
+		a.stageIndicator(c)
 
 		if a.theater && !a.fullScreen() {
 			ui.Box(c.Key("rr-theater-drag")).Absolute().Top(0).Left(0).Right(0).Height(theaterDragH).DragWindow()

@@ -28,6 +28,15 @@ const (
 	tvSaveEvery        = 5 * time.Second
 )
 
+// tvExtMode is where a VOD episode plays when 默认使用外部播放器打开 is on.
+type tvExtMode uint8
+
+const (
+	tvExtAuto    tvExtMode = iota // follow the setting
+	tvExtHanded                   // the external player has it; the built-in one stays closed
+	tvExtBuiltIn                  // the built-in player, chosen by hand or after a failed handoff
+)
+
 // tvPlayer is MyTV's active player: a VOD episode on one route, or a live
 // channel on one of its lines. Both share the stage, controls and drawer.
 type tvPlayer struct {
@@ -99,6 +108,9 @@ type tvPlayer struct {
 	startAt      time.Duration
 
 	cast *tvCast // the DLNA session, nil when not casting
+
+	ext     tvExtMode
+	extName string // the external player the episode was handed to
 
 	drawerOpen   bool
 	drawerInit   bool
@@ -403,7 +415,7 @@ func (a *app) tvEnsurePlayerResumed() {
 		return
 	}
 	tp := t.player
-	if tp.pl.vp != nil || tp.loading || tp.detailLoading || tp.errMsg != "" || tp.finished {
+	if tp.pl.vp != nil || tp.loading || tp.detailLoading || tp.errMsg != "" || tp.finished || tp.ext == tvExtHanded {
 		return
 	}
 	switch {
@@ -441,7 +453,7 @@ func (a *app) tvCheckpoint(force bool) {
 		return
 	}
 	pos := tp.currentPos()
-	if pos <= 0 {
+	if pos <= 0 && tp.ext != tvExtHanded {
 		return
 	}
 	now := time.Now()
@@ -865,6 +877,7 @@ func (a *app) tvPlayEpisodeCore(tp *tvPlayer, routeIdx, epIdx int, resume time.D
 	tp.introDone, tp.startPending = false, false
 	tp.movy4K, tp.movyLoading = false, false
 	tp.movyGen++
+	tp.ext, tp.extName = tvExtAuto, ""
 	if t.store != nil {
 		tp.skip = t.store.GetSkipRule(tp.site.Key, tp.vod.ID)
 	}
@@ -959,7 +972,8 @@ func (a *app) tvResolve(tp *tvPlayer) {
 	}()
 }
 
-// tvOpenStream opens tp's current stream address in the built-in player.
+// tvOpenStream opens tp's current stream address in the built-in player, or
+// hands a VOD episode to the external one when 默认使用外部播放器打开 is on.
 func (a *app) tvOpenStream(tp *tvPlayer, resume time.Duration) {
 	t := a.tv
 	if t == nil || t.svc == nil {
@@ -968,6 +982,11 @@ func (a *app) tvOpenStream(tp *tvPlayer, resume time.Duration) {
 	url := tp.streamURL()
 	if url == "" {
 		tp.errMsg = tvErrorText(tvbox.ErrNoPlayableURL)
+		return
+	}
+	if t.state.DefaultExternalPlayer && !tp.live && tp.cast == nil && tp.ext != tvExtBuiltIn {
+		tp.resume = max(0, resume)
+		a.tvHandoff(tp, true)
 		return
 	}
 	tp.releasePlayer()
@@ -1379,9 +1398,12 @@ func (a *app) tvHandoffLabel() string {
 }
 
 // tvHandoff opens tp's stream in the chosen external player, through the
-// loopback proxy when the stream needs headers, and pauses the built-in one.
-// Without a player it copies the address.
-func (a *app) tvHandoff(tp *tvPlayer) {
+// loopback proxy when the stream needs headers. By hand it pauses the
+// built-in player, and without an external one copies the address. When auto
+// (默认使用外部播放器打开) the episode belongs to the external player: the
+// built-in one stays closed, and a missing or failing external player falls
+// back to it.
+func (a *app) tvHandoff(tp *tvPlayer, auto bool) {
 	t := a.tv
 	if t == nil || tp == nil {
 		return
@@ -1393,15 +1415,24 @@ func (a *app) tvHandoff(tp *tvPlayer) {
 	}
 	player, ok := t.tvExternalPlayer()
 	if !ok {
+		if auto {
+			a.toast = "没有找到外部播放器，已改用内置播放器"
+			a.tvUseBuiltIn(tp)
+			return
+		}
 		_ = copyText(src)
 		a.toast = "没有找到 IINA / mpv / PotPlayer / VLC，已复制播放地址"
 		return
 	}
-	if tp.pl.vp != nil && !tp.paused {
+	if auto {
+		tp.releasePlayer()
+		tp.loading, tp.errMsg, tp.status = true, "", "正在交给 "+player.Name+"…"
+	} else if tp.pl.vp != nil && !tp.paused {
 		tp.paused = true
 		a.tvCheckpoint(true)
 		tp.pauseMedia()
 	}
+	gen, res := tp.loadGen, tp.res
 	headers := tp.headers()
 	title := tp.title()
 	if ep, ok := tp.episode(); ok && !tp.live {
@@ -1428,9 +1459,14 @@ func (a *app) tvHandoff(tp *tvPlayer) {
 		}
 		err := launch(player, target, title, headers)
 		a.post(func() {
+			current := a.tv == t && t.player == tp && tp.loadGen == gen
 			if err != nil {
 				release()
 				a.toast = "外部播放器启动失败：" + err.Error()
+				if auto && current {
+					a.toast += "，已改用内置播放器"
+					a.tvUseBuiltIn(tp)
+				}
 				return
 			}
 			if a.tv != t {
@@ -1440,8 +1476,24 @@ func (a *app) tvHandoff(tp *tvPlayer) {
 			t.releaseExtProxy()
 			t.extProxyRelease = release
 			a.toast = "已用 " + player.Name + " 打开"
+			// Leaving MyTV mid-launch bumps loadGen, but the player did open this
+			// address, so the episode is still marked handed and not relaunched.
+			if auto && t.player == tp && tp.res == res && tp.ext != tvExtBuiltIn {
+				if current {
+					tp.loading, tp.status = false, ""
+				}
+				tp.ext, tp.extName = tvExtHanded, player.Name
+				a.tvCheckpoint(true)
+			}
 		})
 	}()
+}
+
+// tvUseBuiltIn plays the episode in the built-in player from where it was,
+// overriding 默认使用外部播放器打开 until the next episode.
+func (a *app) tvUseBuiltIn(tp *tvPlayer) {
+	tp.ext, tp.extName = tvExtBuiltIn, ""
+	a.tvOpenStream(tp, tp.resume)
 }
 
 // --- Tick ---
@@ -1554,7 +1606,7 @@ func (a *app) tvWatchHeader(c *ui.Context, tp *tvPlayer) {
 			ui.Text(c, a.tvHandoffLabel()).FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
 		})
 		if ext.Clicked() {
-			a.tvHandoff(tp)
+			a.tvHandoff(tp, false)
 		}
 		if !tp.drawerOpen && iconButton(c.Key("tv-drawer-open"), iconLayers, 16, pal.muted, "展开侧栏").Clicked() {
 			tp.drawerOpen = true
@@ -1619,6 +1671,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 
 		a.tvSubtitleOverlay(c, tp, at, onOff(wantControls, float32(76), 28))
 		a.tvStageStatus(c, tp)
+		a.stageIndicator(c)
 
 		if a.theater && !a.fullScreen() {
 			ui.Box(c.Key("tv-theater-drag")).Absolute().Top(0).Left(0).Right(0).Height(theaterDragH).DragWindow()
@@ -1650,7 +1703,7 @@ func (a *app) tvSubtitleOverlay(c *ui.Context, tp *tvPlayer, at time.Duration, b
 // suggesting an external player for streams that need one.
 func (a *app) tvStageTop(c *ui.Context, tp *tvPlayer, alpha float32, active bool) bool {
 	hint := ""
-	if tp.res != nil && !tp.hintDismissed && tp.errMsg == "" {
+	if tp.res != nil && !tp.hintDismissed && tp.errMsg == "" && tp.ext != tvExtHanded {
 		hint = tp.res.NeedExternalHint
 		if hint == "" && tp.res.Parse {
 			hint = "这条线路来自解析接口，内置播放器可能无法播放；推荐用外部播放器打开"
@@ -1693,7 +1746,7 @@ func (a *app) tvStageTop(c *ui.Context, tp *tvPlayer, alpha float32, active bool
 				ui.Icon(c, iconInfo).Size(15, 15).TextColor(pal.accent)
 				ui.Text(c, hint).FontSize(12.5).TextColor(white).MaxLines(2).Grow(1).Shrink(1).MinWidth(0)
 				if tvPrimaryButton(c, "tv-ext-hint-go", a.tvHandoffLabel(), 28) {
-					a.tvHandoff(tp)
+					a.tvHandoff(tp, false)
 				}
 				if iconButton(c.Key("tv-ext-hint-close"), iconClose, 12, ui.RGBA(255, 255, 255, 0.7), "关闭提示").Clicked() {
 					tp.hintDismissed = true
@@ -1757,7 +1810,7 @@ func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 					}
 				}
 				if tp.streamURL() != "" && tvPrimaryButton(c, "tv-err-ext", a.tvHandoffLabel(), 32) {
-					a.tvHandoff(tp)
+					a.tvHandoff(tp, false)
 				}
 				if ui.Button(c.Key("tv-err-retry"), "重试").Clicked() {
 					a.tvRetry(tp)
@@ -1767,6 +1820,21 @@ func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 				}
 				if len(tp.altSources) > 1 && ui.Button(c.Key("tv-err-alt"), "换片源").Clicked() {
 					tp.drawerOpen, tp.drawerTab = true, tvDrawerEpisodes
+				}
+			})
+		})
+		return
+	}
+	if tp.ext == tvExtHanded && tp.pl.vp == nil && !tp.loading {
+		ui.Column(c.Key("tv-ext-handed")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(24).Gap(14).
+			Background(ui.RGBA(0, 0, 0, 0.6)).ZIndex(14).Children(func() {
+			ui.Text(c, "已交由 "+tp.extName+" 打开").FontSize(15).FontWeight(600).TextColor(white)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				if tvPrimaryButton(c, "tv-ext-builtin", "改用内置播放器", 32) {
+					a.tvUseBuiltIn(tp)
+				}
+				if ui.Button(c.Key("tv-ext-again"), "重新外部打开").Clicked() {
+					a.tvHandoff(tp, true)
 				}
 			})
 		})
@@ -1860,7 +1928,7 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 			}
 			ui.Box(c).Grow(1)
 			if show[tvBarExt] && chip(c.Key("tv-ext"), a.tvHandoffLabel(), true).Clicked() {
-				a.tvHandoff(tp)
+				a.tvHandoff(tp, false)
 			}
 			if show[tvBarCast] {
 				a.tvCastMenu(c, tp)

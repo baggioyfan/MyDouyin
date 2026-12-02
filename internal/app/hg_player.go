@@ -1586,6 +1586,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		}
 
 		a.hgStageStatusOverlay(c, hp)
+		a.stageIndicator(c)
 
 		// 网页全屏 draws no top bar: the stage's top edge moves the window.
 		if a.theater && !a.fullScreen() {

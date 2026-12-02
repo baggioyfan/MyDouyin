@@ -683,6 +683,14 @@ func TestStoreLibrariesAndPrefs(t *testing.T) {
 	if !s.LoadState().AdsFiltered() {
 		t.Fatal("ad filtering should default on")
 	}
+	if st := s.LoadState(); st.DefaultExternalPlayer {
+		t.Fatal("external player should default off")
+	} else {
+		st.DefaultExternalPlayer = true
+		if err := s.SaveState(st); err != nil || !NewStore(dir).LoadState().DefaultExternalPlayer {
+			t.Fatalf("default external player not persisted: %v", err)
+		}
+	}
 	lib, st, err := s.AddLibrary(RemoteLibrary{Kind: RemoteWebDAV, BaseURL: " nas.local:5005/dav/ ", Username: "u", Password: "p", RootPath: `影视\`})
 	if err != nil {
 		t.Fatal(err)

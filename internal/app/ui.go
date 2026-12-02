@@ -122,7 +122,7 @@ func (a *app) view(c *ui.Context) {
 	rrInputFocused := a.mode == modeRenren && a.rr != nil &&
 		(c.Focused(a.rr.searchBox) || c.Focused(a.rr.mobileBox) || c.Focused(a.rr.smsCodeBox))
 	tvInputFocused := a.mode == modeTVBox && a.tv != nil && a.tv.inputFocused(c)
-	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.hubUI.open
+	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.hubUI.open
 	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
 	if !modalOpen && !textFocused {
 		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
@@ -133,7 +133,7 @@ func (a *app) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.Key6, func() { a.switchMode(modeRenren) })
 		c.OnShortcut(ui.Cmd, ui.Key7, func() { a.switchMode(modeTVBox) })
 	}
-	if a.isShortVideo() && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused {
+	if a.isShortVideo() && !giftOpen && !a.relations.open && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused {
 		letters := !modalOpen && !textFocused
 		onArrow(c, ui.KeyDown, letters, func() { a.step(1) })
 		onArrow(c, ui.KeyUp, letters, func() { a.step(-1) })
@@ -143,8 +143,6 @@ func (a *app) view(c *ui.Context) {
 		onArrow(c, ui.KeyUp, true, func() { a.hgStepEpisode(-1) })
 	}
 	if a.biliPlaying() && !modalOpen && !textFocused {
-		onArrow(c, ui.KeyLeft, true, func() { a.biliSeekRelative(-5 * time.Second) })
-		onArrow(c, ui.KeyRight, true, func() { a.biliSeekRelative(5 * time.Second) })
 		onArrow(c, ui.KeyDown, true, func() { a.biliStepPart(1) })
 		onArrow(c, ui.KeyUp, true, func() { a.biliStepPart(-1) })
 	}
@@ -166,37 +164,16 @@ func (a *app) view(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() { a.pickSeeThrough(a.seeThrough - 0.1) })
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() { a.pickSeeThrough(a.seeThrough + 0.1) })
 	root := ui.Box(c).Fill()
-	if a.isShortVideo() && !giftOpen && !a.picViewer.open && !a.upd.dialogOpen && !liveInputFocused && !commentInputFocused && !c.Focused(a.searchBox) && !c.Focused(a.shareBox) && !c.Focused(a.dmBox) {
-		// Space pauses wherever the focus is, as in MySpotify: on the box
+	shortVideoBlocked := giftOpen || a.relations.open || a.picViewer.open || a.upd.dialogOpen || liveInputFocused || commentInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
+	if toggle := a.playPause(modalOpen || textFocused, shortVideoBlocked); toggle != nil {
+		// 播放/暂停 works wherever the focus is, as in MySpotify: on the box
 		// around everything it comes before a button the pointer focused,
-		// which would take it as a click; on the window, as nothing has
+		// which would take Space as a click; on the window, as nothing has
 		// the focus.
-		root.OnShortcut(0, ui.KeySpace, a.toggle)
-		c.OnShortcut(0, ui.KeySpace, a.toggle)
-	}
-	if a.hgPlaying() && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.hgTogglePlay)
-		c.OnShortcut(0, ui.KeySpace, a.hgTogglePlay)
-	}
-	if a.biliPlaying() && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.biliTogglePlay)
-		c.OnShortcut(0, ui.KeySpace, a.biliTogglePlay)
-	}
-	if a.biliLivePlaying() && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.biliToggleLivePlay)
-		c.OnShortcut(0, ui.KeySpace, a.biliToggleLivePlay)
-	}
-	if a.ytPlaying() && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.ytTogglePlay)
-		c.OnShortcut(0, ui.KeySpace, a.ytTogglePlay)
-	}
-	if a.rrPlaying() && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.rrTogglePlay)
-		c.OnShortcut(0, ui.KeySpace, a.rrTogglePlay)
-	}
-	if (a.tvPlaying() || a.tvLivePlaying()) && !modalOpen && !textFocused {
-		root.OnShortcut(0, ui.KeySpace, a.tvTogglePlay)
-		c.OnShortcut(0, ui.KeySpace, a.tvTogglePlay)
+		for _, k := range a.bound(actPlayPause).combos {
+			root.OnShortcut(k.mods, k.key, toggle)
+			c.OnShortcut(k.mods, k.key, toggle)
+		}
 	}
 	root.Children(func() {
 		if a.mode == modeHongguo {
@@ -370,6 +347,7 @@ func (a *app) view(c *ui.Context) {
 	a.picViewerDialog(c) // comment pictures, of whichever mode
 	if a.isShortVideo() {
 		a.commentGroupDialog(c)
+		a.relationsDialog(c)
 		if a.liveChat != nil && a.liveChat.gifts.open && p.idx < len(p.list) {
 			a.liveGiftDialog(c, a.liveChat, p.list[p.idx].v.Author)
 		}
@@ -398,6 +376,7 @@ func (a *app) view(c *ui.Context) {
 		a.tvSubDialog(c)
 	}
 	a.hubOverlay(c) // 历史 / 全部来源搜索, over whichever mode shows
+	a.indicatorElsewhere(c)
 	if a.toast != "" {
 		c.Toast(a.toast)
 		a.toast = ""
@@ -624,45 +603,11 @@ func (a *app) profileHeader(c *ui.Context, u dy.User, isSelf bool) {
 			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, u.Name).FontSize(20).FontWeight(700).TextColor(pal.strong).SingleLine().Shrink(1).MinWidth(0)
 				if !isSelf && u.ID != "" && u.ID != a.me.ID {
-					status := a.followStatus(u.ID, u.FollowStatus)
-					busy := a.followBusy[u.ID]
-					followed := status > 0
-					label := "关注"
-					if status == 2 {
-						label = "互相关注"
-					} else if followed {
-						label = "已关注"
-					}
-					fb := ui.ButtonBase(c.Key("profile-follow:" + u.ID)).Height(32).PaddingX(16).Gap(5).Radius(8).
-						AlignItems(ui.Center).FocusRing(false).Label(onOff(followed, "取消关注", "关注"))
-					if followed {
-						text := label
-						if fb.Hovered() && !busy {
-							text = "取消关注"
-						}
-						fb.Background(onOff(fb.Hovered(), pal.press, pal.hover)).Border(1, pal.pillBorder).Children(func() {
-							ui.Text(c, text).FontSize(13).FontWeight(600).TextColor(pal.text).SingleLine()
-						})
-					} else {
-						fb.Background(onOff(fb.Hovered(), pal.accent.Alpha(0.9), pal.accent)).Children(func() {
-							ui.Icon(c, iconPlus).Size(13, 13).TextColor(white)
-							ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(white).SingleLine()
-						})
-					}
-					if busy {
-						fb.Opacity(0.55)
-					} else if fb.Clicked() {
-						a.toggleFollow(u.ID, u.UID, u.Name, u.FollowStatus)
-					}
+					a.followPill(c, u.ID, u.UID, u.Name, u.FollowStatus)
 				}
 			})
 			ui.Row(c).Gap(18).Children(func() {
-				for _, kv := range [][2]string{{"关注", count(u.Following)}, {"粉丝", count(u.Followers)}, {"获赞", count(u.Liked)}} {
-					ui.Row(c).Gap(5).AlignItems(ui.Baseline).Children(func() {
-						ui.Text(c, kv[0]).FontSize(13).TextColor(pal.muted)
-						ui.Text(c, kv[1]).FontSize(15).FontWeight(700).TextColor(pal.text)
-					})
-				}
+				a.accountCounts(c, u, isSelf, 13, 15)
 			})
 			var ids []string
 			if u.Handle != "" {
@@ -684,6 +629,63 @@ func (a *app) profileHeader(c *ui.Context, u dy.User, isSelf bool) {
 			}
 		})
 	})
+}
+
+// followPill follows or unfollows secUID, labelled as Douyin's is: 关注,
+// or 已关注 and 互相关注, which turn to 取消关注 under the pointer.
+func (a *app) followPill(c *ui.Context, secUID, uid, name string, fallback int) {
+	status := a.followStatus(secUID, fallback)
+	busy := a.followBusy[secUID]
+	followed := status > 0
+	label := "关注"
+	if status == 2 {
+		label = "互相关注"
+	} else if followed {
+		label = "已关注"
+	}
+	fb := ui.ButtonBase(c.Key("follow-pill:" + secUID)).Height(32).PaddingX(16).Gap(5).Radius(8).
+		AlignItems(ui.Center).FocusRing(false).Label(onOff(followed, "取消关注", "关注"))
+	if followed {
+		text := label
+		if fb.Hovered() && !busy {
+			text = "取消关注"
+		}
+		fb.Background(onOff(fb.Hovered(), pal.press, pal.hover)).Border(1, pal.pillBorder).Children(func() {
+			ui.Text(c, text).FontSize(13).FontWeight(600).TextColor(pal.text).SingleLine()
+		})
+	} else {
+		fb.Background(onOff(fb.Hovered(), pal.accent.Alpha(0.9), pal.accent)).Children(func() {
+			ui.Icon(c, iconPlus).Size(13, 13).TextColor(white)
+			ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(white).SingleLine()
+		})
+	}
+	if busy {
+		fb.Opacity(0.55)
+	} else if fb.Clicked() {
+		a.toggleFollow(secUID, uid, name, fallback)
+	}
+}
+
+// accountCounts is u's 关注, 粉丝 and 获赞, in a row the caller lays out.
+// On the signed-in account's own, a press on 关注 or 粉丝 lists them.
+func (a *app) accountCounts(c *ui.Context, u dy.User, own bool, nameSize, numSize float32) {
+	for i, kv := range [][2]string{{"关注", count(u.Following)}, {"粉丝", count(u.Followers)}, {"获赞", count(u.Liked)}} {
+		body := func(name, num ui.Color) {
+			ui.Text(c, kv[0]).FontSize(nameSize).TextColor(name)
+			ui.Text(c, kv[1]).FontSize(numSize).FontWeight(700).TextColor(num)
+		}
+		tab := relationTab(i)
+		if !own || tab > relFollowers {
+			ui.Row(c).Gap(4).AlignItems(ui.Baseline).Children(func() { body(pal.muted, pal.text) })
+			continue
+		}
+		b := ui.ButtonBase(c.Key("count:" + kv[0])).Row().Gap(4).AlignItems(ui.Baseline).FocusRing(false).
+			Label("查看" + kv[0]).Cursor(ui.CursorPointer)
+		b.Children(func() { body(onOff(b.Hovered(), pal.text, pal.muted), onOff(b.Hovered(), pal.accent, pal.text)) })
+		if b.Clicked() {
+			a.openRelations(tab)
+		}
+	}
 }
 
 // avatar is an account's picture in a circle, or its name's first character
@@ -1199,6 +1201,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		a.controls(c, s, at, bounds.W, alpha, wantControls)
 		a.boostBadge(c)
+		a.stageIndicator(c)
 	})
 }
 
@@ -1609,7 +1612,9 @@ func (a *app) danmakuInput(c *ui.Context, s *slot) {
 // the pointer a play button and a close one. Escape closes it.
 func (a *app) pipView(c *ui.Context) {
 	c.OnShortcut(0, ui.KeyEscape, func() { a.setPip(false); a.redraw() })
-	c.OnShortcut(0, ui.KeySpace, func() { a.toggle(); a.redraw() })
+	for _, k := range a.bound(actPlayPause).combos {
+		c.OnShortcut(k.mods, k.key, func() { a.toggle(); a.redraw() })
+	}
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() { a.pickSeeThrough(a.seeThrough - 0.1); a.redraw() })
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() { a.pickSeeThrough(a.seeThrough + 0.1); a.redraw() })
 	t := *ui.DarkTheme()

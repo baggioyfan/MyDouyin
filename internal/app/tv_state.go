@@ -2436,6 +2436,13 @@ func (a *app) tvSetExternalPlayer(id string) {
 	t.saveState()
 }
 
+func (a *app) tvToggleDefaultExternal() {
+	t := a.ensureTV()
+	t.state.DefaultExternalPlayer = !t.state.DefaultExternalPlayer
+	t.saveState()
+	a.toast = onOff(t.state.DefaultExternalPlayer, "点播影片会直接用外部播放器打开，直播仍用内置播放器", "已改回内置播放器播放")
+}
+
 // tvPickExternalPlayer lets the user point at a player installed where
 // detection does not look, as a portable mpv, and makes it the one used.
 func (a *app) tvPickExternalPlayer() {

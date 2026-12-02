@@ -753,7 +753,7 @@ func TestTVExternalPlayerHandoff(t *testing.T) {
 	copyText = func(s string) error { copied = append(copied, s); return nil }
 	defer func() { copyText = oldCopy }()
 	a.tv.extPlayers = nil
-	a.tvHandoff(tp)
+	a.tvHandoff(tp, false)
 	if len(copied) != 1 || copied[0] != svc.play.URL {
 		t.Fatalf("copied = %v", copied)
 	}
@@ -763,7 +763,7 @@ func TestTVExternalPlayerHandoff(t *testing.T) {
 	if a.tvHandoffLabel() != "用 IINA 打开" {
 		t.Fatalf("label = %q", a.tvHandoffLabel())
 	}
-	a.tvHandoff(tp)
+	a.tvHandoff(tp, false)
 	if !tp.paused {
 		t.Fatal("built-in player kept playing during handoff")
 	}
@@ -785,6 +785,118 @@ func TestTVExternalPlayerHandoff(t *testing.T) {
 		t.Fatalf("loopback proxy status = %d", resp.StatusCode)
 	}
 	waitTV(t, a, tt, "proxy kept", func() bool { return a.tv.extProxyRelease != nil })
+}
+
+// With 默认使用外部播放器打开 on, a VOD episode goes straight to the external
+// player without opening the built-in one, stays handed off across a mode
+// switch, switches back on request, and live channels still play built in.
+func TestTVDefaultExternalPlayer(t *testing.T) {
+	svc := newFakeTVService()
+	svc.play.Headers, svc.play.Subs = nil, nil
+	a, tt, opened := newTVTestApp(t, svc)
+	launched := make(chan string, 4)
+	a.launchExternalPlayer = func(p tvbox.ExternalPlayer, url, _ string, _ map[string]string) error {
+		launched <- p.Name + "|" + url
+		return nil
+	}
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tv.extPlayers = []tvbox.ExternalPlayer{{ID: "iina", Name: "IINA"}}
+	tvOpenSettings(t, a, tt)
+	tvClickScrolled(t, a, tt, "默认使用外部播放器打开开关")
+	a.settingsOpen = false
+	if !tvbox.NewStore(a.tvDir()).LoadState().DefaultExternalPlayer {
+		t.Fatal("toggle not persisted")
+	}
+
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1", Title: "漫长的季节"})
+	waitTV(t, a, tt, "handed off", func() bool { return a.tv.player != nil && a.tv.player.ext == tvExtHanded })
+	tp := a.tv.player
+	if got := <-launched; got != "IINA|http://cdn/ep.m3u8" {
+		t.Fatalf("launched %q", got)
+	}
+	if n := len(opened.urls); n != 0 || tp.pl.vp != nil {
+		t.Fatalf("built-in player opened %d streams", n)
+	}
+	if !tt.HasText("已交由 IINA 打开") {
+		t.Fatalf("stage placeholder missing: %v", tt.Texts())
+	}
+	if h, ok := a.tv.store.LookupHistory("alist", "v1"); !ok || h.EpisodeIdx != 0 {
+		t.Fatalf("history = %+v ok=%v", h, ok)
+	}
+
+	a.switchMode(modeDouyin)
+	a.switchMode(modeTVBox)
+	if tp.loading || len(launched) != 0 || tp.ext != tvExtHanded {
+		t.Fatal("returning to MyTV launched the external player again")
+	}
+
+	if err := tt.Click("改用内置播放器"); err != nil {
+		t.Fatal(err)
+	}
+	waitTV(t, a, tt, "built-in", func() bool { return tp.pl.vp != nil })
+	if url, vod, _, _ := opened.last(); url != "http://cdn/ep.m3u8" || !vod || len(launched) != 0 {
+		t.Fatalf("built-in opened %q vod=%v", url, vod)
+	}
+
+	a.tvPlayEpisode(0, 1, 0)
+	waitTV(t, a, tt, "next episode handed off", func() bool { return tp.ext == tvExtHanded && tp.epIdx == 1 })
+	<-launched
+
+	a.tvPop()
+	a.tvSelectRoot(tvRootLive)
+	waitTV(t, a, tt, "live groups", func() bool { return a.tv.liveLoaded })
+	a.tvOpenLive(tvbox.LiveChannel{Name: "浙江卫视", URLs: []string{"http://good/zj.m3u8"}})
+	waitTV(t, a, tt, "live built-in", func() bool { return a.tv.player != nil && a.tv.player.pl.vp != nil })
+	if url, vod, _, _ := opened.last(); url != "http://good/zj.m3u8" || vod || len(launched) != 0 {
+		t.Fatalf("live opened %q vod=%v launched=%d", url, vod, len(launched))
+	}
+}
+
+// A missing or failing external player falls back to the built-in one, but
+// the failure of a launch the user has moved on from changes nothing.
+func TestTVDefaultExternalPlayerFallback(t *testing.T) {
+	svc := newFakeTVService()
+	svc.play.Headers, svc.play.Subs = nil, nil
+	a, tt, opened := newTVTestApp(t, svc)
+	ep1, ep2 := make(chan error), make(chan error)
+	a.launchExternalPlayer = func(_ tvbox.ExternalPlayer, _, title string, _ map[string]string) error {
+		if strings.HasSuffix(title, "第2集") {
+			return <-ep2
+		}
+		return <-ep1
+	}
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tvToggleDefaultExternal()
+
+	a.tv.extPlayers = nil
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1"})
+	waitTV(t, a, tt, "no player: built-in", func() bool { return a.tv.player != nil && a.tv.player.pl.vp != nil })
+	tp := a.tv.player
+	if !tt.HasText("没有找到外部播放器，已改用内置播放器") || tp.ext != tvExtBuiltIn {
+		t.Fatalf("texts %v ext=%d", tt.Texts(), tp.ext)
+	}
+
+	a.tv.extPlayers = []tvbox.ExternalPlayer{{ID: "mpv", Name: "mpv"}}
+	a.tvPlayEpisode(0, 1, 0)
+	waitTV(t, a, tt, "launching ep2", func() bool { return tp.loading && tp.pl.vp == nil && tp.res != nil })
+	opens := len(opened.urls)
+	a.tvPlayEpisode(0, 0, 0) // the user picks another episode while ep2 launches
+	waitTV(t, a, tt, "launching ep1", func() bool { return tp.loading && tp.res != nil && tp.epIdx == 0 })
+	ep2 <- errors.New("ep2 crashed")
+	waitTV(t, a, tt, "stale failure", func() bool { return tt.HasText("外部播放器启动失败：ep2 crashed") })
+	if tt.HasText("ep2 crashed，已改用内置播放器") || tp.ext != tvExtAuto || len(opened.urls) != opens {
+		t.Fatal("a stale launch failure opened the built-in player")
+	}
+
+	ep1 <- errors.New("exec: mpv not found")
+	waitTV(t, a, tt, "fallback", func() bool { return tp.pl.vp != nil })
+	if !tt.HasText("mpv not found，已改用内置播放器") || tp.ext != tvExtBuiltIn || len(opened.urls) != opens+1 {
+		t.Fatalf("texts %v ext=%d", tt.Texts(), tp.ext)
+	}
 }
 
 // A live channel opens as a live stream, falls over to its next line when one
@@ -948,7 +1060,7 @@ func TestTVRealEndToEndAlistT4Flow(t *testing.T) {
 		handMu.Unlock()
 		return nil
 	}
-	a.tvHandoff(tp)
+	a.tvHandoff(tp, false)
 	waitTV(t, a, tt, "handoff proxy ready", func() bool {
 		handMu.Lock()
 		defer handMu.Unlock()

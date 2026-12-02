@@ -96,6 +96,25 @@ type proxyRoute struct {
 	headETag   string
 	headMod    string
 	headRanges bool
+	// headRest is the preflight's body past headData, which the first read
+	// past the head continues instead of waiting on the upstream again (#28).
+	// It waits as long as the route lives: a preloaded video's turn may come
+	// minutes later. Guarded by mu; whoever takes it closes it.
+	headRest io.ReadCloser
+}
+
+func (r *proxyRoute) takeHeadRest() io.ReadCloser {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b := r.headRest
+	r.headRest = nil
+	return b
+}
+
+func (r *proxyRoute) dropHeadRest() {
+	if b := r.takeHeadRest(); b != nil {
+		b.Close()
+	}
 }
 
 type streamProxy struct {
@@ -497,7 +516,11 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		// player, and cache the initial HLS playlist so the player's first GET is free.
 		probeCtx, probeCancel := context.WithTimeout(ctx, 8*time.Second)
 		defer probeCancel()
-		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, source, nil)
+		// The request lives with the route, so that a VOD's body can outlast
+		// the preflight (headRest); until detached, the probe's deadline ends it.
+		reqCtx, reqCancel := context.WithCancel(routeCtx)
+		detach := context.AfterFunc(probeCtx, reqCancel)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, source, nil)
 		if err != nil {
 			routeCancel()
 			return "", nil, err
@@ -508,7 +531,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		wantManifest := ext == ".m3u8" || ext == ".mpd"
 		if !wantManifest {
 			if vod {
-				req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", vodHeadCacheSize-1))
+				req.Header.Set("Range", "bytes=0-")
 			} else {
 				req.Header.Set("Range", "bytes=0-0")
 			}
@@ -600,7 +623,6 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			if resp.StatusCode == http.StatusPartialContent {
 				total, hasTotal := parseContentRangeTotal(resp.Header.Get("Content-Range"))
 				head, rerr := io.ReadAll(io.LimitReader(resp.Body, vodHeadCacheSize))
-				resp.Body.Close()
 				if rerr == nil && len(head) > 0 && hasTotal && total > 0 {
 					route.headData = head
 					route.headTotal = total
@@ -612,6 +634,12 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 					if finalURL := resp.Request.URL.String(); finalURL != "" {
 						route.source = finalURL
 					}
+					if int64(len(head)) < total && wholeResponse(resp) && detach() {
+						route.headRest = resp.Body
+					}
+				}
+				if route.headRest == nil {
+					resp.Body.Close()
 				}
 			} else if resp.StatusCode == http.StatusOK && resp.ContentLength > 0 && resp.ContentLength <= vodHeadCacheSize {
 				head, rerr := io.ReadAll(io.LimitReader(resp.Body, vodHeadCacheSize))
@@ -628,12 +656,14 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				resp.Body.Close()
 			}
 			if isNonMediaTextHead(route.headType, route.headData) {
+				route.dropHeadRest()
 				routeCancel()
 				return "", nil, errors.New("media: upstream returned non-media text instead of video")
 			}
 			if !route.isLAN && isMKVHeader(route.headData) {
 				if plan, merr := newMKVPlan(probeCtx, client, route.source, hdrs, route.headData, route.headTotal); merr == nil && plan != nil {
 					route.mkvPlan = plan
+					route.dropHeadRest()
 					route.headData = nil
 					route.headTotal = 0
 					ext = ".m3u8"
@@ -647,6 +677,9 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			}
 		} else {
 			resp.Body.Close()
+		}
+		if route.headRest != nil {
+			context.AfterFunc(routeCtx, route.dropHeadRest)
 		}
 	}
 
@@ -1114,13 +1147,25 @@ func (p *streamProxy) serveCachedHead(w http.ResponseWriter, r *http.Request, ro
 	if !route.headRanges {
 		return false
 	}
-	// Stream cached head bytes immediately (0 ms TTFB), then fetch only the tail.
+	// Stream cached head bytes immediately (0 ms TTFB), then the tail: the
+	// preflight's connection where it still runs on, else a request of its own.
 	writeMeta(reqLen)
 	if _, err := w.Write(route.headData[start:headLen]); err != nil {
 		return true
 	}
 	if fl, ok := w.(http.Flusher); ok {
 		fl.Flush()
+	}
+	pos := headLen
+	if rest := route.takeHeadRest(); rest != nil {
+		n, _ := io.CopyN(w, rest, end-pos+1)
+		rest.Close()
+		pos += n
+		// Short of end, the upstream dropped the connection while it
+		// waited, or the player left: ask again from where it got to.
+		if pos > end || r.Context().Err() != nil {
+			return true
+		}
 	}
 	reqCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -1134,17 +1179,17 @@ func (p *streamProxy) serveCachedHead(w http.ResponseWriter, r *http.Request, ro
 	for k, v := range route.headers {
 		upReq.Header.Set(k, v)
 	}
-	upReq.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", headLen, end))
+	upReq.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", pos, end))
 	resp, err := fetch(route.client, upReq)
 	if err != nil {
 		return true
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusPartialContent {
-		_, _ = io.CopyN(w, resp.Body, end-headLen+1)
+		_, _ = io.CopyN(w, resp.Body, end-pos+1)
 	} else if resp.StatusCode == http.StatusOK {
-		if _, err := io.CopyN(io.Discard, resp.Body, headLen); err == nil {
-			_, _ = io.CopyN(w, resp.Body, end-headLen+1)
+		if _, err := io.CopyN(io.Discard, resp.Body, pos); err == nil {
+			_, _ = io.CopyN(w, resp.Body, end-pos+1)
 		}
 	}
 	return true

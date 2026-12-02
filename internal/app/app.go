@@ -271,9 +271,13 @@ type app struct {
 
 	searchBox ui.Handle
 	toast     string    // a message to show once
+	indicator indicator // the speed or volume a key set, in the stage's middle (#26)
 	me        dy.User   // the account logged in, once known
 	follows   []dy.User // the accounts it follows, atop 关注
 	followMsg string    // why they did not load
+
+	dySync, ttSync accountSync    // when each platform's account and follows were last fetched (platform.go)
+	relations      relationDialog // the 关注 / 粉丝 lists, opened from the counts (orbit.go)
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
@@ -304,7 +308,11 @@ type app struct {
 	sugSeq int  // the search box's changes, the last of which a suggestion waits for
 	dms    *dms // the direct messages open beside the page, or nil
 
-	speed          float64       // 1 as recorded
+	speed          float64     // 1 as recorded
+	speedStep      float64     // 调速步进, one of speedSteps; 0 for the default
+	keys           keyBindings // every action's keys (shortcuts.go); zero for the defaults
+	keyOverrides   map[string]string
+	keyRec         *keyRecording // 快捷键 waiting for a key, nil otherwise
 	speedBits      atomic.Uint64 // speed for the decoders
 	fwd            forward       // → held down (shortcuts.go)
 	autoNext       bool          // 连播: the next video once one ends, rather than again
@@ -669,6 +677,11 @@ func (a *app) toggleFollow(secUID, uid, name string, fallback int) {
 				}
 			} else {
 				a.toast = "已取消关注"
+			}
+			// 关注's list has changed: fetched now, or as 关注 is next entered.
+			if a.isTikTok() == isTT {
+				a.accountSync().follows.at = time.Time{}
+				a.refreshFollows()
 			}
 		})
 	}()
@@ -1090,12 +1103,16 @@ func (a *app) toggleAlwaysOnTop() {
 	a.toast = onOff(a.alwaysOnTop, "已置顶窗口，"+seeThroughKeyName+" 调透明度", "已取消置顶")
 }
 
-// setSpeed plays every video at s, and the ones to come.
+// minSpeed and maxSpeed bound the speed; the menus' speeds are presets in it.
+const minSpeed, maxSpeed = 0.25, 4.0
+
+// setSpeed plays every video at s, kept within the bounds to the hundredth,
+// and the ones to come. What is not a speed plays at 1x.
 func (a *app) setSpeed(s float64) {
-	if !slices.Contains(speeds, s) {
+	if math.IsNaN(s) || math.IsInf(s, 0) || s <= 0 {
 		s = 1
 	}
-	a.speed = s
+	a.speed = math.Round(min(max(s, minSpeed), maxSpeed)*100) / 100
 	a.applyRate()
 }
 
@@ -1807,6 +1824,10 @@ func (a *app) escape() {
 		a.group.open = false
 		return
 	}
+	if a.relations.open {
+		a.relations.open = false
+		return
+	}
 	if a.sheet != nil && a.sheet.draft.emojiOpen {
 		a.sheet.draft.emojiOpen = false
 		return
@@ -2155,6 +2176,10 @@ func picksPage(c *dy.Client, title string, id int) *page {
 // shown; pressed with pages over it, r alone; r shown already, it is
 // refreshed, as Douyin's sidebar does pressed again; the dock does the same.
 func (a *app) root(r *page) {
+	if r == a.follow || r == a.ttFollow { // who is followed may have changed elsewhere
+		a.refreshMe()
+		a.refreshFollows()
+	}
 	if len(a.pages) == 1 && a.cur() == r {
 		if r.grid && r.playing {
 			a.back() // to the covers first
@@ -2227,19 +2252,10 @@ func (a *app) loadAccount() {
 		later, _ := a.c.WatchLater()() // the first page, enough to mark most
 		unread, _ := a.c.Unread()
 		if err == nil {
-			next := a.c.Following(me.ID)
-			for {
-				page, perr := next()
-				if perr != nil {
-					err = perr
-				}
-				if perr != nil || len(page) == 0 {
-					break
-				}
-				us = append(us, page...)
-			}
+			us, err = allUsers(a.c.Following(me.ID))
 		}
 		a.post(func() {
+			a.setFollows(false, us, err)
 			if a.isTikTok() {
 				if a.dySnap == nil {
 					a.dySnap = &platformSnapshot{}
@@ -2262,7 +2278,7 @@ func (a *app) loadAccount() {
 				}
 				return
 			}
-			a.me, a.follows, a.unread = me, us, unread
+			a.me, a.unread = me, unread
 			if me.ID != "" {
 				a.resumeWatched(me.ID)
 			}
@@ -2286,9 +2302,6 @@ func (a *app) loadAccount() {
 					"稍后再看": list("稍后再看", a.c.WatchLater),
 				}
 				a.mineTab = "作品"
-			}
-			if err != nil {
-				a.followMsg = "关注列表没载入：" + err.Error()
 			}
 		})
 	}()

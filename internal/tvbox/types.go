@@ -327,6 +327,10 @@ type State struct {
 	CompanionJavaPath string              `json:"companionJavaPath,omitempty"`
 	CompanionURL      string              `json:"companionUrl,omitempty"`
 	PanCookies        map[string]string   `json:"panCookies,omitempty"`
+
+	// DefaultExternalPlayer hands every VOD episode straight to the external
+	// player instead of the built-in one. Live channels stay built in.
+	DefaultExternalPlayer bool `json:"defaultExternalPlayer,omitempty"`
 }
 
 // AdsFiltered reports whether VOD HLS ad-segment filtering is enabled (default true).
