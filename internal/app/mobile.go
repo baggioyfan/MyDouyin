@@ -217,17 +217,41 @@ func (a *app) mobileView(c *ui.Context) {
 // mobileKeys wires the phone's back key to the app's own stack. Android's back
 // arrives as Escape and then Back; a page that takes one keeps the app open,
 // where nothing taking it leaves the app, as it did before.
+//
+// The shortcut is only declared when there is something to go back to, because
+// declaring one is what takes the key: a frame with nothing to pop would eat
+// back and keep the app in front, where the platform would have put it behind
+// the launcher.
 func (a *app) mobileKeys(c *ui.Context) {
+	if !a.mobileCanPop() {
+		return
+	}
 	pop := func() { a.mobilePop(c) }
 	c.OnWindowShortcut(0, ui.KeyEscape, pop)
 	c.OnWindowShortcut(0, ui.KeyBack, pop)
 }
 
-// mobilePop takes one step back through what the phone shows: the player, a
-// detail page, a pick, the source menu, a deeper root, and the source's home at
-// the bottom of it.
+// mobileCanPop says whether back has somewhere to go on this frame.
+func (a *app) mobileCanPop() bool {
+	if a.mobileLoginOn() || mobPlay.open {
+		return true
+	}
+	return mob.detail != nil || mobPick != nil || mob.srcOpen || mob.root != 0
+}
+
+// mobilePop takes one step back through what the phone shows: the sheet in
+// front, the 选集 list, the player, a detail page, a pick, the source menu, a
+// deeper root, and the source's home at the bottom of it.
 func (a *app) mobilePop(c *ui.Context) {
 	switch {
+	case a.mobileLoginOn():
+		// The sheet covers the frame; back closes it before anything under it.
+		a.mobileLoginOff()
+	case mobPlay.open && mobPlay.drawer:
+		// 选集 is over the video: back steps out of the list, not the film.
+		mobPlay.mu.Lock()
+		mobPlay.drawer = false
+		mobPlay.mu.Unlock()
 	case mobPlay.open:
 		a.mobilePlayClose()
 	case mob.detail != nil:

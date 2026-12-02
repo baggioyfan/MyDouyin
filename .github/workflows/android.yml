@@ -80,6 +80,14 @@ jobs:
             ~/.android
           key: gradle-v2-${{ runner.os }}-${{ hashFiles('go.mod') }}
 
+      # 签名是否固定，看这一行：同一把密钥的 sha256 每次都一样，换了就是手机
+      # 又要卸载重装。第一次跑还是「尚未生成」——那把密钥本次才建出来，随缓存
+      # 一起存下去，下一次起就能对上。
+      - name: 打印调试密钥指纹
+        run: |
+          k="$HOME/.android/debug.keystore"
+          if [ -f "$k" ]; then sha256sum "$k"; else echo "尚未生成：本次构建会创建一把新的调试密钥"; fi
+
       # 手机端的播放流全是 Go 侧回环代理吐的 http://127.0.0.1，而 targetSdk>=28
       # 默认禁明文，MediaPlayer 在连 socket 之前就被拦（error (1, -2147483648)）。
       # 这是框架 androidManifest() 缺的能力，先在这里补一刀验证播放链路，

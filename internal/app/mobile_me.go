@@ -218,23 +218,35 @@ func mobileAction(c *ui.Context, label string, primary bool, tap func()) {
 
 // mobileLoginSheet is the source's own login, full frame: the code it draws, or
 // the page it opens, with the one line that says what it waits for.
+// mobileLoginOn says whether a source's login sheet covers the frame. Each
+// source keeps its own switch, so this is the one place that reads all four.
+func (a *app) mobileLoginOn() bool {
+	switch a.mode {
+	case modeDouyin:
+		return a.loginOpen
+	case modeTikTok:
+		return a.ttWeb.layout && a.ttWeb.login
+	case modeBili:
+		return a.bili != nil && a.bili.loginOpen
+	case modeRenren:
+		return a.rr != nil && a.rr.loginOpen
+	}
+	return false
+}
+
+// mobileLoginOff drops it, the way the sheet's own close mark does.
+func (a *app) mobileLoginOff() {
+	if au := a.mobileAuthOf(a.mode); au.close != nil {
+		au.close()
+	}
+}
+
 func (a *app) mobileLoginSheet(c *ui.Context) {
 	au := a.mobileAuthOf(a.mode)
 	if au.open == nil {
 		return
 	}
-	on := false
-	switch a.mode {
-	case modeDouyin:
-		on = a.loginOpen
-	case modeTikTok:
-		on = a.ttWeb.layout && a.ttWeb.login
-	case modeBili:
-		on = a.bili != nil && a.bili.loginOpen
-	case modeRenren:
-		on = a.rr != nil && a.rr.loginOpen
-	}
-	if !on {
+	if !a.mobileLoginOn() {
 		return
 	}
 	ui.Column(c.Key("mob-login")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
