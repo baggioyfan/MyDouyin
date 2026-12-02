@@ -122,27 +122,6 @@ func (a *app) mobileTVIntro(c *ui.Context) {
 	})
 }
 
-// mobileTVTabs is the row of pills that narrows a page: the sites of a
-// subscription, a site's categories, the shelves, the live sources.
-func (a *app) mobileTVTabs(c *ui.Context, key string, labels []string, active int, pick func(int)) {
-	ui.ScrollHorizontal(c.Key("mob-tv-tabs-" + key)).Height(38).Gap(8).
-		AlignItems(ui.Center).Children(func() {
-		for i := range labels {
-			i := i
-			on := i == active
-			bg := pal.well
-			fg := pal.muted
-			if on {
-				bg, fg = pal.accent, white
-			}
-			ui.Row(c.Key("mob-tv-tab-"+key+"-"+strconv.Itoa(i))).Padding(13, 6).Radius(14).
-				Background(bg).OnClick(func() { pick(i) }).Children(func() {
-				ui.Text(c, labels[i]).FontSize(12.5).TextColor(fg).SingleLine()
-			})
-		}
-	})
-}
-
 // --- 片库 ---
 
 func (a *app) mobileTVVod(c *ui.Context, t *tvApp) {
@@ -161,7 +140,7 @@ func (a *app) mobileTVVod(c *ui.Context, t *tvApp) {
 		for i, s := range sites {
 			names[i] = tvFirst(s.Name, s.Key)
 		}
-		a.mobileTVTabs(c, "sites", names, mobTV.siteIdx, func(i int) {
+		a.mobilePillRow(c, "sites", names, mobTV.siteIdx, func(i int) {
 			if i == mobTV.siteIdx || i >= len(sites) {
 				return
 			}
@@ -188,7 +167,7 @@ func (a *app) mobileTVVod(c *ui.Context, t *tvApp) {
 			active = i
 		}
 	}
-	a.mobileTVTabs(c, "cats", labels, active, func(i int) {
+	a.mobilePillRow(c, "cats", labels, active, func(i int) {
 		if i >= len(ids) || ids[i] == mobTV.catID {
 			return
 		}
@@ -321,7 +300,7 @@ func (a *app) mobileTVDiscover(c *ui.Context, t *tvApp) {
 				active = i
 			}
 		}
-		a.mobileTVTabs(c, "disc", labels, active, func(i int) {
+		a.mobilePillRow(c, "disc", labels, active, func(i int) {
 			if i >= len(ids) || ids[i] == mobTV.discCat {
 				return
 			}
@@ -395,7 +374,7 @@ func (a *app) mobileTVLive(c *ui.Context, t *tvApp) {
 		for i, src := range lives {
 			labels[i] = tvFirst(src.Name, fmt.Sprintf("直播源 %d", i+1))
 		}
-		a.mobileTVTabs(c, "lives", labels, mobTV.liveSrc, func(i int) {
+		a.mobilePillRow(c, "lives", labels, mobTV.liveSrc, func(i int) {
 			if i == mobTV.liveSrc || i >= len(lives) {
 				return
 			}
@@ -433,7 +412,7 @@ func (a *app) mobileTVLive(c *ui.Context, t *tvApp) {
 		for i, g := range groups {
 			labels[i] = tvFirst(g.Name, fmt.Sprintf("分组 %d", i+1))
 		}
-		a.mobileTVTabs(c, "groups", labels, mobTV.groupIdx, func(i int) {
+		a.mobilePillRow(c, "groups", labels, mobTV.groupIdx, func(i int) {
 			if i == mobTV.groupIdx || i >= len(groups) {
 				return
 			}
@@ -583,7 +562,7 @@ func (a *app) mobileTVRemote(c *ui.Context, t *tvApp) {
 		for i, l := range libs {
 			labels[i] = tvFirst(l.Name, l.ID)
 		}
-		a.mobileTVTabs(c, "libs", labels, mobTV.libIdx, func(i int) {
+		a.mobilePillRow(c, "libs", labels, mobTV.libIdx, func(i int) {
 			if i == mobTV.libIdx || i >= len(libs) {
 				return
 			}

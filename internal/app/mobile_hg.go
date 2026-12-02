@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"time"
 
@@ -28,12 +29,24 @@ type mobHGState struct {
 	rank                  mobList
 	newRel                mobList
 	track                 mobList
+	filter                mobList
 	feed                  ui.ScrollState
 	rankScroll, newScroll ui.ScrollState
+	filtScroll            ui.ScrollState
 
 	rankContent, rankBoard string
 	newDate                string
 	trackFavs              bool // true: 我的追剧, false: 最近观看
+
+	// 分类: the dimensions 红果 offers, what is picked in each, and the results.
+	// The panel is read once and kept: 红果's own filter page does the same,
+	// and reading it again per genre only swaps one list of pills for another
+	// while the results keep coming.
+	filtRows   []hg.FilterRow
+	filtSel    map[string]string
+	filtOn     bool
+	filtLoaded bool
+	filtErr    string
 
 	// The series page's episodes: kept for the one series open, so a rebuild
 	// does not ask again and a second series does not read the first's list.
@@ -91,9 +104,112 @@ func (a *app) mobileHGRoot(c *ui.Context, key string) {
 		a.mobileHGNew(c)
 	case "track":
 		a.mobileHGTrack(c)
+	case "filter":
+		a.mobileHGFilter(c)
 	default:
 		a.mobilePlaceholder(c, "红果 · "+mobileRootLabel(key), "该根页待接")
 	}
+}
+
+// mobileHGFilter is 分类: one pill row per dimension 红果 offers, over the
+// series that match. 红果 builds the panel per genre, so picking a genre is
+// what asks for the rest of the dimensions again.
+func (a *app) mobileHGFilter(c *ui.Context) {
+	h := a.ensureHG()
+	if h.svc == nil {
+		a.mobileError(c, mobileHGNotReady(h).Error(), func() { a.redraw() })
+		return
+	}
+	ui.Column(c.Key("mob-hg-filter")).Grow(1).Children(func() {
+		switch {
+		case mobHG.filtErr != "" && len(mobHG.filtRows) == 0:
+			a.mobileError(c, mobHG.filtErr, func() {
+				mobHG.filtErr, mobHG.filtOn = "", false
+				a.redraw()
+			})
+			return
+		case !mobHG.filtLoaded:
+			a.mobileLoading(c, "正在加载分类…")
+			a.mobileHGLoadFilterPanel(h)
+			return
+		}
+		for i := range mobHG.filtRows {
+			row := mobHG.filtRows[i]
+			if len(row.Options) == 0 {
+				continue
+			}
+			labels := make([]string, len(row.Options))
+			active := 0
+			for j, opt := range row.Options {
+				labels[j] = opt.Name
+				if v, ok := mobHG.filtSel[row.Key]; ok && v == opt.Value {
+					active = j
+				}
+			}
+			key, dim := "hg-"+row.Key, row.Key
+			opts := row.Options
+			a.mobileFilterRow(c, key, row.Name, labels, active, func(j int) {
+				if j < 0 || j >= len(opts) || mobHG.filtSel[dim] == opts[j].Value {
+					return
+				}
+				mobHG.filtSel[dim] = opts[j].Value
+				mobHG.filter.reset()
+				a.redraw()
+			})
+		}
+		a.mobilePagedGrid(c, &mobHG.filter, &mobHG.filtScroll, "正在加载…", a.mobileHGFilterPage)
+	})
+}
+
+// mobileHGLoadFilterPanel reads the dimensions once. filtOn keeps a frame that
+// is still waiting from asking again.
+func (a *app) mobileHGLoadFilterPanel(h *hgApp) {
+	if mobHG.filtOn {
+		return
+	}
+	mobHG.filtOn = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		rows, err := h.svc.ShortFilterPanel(ctx, "")
+		a.post(func() {
+			mobHG.filtOn = false
+			if err != nil {
+				mobHG.filtErr = err.Error()
+				a.redraw()
+				return
+			}
+			mobHG.filtLoaded = true
+			mobHG.filtRows = rows
+			if mobHG.filtSel == nil {
+				mobHG.filtSel = map[string]string{}
+			}
+			for _, row := range rows {
+				if _, ok := mobHG.filtSel[row.Key]; ok {
+					continue
+				}
+				for _, opt := range row.Options {
+					if opt.Selected {
+						mobHG.filtSel[row.Key] = opt.Value
+						break
+					}
+				}
+			}
+			a.redraw()
+		})
+	}()
+}
+
+func (a *app) mobileHGFilterPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	h := a.ensureHG()
+	if h.svc == nil {
+		return nil, "", false, mobileHGNotReady(h)
+	}
+	p, err := h.svc.ShortFilter(ctx, mobHG.filtSel["genre"], maps.Clone(mobHG.filtSel), cursor)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return a.mobileHGItems(p.Items), p.Cursor, p.HasMore, nil
 }
 
 // mobileHGFeed is 发现: the full-screen swipe feed over Discover's pages.

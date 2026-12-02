@@ -327,6 +327,73 @@ func (a *app) mobileImages() *images {
 	return a.img
 }
 
+// mobilePillRow is the row of pills that narrows a page: the sites of a
+// subscription, a site's categories, the shelves, the live sources, B站's PGC
+// tabs, YouTube's topics, a source's filter dimensions.
+func (a *app) mobilePillRow(c *ui.Context, key string, labels []string, active int, pick func(int)) {
+	ui.ScrollHorizontal(c.Key("mob-pill-" + key)).Height(38).Gap(8).
+		AlignItems(ui.Center).Children(func() {
+		for i := range labels {
+			i := i
+			on := i == active
+			bg := pal.well
+			fg := pal.muted
+			if on {
+				bg, fg = pal.accent, white
+			}
+			ui.Row(c.Key("mob-pill-"+key+"-"+strconv.Itoa(i))).Padding(13, 6).Radius(14).
+				Background(bg).OnClick(func() { pick(i) }).Children(func() {
+				ui.Text(c, labels[i]).FontSize(12.5).TextColor(fg).SingleLine()
+			})
+		}
+	})
+}
+
+// mobileFilterRow is mobilePillRow with the dimension's name in front, which is
+// what a page of filters needs: several rows of pills in a row are one list of
+// words until each says what it narrows.
+func (a *app) mobileFilterRow(c *ui.Context, key, name string, labels []string, active int, pick func(int)) {
+	ui.ScrollHorizontal(c.Key("mob-filter-" + key)).Height(38).Gap(8).
+		AlignItems(ui.Center).Children(func() {
+		ui.Text(c, name).FontSize(11.5).TextColor(pal.muted).SingleLine()
+		for i := range labels {
+			i := i
+			on := i == active
+			bg := pal.well
+			fg := pal.muted
+			if on {
+				bg, fg = pal.accent, white
+			}
+			ui.Row(c.Key("mob-filter-"+key+"-"+strconv.Itoa(i))).Padding(13, 6).Radius(14).
+				Background(bg).OnClick(func() { pick(i) }).Children(func() {
+				ui.Text(c, labels[i]).FontSize(12.5).TextColor(fg).SingleLine()
+			})
+		}
+	})
+}
+
+// mobileNeedLogin is the page a root shows when its data is behind a session:
+// what it is, why it needs one, and the way in.
+func (a *app) mobileNeedLogin(c *ui.Context, title, note string) {
+	au := a.mobileAuthOf(a.mode)
+	ui.Column(c.Key("mob-need-login")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
+		Gap(12).Padding(34, 0).Children(func() {
+		ui.Text(c, title).FontSize(17).FontWeight(600).TextColor(pal.strong).
+			TextAlign(ui.Center).MaxLines(2)
+		ui.Text(c, note).FontSize(12.5).TextColor(pal.muted).MaxLines(4).
+			TextAlign(ui.Center)
+		if au.open == nil {
+			return
+		}
+		ui.Row(c).Padding(24, 11).Radius(10).Background(pal.accent).OnClick(func() {
+			au.open()
+			a.redraw()
+		}).Children(func() {
+			ui.Text(c, "登录").FontSize(13.5).TextColor(white)
+		})
+	})
+}
+
 // mobileLoading is a one-line message centred in the body while a page fetches.
 func (a *app) mobileLoading(c *ui.Context, msg string) {
 	ui.Column(c.Key("mob-loading")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).

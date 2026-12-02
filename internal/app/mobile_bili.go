@@ -17,16 +17,21 @@ import (
 // phone draws them that way -- two covers a row with the UP and the play count
 // under each.
 //
-// The rest of the bar (动态/番剧/直播/我的) needs a session or a player the
-// phone has not got yet, so they say so rather than showing a desktop page.
+// 动态 needs a session, 番剧 narrows the index by its own categories, and 直播
+// is the same two-column wall B站's own phone draws.
 
 var mobBili struct {
 	home mobList
 	pop  mobList
 	rank mobList
+	dyn  mobList
+	pgc  mobList
+	live mobList
 
 	homeScroll, popScroll, rankScroll ui.ScrollState
+	dynScroll, pgcScroll, liveScroll  ui.ScrollState
 	batch                             int // Recommend's fresh_idx, so the list moves on
+	pgcType                           int // index into bili.PGCCategories
 }
 
 const mobileBiliRankRID = 0 // 0 is the whole-site board
@@ -39,8 +44,241 @@ func (a *app) mobileBiliRoot(c *ui.Context, key string) {
 		a.mobilePagedGrid(c, &mobBili.pop, &mobBili.popScroll, "正在加载热门…", a.mobileBiliPopPage)
 	case "rank":
 		a.mobilePagedGrid(c, &mobBili.rank, &mobBili.rankScroll, "正在加载排行榜…", a.mobileBiliRankPage)
+	case "dynamic":
+		a.mobileBiliDynamic(c)
+	case "pgc":
+		a.mobileBiliPGC(c)
+	case "live":
+		a.mobilePagedGrid(c, &mobBili.live, &mobBili.liveScroll, "正在看看谁在直播…", a.mobileBiliLivePage)
 	default:
-		a.mobilePlaceholder(c, "B站 · "+mobileRootLabel(key), "该根页待接（需登录态或播放器）")
+		a.mobilePlaceholder(c, "B站 · "+mobileRootLabel(key), "该根页待接")
+	}
+}
+
+// mobileBiliDynamic is 动态: the videos the UPs this account follows posted.
+// B站 answers nothing without a session, so a phone that is not signed in is
+// offered the way in rather than an empty grid.
+func (a *app) mobileBiliDynamic(c *ui.Context) {
+	b := a.ensureBili()
+	if b == nil || b.svc == nil {
+		a.mobileError(c, "B站客户端还没就绪", func() { a.redraw() })
+		return
+	}
+	if !b.svc.LoggedIn() {
+		a.mobileNeedLogin(c, "要看动态，先登录 B站", "动态是关注的人发的东西，B站只给登录的账号看。")
+		return
+	}
+	a.mobilePagedGrid(c, &mobBili.dyn, &mobBili.dynScroll, "正在加载动态…", a.mobileBiliDynPage)
+}
+
+func (a *app) mobileBiliDynPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	b := a.ensureBili()
+	if b == nil || b.svc == nil {
+		return nil, "", false, errors.New("B站客户端未就绪")
+	}
+	p, err := b.svc.DynamicVideos(ctx, cursor)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return a.mobileBiliItems(p.Items), p.NextOffset, p.HasMore, nil
+}
+
+// mobileBiliPGC is 番剧: the index, narrowed by the categories B站 itself puts
+// on the tab -- 番剧/国创/纪录片/电影/电视剧/综艺.
+func (a *app) mobileBiliPGC(c *ui.Context) {
+	if mobBili.pgcType < 0 || mobBili.pgcType >= len(bili.PGCCategories) {
+		mobBili.pgcType = 0
+	}
+	ui.Column(c.Key("mob-bili-pgc")).Grow(1).Children(func() {
+		labels := make([]string, len(bili.PGCCategories))
+		for i, cat := range bili.PGCCategories {
+			labels[i] = cat.Name
+		}
+		a.mobilePillRow(c, "bili-pgc", labels, mobBili.pgcType, func(i int) {
+			if i == mobBili.pgcType || i >= len(bili.PGCCategories) {
+				return
+			}
+			mobBili.pgcType = i
+			mobBili.pgc.reset()
+			a.redraw()
+		})
+		a.mobilePagedGrid(c, &mobBili.pgc, &mobBili.pgcScroll, "正在加载番剧…", a.mobileBiliPGCPage)
+	})
+}
+
+func (a *app) mobileBiliPGCPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	b := a.ensureBili()
+	if b == nil || b.svc == nil {
+		return nil, "", false, errors.New("B站客户端未就绪")
+	}
+	page := 1
+	if n, err := strconv.Atoi(cursor); err == nil && n > 0 {
+		page = n
+	}
+	list, more, err := b.svc.PGCIndex(ctx, bili.PGCCategories[mobBili.pgcType].ID, page)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return a.mobileBiliPGCItems(list), strconv.Itoa(page + 1), more, nil
+}
+
+// mobileBiliPGCItems maps the index's seasons to tiles: the badge is what B站
+// writes on the poster (集数 or a 完结 mark), the line under it the score.
+func (a *app) mobileBiliPGCItems(list []bili.PGCSeason) []mobileItem {
+	items := make([]mobileItem, 0, len(list))
+	for i := range list {
+		s := list[i]
+		desc := s.IndexShow
+		if desc == "" {
+			desc = s.Areas
+		}
+		if s.Score != "" {
+			if desc != "" {
+				desc += " · "
+			}
+			desc += s.Score + " 分"
+		}
+		items = append(items, mobileItem{
+			key:   "pgc-" + strconv.FormatInt(s.SeasonID, 10) + "-" + strconv.Itoa(i),
+			cover: s.Cover,
+			title: s.Title,
+			desc:  desc,
+			badge: s.Badge,
+			open:  a.mobileBiliPGCOpen(s),
+		})
+	}
+	return items
+}
+
+// mobileBiliPGCOpen shows a season's episodes. The index card usually carries
+// none of them, so the page asks for the season itself.
+func (a *app) mobileBiliPGCOpen(s bili.PGCSeason) func() {
+	return func() {
+		sub := s.IndexShow
+		if sub == "" {
+			sub = s.Areas
+		}
+		a.mobilePickOpen(s.Title, sub, s.Cover, func(ctx context.Context) ([]mobEpRef, error) {
+			b := a.ensureBili()
+			if b == nil || b.svc == nil {
+				return nil, errors.New("B站客户端未就绪")
+			}
+			d, err := b.svc.PGCSeasonDetail(ctx, s.SeasonID, 0)
+			if err != nil {
+				return nil, err
+			}
+			if len(d.Episodes) == 0 {
+				return nil, errors.New("这部还没有可看的集")
+			}
+			refs := make([]mobEpRef, len(d.Episodes))
+			for i := range d.Episodes {
+				ep := d.Episodes[i]
+				label := ep.Title
+				if label == "" {
+					label = strconv.Itoa(i + 1)
+				}
+				refs[i] = mobEpRef{label: label, play: func() {
+					a.mobilePlayStart(a.mobileBiliPGCPlayable(d, ep), d.Title, label)
+				}}
+			}
+			return refs, nil
+		})
+	}
+}
+
+// mobileBiliPGCPlayable resolves one PGC episode. It is the same stream B站
+// hands a video, so it goes through the same proxy.
+func (a *app) mobileBiliPGCPlayable(s bili.PGCSeason, ep bili.PGCEpisode) mobilePlayableFrom {
+	return func(ctx context.Context) (*mobilePlayable, error) {
+		b := a.ensureBili()
+		if b == nil || b.svc == nil {
+			return nil, errors.New("B站客户端未就绪")
+		}
+		pb, err := b.svc.PGCPlayURL(ctx, ep.EPID, ep.CID, 0)
+		if err != nil {
+			return nil, err
+		}
+		title := ep.Title
+		if title == "" {
+			title = s.Title
+		}
+		return a.mobileBiliStream(b.svc, pb, title, s.Title, ep.Cover)
+	}
+}
+
+// mobileBiliLivePage is 直播: B站's recommended rooms, a page at a time.
+func (a *app) mobileBiliLivePage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	b := a.ensureBili()
+	if b == nil || b.svc == nil {
+		return nil, "", false, errors.New("B站客户端未就绪")
+	}
+	page := 1
+	if n, err := strconv.Atoi(cursor); err == nil && n > 0 {
+		page = n
+	}
+	rooms, more, err := b.svc.LiveRecommend(ctx, page)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return a.mobileBiliLiveItems(rooms), strconv.Itoa(page + 1), more, nil
+}
+
+// mobileBiliLiveItems maps the rooms to tiles. An offline room is not on the
+// wall: it has nothing to show, and tapping it would only fail.
+func (a *app) mobileBiliLiveItems(rooms []bili.LiveRoom) []mobileItem {
+	items := make([]mobileItem, 0, len(rooms))
+	for i := range rooms {
+		r := rooms[i]
+		if r.LiveStatus == 0 {
+			continue
+		}
+		desc := ""
+		if r.UName != "" {
+			desc = "@" + r.UName
+		}
+		if r.Online > 0 {
+			if desc != "" {
+				desc += " · "
+			}
+			desc += mobileCount(int(r.Online)) + " 在看"
+		}
+		items = append(items, mobileItem{
+			key:   "blive-" + strconv.FormatInt(r.RoomID, 10) + "-" + strconv.Itoa(i),
+			cover: r.Cover,
+			title: r.Title,
+			desc:  desc,
+			badge: mobileFirst(r.AreaName, "直播"),
+			open:  a.mobileBiliLivePlay(r),
+		})
+	}
+	return items
+}
+
+// mobileBiliLivePlay opens a room. The address is resolved at the tap, not
+// when the wall was fetched: B站's live URLs are signed and short-lived.
+func (a *app) mobileBiliLivePlay(r bili.LiveRoom) func() {
+	return func() {
+		a.mobilePlayStart(func(ctx context.Context) (*mobilePlayable, error) {
+			b := a.ensureBili()
+			if b == nil || b.svc == nil {
+				return nil, errors.New("B站客户端未就绪")
+			}
+			pb, err := b.svc.LivePlayURL(ctx, r.RoomID, 0)
+			if err != nil {
+				return nil, err
+			}
+			if len(pb.URLs) == 0 {
+				return nil, errors.New("这个直播间暂时没有可用的流")
+			}
+			return &mobilePlayable{
+				source: pb.URLs[0],
+				opts:   media.StreamOptions{Headers: pb.MediaHeaders, Client: b.svc.MediaClient()},
+				vod:    false,
+				title:  mobileFirst(pb.Title, r.Title),
+				sub:    "直播 · " + mobileFirst(pb.UName, r.UName),
+				cover:  mobileFirst(pb.Face, r.Cover),
+			}, nil
+		}, r.Title, "直播")
 	}
 }
 
@@ -179,35 +417,37 @@ func (a *app) mobileBiliPlayable(v bili.Video) mobilePlayableFrom {
 		if err != nil {
 			return nil, err
 		}
-		pl := &mobilePlayable{
-			vod:   true,
-			title: v.Title,
-			sub:   mobileBiliDesc(v),
-			cover: v.Cover,
+		return a.mobileBiliStream(b.svc, pb, v.Title, mobileBiliDesc(v), v.Cover)
+	}
+}
+
+// mobileBiliStream turns what playurl answers into the page's stream: a split
+// DASH pair goes through the proxy's track bridge, a durl as it is. Both a
+// video and a PGC episode come back in this shape, so they share the path.
+func (a *app) mobileBiliStream(svc bili.Service, pb bili.Playback, title, sub, cover string) (*mobilePlayable, error) {
+	pl := &mobilePlayable{vod: true, title: title, sub: sub, cover: cover}
+	if cand := mobileBiliDASH(pb); cand != nil {
+		ds := toMediaDASH(cand)
+		ds.Duration = pb.Duration
+		pl.source = cand.Video.URLs[0]
+		pl.opts = media.StreamOptions{
+			Headers: pb.MediaHeaders,
+			Client:  svc.MediaClient(),
+			DASH:    ds,
 		}
-		if cand := mobileBiliDASH(pb); cand != nil {
-			ds := toMediaDASH(cand)
-			ds.Duration = pb.Duration
-			pl.source = cand.Video.URLs[0]
-			pl.opts = media.StreamOptions{
-				Headers: pb.MediaHeaders,
-				Client:  b.svc.MediaClient(),
-				DASH:    ds,
-			}
-			return pl, nil
-		}
-		primary, backups := pb.URL, pb.BackupURLs
-		if pb.DurlURL != "" {
-			primary, backups = pb.DurlURL, pb.DurlBackupURLs
-		}
-		urls := biliOrderedMediaURLs(primary, backups)
-		if len(urls) == 0 {
-			return nil, errors.New("没有可用的播放地址")
-		}
-		pl.source = urls[0]
-		pl.opts = media.StreamOptions{Headers: pb.MediaHeaders, Client: b.svc.MediaClient()}
 		return pl, nil
 	}
+	primary, backups := pb.URL, pb.BackupURLs
+	if pb.DurlURL != "" {
+		primary, backups = pb.DurlURL, pb.DurlBackupURLs
+	}
+	urls := biliOrderedMediaURLs(primary, backups)
+	if len(urls) == 0 {
+		return nil, errors.New("没有可用的播放地址")
+	}
+	pl.source = urls[0]
+	pl.opts = media.StreamOptions{Headers: pb.MediaHeaders, Client: svc.MediaClient()}
+	return pl, nil
 }
 
 // mobileBiliDASH picks the track to play: playurl's own when it has URLs, else
