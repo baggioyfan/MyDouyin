@@ -52,6 +52,9 @@ func (f *fakeHGService) ListEpisodes(context.Context, string) ([]hg.Episode, err
 	return nil, nil
 }
 func (f *fakeHGService) Seasons(context.Context, string) ([]hg.Season, error) { return nil, nil }
+func (f *fakeHGService) GetSeriesBatch(context.Context, []string) ([]hg.Series, error) {
+	return nil, nil
+}
 func (f *fakeHGService) SeriesRecommend(context.Context, string) ([]hg.Series, error) {
 	return nil, nil
 }

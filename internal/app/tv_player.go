@@ -1803,7 +1803,9 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 	multi := !tp.live && len(tp.episodes()) > 1
 	streams := (tp.res != nil && len(tp.res.Streams) > 1) || (tp.live && len(tp.channel.URLs) > 1)
 	subs := !tp.live || (tp.res != nil && len(tp.res.Subs) > 0) // VOD can always search online
-	show := fitBar(w-a.fitWidth(c, tp.pl.vp, w), tvBarBase, []float32{
+	winW, _ := c.Size()
+	fit := a.fitFor(c, tp.pl.vp, w, tvBarBase, sidePanel(&tp.drawerOpen, sideW(winW)))
+	show := fitBar(w-fit.width(), tvBarBase, []float32{
 		tvBarDrawer: 61,
 		tvBarNav:    onOff(multi, float32(70), 0),
 		tvBarStream: onOff(streams, float32(82), 0),
@@ -1875,7 +1877,7 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 				a.tvSkipMenu(c, tp, at, dur)
 			}
 			a.tvVolumeButton(c, tp)
-			a.fitButton(c, "tv-fit", tp.pl.vp, w)
+			a.fitButton(c, "tv-fit", fit)
 			if iconButton(c.Key("tv-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
 			}

@@ -89,7 +89,7 @@ func (a *app) view(c *ui.Context) {
 	defer a.mainVideo.end()
 	switch a.mode {
 	case modeHongguo:
-		a.mainVideo.off = !a.hgPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.picViewer.open
+		a.mainVideo.off = !a.hgPlaying() || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.hgModalOpen() || a.picViewer.open
 	case modeBili:
 		a.mainVideo.off = !(a.biliPlaying() || a.biliLivePlaying()) || a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.biliModalOpen() || a.picViewer.open
 	case modeYouTube:
@@ -122,7 +122,7 @@ func (a *app) view(c *ui.Context) {
 	rrInputFocused := a.mode == modeRenren && a.rr != nil &&
 		(c.Focused(a.rr.searchBox) || c.Focused(a.rr.mobileBox) || c.Focused(a.rr.smsCodeBox))
 	tvInputFocused := a.mode == modeTVBox && a.tv != nil && a.tv.inputFocused(c)
-	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.hubUI.open
+	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.hubUI.open
 	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox)
 	if !modalOpen && !textFocused {
 		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
@@ -374,6 +374,10 @@ func (a *app) view(c *ui.Context) {
 			a.liveGiftDialog(c, a.liveChat, p.list[p.idx].v.Author)
 		}
 		a.loginPanel(c)
+	}
+	if a.mode == modeHongguo {
+		a.hgLoginDialog(c)
+		a.hgAccountDialog(c)
 	}
 	if a.mode == modeBili {
 		a.biliLoginDialog(c)
@@ -1400,7 +1404,8 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	}
 	live := s.v.Live != nil
 	canSkipLive := live && len(a.pages) > 0 && !a.cur().isLiveOnly()
-	show := barFit(w-a.fitWidth(c, s.vp, w), live, canSkipLive)
+	fit := a.fitFor(c, s.vp, w, barBase(live), a.commentsPanel(c))
+	show := barFit(w-fit.width(), live, canSkipLive)
 	var of time.Duration
 	if s.ap != nil {
 		of = s.ap.Duration()
@@ -1502,7 +1507,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 				a.setPip(!a.pipOn)
 			}
 			a.volumeButton(c)
-			a.fitButton(c, "fit", s.vp, w)
+			a.fitButton(c, "fit", fit)
 			if iconButton(c.Key("theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
 			}
@@ -1543,11 +1548,7 @@ var barWidth = [barItems]float32{76, 51, 72, 51, 75, 75, 39, 39, 36, 270}
 // live stream's bar has its own few, and none of the rest; before the bar
 // is laid out (w 0) all show.
 func barFit(w float32, live, canSkipLive bool) (show [barItems]bool) {
-	base := float32(20 + 32 + 88 + 33 + 32 + 32 + 4*6 + 24) // padding, play, time, volume, the two fills, gaps, the least room between
-	if live {
-		base = 20 + 32 + 180 + 51 + 51 + 33 + 32 + 32 + 6*6 + 24 // play, the live line, its 弹幕 and 互动
-	}
-	room := w - base
+	room := w - barBase(live)
 	for it := range barItems {
 		if live {
 			if it != barQuality && it != barClear && it != barPip && it != barDanmakuSet && !(canSkipLive && it == barSkipLive) {
@@ -1563,6 +1564,25 @@ func barFit(w float32, live, canSkipLive bool) (show [barItems]bool) {
 		show[it] = true
 	}
 	return show
+}
+
+// barBase is what the bar always shows: padding, play, the time, the volume,
+// the two fills, gaps, the least room between; for a live stream, the live
+// line, its 弹幕 and 互动 for the time.
+func barBase(live bool) float32 {
+	if live {
+		return 20 + 32 + 180 + 51 + 51 + 33 + 32 + 32 + 6*6 + 24
+	}
+	return 20 + 32 + 88 + 33 + 32 + 32 + 4*6 + 24
+}
+
+// commentsPanel is the comments theaterSide shows beside a short video.
+func (a *app) commentsPanel(c *ui.Context) theaterPanel {
+	if a.sheet == nil {
+		return theaterPanel{}
+	}
+	w, _ := c.Size()
+	return theaterPanel{w: sideW(w), close: func() { a.sheet = nil }}
 }
 
 // danmakuInput is where a bullet comment is written, as Douyin's: Enter or
@@ -1662,14 +1682,19 @@ func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) {
 		top = max(top, bar.Bottom+8)
 	}
 	box := ui.Row(c.Key(key)).Padding(top, 16, 16, 16).AlignItems(ui.Stretch)
-	if winW < theaterVideoW+w+32 {
+	if !panelBeside(winW, w) {
 		box.Absolute().Top(0).Right(0).Bottom(0).ZIndex(40)
 	}
 	box.Children(panel)
 }
 
-// theaterVideoW is the least the video keeps beside a panel in 网页全屏.
-const theaterVideoW = 320
+// theaterVideoW is the least the video keeps beside a panel in 网页全屏: room
+// for a bar's always-shown controls and 去黑边.
+const theaterVideoW = 360
+
+// panelBeside tells whether theaterSide lays a panel w wide beside the video
+// in a window winW wide, rather than over it.
+func panelBeside(winW, w float32) bool { return winW >= theaterVideoW+w+32 }
 
 // theaterDragH is how far down a player's stage moves the window in 网页全屏,
 // which draws no top bar.
@@ -1737,13 +1762,121 @@ func (a *app) canFit() bool { return a.theater && !a.fullScreen() }
 // fitButtonW is what 去黑边 takes of a bar, with the gap before it.
 const fitButtonW float32 = 80
 
-// fitButton is 去黑边 in a bar under a stage sw wide, while the picture
-// leaves black bars beside or above it: it sizes the window to vp's picture,
-// the bars gone, and what is beside the stage as it is. Named for what it
+// theaterPanel is the panel theaterSide shows beside the video, which
+// 去黑边 plans around: w wide while open, 0 while closed, and how it closes.
+type theaterPanel struct {
+	w     float32
+	close func()
+}
+
+// sidePanel is the theaterPanel w wide that open shows.
+func sidePanel(open *bool, w float32) theaterPanel {
+	return theaterPanel{w: onOff(*open, w, 0), close: func() { *open = false }}
+}
+
+// fitPlan is what 去黑边 does: the window's content size it takes, in the
+// view's units, and whether the panel closes first, as at that size it would
+// float over the picture.
+type fitPlan struct {
+	w, h       float32
+	closePanel bool
+}
+
+// pixels is the plan's content size in the window's DIPs, the view zoomed by z.
+func (p fitPlan) pixels(z float32) (int, int) {
+	return int(math.Round(float64(p.w * z))), int(math.Round(float64(p.h * z)))
+}
+
+// planFit is 去黑边 for a window win (content, in the view's units) in
+// 网页全屏, a picture of shape r on its stage and a panel side wide beside it
+// (0 while closed), with room for the content on the screen: the stage takes
+// the picture's shape, the window kept within theaterMinW×theaterMinH, by
+// growing the other way, and room. The panel stays where it leaves the
+// picture theaterVideoW beside it, else closes. gain is how many px of black
+// bars it takes away.
+func planFit(win [2]float32, r, side float32, room [2]float32) (p fitPlan, gain float32) {
+	beside := float32(0)
+	if side > 0 && panelBeside(win[0], side) {
+		beside = side + 32
+	}
+	sw, sh := win[0]-beside, win[1]
+	tw, th := sw, sh
+	if sw > sh*r {
+		tw = sh * r
+	} else {
+		th = sw / r
+	}
+	if side > 0 && (beside == 0 || tw < theaterVideoW) {
+		p.closePanel, beside = true, 0
+	}
+	if tw+beside < theaterMinW {
+		tw = theaterMinW - beside
+		th = tw / r
+	}
+	if th < theaterMinH {
+		th = theaterMinH
+		tw = th * r
+	}
+	tw, th = min(tw, room[0]-beside), min(th, room[1])
+	p.w, p.h = tw+beside, th
+	return p, blackBars(sw, sh, r) - blackBars(tw, th, r)
+}
+
+// blackBars is how many px a stage w×h leaves beside or above a picture of
+// shape r.
+func blackBars(w, h, r float32) float32 { return max(w-h*r, h-w/r) }
+
+// fitFor is 去黑边 for a bar under a stage sw wide whose always-shown
+// controls take base, beside side: nil while it does not show, which is
+// outside 网页全屏, where it would take away less than 8 px of black bars,
+// and where the bar has no room for it.
+func (a *app) fitFor(c *ui.Context, vp videoPlayer, sw, base float32, side theaterPanel) *fitAction {
+	if !a.canFit() || vp == nil || sw-base < fitButtonW {
+		return nil
+	}
+	vw, vh := vp.Size()
+	winW, winH := c.Size() // in 网页全屏 the stage is the window's height
+	if vw <= 0 || vh <= 0 || winW <= 0 || winH <= 0 {
+		return nil
+	}
+	win := [2]float32{winW, winH}
+	p, gain := planFit(win, float32(vw)/float32(vh), side.w, a.contentRoom(c, win))
+	if gain < 8 {
+		return nil
+	}
+	return &fitAction{fitPlan: p, close: side.close}
+}
+
+// fitAction is a 去黑边 that shows: its plan, and how the panel closes.
+type fitAction struct {
+	fitPlan
+	close func()
+}
+
+// width is what 去黑边 takes of its bar: nothing while it does not show.
+func (f *fitAction) width() float32 { return onOff(f != nil, fitButtonW, 0) }
+
+// contentRoom is the most content the window can have on its screen, in the
+// view's units: the screen's work area less the window's frame, never less
+// than win, the content now. Without a screen to ask, it is win.
+func (a *app) contentRoom(c *ui.Context, win [2]float32) [2]float32 {
+	if a.win == nil {
+		return win
+	}
+	b, cb := a.win.Bounds(), a.win.ContentBounds()
+	work := mygo.Screen.DisplayMatching(b).WorkArea
+	z := c.Zoom()
+	return [2]float32{
+		max(win[0], float32(work.Width-(b.Width-cb.Width))/z),
+		max(win[1], float32(work.Height-(b.Height-cb.Height))/z),
+	}
+}
+
+// fitButton is 去黑边 in a bar, while fit shows: it sizes the window so that
+// the stage takes the picture's shape, the black bars gone. Named for what it
 // does and there only when it can, so that it says what it is for.
-func (a *app) fitButton(c *ui.Context, key string, vp videoPlayer, sw float32) {
-	sh, ok := a.fits(c, vp, sw)
-	if !ok {
+func (a *app) fitButton(c *ui.Context, key string, fit *fitAction) {
+	if fit == nil {
 		return
 	}
 	b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(9).Gap(5).Radius(13).AlignItems(ui.Center).
@@ -1753,48 +1886,22 @@ func (a *app) fitButton(c *ui.Context, key string, vp videoPlayer, sw float32) {
 		ui.Text(c, "去黑边").FontSize(12).FontWeight(600).TextColor(white).SingleLine()
 	})
 	if b.Clicked() {
-		a.fitWindow(vp, sw, sh)
+		a.fitWindow(c.Zoom(), fit)
 	}
 }
 
-// fits tells whether 去黑边 shows under a stage sw wide, in 网页全屏 while
-// vp's picture leaves black bars in it, and the stage's height.
-func (a *app) fits(c *ui.Context, vp videoPlayer, sw float32) (float32, bool) {
-	if !a.canFit() || vp == nil {
-		return 0, false
+// fitWindow carries out fit, the view zoomed by z.
+func (a *app) fitWindow(z float32, fit *fitAction) {
+	if fit.closePanel {
+		fit.close()
 	}
-	_, sh := c.Size() // in 网页全屏 the stage is the window's height
-	vw, vh := vp.Size()
-	if vw <= 0 || vh <= 0 || sw <= 0 || sh <= 0 {
-		return 0, false
-	}
-	r := float32(vw) / float32(vh)
-	return sh, max(sw-sh*r, sh-sw/r) >= 8
-}
-
-// fitWidth is what 去黑边 takes of a bar under a stage sw wide: nothing
-// while it does not show.
-func (a *app) fitWidth(c *ui.Context, vp videoPlayer, sw float32) float32 {
-	if _, ok := a.fits(c, vp, sw); ok {
-		return fitButtonW
-	}
-	return 0
-}
-
-// fitWindow sizes the window so that a stage sw×sh in it takes vp's shape.
-func (a *app) fitWindow(vp videoPlayer, sw, sh float32) {
-	vw, vh := vp.Size()
-	if a.win == nil || vw <= 0 || vh <= 0 || sw <= 0 || sh <= 0 {
+	if a.win == nil {
 		return
 	}
-	r := float32(vw) / float32(vh)
-	w, h := a.win.Size()
-	if sw > sh*r {
-		w -= int(sw - sh*r)
-	} else {
-		h -= int(sh - sw/r)
+	if a.win.IsMaximized() {
+		a.win.Unmaximize()
 	}
-	a.win.SetSize(max(w, theaterMinW), max(h, theaterMinH))
+	a.win.SetContentSize(fit.pixels(z))
 }
 
 // fullScreen tells whether the window fills the screen.
