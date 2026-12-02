@@ -134,9 +134,10 @@ var mobPlay struct {
 	advancing bool // the next episode is being opened, so it opens once
 }
 
-// mobileRates are what the 倍速 sheet offers: what a phone's player does,
-// so a series watches at the speed it is watched at elsewhere.
-var mobileRates = []float64{0.75, 1, 1.25, 1.5, 2, 3}
+// mobileRates are what the 倍速 sheet offers: the same choices, in the same
+// order, as the desktop player's menu (speeds, fastest first), so a video
+// watches the same on either end and the two lists cannot drift apart.
+var mobileRates = speeds
 
 // mobQueue is the feed an open video came from: the list itself, where in it
 // the video sits, and how to ask for another page of it. The player walks the
