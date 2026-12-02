@@ -115,7 +115,7 @@ func TestMobileTTQualities(t *testing.T) {
 // the player shows, not a blank page.
 func TestMobileTTPlayableEmptyURL(t *testing.T) {
 	a := &app{}
-	if _, err := a.mobileTTPlayable(dy.Video{})(t.Context()); err == nil {
+	if _, err := a.mobileTTPlayable("k", dy.Video{})(t.Context()); err == nil {
 		t.Fatal("a video with no address must report an error")
 	}
 }
@@ -125,7 +125,7 @@ func TestMobileTTPlayableEmptyURL(t *testing.T) {
 // that picking no gear does not drop the stream.
 func TestMobileTTPlayableKeepsSourceURL(t *testing.T) {
 	a := &app{}
-	pl, err := a.mobileTTPlayable(dy.Video{
+	pl, err := a.mobileTTPlayable("k", dy.Video{
 		PlayURL: "https://example.test/v.mp4",
 		Desc:    "标题",
 		Cover:   "https://example.test/c.jpg",

@@ -37,6 +37,11 @@ type mobileItem struct {
 	// open is what a tap does. A series' cell opens its episode list; a feed's
 	// page plays it, as the native feeds do.
 	open func()
+
+	// warm primes this item's stream route while its page rests, so the tap
+	// finds the proxy's reach check and the head of the stream already done.
+	// Only a feed that plays on the tap carries one; nil elsewhere.
+	warm func()
 }
 
 // mobList is a page's held data: what arrived, whether more is coming, and the
@@ -240,6 +245,16 @@ func mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p *mobPager
 		return 0
 	}
 	p.fit(n, h)
+	idx := p.page(h)
+	// The resting page and the one after it warm their stream routes while
+	// they sit: the reach check and the head of the stream cost seconds on a
+	// phone's network, and a tap should not pay for them. Prime is keyed, so
+	// every rebuild asks for the same route once.
+	for _, i := range []int{idx, idx + 1} {
+		if i >= 0 && i < n && items[i].warm != nil {
+			items[i].warm()
+		}
+	}
 	ui.Box(c.Key("mob-feed")).Width(w).Height(h).Grow(1).Clip().Children(func() {
 		pages := ui.Column(c.Key("mob-feed-pages")).Absolute().Top(0).Left(0).
 			Width(w).Height(float32(n) * h).
@@ -262,7 +277,7 @@ func mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p *mobPager
 			}
 		})
 	})
-	return p.page(h)
+	return idx
 }
 
 // mobileStreamPage is one screen: the stage, the scrims that make the text

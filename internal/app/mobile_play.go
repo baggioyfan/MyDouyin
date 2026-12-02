@@ -51,6 +51,14 @@ type mobilePlayable struct {
 	qualities []string
 	quality   string
 	requal    func(ctx context.Context, quality string) (*mobilePlayable, error)
+
+	// key is the feed item this came from, when one did: it is the handle to
+	// a route warmed while the item's page rested. exposed and releaseWarm are
+	// that route, once taken; a play that starts from them skips the proxy's
+	// reach check and head fetch, which is the seconds a cold start costs.
+	key         string
+	exposed     string
+	releaseWarm func()
 }
 
 // mobEpRef is one entry of a 选集 list: the word the player writes and what a
@@ -173,15 +181,30 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		pl, err := resolve(ctx)
+		if err == nil && pl.key != "" {
+			// A feed item's route may already be warm: the page rested, and
+			// the proxy's reach check and head fetch ran while it did. Taking
+			// it waits only for the tail of that work, which is never longer
+			// than doing it again from nothing.
+			tctx, tcancel := context.WithTimeout(context.Background(), 10*time.Second)
+			if wurl, wrel, ok := mobileWarmTake(tctx, pl.key); ok {
+				pl.exposed, pl.releaseWarm = wurl, wrel
+			}
+			tcancel()
+		}
 		cancel()
 		var url string
 		var release func()
 		if err == nil {
-			// Background, not the resolve's context: the route outlives the
-			// call that made it, and release is what ends it.
-			url, release, err = media.ExposeProxy(context.Background(), pl.source, pl.opts, pl.vod)
-			if err != nil {
-				release = nil
+			if pl.exposed != "" {
+				url, release = pl.exposed, pl.releaseWarm
+			} else {
+				// Background, not the resolve's context: the route outlives the
+				// call that made it, and release is what ends it.
+				url, release, err = media.ExposeProxy(context.Background(), pl.source, pl.opts, pl.vod)
+				if err != nil {
+					release = nil
+				}
 			}
 		}
 		a.post(func() {

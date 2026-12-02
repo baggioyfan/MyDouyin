@@ -140,7 +140,7 @@ func TestMobileAuthOf(t *testing.T) {
 // error the player shows, not a blank page.
 func TestMobilePlayableEmptyURL(t *testing.T) {
 	a := &app{}
-	drain := a.mobileDYPlayable(dy.Video{})
+	drain := a.mobileDYPlayable("k", dy.Video{})
 	if _, err := drain(t.Context()); err == nil {
 		t.Fatal("a video with no address must report an error")
 	}

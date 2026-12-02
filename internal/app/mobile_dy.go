@@ -187,8 +187,9 @@ func (a *app) mobileDYItems(vids []dy.Video) []mobileItem {
 		if v.Duration > 0 {
 			badge = mobileClock(v.Duration)
 		}
+		key := v.ID + "-" + strconv.Itoa(i)
 		items = append(items, mobileItem{
-			key:      v.ID + "-" + strconv.Itoa(i),
+			key:      key,
 			cover:    cover,
 			title:    v.Desc,
 			badge:    badge,
@@ -197,7 +198,8 @@ func (a *app) mobileDYItems(vids []dy.Video) []mobileItem {
 			comments: v.Comments,
 			collects: v.Collects,
 			shares:   v.Shares,
-			open:     a.mobileDYPlayTap(v),
+			open:     a.mobileDYPlayTap(key, v),
+			warm:     a.mobileWarmStart(key, a.mobileDYPlayable(key, v)),
 		})
 	}
 	return items
@@ -205,13 +207,13 @@ func (a *app) mobileDYItems(vids []dy.Video) []mobileItem {
 
 // mobileDYPlayTap plays one video of the feed. Douyin's feed plays on the tap
 // itself, which is the one thing a phone feed must do.
-func (a *app) mobileDYPlayTap(v dy.Video) func() {
+func (a *app) mobileDYPlayTap(key string, v dy.Video) func() {
 	return func() {
 		sub := ""
 		if v.Duration > 0 {
 			sub = mobileClock(v.Duration)
 		}
-		a.mobilePlayStart(a.mobileDYPlayable(v), v.Desc, sub)
+		a.mobilePlayStart(a.mobileDYPlayable(key, v), v.Desc, sub)
 	}
 }
 
@@ -220,7 +222,7 @@ func (a *app) mobileDYPlayTap(v dy.Video) func() {
 // sees a plain URL. Douyin hands back every definition the video comes in, so
 // the player can switch gear without leaving the video; 智能 is Douyin's own
 // pick, and what the feed plays when nothing is chosen.
-func (a *app) mobileDYPlayable(v dy.Video) mobilePlayableFrom {
+func (a *app) mobileDYPlayable(key string, v dy.Video) mobilePlayableFrom {
 	var at func(quality string) (*mobilePlayable, error)
 	at = func(quality string) (*mobilePlayable, error) {
 		url := v.PlayURL
@@ -255,7 +257,17 @@ func (a *app) mobileDYPlayable(v dy.Video) mobilePlayableFrom {
 			requal:    func(ctx context.Context, q string) (*mobilePlayable, error) { return at(q) },
 		}, nil
 	}
-	return func(ctx context.Context) (*mobilePlayable, error) { return at("") }
+	return func(ctx context.Context) (*mobilePlayable, error) {
+		pl, err := at("")
+		if err != nil {
+			return nil, err
+		}
+		// The feed item this came from: the handle to a route its page warmed
+		// while it rested. A play started elsewhere (an episode list, a search)
+		// carries no key and pays the full cold start.
+		pl.key = key
+		return pl, nil
+	}
 }
 
 // mobileDYQualities is the definitions a video comes in as Douyin names them,

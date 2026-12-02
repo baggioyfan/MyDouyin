@@ -210,8 +210,9 @@ func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 		if v.Duration > 0 {
 			badge = mobileClock(v.Duration)
 		}
+		ttKey := "tt-" + v.ID + "-" + strconv.Itoa(i)
 		items = append(items, mobileItem{
-			key:      "tt-" + v.ID + "-" + strconv.Itoa(i),
+			key:      ttKey,
 			cover:    mobileTTCover(v),
 			title:    v.Desc,
 			badge:    badge,
@@ -220,7 +221,8 @@ func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 			comments: v.Comments,
 			collects: v.Collects,
 			shares:   v.Shares,
-			open:     a.mobileTTTap(v),
+			open:     a.mobileTTTap(ttKey, v),
+			warm:     a.mobileWarmStart(ttKey, a.mobileTTPlayable(ttKey, v)),
 		})
 	}
 	return items
@@ -255,13 +257,13 @@ func (a *app) mobileTTLiveItems(vids []dy.Video) []mobileItem {
 }
 
 // mobileTTTap plays one video of the feed.
-func (a *app) mobileTTTap(v dy.Video) func() {
+func (a *app) mobileTTTap(key string, v dy.Video) func() {
 	return func() {
 		sub := ""
 		if v.Duration > 0 {
 			sub = mobileClock(v.Duration)
 		}
-		a.mobilePlayStart(a.mobileTTPlayable(v), v.Desc, sub)
+		a.mobilePlayStart(a.mobileTTPlayable(key, v), v.Desc, sub)
 	}
 }
 
@@ -269,7 +271,7 @@ func (a *app) mobileTTTap(v dy.Video) func() {
 // request TikTok's and not Douyin's: it carries the client's own headers and
 // the proxy those headers need. TikTok answers with every definition the video
 // comes in, so the player can switch gear without leaving the video.
-func (a *app) mobileTTPlayable(v dy.Video) mobilePlayableFrom {
+func (a *app) mobileTTPlayable(key string, v dy.Video) mobilePlayableFrom {
 	var at func(quality string) (*mobilePlayable, error)
 	at = func(quality string) (*mobilePlayable, error) {
 		url := v.PlayURL
@@ -299,7 +301,16 @@ func (a *app) mobileTTPlayable(v dy.Video) mobilePlayableFrom {
 			requal:    func(ctx context.Context, q string) (*mobilePlayable, error) { return at(q) },
 		}, nil
 	}
-	return func(ctx context.Context) (*mobilePlayable, error) { return at("") }
+	return func(ctx context.Context) (*mobilePlayable, error) {
+		pl, err := at("")
+		if err != nil {
+			return nil, err
+		}
+		// The feed item this came from: the handle to a route its page warmed
+		// while it rested.
+		pl.key = key
+		return pl, nil
+	}
 }
 
 // mobileTTAuto is the definition the feed plays when none is picked: TikTok's
