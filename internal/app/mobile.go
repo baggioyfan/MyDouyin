@@ -315,8 +315,7 @@ func (a *app) mobileTopBar(c *ui.Context) {
 		})
 		ui.Box(c).Grow(1)
 		// 搜索 sits at the far end of the line, where the native apps keep it.
-		// TVBox asks its sites one at a time and needs a pick first, so it gets
-		// no field rather than one that refuses to work.
+		// TVBox has one too: it asks every site of its subscription at once.
 		if mobileSearchable(src.mode) {
 			ui.Box(c.Key("mob-topbar-search")).Size(34, 34).Radius(17).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {

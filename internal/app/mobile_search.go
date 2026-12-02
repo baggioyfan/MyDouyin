@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/dy"
+	"douyin/internal/hub"
+	"douyin/internal/tvbox"
 )
 
 // 手机搜索：当前源里的关键词搜索。
@@ -37,6 +39,33 @@ var mobSearch struct {
 	pager dy.Pager[dy.Video]
 }
 
+// TVBox asks its subscription at once: one word goes to every site that can
+// search, and each answer goes up as it arrives. That is not a page the list
+// can hold -- it is a stream -- so it has its own state and the grid is built
+// from it, merged by title so five sites selling the same series are one poster.
+type mobTVSearchState struct {
+	gen   int
+	q     string
+	hits  []tvbox.SearchHit
+	run   bool
+	done  int
+	total int
+	err   string
+
+	// merged is MergeSearchHits over hits, rebuilt when hits or q changed.
+	merged    []tvbox.MergedVod
+	mergedFor int
+	mergedQ   string
+}
+
+var mobTVSearch mobTVSearchState
+
+// reset drops what a search found and stops its callbacks: gen moves on, so
+// answers still in flight land on nobody.
+func (s *mobTVSearchState) reset() {
+	*s = mobTVSearchState{gen: s.gen + 1}
+}
+
 // mobileSearchShow opens the field on the source in use, empty.
 func (a *app) mobileSearchShow() {
 	mobSearch.open = true
@@ -46,6 +75,7 @@ func (a *app) mobileSearchShow() {
 	mobSearch.focus = true
 	mobSearch.list.reset()
 	mobSearch.scroll = ui.ScrollState{}
+	mobTVSearch.reset()
 	a.redraw()
 }
 
@@ -54,6 +84,7 @@ func (a *app) mobileSearchHide() {
 	mobSearch.open = false
 	mobSearch.pager = nil
 	mobSearch.list.reset()
+	mobTVSearch.reset()
 }
 
 // mobileSearchRun asks the source for what the field says. The list starts over
@@ -66,8 +97,65 @@ func (a *app) mobileSearchRun() {
 		a.redraw()
 		return
 	}
+	if mobSearch.mode == modeTVBox {
+		a.mobileTVSearchStart(q)
+		a.redraw()
+		return
+	}
 	mobileFetch(a, &mobSearch.list, "", a.mobileSearchPage(q))
 	a.redraw()
+}
+
+// mobileTVSearchStart asks every searchable site of the subscription at once.
+// Answers arrive per site, so the frame is redrawn as they do rather than
+// waiting for the slowest one.
+func (a *app) mobileTVSearchStart(q string) {
+	mobTVSearch.reset()
+	gen := mobTVSearch.gen
+	mobTVSearch.q = q
+
+	t := a.ensureTV()
+	if t == nil || t.svc == nil || t.loaded == nil {
+		if t != nil {
+			a.tvEnsureActiveLoaded()
+		}
+		mobTVSearch.err = "订阅还没载入完，等片源出来再搜一次"
+		return
+	}
+	sites := t.searchSites(tvSearchMaxSites)
+	if len(sites) == 0 {
+		mobTVSearch.err = "这个订阅里没有能搜索的站"
+		return
+	}
+	mobTVSearch.total = len(sites)
+	mobTVSearch.run = true
+	if a.hub != nil {
+		a.hub.RecordSearch(q, hub.TVBox)
+	}
+	svc := t.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), tvSearchTimeout)
+		defer cancel()
+		svc.SearchSites(ctx, sites, q, func(h tvbox.SearchHit) {
+			a.post(func() {
+				if mobTVSearch.gen != gen {
+					return
+				}
+				mobTVSearch.done++
+				if len(h.Items) > 0 {
+					h.Items = tvTagSite(h.Items, tvbox.Site{Key: h.SiteKey, Name: h.SiteName})
+					mobTVSearch.hits = append(mobTVSearch.hits, h)
+				}
+				a.redraw()
+			})
+		})
+		a.post(func() {
+			if mobTVSearch.gen == gen {
+				mobTVSearch.run = false
+				a.redraw()
+			}
+		})
+	}()
 }
 
 // mobileSearchPage is one page of the source's answer to q, in the shape every
@@ -156,11 +244,11 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 }
 
 // mobileSearchable says whether the source in use has a search to open. TVBox
-// asks its sites one at a time and needs a pick first, so its field is not
-// offered rather than offered and refused.
+// has one, but it is not a page call: it asks every site of the subscription
+// at once, which mobileTVSearchStart does.
 func mobileSearchable(mode appMode) bool {
 	switch mode {
-	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren:
+	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren, modeTVBox:
 		return true
 	}
 	return false
@@ -184,9 +272,13 @@ func (a *app) mobileSearchView(c *ui.Context) {
 				Padding(12, 0, 6, 0).Gap(6).AlignItems(ui.Center).
 				Background(ui.RGBA(255, 255, 255, 0.09)).Children(func() {
 				ui.Icon(c, iconSearch).Size(14, 14).TextColor(mobDim)
+				hint := "搜索" + src.label
+				if mobSearch.mode == modeTVBox {
+					hint = "搜索片名"
+				}
 				in := ui.TextInputBase(c.Key("mob-search-input"), &mobSearch.query).
 					Bind(&mobSearch.input).Grow(1).MinWidth(0).
-					Placeholder("搜索" + src.label).FontSize(14).Label("搜索")
+					Placeholder(hint).FontSize(14).Label("搜索")
 				if mobSearch.focus {
 					// The field is asking for the keyboard on the frame it
 					// opened, and stops asking once it has it.
@@ -223,6 +315,10 @@ func (a *app) mobileSearchView(c *ui.Context) {
 // mobileSearchResults draws what the source answered: the two-column grid the
 // rest of the phone draws, or the word for why there is none.
 func (a *app) mobileSearchResults(c *ui.Context, source string) {
+	if mobSearch.mode == modeTVBox {
+		a.mobileTVSearchResults(c)
+		return
+	}
 	loading, errMsg, items, _, more, cursor := mobSearch.list.snapshot()
 	q := strings.TrimSpace(mobSearch.query)
 	switch {
@@ -250,4 +346,86 @@ func (a *app) mobileSearchResults(c *ui.Context, source string) {
 		}
 		mobileGrid(c, items, a.mobileImages(), &mobSearch.scroll, mobileShapeFor(a.mode))
 	}
+}
+
+// mobileTVSearchResults is TVBox's page: the posters its sites answered with,
+// merged by title, over a line that says how far the sweep got. A subscription
+// is searched site by site, so the line matters while the slow ones are still
+// out and the grid keeps growing under it.
+func (a *app) mobileTVSearchResults(c *ui.Context) {
+	items := a.mobileTVSearchItems()
+	q := strings.TrimSpace(mobTVSearch.q)
+	switch {
+	case q == "":
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
+			Gap(8).Padding(28, 0).Children(func() {
+			ui.Icon(c, iconSearch).Size(34, 34).TextColor(mobDim)
+			ui.Text(c, "搜索片源").FontSize(15).FontWeight(600).TextColor(mobRail)
+			ui.Text(c, "输入片名，订阅里的站会同时搜；同一个片子来自几个站，只占一张海报。").
+				FontSize(12).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
+		})
+	case mobTVSearch.err != "":
+		a.mobileError(c, mobTVSearch.err, func() { a.mobileSearchRun() })
+	case len(items) == 0:
+		if mobTVSearch.run {
+			a.mobileLoading(c, fmt.Sprintf("正在搜 %d/%d 个站…", mobTVSearch.done, mobTVSearch.total))
+			return
+		}
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
+			Gap(8).Padding(28, 0).Children(func() {
+			ui.Icon(c, iconSearch).Size(34, 34).TextColor(mobDim)
+			ui.Text(c, "没有找到「"+q+"」").FontSize(15).FontWeight(600).TextColor(mobRail)
+			ui.Text(c, fmt.Sprintf("%d 个站都问过了，换个片名或到桌面端换个订阅。", mobTVSearch.total)).
+				FontSize(12).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
+		})
+	default:
+		ui.Row(c).Width(mob.w).Height(26).Padding(18, 0).AlignItems(ui.Center).Children(func() {
+			line := fmt.Sprintf("%d 个站 · %d 部", mobTVSearch.total, len(items))
+			if mobTVSearch.run {
+				line = fmt.Sprintf("已搜 %d/%d 个站 · %d 部", mobTVSearch.done, mobTVSearch.total, len(items))
+			}
+			ui.Text(c, line).FontSize(11.5).TextColor(mobDim)
+		})
+		mobileGrid(c, items, a.mobileImages(), &mobSearch.scroll, mobileShapeFor(mobSearch.mode))
+	}
+}
+
+// mobileTVSearchItems turns the sites' answers into posters: one per title,
+// the first site that had it as the one a tap plays, the rest counted in the
+// line under it.
+func (a *app) mobileTVSearchItems() []mobileItem {
+	if mobTVSearch.mergedFor != len(mobTVSearch.hits) || mobTVSearch.mergedQ != mobTVSearch.q {
+		mobTVSearch.merged = tvbox.MergeSearchHits(mobTVSearch.q, mobTVSearch.hits)
+		mobTVSearch.mergedFor = len(mobTVSearch.hits)
+		mobTVSearch.mergedQ = mobTVSearch.q
+	}
+	t := a.ensureTV()
+	items := make([]mobileItem, 0, len(mobTVSearch.merged))
+	for _, g := range mobTVSearch.merged {
+		if g.Key == "" || len(g.Hits) == 0 {
+			continue
+		}
+		v := g.Hits[0]
+		site := tvbox.Site{Key: v.SiteKey, Name: v.SiteName}
+		if site.Key == "" {
+			continue
+		}
+		items = append(items, mobileItem{
+			key:   "tvs-" + g.Key,
+			cover: g.CoverURL,
+			title: tvFirst(g.Title, "未命名"),
+			desc:  mobileTVJoin(g.Year, g.Area, mobileTVSourceCount(len(g.Hits))),
+			badge: g.Remarks,
+			open:  a.mobileTVOpenVod(t, site, v),
+		})
+	}
+	return items
+}
+
+// mobileTVSourceCount is the "3 个源" tail of a poster's line, empty for one.
+func mobileTVSourceCount(n int) string {
+	if n <= 1 {
+		return ""
+	}
+	return strconv.Itoa(n) + " 个源"
 }
