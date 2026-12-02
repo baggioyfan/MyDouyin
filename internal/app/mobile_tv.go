@@ -440,7 +440,7 @@ func (a *app) mobileTVLive(c *ui.Context, t *tvApp) {
 		a.mobilePlaceholder(c, "这个分组没有频道", "")
 		return
 	}
-	mobileGrid(c, items, a.mobileImages(), &mobTV.liveScroll)
+	mobileGrid(c, items, a.mobileImages(), &mobTV.liveScroll, mobCovers169)
 }
 
 // mobileTVLiveKey names a live source, so a page remembers which one it holds.
@@ -589,7 +589,7 @@ func (a *app) mobileTVRemote(c *ui.Context, t *tvApp) {
 		a.mobileLoading(c, "正在读取目录…")
 		return
 	}
-	mobileGrid(c, mobTV.remList, a.mobileImages(), &mobTV.remScroll)
+	mobileGrid(c, mobTV.remList, a.mobileImages(), &mobTV.remScroll, mobCovers34)
 }
 
 func (a *app) mobileTVBrowse(t *tvApp, lib tvbox.RemoteLibrary) {

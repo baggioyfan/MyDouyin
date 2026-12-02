@@ -27,9 +27,9 @@ var mobTT struct {
 
 	// 关注 and 直播 hold their own pager: each counts the pages it has taken,
 	// so leaving for another root and coming back must not restart the walk.
-	follow     mobList
+	follow      mobList
 	followPager mobPager
-	followPage dy.Pager[dy.Video]
+	followPage  dy.Pager[dy.Video]
 
 	live     mobList
 	liveSC   ui.ScrollState
@@ -183,7 +183,7 @@ func (a *app) mobileTTLive(c *ui.Context) {
 		if more && !loading && mobTT.liveSC.Y > float32(mobTT.live.pages)*1400 {
 			mobileFetch(a, &mobTT.live, cursor, a.mobileTTLivePage)
 		}
-		mobileGrid(c, items, im, &mobTT.liveSC)
+		mobileGrid(c, items, im, &mobTT.liveSC, mobCovers169)
 	}
 }
 

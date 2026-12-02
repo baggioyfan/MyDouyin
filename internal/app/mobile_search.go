@@ -248,6 +248,6 @@ func (a *app) mobileSearchResults(c *ui.Context, source string) {
 				mobileFetch(a, &mobSearch.list, cursor, a.mobileSearchPage(q))
 			}
 		}
-		mobileGrid(c, items, a.mobileImages(), &mobSearch.scroll)
+		mobileGrid(c, items, a.mobileImages(), &mobSearch.scroll, mobileShapeFor(a.mode))
 	}
 }

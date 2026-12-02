@@ -282,7 +282,7 @@ func (a *app) mobileHGRank(c *ui.Context) {
 	case len(items) == 0:
 		a.mobileLoading(c, "正在加载榜单…")
 	default:
-		mobileGrid(c, items, im, &mobHG.rankScroll)
+		mobileGrid(c, items, im, &mobHG.rankScroll, mobCovers34)
 	}
 }
 
@@ -341,7 +341,7 @@ func (a *app) mobileHGNew(c *ui.Context) {
 	case len(items) == 0:
 		a.mobileLoading(c, "正在加载上新…")
 	default:
-		mobileGrid(c, items, im, &mobHG.newScroll)
+		mobileGrid(c, items, im, &mobHG.newScroll, mobCovers34)
 	}
 }
 
@@ -403,7 +403,7 @@ func (a *app) mobileHGTrack(c *ui.Context) {
 			open:  a.mobileSeriesOpener(s),
 		})
 	}
-	mobileGrid(c, items, im, nil)
+	mobileGrid(c, items, im, nil, mobCovers34)
 }
 
 // mobileSeriesOpener is what a tap on a series does: open its page over the

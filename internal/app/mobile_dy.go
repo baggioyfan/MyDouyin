@@ -322,7 +322,7 @@ func (a *app) mobileDYLive(c *ui.Context) {
 		if more && !loading && mobDY.liveSC.Y > float32(mobDY.live.pages)*1400 {
 			mobileFetch(a, &mobDY.live, cursor, a.mobileDYLivePage)
 		}
-		mobileGrid(c, items, im, &mobDY.liveSC)
+		mobileGrid(c, items, im, &mobDY.liveSC, mobCovers169)
 	}
 }
 

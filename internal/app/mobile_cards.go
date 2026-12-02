@@ -136,17 +136,62 @@ func (a *app) mobileFeedGrow(l *mobList, fetch func(ctx context.Context, cursor 
 	}
 }
 
-// mobileGrid draws items two to a row, the last row padded so its poster keeps
-// the width the others have.
-func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollState) {
-	const pad, gap = 14, 12
-	cols := mobGridCols(mob.w)
-	// The poster keeps a poster's shape whatever the row holds: on a phone
-	// held upright that is two of them, on a tablet on its side four or five,
-	// and the picture grows or shrinks with the cell rather than being cut.
-	w := (mob.w - 2*pad - float32(cols-1)*gap) / float32(cols)
-	poster := w * 1.4
-	grid := ui.Scroll(c.Key("mob-grid")).Grow(1).Padding(pad, pad).Gap(pad)
+// mobileGrid is the desktop's grid, on a phone: the same covers cut in the
+// same shapes, as many columns as fit, the same gaps -- only the frame it is
+// laid in is narrower.
+//
+// mobShape is that shape, and the three are the desktop's (coverShape): a
+// video's own cover is 4:3, a drama's poster 3:4, a live room 16:9. Each brings
+// the width below which it stops being readable, and that is what decides how
+// many fit on a row.
+type mobShape int
+
+const (
+	mobCovers43  mobShape = iota // 4:3, a video's cover
+	mobCovers34                  // 3:4, a drama's poster
+	mobCovers169                 // 16:9, a live room
+)
+
+// ratio is a card's picture, width over height, as the desktop draws it.
+func (s mobShape) ratio() float32 {
+	switch s {
+	case mobCovers34:
+		return 3.0 / 4
+	case mobCovers169:
+		return 16.0 / 9
+	}
+	return 4.0 / 3
+}
+
+// minWidth is a card's narrowest: an upright one shows as much as a wide one
+// does narrower, so more of them fit on a row.
+func (s mobShape) minWidth() float32 {
+	if s == mobCovers34 {
+		return 200
+	}
+	return 260
+}
+
+// mobileShapeFor is the shape a source's cards take: what its own art is.
+func mobileShapeFor(mode appMode) mobShape {
+	switch mode {
+	case modeDouyin, modeTikTok:
+		return mobCovers169 // the live rooms these pages list
+	case modeBili, modeYouTube:
+		return mobCovers43
+	}
+	return mobCovers34
+}
+
+func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollState, shape mobShape) {
+	// The desktop's numbers: 24 of padding on the left of a row and 16 on its
+	// right, 16 between cards, 26 under a row. Kept as they are so a phone and
+	// the desktop show the same picture of a page.
+	const pad, gap = 16, 16
+	inner := mob.w - 2*pad
+	cols := max(2, int((inner+gap)/(shape.minWidth()+gap)))
+	colW := (inner - gap*float32(cols-1)) / float32(cols)
+	grid := ui.Scroll(c.Key("mob-grid")).Grow(1).Padding(pad, pad).Gap(16)
 	if st != nil {
 		grid = grid.TrackScroll(st)
 	}
@@ -155,7 +200,7 @@ func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollStat
 			ui.Row(c).Gap(gap).AlignItems(ui.Start).Children(func() {
 				for j := i; j < i+cols; j++ {
 					if j < len(items) {
-						mobileGridCell(c, items[j], im, poster)
+						mobileGridCell(c, items[j], im, colW, shape)
 						continue
 					}
 					ui.Box(c).Grow(1)
@@ -165,28 +210,13 @@ func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollStat
 	})
 }
 
-// mobGridCols is how many posters a row holds: as many as fit side by side at
-// a width a poster is still readable at, two at least -- a phone held upright
-// -- and five at most, which is a tablet on its side.
-func mobGridCols(w float32) int {
-	const pad, gap, minW = 14, 12, 168
-	n := int((w - 2*pad + gap) / (minW + gap))
-	if n < 2 {
-		n = 2
-	}
-	if n > 5 {
-		n = 5
-	}
-	return n
-}
-
-func mobileGridCell(c *ui.Context, it mobileItem, im *images, poster float32) {
-	ui.Column(c.Key("mob-cell-" + it.key)).Grow(1).Gap(6).OnClick(func() {
+func mobileGridCell(c *ui.Context, it mobileItem, im *images, colW float32, shape mobShape) {
+	ui.Column(c.Key("mob-cell-" + it.key)).Grow(1).Gap(8).OnClick(func() {
 		if it.open != nil {
 			it.open()
 		}
 	}).Children(func() {
-		ui.Box(c).Height(poster).Radius(10).Clip().Background(pal.well).Children(func() {
+		ui.Box(c).Height(colW / shape.ratio()).Radius(10).Clip().Background(pal.well).Children(func() {
 			mobileCover(c, it.cover, im)
 			if it.badge != "" {
 				ui.Row(c).Absolute().Right(6).Bottom(6).Padding(6, 2).Radius(6).
@@ -195,9 +225,9 @@ func mobileGridCell(c *ui.Context, it mobileItem, im *images, poster float32) {
 				})
 			}
 		})
-		ui.Text(c, it.title).FontSize(13.5).FontWeight(500).TextColor(pal.strong).MaxLines(2)
+		ui.Text(c, it.title).FontSize(14).TextColor(pal.text).MaxLines(2)
 		if it.desc != "" {
-			ui.Text(c, it.desc).FontSize(11.5).TextColor(pal.faint).MaxLines(1)
+			ui.Text(c, it.desc).FontSize(12).TextColor(pal.faint).MaxLines(1)
 		}
 	})
 }
