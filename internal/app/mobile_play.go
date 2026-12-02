@@ -852,53 +852,76 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 		}
 	})
 
-	// The sheets open upwards from the bar, one at a time.
+	// The sheets open upwards from the bar, one at a time, in the same panel
+	// the desktop player opens its menus in.
 	top := foot + 52
 	if qualOpen && len(quals) > 0 {
-		ui.Column(c.Key("mob-play-quals")).Absolute().Right(14).Bottom(top).Padding(6).
-			Radius(12).Background(ui.RGBA(20, 20, 22, 0.94)).Gap(2).Children(func() {
+		mobileFootMenu(c, "mob-play-quals", top, func() {
 			for _, q := range quals {
 				q := q
-				on := q == quality
-				ui.Row(c.Key("mob-qual-"+q)).Height(34).Padding(16, 0).Radius(8).
-					AlignItems(ui.Center).
-					Background(ui.RGBA(255, 255, 255, onOff(on, float32(0.18), float32(0)))).
-					OnClick(func() {
-						mobPlay.mu.Lock()
-						mobPlay.qualOpen = false
-						mobPlay.mu.Unlock()
-						log.Printf("mobPlay quality pick: %s", q)
-						c.Invalidate()
-						a.mobilePlayQuality(q)
-					}).Children(func() {
-					ui.Text(c, q).FontSize(12.5).TextColor(onOff(on, pal.accent, white))
+				mobileFootChoice(c, "mob-qual-"+q, q, q == quality, func() {
+					mobPlay.mu.Lock()
+					mobPlay.qualOpen = false
+					mobPlay.mu.Unlock()
+					log.Printf("mobPlay quality pick: %s", q)
+					c.Invalidate()
+					a.mobilePlayQuality(q)
 				})
 			}
 		})
 	}
 	if rateOpen && canRate {
-		ui.Column(c.Key("mob-play-rates")).Absolute().Right(14).Bottom(top).Padding(6).
-			Radius(12).Background(ui.RGBA(20, 20, 22, 0.94)).Gap(2).Children(func() {
+		mobileFootMenu(c, "mob-play-rates", top, func() {
 			for _, r := range mobileRates {
 				r := r
-				on := mobileRateLabel(r) == mobileRateLabel(rate)
-				ui.Row(c.Key("mob-rate-"+mobileRateLabel(r))).Height(34).Padding(16, 0).
-					Radius(8).AlignItems(ui.Center).
-					Background(ui.RGBA(255, 255, 255, onOff(on, float32(0.18), float32(0)))).
-					OnClick(func() {
+				mobileFootChoice(c, "mob-rate-"+mobileRateLabel(r), mobileRateLabel(r),
+					mobileRateLabel(r) == mobileRateLabel(rate), func() {
 						mobPlay.mu.Lock()
 						mobPlay.rate, mobPlay.rateOpen = r, false
 						mobPlay.mu.Unlock()
 						log.Printf("mobPlay rate set: %s", mobileRateLabel(r))
 						rater.setRate(r)
 						c.Invalidate()
-					}).Children(func() {
-					ui.Text(c, mobileRateLabel(r)).FontSize(12.5).
-						TextColor(onOff(on, pal.accent, white))
-				})
+					})
 			}
 		})
 	}
+}
+
+// The foot's menus are the desktop player's bar menus, as they look there: a
+// fixed-width column, its rows all the same height and its labels centred, so
+// 清晰度 and 倍速 read the same on a phone as on the desktop. Sizes come from
+// that menu (width 84, rows 30, radius 10 and 7, type 13) rather than being
+// chosen again here.
+const (
+	mobileMenuW = 84 // the panel's width, whatever its rows say
+	mobileMenuH = 30 // a row's height
+	mobileMenuP = 5  // the panel's padding, and so the gap to its edge
+)
+
+// mobileFootMenu is the panel: a dark plate that rises over the picture.
+func mobileFootMenu(c *ui.Context, key string, bottom float32, items func()) {
+	ui.Column(c.Key(key)).Absolute().Right(14).
+		Bottom(bottom).
+		Width(mobileMenuW).
+		Padding(mobileMenuP).Gap(1).Radius(10).
+		Background(ui.Hex("#2b2b2e")).
+		Border(0.5, ui.RGBA(255, 255, 255, 0.14)).
+		Children(items)
+}
+
+// mobileFootChoice is one row of it: the label centred, the one in force in
+// the accent and a shade heavier, as the desktop marks its own.
+func mobileFootChoice(c *ui.Context, key, label string, on bool, pick func()) {
+	row := ui.Row(c.Key(key)).Height(mobileMenuH).Padding(10, 0).Radius(7).
+		AlignItems(ui.Center).Justify(ui.Center)
+	if row.Pressed() {
+		row.Background(ui.RGBA(255, 255, 255, 0.08))
+	}
+	row.OnClick(pick).Children(func() {
+		ui.Text(c, label).FontSize(13).FontWeight(onOff(on, 700, 500)).
+			TextColor(onOff(on, pal.accent, white))
+	})
 }
 
 // mobileSeekLanded reports the second a drag on the bar ended at, when the
