@@ -182,3 +182,32 @@ func TestMobileTVSize(t *testing.T) {
 		}
 	}
 }
+
+// TestMobileTVDrawerHasRoutesAndNames pins the player's panel for a title that
+// comes on two routes: one chip per route, the playing one marked, and the
+// site's own episode names as the words of the 选集 list.
+func TestMobileTVDrawerHasRoutesAndNames(t *testing.T) {
+	svc := newFakeTVService()
+	a, tv := mobileTVApp(t, svc)
+	site := tvTestSites[1]
+
+	pl, err := a.mobileTVResolveVod(context.Background(), tv, site, tvbox.Vod{ID: "v1", Title: "漫长的季节"}, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pl.lines) != 2 {
+		t.Fatalf("routes = %d, want the detail's two", len(pl.lines))
+	}
+	if pl.line != 1 || !pl.lines[1].cur || pl.lines[0].cur {
+		t.Errorf("line = %d, cur = %v/%v, want the second one marked", pl.line, pl.lines[0].cur, pl.lines[1].cur)
+	}
+	if got := pl.lines[0].label; got != "夸克原画" {
+		t.Errorf("route label = %q, want the site's own name for it", got)
+	}
+	if len(pl.eps) != 2 || pl.index != 1 {
+		t.Fatalf("episodes = %d at %d, want 2 at the second", len(pl.eps), pl.index)
+	}
+	if got := pl.eps[0].label; got != "第1集" {
+		t.Errorf("episode label = %q, want the site's own name", got)
+	}
+}

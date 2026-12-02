@@ -1122,22 +1122,10 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 		mobPlay.mu.Unlock()
 		c.Invalidate()
 	})
-	h := float32(320)
-	if mob.h < 560 {
-		h = mob.h * 0.62
-	}
-	switch {
-	case len(episodes) == 0:
-		// Nothing but routes to pick: a short panel, not a sheet of empty.
-		h = mobS(170)
-		if max := mob.h * 0.4; h > max {
-			h = max
-		}
-	case len(lines) > 1:
-		// A panel with both lists on it is taller than one with episodes alone.
-		h += mobS(58)
-	}
-	ui.Column(c.Key("mob-ep-sheet")).Absolute().Left(0).Right(0).Bottom(0).Height(h).
+	// The panel is as tall as what it holds, up to a share of the screen: five
+	// episodes leave a sheet of five, not a sheet of empty.
+	ui.Column(c.Key("mob-ep-sheet")).Absolute().Left(0).Right(0).Bottom(0).
+		MaxHeight(mob.h*0.62).
 		Radius(mobS(18)).Clip().Background(ui.Hex("#121214")).Padding(mobS(16), mobS(12)).Gap(mobS(10)).
 		Children(func() {
 			ui.Row(c).Height(mobS(22)).AlignItems(ui.Center).Children(func() {
@@ -1184,7 +1172,7 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 			if len(episodes) == 0 {
 				return
 			}
-			ui.Scroll(c.Key("mob-ep-list")).Grow(1).Children(func() {
+			ui.Scroll(c.Key("mob-ep-list")).MaxHeight(mob.h * 0.44).Children(func() {
 				ui.Row(c).Wrap().Gap(mobS(8)).Children(func() {
 					for i := range episodes {
 						idx := i
