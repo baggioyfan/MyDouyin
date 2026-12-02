@@ -179,8 +179,17 @@ func (a *app) mobileView(c *ui.Context) {
 		mob.src, mob.root = i, 0
 	}
 	w, h := c.Size()
+	// The frame is the whole screen: mygo keeps the system's bars hidden, so
+	// what the safe area reports for them is space nothing occupies. Reserving
+	// it left a black strip above the top bar that a phone's own app does not
+	// have, so the page starts at the very edge.
 	top, _, bottom, _ := c.SafeArea()
-	mob.w, mob.h = w, h-top-bottom
+	mob.w, mob.h = w, h
+	// The preview is a window on a desktop, where those bars are the desktop's
+	// and the phone inside it keeps clear of them.
+	if !mobileDevice() {
+		mob.h = h - top - bottom
+	}
 	if !mobileDevice() && w > 560 {
 		mob.w = mobPreviewW // the preview's phone, centered in the window
 	}

@@ -178,6 +178,7 @@ var mobSwipe struct {
 	h    float32  // the page height the offset was measured at
 	gen  int      // the playback that offset belongs to
 	want int      // the step the last let-go asked for, taken once
+	done bool     // this gesture has already asked: the snap is still running
 }
 
 // mobileSwipeSettle takes the step a let-go asked for and puts the pages back
@@ -573,12 +574,13 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 				Gradient(ui.RGBA(0, 0, 0, 0.55), ui.RGBA(0, 0, 0, 0), 180)
 			ui.Row(c.Key("mob-play-top")).Absolute().Top(10).Left(10).Right(10).
 				Height(38).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Row(c.Key("mob-play-back")).Size(36, 36).Radius(18).
+				ui.Row(c.Key("mob-play-back")).Size(44, 44).Radius(22).
 					Background(ui.RGBA(0, 0, 0, 0.4)).AlignItems(ui.Center).
 					Justify(ui.Center).OnClick(func() {
+					log.Printf("mobPlay back tap")
 					a.mobilePlayClose()
 				}).Children(func() {
-					ui.Icon(c, iconBack).Size(18, 18).TextColor(white)
+					ui.Icon(c, iconBack).Size(19, 19).TextColor(white)
 				})
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, title).FontSize(14.5).FontWeight(600).
@@ -658,12 +660,21 @@ func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 		toggle()
 		c.Invalidate()
 	})
+	// A finger on the pages begins a new wish.
+	if held {
+		mobSwipe.done = false
+	}
 	// Read after Draggable: a let-go has already snapped the offset to one of
 	// the five places above, so anything off the middle is a video asked for.
-	if d := mobileSwipeStep(mobSwipe.at.Y, h); !held && d != 0 {
-		mobSwipe.want = d
-		mobSwipe.at.Y = -h
-		c.Invalidate()
+	// The snap goes on moving the offset for a few frames after the finger is
+	// gone, and reading it on every one of them asked for the same video
+	// twice: one swipe, two videos. A gesture asks once.
+	if !held && !mobSwipe.done {
+		if d := mobileSwipeStep(mobSwipe.at.Y, h); d != 0 {
+			mobSwipe.want, mobSwipe.done = d, true
+			mobSwipe.at.Y = -h
+			c.Invalidate()
+		}
 	}
 	col.Children(func() {
 		a.mobileSwipePage(c, prev, hasPrev, h, "已经是第一个")
