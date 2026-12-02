@@ -379,9 +379,11 @@ func (a *app) mobileNeedLogin(c *ui.Context, title, note string) {
 	ui.Column(c.Key("mob-need-login")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
 		Gap(12).Padding(34, 0).Children(func() {
 		ui.Text(c, title).FontSize(17).FontWeight(600).TextColor(pal.strong).
-			TextAlign(ui.Center).MaxLines(2)
+			TextAlign(ui.Center).MaxLines(2).Width(mob.w - 68)
+		// Same as the TVBox intro: without a width the note runs past the
+		// padding instead of wrapping inside it.
 		ui.Text(c, note).FontSize(12.5).TextColor(pal.muted).MaxLines(4).
-			TextAlign(ui.Center)
+			TextAlign(ui.Center).Width(mob.w - 68)
 		if au.open == nil {
 			return
 		}

@@ -111,8 +111,12 @@ func (a *app) mobileTVIntro(c *ui.Context) {
 	ui.Column(c.Key("mob-tv-intro")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
 		Gap(14).Padding(34, 0).Children(func() {
 		ui.Text(c, "还没有片源").FontSize(19).FontWeight(600).TextColor(pal.strong)
+		// A sentence this long only wraps if it is given the width the padding
+		// leaves: a centred column hands its children the room they ask for, and
+		// a text asks for one line.
 		ui.Text(c, "接入内置的 11 个免费站源就能直接看；想换订阅，在桌面端的 MyTV 里添加。").
-			FontSize(12).TextColor(pal.muted).MaxLines(4).TextAlign(ui.Center)
+			FontSize(12).TextColor(pal.muted).MaxLines(4).TextAlign(ui.Center).
+			Width(mob.w - 68)
 		ui.Row(c).Padding(24, 11).Radius(10).Background(pal.accent).OnClick(func() {
 			a.tvUseBuiltinCineFlow()
 			a.redraw()
