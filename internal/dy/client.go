@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"douyin/internal/media"
 	"douyin/internal/sign"
 )
 
@@ -94,7 +95,19 @@ type Video struct {
 
 	Qualities []Quality       // the definitions to choose from, finest first; PlayURL is Douyin's 智能 pick
 	Subtitles []SubtitleTrack // optional WebVTT caption tracks (e.g. TikTok subtitleInfos)
+
+	CommentSearch SearchPrompt // the 大家都在搜 word Douyin shows atop the video's comments, if any
+
+	Loudness media.LoudnessMeta // the integrated loudness and peak the service measured, if it gave them
 }
+
+// SearchPrompt is a word Douyin suggests searching, with the label it shows before it.
+type SearchPrompt struct {
+	Hint string // e.g. 大家都在搜, without a trailing colon
+	Word string
+}
+
+const searchPromptHint = "大家都在搜"
 
 // SubtitleTrack describes one WebVTT caption track attached to a video.
 type SubtitleTrack struct {
@@ -799,11 +812,12 @@ type aweme struct {
 		FollowStatus int    `json:"follow_status"`
 	}
 	Video struct {
-		Duration int  `json:"duration"`
-		Cover    addr `json:"cover"`
-		Origin   addr `json:"origin_cover"`
-		Wide     addr `json:"universal_cover_horizontal169_big"`
-		PlayAddr addr `json:"play_addr"`
+		Duration int    `json:"duration"`
+		Meta     string `json:"meta"` // JSON in a string; see parseVideoMetaLoudness
+		Cover    addr   `json:"cover"`
+		Origin   addr   `json:"origin_cover"`
+		Wide     addr   `json:"universal_cover_horizontal169_big"`
+		PlayAddr addr   `json:"play_addr"`
 		Gears    []struct {
 			Name   string `json:"gear_name"`
 			H265   int    `json:"is_h265"`
@@ -825,6 +839,38 @@ type aweme struct {
 		Collects int `json:"collect_count"`
 		Shares   int `json:"share_count"`
 	} `json:"statistics"`
+	SuggestWords struct {
+		List []struct {
+			Hint  string `json:"hint_text"`
+			Scene string
+			Words []struct{ Word string }
+		} `json:"suggest_words"`
+	} `json:"suggest_words"`
+}
+
+// commentSearchPrompt is the word suggested atop the comments (scene
+// comment_top_rec), else the first one labelled 大家都在搜.
+func (a aweme) commentSearchPrompt() SearchPrompt {
+	var fallback SearchPrompt
+	for _, s := range a.SuggestWords.List {
+		var p SearchPrompt
+		for _, w := range s.Words {
+			if p.Word = strings.TrimSpace(w.Word); p.Word != "" {
+				break
+			}
+		}
+		if p.Word == "" {
+			continue
+		}
+		p.Hint = firstNonEmpty(strings.TrimSpace(strings.TrimRight(strings.TrimSpace(s.Hint), "：:")), searchPromptHint)
+		if s.Scene == "comment_top_rec" {
+			return p
+		}
+		if fallback.Word == "" && strings.Contains(s.Hint, searchPromptHint) {
+			fallback = p
+		}
+	}
+	return fallback
 }
 
 // first is an address's first URL, or "".
@@ -858,9 +904,75 @@ func videos(list []aweme) []Video {
 			Likes: a.Stats.Likes, Comments: a.Stats.Comments, Collects: a.Stats.Collects, Shares: a.Stats.Shares,
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
-			Liked: a.Digged == 1, Saved: a.Saved == 1, Pinned: a.Top == 1, Qualities: qs})
+			Liked: a.Digged == 1, Saved: a.Saved == 1, Pinned: a.Top == 1, Qualities: qs, CommentSearch: a.commentSearchPrompt(),
+			Loudness: parseVideoMetaLoudness(a.Video.Meta)})
 	}
 	return out
+}
+
+// metaFloat is a number Douyin sends bare or in a string ("-11.7"); ok tells
+// a value that came from one that was absent or unreadable.
+type metaFloat struct {
+	v  float64
+	ok bool
+}
+
+func (f *metaFloat) UnmarshalJSON(b []byte) error {
+	if v, err := strconv.ParseFloat(strings.Trim(string(b), `"`), 64); err == nil {
+		*f = metaFloat{v, true}
+	}
+	return nil
+}
+
+func (f metaFloat) or(g metaFloat) metaFloat {
+	if f.ok {
+		return f
+	}
+	return g
+}
+
+// parseVideoMetaLoudness reads the loudness Douyin measured from video.meta,
+// which the feed sends as JSON in a string, with numbers in strings:
+//
+//	{"loudness":"-11.7","peak":"1","volume_info":"{\"Loudness\":-11.7,\"Peak\":1,\"Metrics\":{\"Loudness\":{\"Integrated\":-11.66}}}"}
+//
+// volume_info, JSON in a string or an object, is the finer measure and wins.
+// Its Metrics.RMSStats.Peak is on another scale and is not read.
+func parseVideoMetaLoudness(raw string) media.LoudnessMeta {
+	if !strings.Contains(raw, "oudness") { // loudness, Loudness
+		return media.LoudnessMeta{}
+	}
+	var m struct {
+		Loudness   metaFloat       `json:"loudness"`
+		Peak       metaFloat       `json:"peak"`
+		VolumeInfo json.RawMessage `json:"volume_info"`
+	}
+	if json.Unmarshal([]byte(raw), &m) != nil {
+		return media.LoudnessMeta{}
+	}
+	var vi struct {
+		Loudness metaFloat `json:"Loudness"`
+		Peak     metaFloat `json:"Peak"`
+		Metrics  struct {
+			Loudness struct {
+				Integrated metaFloat `json:"Integrated"`
+			} `json:"Loudness"`
+		} `json:"Metrics"`
+	}
+	if b := m.VolumeInfo; len(b) > 0 {
+		if b[0] == '"' {
+			var s string
+			if json.Unmarshal(b, &s) == nil {
+				b = []byte(s)
+			}
+		}
+		_ = json.Unmarshal(b, &vi) // a broken volume_info leaves the top-level fields
+	}
+	lufs := vi.Metrics.Loudness.Integrated.or(vi.Loudness).or(m.Loudness)
+	if !lufs.ok {
+		return media.LoudnessMeta{}
+	}
+	return media.NewLoudnessMeta(lufs.v, vi.Peak.or(m.Peak).v)
 }
 
 // getJSON calls Get and decodes the body into v, which must carry status_code.
@@ -918,6 +1030,27 @@ func (s status) code() int { return s.Code }
 type awemeList struct {
 	status
 	List []aweme `json:"aweme_list"`
+}
+
+// CommentSearchPrompt asks Douyin for a word to suggest atop a video's
+// comments, for a video whose feed entry carried none. The reply has no
+// status_code, which decodes as 0.
+func (c *Client) CommentSearchPrompt(videoID string) (SearchPrompt, error) {
+	var r struct {
+		status
+		Data []struct{ Words []struct{ Word string } }
+	}
+	if err := c.getJSON("/aweme/v1/web/api/suggest_words/", fmt.Sprintf("business_id=30068&from_group_id=%s&count=5", url.QueryEscape(videoID)), &r); err != nil {
+		return SearchPrompt{}, err
+	}
+	for _, d := range r.Data {
+		for _, w := range d.Words {
+			if word := strings.TrimSpace(w.Word); word != "" {
+				return SearchPrompt{Hint: searchPromptHint, Word: word}, nil
+			}
+		}
+	}
+	return SearchPrompt{}, nil
 }
 
 // Feed returns the next page of the recommend feed: about 6 videos when
@@ -1082,6 +1215,8 @@ type profile struct {
 	Following    int  `json:"following_count"`
 	Followers    int  `json:"follower_count"`
 	Liked        int  `json:"total_favorited"`
+	Works        int  `json:"aweme_count"`
+	Saves        int  `json:"favoriting_count"`
 	UID          string
 	UniqueID     string `json:"unique_id"`
 	ShortID      string `json:"short_id"`
@@ -1094,7 +1229,7 @@ func (p profile) user() User {
 	if handle == "" {
 		handle = p.ShortID
 	}
-	return User{ID: p.SecUID, Name: p.Nickname, Signature: p.Signature, Avatar: p.Avatar.first(),
+	return User{ID: p.SecUID, Name: p.Nickname, Signature: p.Signature, Avatar: p.Avatar.first(), Works: p.Works, Saves: p.Saves,
 		Following: p.Following, Followers: p.Followers, Liked: p.Liked, UID: p.UID,
 		Handle: handle, Place: strings.TrimPrefix(p.Place, "IP属地："), FollowStatus: p.FollowStatus}
 }
@@ -1132,8 +1267,9 @@ type User struct {
 	Avatar              string // the picture's address
 
 	Following, Followers, Liked int    // the counts of a profile, which Self and Profile fill in
+	Works, Saves                int    // its videos and its 收藏, which the same fill in
 	UID                         string // the numeric ID, which Self and Profile fill in
-	Handle, Place               string // 抖音号 and IP属地, which Profile fills in
+	Handle, Place               string // 抖音号 and IP属地, which the same fill in
 	FollowStatus                int    // 0: not following, 1: following, 2: mutual
 }
 
@@ -1141,26 +1277,15 @@ type User struct {
 func (c *Client) Self() (User, error) {
 	var r struct {
 		status
-		User struct {
-			SecUID    string `json:"sec_uid"`
-			Nickname  string
-			Signature string
-			Avatar    addr `json:"avatar_thumb"`
-			Following int  `json:"following_count"`
-			Followers int  `json:"follower_count"`
-			Liked     int  `json:"total_favorited"`
-			UID       string
-		}
+		User profile // the same profile another account's is read from
 	}
 	if err := c.getJSON("/aweme/v1/web/user/profile/self/", "", &r); err != nil {
 		return User{}, err
 	}
-	u := r.User
-	if u.SecUID == "" {
+	if r.User.SecUID == "" {
 		return User{}, ErrNeedLogin
 	}
-	return User{ID: u.SecUID, Name: u.Nickname, Signature: u.Signature, Avatar: u.Avatar.first(),
-		Following: u.Following, Followers: u.Followers, Liked: u.Liked, UID: u.UID}, nil
+	return r.User.user(), nil
 }
 
 // Following pages through the accounts secUID follows.
@@ -1662,8 +1787,12 @@ func (c *Client) Related(videoID string) Pager[Video] {
 }
 
 // MixVideos pages through a series' videos, from its first episode.
-func (c *Client) MixVideos(mixID string) Pager[Video] {
-	var cursor int64
+func (c *Client) MixVideos(mixID string) Pager[Video] { return c.MixVideosFrom(mixID, 0) }
+
+// MixVideosFrom pages through a series' videos from cursor, the number of
+// episodes to skip.
+func (c *Client) MixVideosFrom(mixID string, cursor int64) Pager[Video] {
+	cursor = max(cursor, 0)
 	return pager(func() ([]Video, bool, error) {
 		var r struct {
 			awemeList

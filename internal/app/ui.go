@@ -111,7 +111,7 @@ func (a *app) view(c *ui.Context) {
 	defer a.saveSettings()
 
 	liveInputFocused := a.isShortVideo() && a.liveChat != nil && c.Focused(a.liveChat.input)
-	commentInputFocused := a.isShortVideo() && a.sheet != nil && !a.sheet.related && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
+	commentInputFocused := a.isShortVideo() && a.sheet != nil && a.sheet.tab == sheetTabComments && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
 	settingsInputFocused := c.Focused(a.hgSignerURLBox) || c.Focused(a.hgSignerTokenBox) || c.Focused(a.dmBlockBox)
 	hgSearchFocused := a.mode == modeHongguo && a.hg != nil && c.Focused(a.hg.searchBox)
 	biliSearchFocused := a.mode == modeBili && a.bili != nil && c.Focused(a.bili.searchBox)
@@ -1513,7 +1513,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			}
 			full := a.fullScreen()
 			if iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
-				a.setFullScreen(!full)
+				a.toggleFullScreen()
 			}
 		})
 	})
@@ -1906,6 +1906,20 @@ func (a *app) fitWindow(z float32, fit *fitAction) {
 
 // fullScreen tells whether the window fills the screen.
 func (a *app) fullScreen() bool { return a.win != nil && a.win.IsFullScreen() }
+
+// toggleFullScreen enters full screen, or leaves it for the layout it came
+// from: 网页全屏, its window fitted to the video, stays so (#24). Escape and
+// the back buttons leave both, through setFullScreen.
+func (a *app) toggleFullScreen() {
+	on := !a.fullScreen()
+	if on {
+		a.theaterPrev = a.theater
+	}
+	if a.win != nil {
+		a.win.SetFullScreen(on)
+	}
+	a.theater = on || a.theaterPrev
+}
 
 // setFullScreen has the video fill the screen, or not: the window full
 // screen, and the video filling it.
@@ -2472,150 +2486,202 @@ func sideW(winW float32) float32 {
 	return 380
 }
 
-// commentPanel is the comments of the video beside it, loaded a page at a time.
+// commentPanel is the panel beside the video: its tabs, and under them the
+// tab on screen, which dissolves into the one pressed next rather than cuts.
 func (a *app) commentPanel(c *ui.Context, sh *sheet) {
 	winW, _ := c.Size()
 	panelW := sideW(winW)
 	ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised).Children(func() {
-		ui.Row(c).Padding(10, 8, 6, 16).Gap(18).AlignItems(ui.Center).Children(func() {
-			tab := func(label string, on bool) bool {
-				b := ui.ButtonBase(c.Key(label)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(label)
-				b.Children(func() {
-					color, weight := pal.muted, 500
-					if on {
-						color, weight = pal.strong, 700
-					}
-					ui.Text(c, label).FontSize(14).FontWeight(weight).TextColor(color)
-					bar := ui.Box(c).Width(14).Height(2).Radius(1)
-					if on {
-						bar.Background(pal.accent)
-					}
-				})
-				return b.Clicked()
-			}
-			if tab("评论 "+count(sh.total), !sh.related) {
-				sh.related = false
-			}
-			if !a.isTikTok() {
-				if tab("相关推荐", sh.related) {
-					sh.related = true
-					sh.draft.emojiOpen = false
-					if len(sh.rel) == 0 {
-						a.moreRelated()
-					}
+		a.sheetTabsRow(c, sh)
+		dissolve := ui.Animation{Duration: 150 * time.Millisecond, Ease: smoothstep, NonMotion: true}
+		body := ui.Column(c.Key("sheet-body")).Grow(1).MinHeight(0)
+		vis := body.AnimateTo("vis", onOff[float32](sh.fading, 0, 1), dissolve)
+		if sh.fading && vis <= 0.02 { // faded out: the tab asked for fades in
+			sh.fading = false
+			vis = body.AnimateTo("vis", 1, dissolve)
+		}
+		if vis < 1 {
+			body.Opacity(vis)
+		}
+		body.Children(func() {
+			switch t := sh.shown(); t {
+			case sheetTabComments:
+				a.commentList(c, sh)
+			case sheetTabAuthor:
+				a.worksTab(c, sh, panelW)
+			default:
+				if t == sheetTabMix {
+					a.mixHead(c, sh)
 				}
-			}
-			ui.Box(c).Grow(1)
-			if iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭评论").Clicked() {
-				a.sheet = nil
+				ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+					listFoot(c)
+					a.sheetVideoList(c, sh, t, panelW)
+				})
 			}
 		})
-		if sh.related {
-			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-				listFoot(c)
-				a.relatedList(c, sh, panelW)
+	})
+}
+
+// smoothstep eases a motion in and out.
+func smoothstep(x float32) float32 { return x * x * (3 - 2*x) }
+
+// sheetTabsRow is the panel's tabs and its close button. The tab asked for
+// is marked at once, under a bar that slides to it from the one before.
+func (a *app) sheetTabsRow(c *ui.Context, sh *sheet) {
+	const padB, barW = 6, 14
+	row := ui.Row(c.Key("sheet-tabs")).Padding(10, 8, padB, 14).Gap(12).AlignItems(ui.Center)
+	row.Children(func() {
+		barX := float32(-1)
+		for t := range sheetTabs {
+			t := sheetTab(t)
+			if !a.tabShows(t, sh.v) {
+				continue
+			}
+			label := sheetTabs[t].label
+			if t == sheetTabComments && sh.total > 0 {
+				label += " " + count(sh.total)
+			}
+			on := sh.tab == t
+			b := ui.ButtonBase(c.Key(t)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(label).Cursor(ui.CursorPointer)
+			b.Children(func() {
+				color := pal.muted
+				switch {
+				case on:
+					color = pal.strong
+				case b.Hovered():
+					color = pal.text
+				}
+				ui.Text(c, label).FontSize(13.5).FontWeight(onOff(on, 700, 500)).TextColor(color).SingleLine()
+				ui.Box(c).Width(barW).Height(2) // where the bar runs under it
 			})
+			if on {
+				if bb, rb := b.Bounds(), row.Bounds(); bb.W > 0 && rb.W > 0 {
+					barX = bb.X - rb.X + (bb.W-barW)/2
+				} else {
+					c.AnimationFrame() // laid out this frame: the bar shows in the next
+				}
+			}
+			if b.Clicked() && !on {
+				a.pickSheetTab(sh, t)
+			}
+		}
+		ui.Box(c).Grow(1)
+		if iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭评论").Clicked() {
+			a.sheet = nil
+		}
+		if barX < 0 {
 			return
 		}
-		sh.rows = sh.rows[:0]
-		for i, cm := range sh.items {
-			sh.rows = append(sh.rows, commentRow{kind: rowComment, ci: i})
-			if cm.Replies > 0 {
-				if th := sh.threads[cm.ID]; th != nil && th.open {
-					for j := range th.items {
-						sh.rows = append(sh.rows, commentRow{kind: rowReply, ci: i, ri: j})
-					}
-				}
-				sh.rows = append(sh.rows, commentRow{kind: rowReplyActions, ci: i})
-			}
-		}
-		sh.rows = append(sh.rows, commentRow{kind: rowFooter})
-		sh.list.KeepOffset = true
-		if sh.list.Key == nil {
-			sh.list.Key = func(i int) any {
-				r := sh.rows[i]
-				switch r.kind {
-				case rowComment:
-					if id := sh.items[r.ci].ID; id != "" {
-						return "c:" + id
-					}
-					return r.ci
-				case rowReply:
-					cm := sh.items[r.ci]
-					th := sh.threads[cm.ID]
-					if id := th.items[r.ri].ID; id != "" {
-						return "r:" + id
-					}
-					return fmt.Sprintf("r:%d:%d", r.ci, r.ri)
-				case rowReplyActions:
-					if id := sh.items[r.ci].ID; id != "" {
-						return "a:" + id
-					}
-					return fmt.Sprintf("a:%d", r.ci)
-				default:
-					return "foot"
-				}
-			}
-		}
-		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-			listFoot(c)
-			ui.List(c.Key("comment-list"), &sh.list, len(sh.rows), func(i int) {
-				r := sh.rows[i]
-				switch r.kind {
-				case rowComment:
-					cm := sh.items[r.ci]
-					padBottom := float32(14)
-					if cm.Replies > 0 {
-						padBottom = 4
-					}
-					ui.Row(c).Padding(14, cmPadX, padBottom, cmPadX).Gap(cmGap).AlignItems(ui.Start).Children(func() {
-						a.commentAvatar(c, cm, cmAvatar)
-						ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							a.commentText(c, sh, cm, cmText, false, cm.ID)
-						})
-					})
-				case rowReply:
-					cm := sh.items[r.ci]
-					th := sh.threads[cm.ID]
-					rep := th.items[r.ri]
-					ui.Row(c).Padding(8, cmPadX, 0, cmReplyIndent).Gap(10).AlignItems(ui.Start).Children(func() {
-						a.commentAvatar(c, rep, cmReplyAvatar)
-						ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-							a.commentText(c, sh, rep, cmReplyText, true, cm.ID)
-						})
-					})
-				case rowReplyActions:
-					cm := sh.items[r.ci]
-					ui.Column(c).Padding(4, cmPadX, 12, cmReplyIndent).Gap(2).Children(func() {
-						a.replyThreadActions(c, sh, cm)
-					})
-				case rowFooter:
-					ui.Row(c.Key("comment-foot")).Padding(12, 16, 12+listFade, 16).Justify(ui.Center).Children(func() {
-						switch {
-						case sh.fetching:
-							ui.Text(c, "载入中…").FontSize(12).TextColor(pal.faint)
-						case sh.msg != "":
-							ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, sh.msg).FontSize(12).TextColor(pal.faint)
-								if !sh.done {
-									if ui.Button(c.Key("retry"), "重试").Clicked() {
-										a.moreComments(sh)
-									}
-								}
-							})
-						case !sh.done:
-							if ui.Button(c.Key("more"), "更多评论").Clicked() {
-								a.moreComments(sh)
-							}
-						case len(sh.items) == 0:
-							ui.Text(c, "还没有评论").FontSize(12).TextColor(pal.faint)
-						}
-					})
-				}
-			}).Grow(1)
-		})
-		a.commentComposer(c, sh)
+		x := row.AnimateTo("bar", barX, ui.Animation{Duration: 260 * time.Millisecond, Ease: smoothstep})
+		ui.Box(c.Key("bar")).Absolute().Bottom(padB).Left(x).Width(barW).Height(2).Radius(1).Background(pal.accent)
 	})
+}
+
+// commentList is the comments tab: 大家都在搜, the comments a page at a time,
+// and the composer, which no other tab has.
+func (a *app) commentList(c *ui.Context, sh *sheet) {
+	a.loadCommentSearchPrompt(sh)
+	if sh.searchPrompt.Word != "" {
+		a.searchPromptBar(c, sh.searchPrompt)
+	}
+	sh.rows = sh.rows[:0]
+	for i, cm := range sh.items {
+		sh.rows = append(sh.rows, commentRow{kind: rowComment, ci: i})
+		if cm.Replies > 0 {
+			if th := sh.threads[cm.ID]; th != nil && th.open {
+				for j := range th.items {
+					sh.rows = append(sh.rows, commentRow{kind: rowReply, ci: i, ri: j})
+				}
+			}
+			sh.rows = append(sh.rows, commentRow{kind: rowReplyActions, ci: i})
+		}
+	}
+	sh.rows = append(sh.rows, commentRow{kind: rowFooter})
+	sh.list.KeepOffset = true
+	if sh.list.Key == nil {
+		sh.list.Key = func(i int) any {
+			r := sh.rows[i]
+			switch r.kind {
+			case rowComment:
+				if id := sh.items[r.ci].ID; id != "" {
+					return "c:" + id
+				}
+				return r.ci
+			case rowReply:
+				cm := sh.items[r.ci]
+				th := sh.threads[cm.ID]
+				if id := th.items[r.ri].ID; id != "" {
+					return "r:" + id
+				}
+				return fmt.Sprintf("r:%d:%d", r.ci, r.ri)
+			case rowReplyActions:
+				if id := sh.items[r.ci].ID; id != "" {
+					return "a:" + id
+				}
+				return fmt.Sprintf("a:%d", r.ci)
+			default:
+				return "foot"
+			}
+		}
+	}
+	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+		listFoot(c)
+		ui.List(c.Key("comment-list"), &sh.list, len(sh.rows), func(i int) {
+			r := sh.rows[i]
+			switch r.kind {
+			case rowComment:
+				cm := sh.items[r.ci]
+				padBottom := float32(14)
+				if cm.Replies > 0 {
+					padBottom = 4
+				}
+				ui.Row(c).Padding(14, cmPadX, padBottom, cmPadX).Gap(cmGap).AlignItems(ui.Start).Children(func() {
+					a.commentAvatar(c, cm, cmAvatar)
+					ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+						a.commentText(c, sh, cm, cmText, false, cm.ID)
+					})
+				})
+			case rowReply:
+				cm := sh.items[r.ci]
+				th := sh.threads[cm.ID]
+				rep := th.items[r.ri]
+				ui.Row(c).Padding(8, cmPadX, 0, cmReplyIndent).Gap(10).AlignItems(ui.Start).Children(func() {
+					a.commentAvatar(c, rep, cmReplyAvatar)
+					ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+						a.commentText(c, sh, rep, cmReplyText, true, cm.ID)
+					})
+				})
+			case rowReplyActions:
+				cm := sh.items[r.ci]
+				ui.Column(c).Padding(4, cmPadX, 12, cmReplyIndent).Gap(2).Children(func() {
+					a.replyThreadActions(c, sh, cm)
+				})
+			case rowFooter:
+				ui.Row(c.Key("comment-foot")).Padding(12, 16, 12+listFade, 16).Justify(ui.Center).Children(func() {
+					switch {
+					case sh.fetching:
+						ui.Text(c, "载入中…").FontSize(12).TextColor(pal.faint)
+					case sh.msg != "":
+						ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, sh.msg).FontSize(12).TextColor(pal.faint)
+							if !sh.done {
+								if ui.Button(c.Key("retry"), "重试").Clicked() {
+									a.moreComments(sh)
+								}
+							}
+						})
+					case !sh.done:
+						if ui.Button(c.Key("more"), "更多评论").Clicked() {
+							a.moreComments(sh)
+						}
+					case len(sh.items) == 0:
+						ui.Text(c, "还没有评论").FontSize(12).TextColor(pal.faint)
+					}
+				})
+			}
+		}).Grow(1)
+	})
+	a.commentComposer(c, sh)
 }
 
 // The one scale every comment list draws in, 抖音's, 红果's and B 站's: a
@@ -2861,37 +2927,209 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 	})
 }
 
-// relatedList is the 相关推荐 tab: the videos Douyin relates to the one
-// playing, in rows as B 站's (sideRow) in a panel panelW wide, each of which
+// searchPromptBar is the word Douyin suggests searching atop the comments,
+// 大家都在搜's; a press searches it.
+func (a *app) searchPromptBar(c *ui.Context, p dy.SearchPrompt) {
+	hint := strings.TrimRight(p.Hint, "：: ")
+	if hint == "" {
+		hint = "大家都在搜"
+	}
+	ui.Row(c).Padding(0, 8, 4, 8).Children(func() {
+		b := ui.ButtonBase(c.Key("search-prompt")).Row().Grow(1).MinWidth(0).Padding(6, 8).Gap(6).Radius(8).
+			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(hint + "：" + p.Word)
+		if b.Hovered() {
+			b.Background(pal.hover)
+		}
+		b.Children(func() {
+			ui.Icon(c, iconSearch).Size(13, 13).Shrink(0).TextColor(pal.faint)
+			ui.Text(c, hint+"：").FontSize(13).TextColor(pal.faint).SingleLine().Shrink(0)
+			ui.Text(c, p.Word).FontSize(13).TextColor(commentLinkInk()).MaxLines(1).Shrink(1).MinWidth(0)
+		})
+		if b.Clicked() {
+			a.search(p.Word)
+		}
+	})
+}
+
+// mixHead tops 合集: the series' name, how far it has come, and, opened
+// near a late episode, the way to its first.
+func (a *app) mixHead(c *ui.Context, sh *sheet) {
+	m, f := sh.v.Mix, sh.feed(sheetTabMix)
+	ui.Column(c).Padding(12, 16, 6, 18).Gap(4).Children(func() {
+		ui.Text(c, onOff(m.Name != "", "合集 · "+m.Name, "合集")).FontSize(15).FontWeight(700).TextColor(pal.strong).SingleLine()
+		if m.Updated <= 0 && f.startCursor <= 0 {
+			return
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if m.Updated > 0 {
+				ui.Text(c, fmt.Sprintf("更新至第 %d 集", m.Updated)).FontSize(12).TextColor(pal.faint).SingleLine().Shrink(1).MinWidth(0)
+			}
+			ui.Box(c).Grow(1)
+			if f.startCursor > 0 && ui.Link(c.Key("earlier"), "查看更早剧集（从第 1 集）", "").FontSize(12).TextColor(commentLinkInk()).Shrink(0).Clicked() {
+				a.earlierEpisodes(sh)
+			}
+		})
+	})
+}
+
+// sheetVideoList is 合集 or 相关推荐 beside the comments, in rows as B 站's
+// (sideRow) in a panel panelW wide, the one playing tinted; a row pressed
 // plays it.
-func (a *app) relatedList(c *ui.Context, sh *sheet, panelW float32) {
-	ui.Scroll(c.Key("related-list")).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
-		for i, v := range sh.rel {
-			b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, false, func() {
-				ui.Text(c, "@"+v.Author+" · ♥ "+count(v.Likes)).FontSize(12).TextColor(pal.faint).SingleLine()
+func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float32) {
+	vs, busy, done, msg := sh.feed(t).videos()
+	ui.Scroll(c.Key(t)).Grow(1).Padding(4, 8, listFade, 8).Children(func() {
+		for i, v := range vs {
+			lead := "@" + v.Author
+			if t == sheetTabMix && v.Mix.Episode > 0 {
+				lead = fmt.Sprintf("第 %d 集", v.Mix.Episode)
+			}
+			b := sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), clock(v.Duration), panelW, v.ID == sh.v.ID, func() {
+				subLine(c, lead, v.Likes)
 			})
 			if b.Hovered() {
 				a.img.get(v.Poster) // what the stage shows until the video does
 			}
 			if b.Clicked() {
-				a.playRelated(i)
+				a.playSheetVideo(sh, t, i)
 			}
 		}
-		ui.Row(c).Padding(12, 0).Justify(ui.Center).Children(func() {
-			switch {
-			case sh.relBusy:
-				ui.Text(c, "载入中…").FontSize(12).TextColor(pal.faint)
-			case sh.relMsg != "":
-				ui.Text(c, sh.relMsg).FontSize(12).TextColor(pal.faint)
-			case !sh.relDone && len(sh.rel) > 0:
-				if ui.Button(c.Key("more-related"), "更多").Clicked() {
-					a.moreRelated()
-				}
-			case len(sh.rel) == 0:
-				ui.Text(c, "没有相关推荐").FontSize(12).TextColor(pal.faint)
+		a.feedFoot(c, sh, t, len(vs), busy, done, msg)
+	})
+}
+
+// feedFoot ends a tab's videos: loading, why they failed, the press for
+// more, or what the tab says with none.
+func (a *app) feedFoot(c *ui.Context, sh *sheet, t sheetTab, n int, busy, done bool, msg string) {
+	ui.Row(c).Padding(12, 0).Justify(ui.Center).Children(func() {
+		switch {
+		case busy:
+			ui.Text(c, "载入中…").FontSize(12).TextColor(pal.faint)
+		case msg != "":
+			ui.Text(c, msg).FontSize(12).TextColor(pal.faint)
+		case !done && n > 0:
+			if ui.Button(c.Key("more"), "更多").Clicked() {
+				a.moreFeed(sh, t)
 			}
+		case n == 0:
+			ui.Text(c, sheetTabs[t].empty).FontSize(12).TextColor(pal.faint)
+		}
+	})
+}
+
+// subLine is a side row's second line: lead (who posted it, or the
+// episode) and its likes on one line. A long lead ends in an ellipsis; the
+// likes always show whole.
+func subLine(c *ui.Context, lead string, likes int) {
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, lead).FontSize(12).TextColor(pal.faint).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+		ui.Text(c, "♥ "+count(likes)).FontSize(12).TextColor(pal.faint).SingleLine().Shrink(0)
+	})
+}
+
+// worksNear is how close to the end of TA的作品 the grid may scroll before
+// the next page is asked for.
+const worksNear = 240
+
+// worksTab is TA的作品: the author atop it (worksHead), then their videos'
+// covers three to a row, the one playing marked, a press playing it. The
+// next page is asked for as the grid scrolls near its end.
+func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
+	const pad, gap = 12, 4
+	a.loadAuthorProfile(sh)
+	f := sh.feed(sheetTabAuthor)
+	vs, busy, done, msg := f.videos()
+	if st := &f.scroll; !busy && !done && msg == "" && len(vs) > 0 && st.MaxY > 0 && st.Y >= st.MaxY-worksNear {
+		a.moreFeed(sh, sheetTabAuthor)
+		vs, busy, done, msg = f.videos()
+	}
+	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+		listFoot(c)
+		ui.Scroll(c.Key(sheetTabAuthor)).Grow(1).Padding(0, 0, listFade, 0).TrackScroll(&f.scroll).Children(func() {
+			a.worksHead(c, sh, f.profile)
+			w := float32(int((panelW - 2*pad - 2*gap) / 3))
+			ui.Column(c).Padding(0, pad).Gap(gap).Children(func() {
+				for i := 0; i < len(vs); i += 3 {
+					ui.Row(c).Gap(gap).Children(func() {
+						for j := i; j < min(i+3, len(vs)); j++ {
+							a.workCell(c, sh, vs[j], j, w)
+						}
+					})
+				}
+			})
+			a.feedFoot(c, sh, sheetTabAuthor, len(vs), busy, done, msg)
 		})
 	})
+}
+
+// worksHead is the author atop TA的作品: their picture and name, a press
+// away from their page, how many follow them and have liked their videos,
+// and the press that follows them, where that is someone else on Douyin.
+func (a *app) worksHead(c *ui.Context, sh *sheet, u *dy.User) {
+	v := sh.v
+	ui.Row(c).Padding(10, 12, 12, 12).Gap(10).AlignItems(ui.Center).Children(func() {
+		who := ui.ButtonBase(c.Key("works-who")).Row().Gap(10).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).
+			Justify(ui.Start).FocusRing(false).Cursor(ui.CursorPointer).Label("查看 " + v.Author + " 的主页")
+		who.Children(func() {
+			a.avatar(c, pal, v.Avatar, v.Author, 40)
+			ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+				ui.Text(c, "@"+v.Author).FontSize(14.5).FontWeight(600).TextColor(onOff(who.Hovered(), pal.accent, pal.strong)).SingleLine()
+				if u != nil && u.Followers > 0 {
+					stats := count(u.Followers) + " 粉丝"
+					if u.Liked > 0 {
+						stats += " · " + count(u.Liked) + " 获赞"
+					}
+					ui.Text(c, stats).FontSize(12).TextColor(pal.faint).SingleLine()
+				}
+			})
+		})
+		if who.Clicked() {
+			a.openAuthor(a.cur(), v.Author, v.AuthorID)
+		}
+		if a.isTikTok() || v.AuthorID == "" || v.AuthorID == a.me.ID {
+			return
+		}
+		followed := a.followStatus(v.AuthorID, v.AuthorFollow) > 0
+		if followPill(c, "works-follow", onOff(followed, "已关注", "关注"), followed, a.followBusy[v.AuthorID]) {
+			a.toggleFollow(v.AuthorID, v.AuthorUID, v.Author, v.AuthorFollow)
+		}
+	})
+}
+
+// workCell is video i of TA的作品, w wide: its cover with its likes, 置顶
+// where the author pinned it, and a mark on the one playing.
+func (a *app) workCell(c *ui.Context, sh *sheet, v dy.Video, i int, w float32) {
+	playing := v.ID != "" && v.ID == sh.v.ID
+	b := ui.ButtonBase(c.Key(fmt.Sprint("work:", i, v.ID))).Size(w, w*4/3).Radius(6).Clip().Background(pal.press).
+		FocusRing(false).Cursor(ui.CursorPointer).Label(v.Desc)
+	b.Children(func() {
+		if bmp := a.img.getSized(v.Cover, thumbEdge); bmp != nil {
+			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
+		}
+		if v.Pinned {
+			ui.Row(c).Absolute().Top(5).Left(5).Height(18).PaddingX(6).Radius(4).AlignItems(ui.Center).Background(ui.Hex("#f9cc66")).Children(func() {
+				ui.Text(c, "置顶").FontSize(10.5).FontWeight(700).TextColor(vid.bg)
+			})
+		}
+		ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(14, 6, 5, 6).Gap(3).AlignItems(ui.Center).
+			Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.55), 180).Children(func() {
+			ui.Icon(c, iconHeart).Size(11, 11).TextColor(white)
+			ui.Text(c, count(v.Likes)).FontSize(11.5).FontWeight(500).TextColor(white).SingleLine()
+		})
+		switch {
+		case playing:
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(0, 0, 0, 0.45)).Center().Children(func() {
+				ui.Text(c, "播放中").FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+			})
+		case b.Hovered():
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.08))
+		}
+	})
+	if b.Hovered() {
+		a.img.get(v.Poster) // what the stage shows until the video does
+	}
+	if b.Clicked() {
+		a.playSheetVideo(sh, sheetTabAuthor, i)
+	}
 }
 
 // sideRow is a video in a player's side panel, panelW wide, as bilibili.com
@@ -3206,6 +3444,7 @@ var (
 	iconHeart       = strokeIcon(heartPath)
 	iconStar        = fillIcon(`<path d="M12 2.8l2.8 5.7 6.3.9-4.6 4.4 1.1 6.3L12 17.1l-5.6 3 1.1-6.3L2.9 9.4l6.3-.9z"/>`)
 	iconSearch      = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>`)
+	iconLogout      = strokeIcon(`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>`)
 	iconGrid        = strokeIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>`)
 	iconSpark       = strokeIcon(`<path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/><path d="m6 6 2.5 2.5"/><path d="m15.5 15.5 2.5 2.5"/><path d="m6 18 2.5-2.5"/><path d="m15.5 8.5 2.5-2.5"/>`)
 	iconBack        = strokeIcon(`<path d="m15 18-6-6 6-6"/>`)

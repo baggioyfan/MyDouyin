@@ -344,16 +344,16 @@ func TestStepFollowsCommentsDrawer(t *testing.T) {
 		t.Fatalf("step to v1: idx=%d reused=%v prevReleased=%v", p.idx, a.sheet == prefetched, p.list[0].comments == nil)
 	}
 
-	a.sheet.related = true
+	a.sheet.tab = sheetTabRelated
 	a.lastNav = time.Time{}
 	a.step(1)
-	if p.idx != 2 || a.sheet == nil || a.sheet.v.ID != "v2" || !a.sheet.related || p.list[1].comments != nil {
+	if p.idx != 2 || a.sheet == nil || a.sheet.v.ID != "v2" || a.sheet.tab != sheetTabRelated || p.list[1].comments != nil {
 		t.Fatalf("step to v2 with related tab: idx=%d sheet=%+v prevReleased=%v", p.idx, a.sheet, p.list[1].comments == nil)
 	}
 
 	a.lastNav = time.Time{}
 	a.step(-1)
-	if p.idx != 1 || a.sheet == nil || a.sheet.v.ID != "v1" || !a.sheet.related || p.list[2].comments != nil {
+	if p.idx != 1 || a.sheet == nil || a.sheet.v.ID != "v1" || a.sheet.tab != sheetTabRelated || p.list[2].comments != nil {
 		t.Fatalf("step back to v1: idx=%d sheet=%+v prevReleased=%v", p.idx, a.sheet, p.list[2].comments == nil)
 	}
 
@@ -905,7 +905,7 @@ func TestRelatedTab(t *testing.T) {
 	p := stub("推荐", 1)
 	ready(t, p.list[0])
 	a := withRoots(&app{pages: []*page{p}})
-	a.sheet = &sheet{done: true, relDone: true, rel: []dy.Video{{ID: "1", Desc: "相关一", Author: "甲"}, {ID: "2", Desc: "相关二", Author: "乙"}}}
+	a.sheet = &sheet{done: true, rel: &sheetFeed{done: true, items: []dy.Video{{ID: "1", Desc: "相关一", Author: "甲"}, {ID: "2", Desc: "相关二", Author: "乙"}}}}
 	tt := newTester(a)
 	if tt.HasText("相关二") {
 		t.Fatal("related shown before its tab")
@@ -913,7 +913,7 @@ func TestRelatedTab(t *testing.T) {
 	if err := tt.Click("相关推荐"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
+	tt.Advance(400 * time.Millisecond) // the comments fade out, then the tab in
 	if !tt.HasText("相关一") || !tt.HasText("相关二") {
 		t.Fatalf("tab shows %q", tt.Texts())
 	}
@@ -2427,5 +2427,56 @@ func TestSmallWindowFillsWithVideo(t *testing.T) {
 	tt.Frame()
 	if a.theater {
 		t.Fatal("taken out of 网页全屏 by hand, the small window went straight back in")
+	}
+}
+
+func TestAccountCard(t *testing.T) {
+	p := stub("推荐", 1)
+	ready(t, p.list[0])
+	a := withRoots(&app{pages: []*page{p}})
+	a.me = dy.User{ID: "me", Name: "我", Signature: "签名", Followers: 12, Following: 3, Liked: 45}
+	a.signedIn = true
+	a.mine = map[string]*page{}
+	for _, n := range mineTabs {
+		a.mine[n] = stub(n, 1)
+		a.mine[n].grid = true
+	}
+	tt := newTester(a)
+	tt.Frame()
+	r, ok := tt.Find("我")
+	if !ok {
+		t.Fatalf("no account in the top bar: %q", tt.Texts())
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	for range 10 {
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+	}
+	if !tt.HasText("退出登录") || !tt.HasText("我的喜欢") {
+		t.Fatalf("the card did not open: %q", tt.Texts())
+	}
+	// leaving it fades it out
+	tt.Move(300, 500)
+	for range 12 {
+		tt.Advance(60 * time.Millisecond)
+		tt.Frame()
+	}
+	if tt.HasText("退出登录") {
+		t.Fatalf("the card did not close: %q", tt.Texts())
+	}
+	// a press on 收藏 opens that list, the card going with it
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	for range 10 {
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+	}
+	if err := tt.Click("我的收藏"); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		tt.Frame()
+	}
+	if a.cur() != a.mine["收藏"] {
+		t.Fatalf("press on 我的收藏 opened %q", a.cur().title)
 	}
 }

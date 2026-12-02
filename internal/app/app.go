@@ -309,6 +309,7 @@ type app struct {
 	fwd            forward       // → held down (shortcuts.go)
 	autoNext       bool          // 连播: the next video once one ends, rather than again
 	skipLive       bool          // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
+	loudnessNorm   bool          // 音量均衡: level every stream's loudness
 	dmOff          bool          // bullet comments hidden
 	dmStyle        danmakuStyle  // bullet-comment speed, font size, stroke, opacity
 	dmMergeOff     bool          // repeats each shown, rather than folded into one as 来了×12
@@ -325,8 +326,11 @@ type app struct {
 	muted       bool
 	clear       bool    // 清屏: the video alone, without its text, rail or bullet comments
 	theater     bool    // 网页全屏: the video fills the window, the dock and bars away
+	theaterPrev bool    // theater as it was when full screen came on, which leaving it by toggle restores (#24)
 	topLeftEnd  float32 // the top bar's left group's right edge, as laid out last (searchField)
 	topRightX   float32 // the top-right buttons' left edge, as laid out last
+	accountRect ui.Rect // the account card's box as laid out last, which the pointer may cross into from the picture (orbit.go)
+	accountMute bool    // a press put the account card away until the pointer leaves the picture
 	autoTheater bool    // 网页全屏 came on as the window shrank, and goes as it grows (syncMinSize)
 	wasSmall    bool    // the window was smaller than the regular layout needs, as last laid out
 	regularSize [2]int  // the window's size as the regular layout last had it
@@ -885,6 +889,10 @@ func (a *app) setLiveQuality(q string) {
 // reads as it plays; the view sets it.
 var volumeNow atomicFloat
 
+// loudnessNormNow is whether streams level their loudness (音量均衡): a
+// stream takes it as it opens, and again whenever its sound is set.
+var loudnessNormNow atomic.Bool
+
 // atomicFloat is a float64 that goroutines read and write.
 type atomicFloat struct{ bits atomic.Uint64 }
 
@@ -910,6 +918,7 @@ func (a *app) setVolume(v float64, muted bool) {
 				s.ap.SetVolume(g)
 			}
 			if s.live != nil {
+				s.live.SetLoudnessNorm(loudnessNormNow.Load())
 				s.live.SetVolume(g)
 			}
 		}
@@ -919,6 +928,13 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.ytApplyVolume(g, muted)
 	a.rrApplyVolume(g, muted)
 	a.tvApplyVolume(g, muted)
+}
+
+// setLoudnessNorm turns 音量均衡 on or off for every stream, open or not.
+func (a *app) setLoudnessNorm(on bool) {
+	a.loudnessNorm = on
+	loudnessNormNow.Store(on)
+	a.setVolume(a.volume, a.muted) // each player sets its sound with loudnessNormNow
 }
 
 // toggleLater puts v in 稍后再看, or takes it out: at once on screen, then
@@ -1187,13 +1203,104 @@ type sheet struct {
 	liking  map[string]bool    // the comments, by ID, whose like is on its way
 	draft   commentDraft       // the comment being composed at the bottom of the panel
 
-	related bool // the 相关推荐 tab shown rather than the comments
-	v       dy.Video
-	rel     []dy.Video // the videos related to v, loaded once the tab shows
-	relNext dy.Pager[dy.Video]
-	relBusy bool
-	relDone bool
-	relMsg  string
+	// tab is the tab asked for, which the tabs mark at once. While fading,
+	// from is still on screen until it has faded out (commentPanel).
+	tab              sheetTab
+	from             sheetTab
+	fading           bool
+	v                dy.Video
+	mix, author, rel *sheetFeed // the other tabs' videos, loaded once each shows (feed)
+
+	searchPrompt dy.SearchPrompt // the 大家都在搜 word atop the comments
+	searchAsked  bool            // Douyin asked for one, v carrying none
+}
+
+// sheetTab is what the panel beside the video shows, in Douyin's order.
+type sheetTab uint8
+
+const (
+	sheetTabComments sheetTab = iota
+	sheetTabMix
+	sheetTabAuthor
+	sheetTabRelated
+)
+
+// sheetTabs are the tabs' labels, and what each says with no videos.
+var sheetTabs = [...]struct{ label, empty string }{
+	sheetTabComments: {"评论", ""},
+	sheetTabMix:      {"合集", "合集里还没有视频"},
+	sheetTabAuthor:   {"TA的作品", "还没有作品"},
+	sheetTabRelated:  {"相关推荐", "没有相关推荐"},
+}
+
+// tabShows reports whether tab t has a place beside v.
+func (a *app) tabShows(t sheetTab, v dy.Video) bool {
+	switch t {
+	case sheetTabMix:
+		return !a.isTikTok() && v.Mix.ID != ""
+	case sheetTabAuthor:
+		return v.AuthorID != ""
+	case sheetTabRelated:
+		return !a.isTikTok()
+	}
+	return true
+}
+
+// sheetFeed is the videos of a tab beside the comments, loaded a page at a
+// time. Once one of them plays from the tab, page plays them and fetches
+// for both: a pager gives each page once, so two fetching would each miss
+// what the other got.
+type sheetFeed struct {
+	items       []dy.Video
+	next        dy.Pager[dy.Video]
+	busy        bool
+	done        bool
+	msg         string
+	startCursor int64 // the episodes skipped: a series opened at a late one starts near it
+	page        *page
+
+	// TA的作品's: its author, asked for once and filled in when Douyin
+	// answers (loadAuthorProfile), and where the grid is scrolled to.
+	profile *dy.User
+	scroll  ui.ScrollState
+}
+
+// feed is the videos of tab t, made empty the first time.
+func (sh *sheet) feed(t sheetTab) *sheetFeed {
+	var f **sheetFeed
+	switch t {
+	case sheetTabMix:
+		f = &sh.mix
+	case sheetTabAuthor:
+		f = &sh.author
+	case sheetTabRelated:
+		f = &sh.rel
+	default:
+		return nil
+	}
+	if *f == nil {
+		*f = &sheetFeed{}
+		if t == sheetTabMix && sh.v.Mix.Episode > 15 {
+			(*f).startCursor = int64(sh.v.Mix.Episode - 4)
+		}
+	}
+	return *f
+}
+
+// videos is f's list, its page's once one plays it, and whether more are
+// loading, all there, or failed.
+func (f *sheetFeed) videos() (vs []dy.Video, busy, done bool, msg string) {
+	p := f.page
+	if p == nil {
+		return f.items, f.busy, f.done, f.msg
+	}
+	if len(p.list) != len(f.items) {
+		f.items = f.items[:0]
+		for _, s := range p.list {
+			f.items = append(f.items, s.v)
+		}
+	}
+	return f.items, p.fetching, p.done || p.next == nil, p.msg
 }
 
 // thread is a comment's replies, shown under it while open, loaded a page
@@ -1220,7 +1327,7 @@ func (a *app) comments(s *slot) {
 		} else if a.c != nil {
 			next = a.c.Comments(s.v.ID)
 		}
-		s.comments = &sheet{total: s.v.Comments, next: next, done: next == nil, v: s.v}
+		s.comments = &sheet{total: s.v.Comments, next: next, done: next == nil, v: s.v, searchPrompt: s.v.CommentSearch}
 	}
 	a.sheet = s.comments
 	if len(a.sheet.items) == 0 && a.sheet.next != nil { // not fetched ahead, or that failed: again
@@ -1231,16 +1338,91 @@ func (a *app) comments(s *slot) {
 	}
 }
 
-func (a *app) followSheet(s *slot, related bool) {
+// followSheet opens the panel beside s as prev was beside the video before:
+// on its tab, where s has it, with the series and the works prev loaded
+// where s shares them. A live room has no panel.
+func (a *app) followSheet(s *slot, prev *sheet) {
 	if s == nil || s.v.Live != nil {
 		a.sheet = nil
 		return
 	}
 	a.comments(s)
-	a.sheet.related = related
-	if related && len(a.sheet.rel) == 0 && a.c != nil {
-		a.moreRelated()
+	sh := a.sheet
+	if prev == nil || prev == sh {
+		return
 	}
+	if prev.mix != nil && prev.v.Mix.ID != "" && prev.v.Mix.ID == sh.v.Mix.ID {
+		sh.mix = prev.mix
+	}
+	if prev.author != nil && prev.v.AuthorID != "" && prev.v.AuthorID == sh.v.AuthorID {
+		sh.author = prev.author
+	}
+	a.showSheetTab(sh, prev.tab)
+}
+
+// showSheetTab shows tab t of sh, the comments where sh's video has no such tab,
+// its videos loading the first time.
+func (a *app) showSheetTab(sh *sheet, t sheetTab) {
+	if !a.tabShows(t, sh.v) {
+		t = sheetTabComments
+	}
+	sh.tab, sh.fading, sh.draft.emojiOpen = t, false, false
+	if f := sh.feed(t); f != nil && len(f.items) == 0 && f.page == nil {
+		a.moreFeed(sh, t)
+	}
+}
+
+// pickSheetTab shows tab t of sh as its tab was pressed: the tab on screen
+// fades out before t fades in. A press before it has faded goes to its own
+// tab from the one still on screen.
+func (a *app) pickSheetTab(sh *sheet, t sheetTab) {
+	shown := sh.shown()
+	a.showSheetTab(sh, t)
+	sh.from, sh.fading = shown, shown != sh.tab
+}
+
+// shown is the tab on screen: the one fading out, else the one asked for.
+func (sh *sheet) shown() sheetTab { return onOff(sh.fading, sh.from, sh.tab) }
+
+// loadAuthorProfile asks once for the profile atop sh's TA的作品. The
+// author's feed holds it, and the videos stepped through by the same
+// author share that feed (followSheet), so they don't ask again.
+func (a *app) loadAuthorProfile(sh *sheet) {
+	f := sh.feed(sheetTabAuthor)
+	if f.profile != nil || sh.v.AuthorID == "" {
+		return
+	}
+	var get func(string) (dy.User, error)
+	switch {
+	case a.isTikTok() && a.tt != nil:
+		get = a.tt.Profile
+	case !a.isTikTok() && a.c != nil:
+		get = a.c.Profile
+	default:
+		return
+	}
+	u, id := &dy.User{}, sh.v.AuthorID
+	f.profile = u
+	go func() {
+		if got, err := get(id); err == nil {
+			a.post(func() { *u = got })
+		}
+	}()
+}
+
+// loadCommentSearchPrompt asks Douyin for the 大家都在搜 word of sh's video,
+// once, when its feed entry carried none.
+func (a *app) loadCommentSearchPrompt(sh *sheet) {
+	if sh.searchAsked || sh.searchPrompt.Word != "" || a.isTikTok() || a.c == nil || sh.v.ID == "" {
+		return
+	}
+	sh.searchAsked = true
+	c, id := a.c, sh.v.ID
+	go func() {
+		if p, err := c.CommentSearchPrompt(id); err == nil && p.Word != "" {
+			a.post(func() { sh.searchPrompt = p })
+		}
+	}()
 }
 
 // prefetchComments fetches the first page of s's comments: Douyin takes some
@@ -1260,7 +1442,7 @@ func (a *app) prefetchComments(s *slot) {
 	if next == nil {
 		return
 	}
-	s.comments = &sheet{total: s.v.Comments, next: next, v: s.v}
+	s.comments = &sheet{total: s.v.Comments, next: next, v: s.v, searchPrompt: s.v.CommentSearch}
 	a.moreComments(s.comments)
 }
 
@@ -1319,44 +1501,117 @@ func (a *app) moreReplies(th *thread) {
 	}()
 }
 
-// moreRelated loads the next page of the videos related to the sheet's.
-func (a *app) moreRelated() {
-	sh := a.sheet
-	if sh == nil || sh.relBusy || sh.relDone {
+// feedPager is where tab t's videos beside sh's come from; nil without a
+// client. The logged-in user's own works come back none asked for as
+// another's (MyPosts).
+func (a *app) feedPager(sh *sheet, t sheetTab, start int64) dy.Pager[dy.Video] {
+	if a.isTikTok() {
+		if t == sheetTabAuthor && a.tt != nil {
+			return a.tt.Posts(sh.v.AuthorID)
+		}
+		return nil
+	}
+	if a.c == nil {
+		return nil
+	}
+	switch t {
+	case sheetTabMix:
+		return a.c.MixVideosFrom(sh.v.Mix.ID, start)
+	case sheetTabAuthor:
+		if sh.v.AuthorID == a.me.ID {
+			return a.c.MyPosts(sh.v.AuthorID)
+		}
+		return a.c.Posts(sh.v.AuthorID)
+	case sheetTabRelated:
+		return a.c.Related(sh.v.ID)
+	}
+	return nil
+}
+
+// moreFeed loads the next page of tab t's videos, through the page playing
+// them once there is one.
+func (a *app) moreFeed(sh *sheet, t sheetTab) {
+	f := sh.feed(t)
+	if f.page != nil {
+		a.more(f.page)
 		return
 	}
-	if sh.relNext == nil {
-		if a.c == nil {
-			sh.relDone = true
+	if f.busy || f.done {
+		return
+	}
+	if f.next == nil {
+		if f.next = a.feedPager(sh, t, f.startCursor); f.next == nil {
+			f.done = true
 			return
 		}
-		sh.relNext = a.c.Related(sh.v.ID)
 	}
-	sh.relBusy = true
+	f.busy = true
+	next := f.next
 	go func() {
-		vs, err := sh.relNext()
+		vs, err := next()
 		a.post(func() {
-			sh.relBusy = false
+			f.busy = false
+			p := f.page // took the list over while this loaded: it is its
+			if p != nil {
+				p.fetching = false
+			}
 			if err != nil {
-				sh.relMsg = err.Error()
+				f.msg = err.Error()
+				if p != nil {
+					p.msg = f.msg
+				}
 				return
 			}
-			sh.relMsg, sh.relDone = "", len(vs) == 0
-			sh.rel = append(sh.rel, vs...)
+			f.msg, f.done = "", len(vs) == 0
+			if p == nil {
+				f.items = append(f.items, vs...)
+				return
+			}
+			p.done = f.done
+			for _, v := range vs {
+				p.list = append(p.list, &slot{v: v})
+			}
 		})
 	}()
 }
 
-// playRelated plays the related video i, in a page of them, which goes on
-// with more of them as it nears their end.
-func (a *app) playRelated(i int) {
-	sh := a.sheet
-	p := &page{title: "相关推荐", next: sh.relNext, done: sh.relDone || sh.relNext == nil}
-	for _, v := range sh.rel {
+// earlierEpisodes lists sh's series from its first episode, rather than
+// near the one playing.
+func (a *app) earlierEpisodes(sh *sheet) {
+	sh.mix = &sheetFeed{}
+	a.moreFeed(sh, sheetTabMix)
+}
+
+// playSheetVideo plays video i of tab t, the panel staying open on it: in
+// the page already playing that list, else in a page of it, which goes on
+// with more as it nears their end. 相关推荐 opens its page without the panel.
+func (a *app) playSheetVideo(sh *sheet, t sheetTab, i int) {
+	f := sh.feed(t)
+	if p := a.cur(); p == f.page && p.plays() && i < len(p.list) {
+		p.idx, p.emptyBatches, a.paused = i, 0, false
+		a.followSheet(p.list[i], sh)
+		a.fill()
+		return
+	}
+	p := &page{title: "相关推荐", idx: i, next: f.next, done: f.done || f.next == nil, fetching: f.busy}
+	if q := f.page; q != nil { // played before, from a page since left
+		p.next, p.done, p.fetching = q.next, q.done || q.next == nil, q.fetching
+	}
+	for _, v := range f.items {
 		p.list = append(p.list, &slot{v: v})
 	}
-	p.idx = i
+	switch t {
+	case sheetTabMix:
+		p.title = "合集：" + sh.v.Mix.Name
+	case sheetTabAuthor:
+		p.title, p.authorID = "@"+sh.v.Author, sh.v.AuthorID
+	}
 	a.open(p)
+	if t == sheetTabRelated {
+		return
+	}
+	f.page = p
+	a.followSheet(p.list[i], sh)
 }
 
 // openMix opens v's series, unless p is it already.
@@ -2326,10 +2581,12 @@ func liveCandidates(v dy.Video, quality string, preferH264 bool) []string {
 func (a *app) openLiveCandidate(ctx context.Context, url string, native bool) (players, error) {
 	var pl players
 	var err error
+	opts := a.liveOptions()
+	opts.LoudnessNorm = loudnessNormNow.Load()
 	if native {
-		pl.live, err = media.OpenNativeWithOptions(ctx, url, a.liveOptions(), false)
+		pl.live, err = media.OpenNativeWithOptions(ctx, url, opts, false)
 	} else {
-		pl.live, err = media.OpenLiveWithOptions(ctx, url, a.liveOptions())
+		pl.live, err = media.OpenLiveWithOptions(ctx, url, opts)
 	}
 	if err != nil {
 		return players{}, err
@@ -2405,7 +2662,7 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 		}
 		return players{}, lastErr
 	}
-	url, opts := videoQuality(v, quality).URL, a.videoOptions(v)
+	url, opts := videoQuality(v, quality).URL, a.vodOptions(v)
 	useNative := native && !a.isTikTok()
 	switch {
 	case useNative:
@@ -2413,7 +2670,7 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 			pl.live, _ = preload.Open()
 		}
 		if pl.live == nil {
-			pl.live, err = media.OpenNative(ctx, url, opts.Headers, true)
+			pl.live, err = media.OpenNativeWithOptions(ctx, url, opts, true)
 		}
 	default:
 		if preload != nil {
@@ -2569,6 +2826,7 @@ func (a *app) syncAwake() {
 func (pl players) play(sound bool) {
 	pl.vp.Play()
 	if pl.live != nil {
+		pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		pl.live.SetMuted(!sound)
 		pl.live.SetVolume(volumeNow.Load())
 		pl.live.Play()
@@ -2605,7 +2863,7 @@ func (a *app) step(d int) {
 		return
 	}
 	a.lastNav = now
-	keepSheet, relatedTab := a.sheet != nil, a.sheet != nil && a.sheet.related
+	prev := a.sheet
 	if p.idx < len(p.list) { // past the end, 载入中… shows: nothing slides away
 		a.slides++
 		a.slide = &slide{n: a.slides, from: p.list[p.idx].v.Poster, to: p.list[i], dir: d}
@@ -2614,10 +2872,8 @@ func (a *app) step(d int) {
 	if p.from != nil {
 		p.from.emptyBatches = 0
 	}
-	if keepSheet {
-		a.followSheet(p.list[i], relatedTab)
-	} else {
-		a.sheet = nil
+	if prev != nil {
+		a.followSheet(p.list[i], prev)
 	}
 	a.fill()
 }
@@ -2663,6 +2919,7 @@ func (a *app) toggle() {
 // search opens the videos found for q, and the accounts above them.
 func (a *app) search(q string) {
 	if q = strings.TrimSpace(q); q != "" {
+		a.query = q
 		if a.hub != nil {
 			a.hub.RecordSearch(q, a.shortVideoSource())
 		}

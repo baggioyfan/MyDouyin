@@ -13,7 +13,17 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var commentLinkColor = ui.Hex("#f9cc66")
+var (
+	commentLinkColor      = ui.Hex("#f9cc66")
+	commentLinkLightColor = ui.Hex("#b86b00")
+)
+
+func commentLinkInk() ui.Color {
+	if pal.dark {
+		return commentLinkColor
+	}
+	return commentLinkLightColor
+}
 
 var (
 	dyVideoLink = regexp.MustCompile(`(?:/video/|/note/|/share/video/|/share/note/|[?&]modal_id=)(\d{6,})`)
@@ -85,8 +95,19 @@ func (a *app) followDouyinShort(raw string) {
 }
 
 // MyGo lays out a RichText's child links inline, including links that wrap.
+// A search link ends in a magnifier, as Douyin's, an inline object of its
+// own at the rune searchIcons keeps.
 func (a *app) commentRichText(c *ui.Context, sh *sheet, cm dy.Comment, size float32) {
 	pics := emojiPics{}
+	linkInk := commentLinkInk()
+	searchIcons := map[int]bool{}
+	draw := func(p *ui.Painter, at int, r ui.Rect) {
+		if searchIcons[at] {
+			p.Icon(iconSearch, r, linkInk)
+			return
+		}
+		pics.draw(p, at, r)
+	}
 	offset := 0
 	textSpans := func(text string) []ui.Span {
 		spans, images := a.emojiSpans(text, size, 0)
@@ -99,7 +120,7 @@ func (a *app) commentRichText(c *ui.Context, sh *sheet, cm dy.Comment, size floa
 		return spans
 	}
 	first := cm.Links[0].Start
-	ui.RichText(c, textSpans(cm.Text[:first])...).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).DrawObjects(pics.draw).Children(func() {
+	ui.RichText(c, textSpans(cm.Text[:first])...).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).DrawObjects(draw).Children(func() {
 		last := first
 		for _, link := range cm.Links {
 			if last < link.Start {
@@ -110,7 +131,16 @@ func (a *app) commentRichText(c *ui.Context, sh *sheet, cm dy.Comment, size floa
 				label = "群聊 · " + strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(label), "[群聊]"))
 			}
 			offset += utf8.RuneCountInString(label)
-			el := ui.Link(c.Key(fmt.Sprint(link.Start)), label, "").FontSize(size).TextColor(commentLinkColor)
+			var el ui.Element
+			if link.Kind == dy.CommentSearch {
+				searchIcons[offset] = true
+				offset++
+				el = ui.Link(c.Key(fmt.Sprint(link.Start)), "", "").FontSize(size).TextColor(linkInk).Label(label).Children(func() {
+					ui.RichText(c, ui.Span{Text: label}, ui.Span{Text: "\uFFFC", ObjectWidth: size * 0.95, ObjectHeight: size * 0.85, ObjectDescent: size * 0.1})
+				})
+			} else {
+				el = ui.Link(c.Key(fmt.Sprint(link.Start)), label, "").FontSize(size).TextColor(linkInk)
+			}
 			if el.Clicked() {
 				switch link.Kind {
 				case dy.CommentMention:

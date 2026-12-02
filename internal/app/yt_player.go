@@ -409,6 +409,7 @@ func (yp *ytPlayer) applyVolume(gain float64, muted bool) {
 		return
 	}
 	if yp.pl.live != nil {
+		yp.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		yp.pl.live.SetMuted(muted)
 		yp.pl.live.SetVolume(gain)
 	}
@@ -737,8 +738,9 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 		)
 		if ws.IsLive && ws.HLSManifestURL != "" {
 			opts := media.StreamOptions{
-				Headers: svc.MediaHeaders(),
-				Client:  svc.MediaClient(),
+				Headers:  svc.MediaHeaders(),
+				Client:   svc.MediaClient(),
+				Loudness: ws.Loudness,
 			}
 			pl, err = openFn(ctx, ws.HLSManifestURL, opts, native)
 		} else {
@@ -819,9 +821,10 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 							sabrSrc.Audio = &at
 						}
 						opts := media.StreamOptions{
-							Headers: svc.MediaHeaders(),
-							Client:  svc.MediaClient(),
-							SABR:    sabrSrc,
+							Headers:  svc.MediaHeaders(),
+							Client:   svc.MediaClient(),
+							SABR:     sabrSrc,
+							Loudness: ws.Loudness,
 						}
 						pl, err = openFn(ctx, "", opts, native)
 						if errors.Is(err, media.ErrSABRLiveUnsupported) {
@@ -870,6 +873,7 @@ func (a *app) ytLoadWatchAndPlay(yp *ytPlayer, resume time.Duration) {
 }
 
 func (a *app) openYTStreamNativeImmediate(ctx context.Context, rawURL string, opts media.StreamOptions, _ bool) (players, error) {
+	opts.LoudnessNorm = loudnessNormNow.Load()
 	live, err := media.OpenNativeWithOptions(ctx, rawURL, opts, true)
 	if err != nil {
 		return players{}, err
@@ -1537,7 +1541,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				a.toggleTheater()
 			}
 			if iconButton(c.Key("yt-fs-btn"), onOff(a.fullScreen(), iconShrink, iconExpand), 16, white, "全屏").Clicked() {
-				a.setFullScreen(!a.fullScreen())
+				a.toggleFullScreen()
 			}
 		})
 	})

@@ -140,6 +140,7 @@ func (lp *biliLivePlayer) applyVolume(gain float64, muted bool) {
 		return
 	}
 	if lp.pl.live != nil {
+		lp.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		lp.pl.live.SetMuted(muted)
 		lp.pl.live.SetVolume(gain)
 	}
@@ -309,6 +310,7 @@ func (a *app) biliLoadLiveInfo(lp *biliLivePlayer, p *biliPage) {
 func (a *app) openBiliLiveDefault(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error) {
 	var pl players
 	var err error
+	opts.LoudnessNorm = loudnessNormNow.Load()
 	if native {
 		pl.live, err = media.OpenNativeWithOptions(ctx, rawURL, opts, false)
 	} else {
@@ -992,7 +994,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 				}
 				full := a.fullScreen()
 				if iconButton(c.Key("blive-full"), onOff(full, iconShrink, iconExpand), 16, white, "全屏").Clicked() {
-					a.setFullScreen(!full)
+					a.toggleFullScreen()
 				}
 				if show[biliLiveBarDrawer] && chip(c.Key("blive-drawer-toggle"), onOff(lp.drawerOpen, "收起栏", "展开栏"), lp.drawerOpen).Label("切换侧栏").Clicked() {
 					lp.drawerOpen = !lp.drawerOpen

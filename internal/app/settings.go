@@ -22,6 +22,7 @@ import (
 type settings struct {
 	AutoNext       bool     `json:"autoNext"`
 	SkipLive       bool     `json:"skipLive,omitempty"`
+	LoudnessNorm   bool     `json:"loudnessNorm,omitempty"` // 音量均衡
 	Danmaku        bool     `json:"danmaku"`
 	DanmakuSpeed   float64  `json:"danmakuSpeed,omitempty"`
 	DanmakuSize    float32  `json:"danmakuSize,omitempty"`
@@ -69,6 +70,7 @@ func (s settings) equal(other settings) bool {
 	}
 	return s.AutoNext == other.AutoNext &&
 		s.SkipLive == other.SkipLive &&
+		s.LoudnessNorm == other.LoudnessNorm &&
 		s.Danmaku == other.Danmaku &&
 		s.DanmakuSpeed == other.DanmakuSpeed &&
 		s.DanmakuSize == other.DanmakuSize &&
@@ -141,6 +143,8 @@ func (a *app) loadSettings(file string) {
 	a.hgSignerURL = strings.TrimSpace(s.HGSignerURL)
 	a.hgSignerToken = strings.TrimSpace(s.HGSignerToken)
 	a.applyThemeSource()
+	a.loudnessNorm = s.LoudnessNorm
+	loudnessNormNow.Store(a.loudnessNorm)
 	a.setVolume(s.Volume, s.Muted)
 	a.setSpeed(s.PlaybackSpeed)
 	a.subtitlesOff = s.Subtitles != nil && !*s.Subtitles
@@ -179,6 +183,7 @@ func (a *app) current() settings {
 	return settings{
 		AutoNext:       a.autoNext,
 		SkipLive:       a.skipLive,
+		LoudnessNorm:   a.loudnessNorm,
 		Danmaku:        !a.dmOff,
 		DanmakuSpeed:   dm.Speed,
 		DanmakuSize:    dm.Size,
@@ -384,6 +389,12 @@ func (a *app) settingsBody(c *ui.Context) {
 				on := a.skipLive
 				if ui.Switch(c.Key("skipLive"), &on).Label("跳过直播开关").Changed() {
 					a.setSkipLive(on)
+				}
+			})
+			row("音量均衡", "自动平衡不同视频和直播间的响度差异", func() {
+				on := a.loudnessNorm
+				if ui.Switch(c.Key("loudnessNorm"), &on).Label("音量均衡开关").Changed() {
+					a.setLoudnessNorm(on)
 				}
 			})
 			row("全局倍速", "切换及重启后保留，直播除外", func() {

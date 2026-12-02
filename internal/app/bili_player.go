@@ -405,6 +405,7 @@ func (bp *biliPlayer) applyVolume(gain float64, muted bool) {
 		return
 	}
 	if bp.pl.live != nil {
+		bp.pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		bp.pl.live.SetMuted(muted)
 		bp.pl.live.SetVolume(gain)
 	}
@@ -771,9 +772,10 @@ func (a *app) biliLoadStream(bp *biliPlayer, cid int64, resume time.Duration) {
 					}
 					dashSrc.Duration = pb.Duration
 					opts := media.StreamOptions{
-						Headers: pb.MediaHeaders,
-						Client:  svc.MediaClient(),
-						DASH:    dashSrc,
+						Headers:  pb.MediaHeaders,
+						Client:   svc.MediaClient(),
+						DASH:     dashSrc,
+						Loudness: pb.Loudness,
 					}
 					attemptCtx := ctx
 					var attemptCancel context.CancelFunc
@@ -799,8 +801,9 @@ func (a *app) biliLoadStream(bp *biliPlayer, cid int64, resume time.Duration) {
 				// Last-resort fallback to single-file durl when DASH fails on all tracks.
 				if lastErr != nil && pb.DurlURL != "" && ctx.Err() == nil {
 					opts := media.StreamOptions{
-						Headers: pb.MediaHeaders,
-						Client:  svc.MediaClient(),
+						Headers:  pb.MediaHeaders,
+						Client:   svc.MediaClient(),
+						Loudness: pb.Loudness,
 					}
 					for i, u := range biliOrderedMediaURLs(pb.DurlURL, pb.DurlBackupURLs) {
 						if ctx.Err() != nil {
@@ -828,8 +831,9 @@ func (a *app) biliLoadStream(bp *biliPlayer, cid int64, resume time.Duration) {
 			} else {
 				candidates := biliOrderedMediaURLs(pb.URL, pb.BackupURLs)
 				opts := media.StreamOptions{
-					Headers: pb.MediaHeaders,
-					Client:  svc.MediaClient(),
+					Headers:  pb.MediaHeaders,
+					Client:   svc.MediaClient(),
+					Loudness: pb.Loudness,
 				}
 				var lastErr error
 				for i, u := range candidates {
@@ -1255,8 +1259,9 @@ func (a *app) biliTryFallbackDASH(bp *biliPlayer) {
 
 	go func() {
 		opts := media.StreamOptions{
-			Headers: nextPB.MediaHeaders,
-			Client:  svc.MediaClient(),
+			Headers:  nextPB.MediaHeaders,
+			Client:   svc.MediaClient(),
+			Loudness: nextPB.Loudness,
 		}
 		targetURL := nextPB.URL
 		if !useDurl {
@@ -1797,7 +1802,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			}
 			full := a.fullScreen()
 			if iconButton(c.Key("bili-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
-				a.setFullScreen(!full)
+				a.toggleFullScreen()
 			}
 			if show[biliBarDrawer] && chip(c.Key("bili-drawer-toggle"), onOff(bp.drawerOpen, "收起栏", "展开栏"), bp.drawerOpen).Label("切换侧栏").Clicked() {
 				bp.drawerOpen = !bp.drawerOpen
