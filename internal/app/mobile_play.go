@@ -1072,8 +1072,15 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 	if mob.h < 560 {
 		h = mob.h * 0.62
 	}
-	// A panel with both lists on it is taller than one with episodes alone.
-	if len(lines) > 1 && len(episodes) > 0 {
+	switch {
+	case len(episodes) == 0:
+		// Nothing but routes to pick: a short panel, not a sheet of empty.
+		h = mobS(170)
+		if max := mob.h * 0.4; h > max {
+			h = max
+		}
+	case len(lines) > 1:
+		// A panel with both lists on it is taller than one with episodes alone.
 		h += mobS(58)
 	}
 	ui.Column(c.Key("mob-ep-sheet")).Absolute().Left(0).Right(0).Bottom(0).Height(h).
