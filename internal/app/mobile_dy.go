@@ -21,8 +21,8 @@ import (
 // uses, so a root added here is a fetch and a map, not a page.
 
 var mobDY struct {
-	feed   mobList
-	scroll ui.ScrollState
+	feed  mobList
+	pager mobPager
 
 	// 精选, 短剧, 关注 and 朋友 are one list page over four feeds: Douyin's own
 	// lists, drawn as the feed is. Each keeps its own state, so going from one
@@ -40,9 +40,9 @@ var mobDY struct {
 // mobPickFeed is one tagged list of Douyin's: what arrived, where it was left
 // scrolled to, and the pager that takes the next page of it.
 type mobPickFeed struct {
-	list   mobList
-	scroll ui.ScrollState
-	pager  dy.Pager[dy.Video]
+	list  mobList
+	pager mobPager             // where the feed's pages rest
+	walk  dy.Pager[dy.Video]   // the list's own walk, which counts its pages
 }
 
 // mobileDYPickFeed is the held state of one list, made on first use.
@@ -101,13 +101,10 @@ func (a *app) mobileDYFeed(c *ui.Context) {
 		a.mobileLoading(c, "正在加载推荐…")
 		return
 	}
-	if more && !loading && cursor != "" && mobDY.scroll.Y > 0 {
-		_, h := mob.w, mob.h-mobileChromeH()
-		if int(mobDY.scroll.Y/h) >= len(items)-3 {
-			mobileFetch(a, &mobDY.feed, cursor, a.mobileDYFeedPage)
-		}
+	if idx := mobileStreamFeed(c, items, im, &mobDY.pager); more && !loading && cursor != "" &&
+		idx >= len(items)-3 {
+		mobileFetch(a, &mobDY.feed, cursor, a.mobileDYFeedPage)
 	}
-	mobileStreamFeed(c, items, im, &mobDY.scroll)
 }
 
 func (a *app) mobileDYFeedPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
@@ -142,13 +139,10 @@ func (a *app) mobileDYList(c *ui.Context, key, what string, mk func() dy.Pager[d
 		a.mobileLoading(c, "正在加载"+what+"…")
 		return
 	}
-	if more && !loading && cursor != "" && pl.scroll.Y > 0 {
-		_, h := mob.w, mob.h-mobileChromeH()
-		if int(pl.scroll.Y/h) >= len(items)-3 {
-			mobileFetch(a, &pl.list, cursor, a.mobileDYListPage(pl, mk))
-		}
+	if idx := mobileStreamFeed(c, items, im, &pl.pager); more && !loading && cursor != "" &&
+		idx >= len(items)-3 {
+		mobileFetch(a, &pl.list, cursor, a.mobileDYListPage(pl, mk))
 	}
-	mobileStreamFeed(c, items, im, &pl.scroll)
 }
 
 // mobileDYListPage takes one page of a list. The pager counts its own pages, so
@@ -159,10 +153,10 @@ func (a *app) mobileDYListPage(pl *mobPickFeed, mk func() dy.Pager[dy.Video]) fu
 		if a.c == nil {
 			return nil, "", false, fmt.Errorf("抖音客户端未就绪")
 		}
-		if cursor == "" || pl.pager == nil {
-			pl.pager = mk()
+		if cursor == "" || pl.walk == nil {
+			pl.walk = mk()
 		}
-		vids, err := pl.pager()
+		vids, err := pl.walk()
 		if err != nil {
 			return nil, "", false, err
 		}

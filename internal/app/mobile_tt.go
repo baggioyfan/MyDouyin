@@ -22,13 +22,13 @@ import (
 // a.tt, whose calls carry TikTok's own headers and the overseas proxy.
 
 var mobTT struct {
-	feed   mobList
-	scroll ui.ScrollState
+	feed  mobList
+	pager mobPager
 
 	// 关注 and 直播 hold their own pager: each counts the pages it has taken,
 	// so leaving for another root and coming back must not restart the walk.
 	follow     mobList
-	followSC   ui.ScrollState
+	followPager mobPager
 	followPage dy.Pager[dy.Video]
 
 	live     mobList
@@ -82,13 +82,10 @@ func (a *app) mobileTTFeed(c *ui.Context) {
 		a.mobileLoading(c, "正在加载 TikTok 推荐…")
 		return
 	}
-	if more && !loading && cursor != "" && mobTT.scroll.Y > 0 {
-		_, h := mob.w, mob.h-mobileChromeH()
-		if int(mobTT.scroll.Y/h) >= len(items)-3 {
-			mobileFetch(a, &mobTT.feed, cursor, a.mobileTTFeedPage)
-		}
+	if idx := mobileStreamFeed(c, items, im, &mobTT.pager); more && !loading && cursor != "" &&
+		idx >= len(items)-3 {
+		mobileFetch(a, &mobTT.feed, cursor, a.mobileTTFeedPage)
 	}
-	mobileStreamFeed(c, items, im, &mobTT.scroll)
 }
 
 // mobileTTFeedPage takes one pull of For You. Like 抖音's feed, each call is a
@@ -134,13 +131,10 @@ func (a *app) mobileTTFollow(c *ui.Context) {
 		a.mobileLoading(c, "正在加载关注…")
 		return
 	}
-	if more && !loading && cursor != "" && mobTT.followSC.Y > 0 {
-		_, h := mob.w, mob.h-mobileChromeH()
-		if int(mobTT.followSC.Y/h) >= len(items)-3 {
-			mobileFetch(a, &mobTT.follow, cursor, a.mobileTTFollowPage)
-		}
+	if idx := mobileStreamFeed(c, items, im, &mobTT.followPager); more && !loading && cursor != "" &&
+		idx >= len(items)-3 {
+		mobileFetch(a, &mobTT.follow, cursor, a.mobileTTFollowPage)
 	}
-	mobileStreamFeed(c, items, im, &mobTT.followSC)
 }
 
 func (a *app) mobileTTFollowPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {

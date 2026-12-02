@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"log"
+	"math"
 	"strconv"
 	"sync"
 	"time"
@@ -169,44 +169,113 @@ func mobileCover(c *ui.Context, url string, im *images) {
 		Fit(ui.Cover).Transition(coverFade)
 }
 
-// feedLoggedH remembers the page height last logged, so the diagnostic below
-// says its line once per size rather than once a frame.
-var feedLoggedH float32
+// mobPager is where a full-screen feed rests: the offset the pages sit at, and
+// the page that offset is on. Each feed keeps its own, so leaving a root and
+// coming back lands where it was.
+//
+// A finger is not a wheel. The engine's scroll snapping (ScrollSnap) comes to
+// rest at a place when a touchpad settles, a wheel notch turns it, or a scroll
+// bar is let go -- but a finger that pans a Scroll only flings and stops where
+// it stops. That is why a feed drawn with a snapping Scroll paged by eye on the
+// desktop and never on a phone. A pager is a Draggable instead: the pages are
+// one tall column the finger moves, and let go it goes to the nearest page, the
+// throw deciding which.
+type mobPager struct {
+	at ui.Point // the pages' offset: Y is -page * page height
+}
+
+// fit keeps the pager on a page that exists: a list can shrink (a retry), a
+// frame can change size (a rotation), and neither may leave the feed between
+// two videos, or past its end.
+func (p *mobPager) fit(n int, h float32) {
+	if n <= 0 || h <= 0 {
+		p.at = ui.Point{}
+		return
+	}
+	if lo := -float32(n-1) * h; p.at.Y < lo {
+		p.at.Y = lo
+	}
+	if p.at.Y > 0 {
+		p.at.Y = 0
+	}
+}
+
+// page is the page the pager rests on at a page height: the one a throw lands
+// on, the one a tap plays, and how far through the list the feed is. Read after
+// the drag, so it answers with where the pages came to rest in this frame
+// rather than where they were when the frame started.
+func (p *mobPager) page(h float32) int {
+	if h <= 0 {
+		return 0
+	}
+	i := int(math.Round(float64(-p.at.Y / h)))
+	if i < 0 {
+		return 0
+	}
+	return i
+}
+
+// places are the offsets the pager comes to rest at, one per page: what
+// ui.Nearest snaps a let-go throw to.
+func (p *mobPager) places(n int, h float32) []ui.Point {
+	pts := make([]ui.Point, n)
+	for i := range pts {
+		pts[i] = ui.Point{Y: -float32(i) * h}
+	}
+	return pts
+}
 
 // mobileStreamFeed is the pager a feed root draws: one item to a screen, the
-// container snapping to one per swipe, and the next page asked for as the end
-// comes into view.
-func mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollState) {
+// column of pages dragged by the finger and coming to rest on one page, and the
+// page a tap plays handed back as the index it rests on -- which is also how far
+// through the list the feed is, so the next page is asked for as the end comes
+// into view.
+func mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p *mobPager) int {
 	w, h := mob.w, mob.h-mobileChromeH()
 	if h < mobMinBodyH {
 		h = mobMinBodyH
 	}
-	// Temporary: the pager lands between two items on a phone, so what the page
-	// and the frame each measure is worth a line until it is fixed.
-	if h != feedLoggedH {
-		feedLoggedH = h
-		log.Printf("feed page: page h=%v, frame %vx%v, chrome %v", h, mob.w, mob.h, mobileChromeH())
+	n := len(items)
+	if n == 0 {
+		return 0
 	}
-	ui.Scroll(c.Key("mob-feed")).Width(w).Height(h).Grow(1).
-		ScrollSnap(ui.SnapMandatory).TrackScroll(st).Children(func() {
-		for i := range items {
-			mobileStreamPage(c, items[i], w, h, im)
-		}
+	p.fit(n, h)
+	ui.Box(c.Key("mob-feed")).Width(w).Height(h).Grow(1).Clip().Children(func() {
+		pages := ui.Column(c.Key("mob-feed-pages")).Absolute().Top(0).Left(0).
+			Width(w).Height(float32(n) * h).
+			Draggable(&p.at, ui.DraggableOptions{
+				Axis: ui.Vertical,
+				// Every page is a place, and the first is where it starts.
+				Bounds: &ui.Rect{Y: -float32(n-1) * h, H: float32(n-1) * h},
+				Snap:   ui.Nearest(p.places(n, h)...),
+			})
+		pages.OnClick(func() {
+			// A press that moved the pages is no click (Draggable), so this is
+			// a tap: it plays the page the pager rests on.
+			if i := p.page(h); i >= 0 && i < len(items) && items[i].open != nil {
+				items[i].open()
+			}
+		})
+		pages.Children(func() {
+			for i := range items {
+				mobileStreamPage(c, items[i], w, h, im)
+			}
+		})
 	})
+	return p.page(h)
 }
 
 // mobileStreamPage is one screen: the stage, the scrims that make the text
 // over it readable, and the overlays the native feed puts there. The overlays
 // come after the stage so they take the taps, and after one another in the
 // order they stack.
+//
+// The page itself takes no tap: the pager around it owns the press, so that a
+// swipe moves the pages and a tap plays the one it rests on, which is the pair
+// a phone feed is.
 func mobileStreamPage(c *ui.Context, it mobileItem, w, h float32, im *images) {
 	ui.Box(c.Key("mob-stream-" + it.key)).Width(w).Height(h).Shrink(0).
-		SnapAlign(ui.Start).Clip().Background(mobInk).
-		OnClick(func() {
-			if it.open != nil {
-				it.open()
-			}
-		}).Children(func() {
+		Clip().Background(mobInk).Children(func() {
 		// The video's slot: the cover fills it until playback lands here.
 		ui.Box(c.Key("mob-stage-" + it.key)).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 			Background(ui.Hex("#141416")).Children(func() {

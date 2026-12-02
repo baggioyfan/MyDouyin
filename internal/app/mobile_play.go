@@ -89,7 +89,6 @@ var mobPlay struct {
 	url        string // the loopback URL the surface reads
 	release    func() // ends the proxy route
 	surface    mobileSurface
-	paused     bool
 
 	eps    []mobEpRef
 	ep     int
@@ -161,7 +160,6 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 		mobPlay.cover = ""
 		mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
 	}
-	mobPlay.paused = false
 	mobPlay.qualOpen, mobPlay.rateOpen = false, false
 	mobPlay.advancing = false
 	mobPlay.mu.Unlock()
@@ -337,7 +335,7 @@ func mobileEpisodeLine(ep hg.Episode, idx int) string {
 func (a *app) mobilePlayerPage(c *ui.Context) {
 	mobPlay.mu.Lock()
 	loading, errMsg, url := mobPlay.loading, mobPlay.err, mobPlay.url
-	surf, title, sub, paused := mobPlay.surface, mobPlay.title, mobPlay.sub, mobPlay.paused
+	surf, title, sub := mobPlay.surface, mobPlay.title, mobPlay.sub
 	episodes, ep, drawer := mobPlay.eps, mobPlay.ep, mobPlay.drawer
 	cover := mobPlay.cover
 	mobPlay.mu.Unlock()
@@ -436,7 +434,10 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 					})
 				}
 			})
-			if surf != nil && paused {
+			// A held player shows where to start it again, and only then: the
+			// surface's own word, read as the page is built, so a mark left on
+			// a playing video (what a stale flag did) cannot happen.
+			if surf != nil && !surf.playing() && !loading {
 				mobilePlayMark(c)
 			}
 			// The foot a phone's player keeps: where it is, where it goes, the
@@ -452,14 +453,14 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 		})
 }
 
-// mobileTapToPause makes the whole stage a play/pause switch.
+// mobileTapToPause makes the whole stage a play/pause switch. What the page
+// shows of that is the surface's own state, read as the page is built: the
+// player reports the change (OnState) and the frame follows, where reading the
+// state on the press itself answers with the one before it.
 func mobileTapToPause(c *ui.Context, surf mobileSurface) {
 	ui.Box(c.Key("mob-play-tap")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		OnClick(func() {
 			surf.toggle()
-			mobPlay.mu.Lock()
-			mobPlay.paused = !surf.playing()
-			mobPlay.mu.Unlock()
 			c.Invalidate()
 		})
 }
@@ -553,14 +554,16 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 		} else {
 			ui.Box(c).Grow(1)
 		}
-		// 连播, when there is a next episode to go on to.
+		// 连播, when there is a next episode to go on to. The foot is already a
+		// dark bar, so these read as words on it rather than boxes in it: a
+		// chip per switch looked like a row of buttons over the video.
 		if eps > 1 {
-			fg, bg := white, ui.RGBA(255, 255, 255, 0.16)
+			fg := white
 			if noAuto {
-				fg, bg = mobDim, ui.RGBA(255, 255, 255, 0.06)
+				fg = mobDim
 			}
-			ui.Row(c.Key("mob-play-auto")).Height(30).Padding(11, 0).Radius(15).
-				Background(bg).AlignItems(ui.Center).OnClick(func() {
+			ui.Row(c.Key("mob-play-auto")).Height(30).Padding(10, 0).
+				AlignItems(ui.Center).OnClick(func() {
 				mobPlay.mu.Lock()
 				mobPlay.noAuto = !mobPlay.noAuto
 				now := mobPlay.noAuto
@@ -578,8 +581,8 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 			if label == "" {
 				label = "清晰度"
 			}
-			ui.Row(c.Key("mob-play-qual")).Height(30).Padding(11, 0).Radius(15).
-				Background(ui.RGBA(255, 255, 255, 0.16)).AlignItems(ui.Center).
+			ui.Row(c.Key("mob-play-qual")).Height(30).Padding(10, 0).
+				AlignItems(ui.Center).
 				OnClick(func() {
 					mobPlay.mu.Lock()
 					mobPlay.qualOpen = !mobPlay.qualOpen
@@ -593,8 +596,8 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 			})
 		}
 		if canRate {
-			ui.Row(c.Key("mob-play-rate")).Height(30).Padding(11, 0).Radius(15).
-				Background(ui.RGBA(255, 255, 255, 0.16)).AlignItems(ui.Center).
+			ui.Row(c.Key("mob-play-rate")).Height(30).Padding(10, 0).
+				AlignItems(ui.Center).
 				OnClick(func() {
 					mobPlay.mu.Lock()
 					mobPlay.rateOpen = !mobPlay.rateOpen

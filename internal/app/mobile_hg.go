@@ -30,7 +30,7 @@ type mobHGState struct {
 	newRel                mobList
 	track                 mobList
 	filter                mobList
-	feed                  ui.ScrollState
+	feed                  mobPager
 	rankScroll, newScroll ui.ScrollState
 	filtScroll            ui.ScrollState
 
@@ -230,14 +230,10 @@ func (a *app) mobileHGFeed(c *ui.Context) {
 		a.mobileLoading(c, "正在加载推荐…")
 		return
 	}
-	// Fetch on as the end comes into view, so a swipe never stops on the last.
-	if more && !loading && cursor != "" && mobHG.feed.Y > 0 {
-		_, h := mob.w, mob.h-mobileChromeH()
-		if int(mobHG.feed.Y/h) >= len(items)-3 {
-			mobileFetch(a, &mobHG.discover, cursor, a.mobileHGDiscoverPage)
-		}
+	if idx := mobileStreamFeed(c, items, im, &mobHG.feed); more && !loading && cursor != "" &&
+		idx >= len(items)-3 {
+		mobileFetch(a, &mobHG.discover, cursor, a.mobileHGDiscoverPage)
 	}
-	mobileStreamFeed(c, items, im, &mobHG.feed)
 }
 
 func (a *app) mobileHGDiscoverPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
