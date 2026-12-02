@@ -117,16 +117,23 @@ jobs:
         run: |
           set -euo pipefail
           go mod download
-          f=$(ls -d "$(go env GOMODCACHE)"/github.com/margbug01/mygo@*)/cmd/mygo/android.go
+          f=$(ls -dt "$(go env GOMODCACHE)"/github.com/margbug01/mygo@*/cmd/mygo/android.go | head -1)
           chmod u+w "$f"
           python3 - "$f" <<'PY'
           import sys
           p = sys.argv[1]
           s = open(p, encoding='utf-8').read()
-          old = '        android:enableOnBackInvokedCallback="true"\n'
-          assert old in s, '未命中 androidManifest 模板'
-          open(p, 'w', encoding='utf-8').write(
-              s.replace(old, old + '        android:usesCleartextTraffic="true"\n', 1))
+          anchor = '        android:enableOnBackInvokedCallback="true"\n'
+          attr = '        android:usesCleartextTraffic="true"\n'
+          assert anchor in s, '未命中 androidManifest 模板'
+          # 模块缓存跨 run 复活，而这一步每跑一次就插一行：插到第二遍就是
+          # 重复属性，Gradle 直接报 Error parsing AndroidManifest.xml。所以
+          # 先只留一行，再按需要补一行 —— 打过的缓存也因此能自愈。
+          s = ''.join(l for l in s.splitlines(keepends=True)
+                      if 'android:usesCleartextTraffic=' not in l)
+          if attr not in s:
+              s = s.replace(anchor, anchor + attr, 1)
+          open(p, 'w', encoding='utf-8').write(s)
           PY
           grep -n 'usesCleartextTraffic' "$f"
 
