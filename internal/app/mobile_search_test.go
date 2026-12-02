@@ -144,8 +144,8 @@ func TestMobileTVSearchMergesSites(t *testing.T) {
 
 	svc := newFakeTVService()
 	svc.hits = []tvbox.SearchHit{
-		{SiteKey: "a", SiteName: "站A", Items: []tvbox.Vod{{ID: "1", Title: "漫长的季节", Year: "2023"}}},
-		{SiteKey: "b", SiteName: "站B", Items: []tvbox.Vod{
+		{SiteKey: "alist", SiteName: "Alist T4", Items: []tvbox.Vod{{ID: "1", Title: "漫长的季节", Year: "2023"}}},
+		{SiteKey: "cms", SiteName: "量子CMS", Items: []tvbox.Vod{
 			{ID: "9", Title: "漫长的季节", Year: "2023"},
 			{ID: "2", Title: "狂飙"},
 		}},

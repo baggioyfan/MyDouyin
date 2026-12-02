@@ -330,6 +330,22 @@ var mobTVSrc mobTVSrcState
 
 func (s *mobTVSrcState) close() { *s = mobTVSrcState{} }
 
+// mobileTVPlaySite plays one site's copy of a series. The site is looked up by
+// key rather than built from the hit: a Site needs its Type and API to ask for
+// a detail, and a hit only carries the key and the name.
+func (a *app) mobileTVPlaySite(t *tvApp, v tvbox.Vod) {
+	if t == nil {
+		return
+	}
+	site, ok := t.site(v.SiteKey)
+	if !ok {
+		a.toast = "这个来源已经不在订阅里了"
+		a.redraw()
+		return
+	}
+	a.mobileTVOpenVod(t, site, v)()
+}
+
 // mobileTVOpenMerged is what a tap on a poster does: play the one site that
 // had it, or ask which of them to play.
 func (a *app) mobileTVOpenMerged(t *tvApp, g tvbox.MergedVod) func() {
@@ -338,8 +354,7 @@ func (a *app) mobileTVOpenMerged(t *tvApp, g tvbox.MergedVod) func() {
 		case 0:
 			return
 		case 1:
-			v := g.Hits[0]
-			a.mobileTVOpenVod(t, tvbox.Site{Key: v.SiteKey, Name: v.SiteName}, v)()
+			a.mobileTVPlaySite(t, g.Hits[0])
 		default:
 			mobTVSrc.open = true
 			mobTVSrc.title = tvFirst(g.Title, "选一个来源")
@@ -381,7 +396,7 @@ func (a *app) mobileTVSourceSheet(c *ui.Context, t *tvApp) {
 					Background(ui.RGBA(255, 255, 255, 0.05)).OnClick(func() {
 					v := mobTVSrc.hits[idx]
 					mobTVSrc.close()
-					a.mobileTVOpenVod(t, tvbox.Site{Key: v.SiteKey, Name: v.SiteName}, v)()
+					a.mobileTVPlaySite(t, v)
 				}).Children(func() {
 					ui.Text(c, tvFirst(v.SiteName, "来源 "+strconv.Itoa(idx+1))).
 						FontSize(13.5).TextColor(white).MaxLines(1)
@@ -489,8 +504,7 @@ func (a *app) mobileTVSearchItems() []mobileItem {
 			continue
 		}
 		v := g.Hits[0]
-		site := tvbox.Site{Key: v.SiteKey, Name: v.SiteName}
-		if site.Key == "" {
+		if _, ok := t.site(v.SiteKey); !ok {
 			continue
 		}
 		items = append(items, mobileItem{
