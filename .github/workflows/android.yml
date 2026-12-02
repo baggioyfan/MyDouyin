@@ -80,13 +80,23 @@ jobs:
             ~/.android
           key: gradle-v2-${{ runner.os }}-${{ hashFiles('go.mod') }}
 
-      # 签名是否固定，看这一行：同一把密钥的 sha256 每次都一样，换了就是手机
-      # 又要卸载重装。第一次跑还是「尚未生成」——那把密钥本次才建出来，随缓存
-      # 一起存下去，下一次起就能对上。
-      - name: 打印调试密钥指纹
+      # 签名必须固定：手机上新包装不上去（INSTALL_FAILED_UPDATE_INCOMPATIBLE）
+      # 时只能卸载重装，登录态和源配置一起丢。让 runner 自动生成的密钥不行——
+      # 它每个 runner 都新生一把；这里显式建一把，路径就是 AGP 默认读的那个，
+      # 随 ~/.android 一起进缓存，之后每次构建都用同一把。
+      # 打印的 sha256 是证据：两次构建这一行一样，签名就没变。
+      - name: 固定调试签名密钥
         run: |
+          set -euo pipefail
           k="$HOME/.android/debug.keystore"
-          if [ -f "$k" ]; then sha256sum "$k"; else echo "尚未生成：本次构建会创建一把新的调试密钥"; fi
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$k" ]; then
+            keytool -genkeypair -keystore "$k" -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "新建了一把调试密钥"
+          fi
+          sha256sum "$k"
 
       # 手机端的播放流全是 Go 侧回环代理吐的 http://127.0.0.1，而 targetSdk>=28
       # 默认禁明文，MediaPlayer 在连 socket 之前就被拦（error (1, -2147483648)）。
