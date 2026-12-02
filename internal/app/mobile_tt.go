@@ -222,10 +222,6 @@ func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 			title:    v.Desc,
 			badge:    badge,
 			author:   mobileTTHandle(v.Author),
-			likes:    v.Likes,
-			comments: v.Comments,
-			collects: v.Collects,
-			shares:   v.Shares,
 			open:     a.mobileTTTap(ttKey, v),
 			play:     play,
 			warm:     a.mobileWarmStart(ttKey, play),
@@ -434,15 +430,15 @@ func mobileTTHandle(name string) string {
 // second one of the phone's own.
 func (a *app) mobileTTLogin(c *ui.Context, what string) {
 	ui.Column(c.Key("mob-tt-login")).Grow(1).AlignItems(ui.Center).
-		Justify(ui.Center).Gap(14).Padding(30, 0).Children(func() {
-		ui.Text(c, "还没登录 TikTok").FontSize(16).FontWeight(600).TextColor(pal.strong)
-		ui.Text(c, what).FontSize(12.5).TextColor(pal.muted).MaxLines(3).TextAlign(ui.Center)
-		ui.Row(c).Padding(22, 10).Radius(11).Background(pal.accent).
+		Justify(ui.Center).Gap(mobS(14)).Padding(30, 0).Children(func() {
+		ui.Text(c, "还没登录 TikTok").FontSize(mobS(16)).FontWeight(600).TextColor(pal.strong)
+		ui.Text(c, what).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(3).TextAlign(ui.Center)
+		ui.Row(c).Padding(mobS(22), mobS(10)).Radius(mobS(11)).Background(pal.accent).
 			OnClick(func() {
 				a.openTikTokLogin()
 				a.redraw()
 			}).Children(func() {
-			ui.Text(c, "登录").FontSize(13.5).FontWeight(600).TextColor(white)
+			ui.Text(c, "登录").FontSize(mobS(13.5)).FontWeight(600).TextColor(white)
 		})
 	})
 }

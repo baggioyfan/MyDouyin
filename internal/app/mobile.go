@@ -131,6 +131,27 @@ const (
 	mobMinBodyH float32 = 200
 )
 
+// The frame is written in phone measures -- what fits a 414-wide phone -- but
+// it is drawn on whatever screen the build runs on: a 1440x900 tablet draws a
+// 12-point label at the size of a picture caption. mobS carries a measure from
+// the phone it was written for to the frame in use, so the words, the marks
+// and the boxes around them keep the proportions the desktop's layout has.
+//
+// The scale stops at mobScaleMax: past it a phone's own apps stop growing too,
+// and a page that zoomed further would trade content for empty margin.
+const mobScaleMax float32 = 1.5
+
+func mobS(v float32) float32 {
+	if mob.w <= mobPreviewW {
+		return v
+	}
+	k := mob.w / mobPreviewW
+	if k > mobScaleMax {
+		k = mobScaleMax
+	}
+	return v * k
+}
+
 var (
 	// mobInk is what the frame draws on. The native short-video apps stay dark
 	// over their video whatever the system theme, so this is not in the
@@ -306,28 +327,28 @@ func (a *app) mobilePop(c *ui.Context) {
 // switching away would be the odd thing to offer.
 func (a *app) mobileTopBar(c *ui.Context) {
 	src := mobileSources[mob.src]
-	ui.Row(c.Key("mob-topbar")).Width(mob.w).Height(mobSourceH).
+	ui.Row(c.Key("mob-topbar")).Width(mob.w).Height(mobS(mobSourceH)).
 		AlignItems(ui.Center).Children(func() {
-		ui.Row(c.Key("mob-topbar-pick")).Padding(12, 8).Gap(5).Radius(9).
+		ui.Row(c.Key("mob-topbar-pick")).Padding(mobS(12), mobS(8)).Gap(mobS(5)).Radius(mobS(9)).
 			AlignItems(ui.Center).OnClick(func() {
 			mob.srcOpen = !mob.srcOpen
 			c.Invalidate()
 		}).Children(func() {
-			ui.Text(c, src.label).FontSize(15.5).FontWeight(600).TextColor(white)
-			ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(mobRail)
+			ui.Text(c, src.label).FontSize(mobS(15.5)).FontWeight(600).TextColor(white)
+			ui.Icon(c, iconChevronDown).Size(mobS(13), mobS(13)).TextColor(mobRail)
 		})
 		ui.Box(c).Grow(1)
 		// 搜索 sits at the far end of the line, where the native apps keep it.
 		// TVBox has one too: it asks every site of its subscription at once.
 		if mobileSearchable(src.mode) {
-			ui.Box(c.Key("mob-topbar-search")).Size(34, 34).Radius(17).
+			ui.Box(c.Key("mob-topbar-search")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.mobileSearchShow()
 			}).Children(func() {
-				ui.Icon(c, iconSearch).Size(16, 16).TextColor(mobRail)
+				ui.Icon(c, iconSearch).Size(mobS(16), mobS(16)).TextColor(mobRail)
 			})
 		}
-		ui.Box(c).Width(6)
+		ui.Box(c).Width(mobS(6))
 	})
 }
 
@@ -346,15 +367,15 @@ func (a *app) mobileSourceMenu(c *ui.Context) {
 			mob.srcOpen = false
 			c.Invalidate()
 		})
-	ui.Column(c.Key("mob-src-menu")).Absolute().Top(mobSourceH+4).Left(10).
-		Width(186).Padding(6, 6).Radius(14).Gap(1).Clip().
+	ui.Column(c.Key("mob-src-menu")).Absolute().Top(mobS(mobSourceH+4)).Left(mobS(10)).
+		Width(mobS(186)).Padding(mobS(6), mobS(6)).Radius(mobS(14)).Gap(1).Clip().
 		Background(ui.Hex("#1B1B1F")).Border(1, ui.RGBA(255, 255, 255, 0.08)).
 		Shadow(0, 18, 40, -10, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
 		for i, s := range mobileSources {
 			mode, idx := s.mode, i
 			on := idx == mob.src
-			ui.Row(c.Key("mob-src-row-"+strconv.Itoa(i))).Height(40).Padding(11, 0).
-				Gap(8).Radius(9).AlignItems(ui.Center).
+			ui.Row(c.Key("mob-src-row-"+strconv.Itoa(i))).Height(mobS(40)).Padding(11, 0).
+				Gap(mobS(8)).Radius(mobS(9)).AlignItems(ui.Center).
 				Background(onOff(on, ui.RGBA(255, 255, 255, 0.07), ui.Transparent)).
 				OnClick(func() {
 					mob.srcOpen = false
@@ -364,12 +385,12 @@ func (a *app) mobileSourceMenu(c *ui.Context) {
 					}
 					c.Invalidate()
 				}).Children(func() {
-				ui.Text(c, s.label).FontSize(14).
+				ui.Text(c, s.label).FontSize(mobS(14)).
 					TextColor(onOff(on, white, mobRail)).
 					FontWeight(onOff(on, 600, 400))
 				ui.Box(c).Grow(1)
 				if on {
-					ui.Icon(c, iconCheck).Size(13, 13).TextColor(pal.accent)
+					ui.Icon(c, iconCheck).Size(mobS(13), mobS(13)).TextColor(pal.accent)
 				}
 			})
 		}
@@ -380,9 +401,9 @@ func (a *app) mobileSourceMenu(c *ui.Context) {
 // the source line on a home root only.
 func mobileChromeH() float32 {
 	if mob.root == 0 {
-		return mobSourceH + mobTabH
+		return mobS(mobSourceH + mobTabH)
 	}
-	return mobTabH
+	return mobS(mobTabH)
 }
 
 func (a *app) mobileBody(c *ui.Context) {
@@ -432,9 +453,9 @@ func mobileRootLabel(key string) string {
 
 // mobileRootNote says what a root that has no phone page yet will draw.
 func (a *app) mobileTabBar(c *ui.Context) {
-	ui.Column(c.Key("mob-tabs")).Width(mob.w).Height(mobTabH).Background(mobInk).Children(func() {
+	ui.Column(c.Key("mob-tabs")).Width(mob.w).Height(mobS(mobTabH)).Background(mobInk).Children(func() {
 		ui.Box(c).Height(1).Background(ui.RGBA(255, 255, 255, 0.07))
-		ui.Row(c.Key("mob-tabs-row")).Width(mob.w).Height(mobTabH - 1).
+		ui.Row(c.Key("mob-tabs-row")).Width(mob.w).Height(mobS(mobTabH - 1)).
 			AlignItems(ui.Center).Children(func() { a.mobileTabItems(c) })
 	})
 }
@@ -447,14 +468,14 @@ func (a *app) mobileTabItems(c *ui.Context) {
 		idx := i
 		on := idx == mob.root
 		ink := onOff(on, white, mobDim)
-		ui.Column(c.Key("mob-tab-" + strconv.Itoa(i))).Height(mobTabH - 1).
-			Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(3).
+		ui.Column(c.Key("mob-tab-" + strconv.Itoa(i))).Height(mobS(mobTabH - 1)).
+			Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(3)).
 			OnClick(func() {
 				mob.root = idx
 				c.Invalidate()
 			}).Children(func() {
-			ui.Icon(c, r.icon).Size(21, 21).TextColor(ink)
-			ui.Text(c, r.label).FontSize(10.5).TextColor(ink).MaxLines(1)
+			ui.Icon(c, r.icon).Size(mobS(21), mobS(21)).TextColor(ink)
+			ui.Text(c, r.label).FontSize(mobS(10.5)).TextColor(ink).MaxLines(1)
 		})
 	}
 }
@@ -468,44 +489,44 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 		a.mobileHGDetailLoad(*s)
 	}
 	ui.Box(c.Key("mob-detail-page")).Width(mob.w).Grow(1).Children(func() {
-		ui.Scroll(c.Key("mob-detail")).Grow(1).Padding(18, 62).Gap(14).Children(func() {
-			ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
-				ui.Box(c).Size(96, 128).Radius(10).Clip().Background(pal.well).Children(func() {
+		ui.Scroll(c.Key("mob-detail")).Grow(1).Padding(mobS(18), mobS(62)).Gap(mobS(14)).Children(func() {
+			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
+				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(10)).Clip().Background(pal.well).Children(func() {
 					mobileCover(c, s.CoverURL, im)
 				})
-				ui.Column(c).Grow(1).Gap(6).Children(func() {
-					ui.Text(c, s.Title).FontSize(19).FontWeight(600).TextColor(pal.strong).MaxLines(2)
+				ui.Column(c).Grow(1).Gap(mobS(6)).Children(func() {
+					ui.Text(c, s.Title).FontSize(mobS(19)).FontWeight(600).TextColor(pal.strong).MaxLines(2)
 					if s.Score != "" {
-						ui.Text(c, "评分 "+s.Score).FontSize(12).TextColor(pal.faint)
+						ui.Text(c, "评分 "+s.Score).FontSize(mobS(12)).TextColor(pal.faint)
 					}
 					if s.EpisodeCount > 0 {
-						ui.Text(c, strconv.Itoa(s.EpisodeCount)+" 集").FontSize(12).TextColor(pal.muted)
+						ui.Text(c, strconv.Itoa(s.EpisodeCount)+" 集").FontSize(mobS(12)).TextColor(pal.muted)
 					}
 					if s.DisplayStatus() != "" {
-						ui.Text(c, s.DisplayStatus()).FontSize(12).TextColor(pal.muted)
+						ui.Text(c, s.DisplayStatus()).FontSize(mobS(12)).TextColor(pal.muted)
 					}
 				})
 			})
 			if s.Abstract != "" {
-				ui.Text(c, s.Abstract).FontSize(13).TextColor(pal.muted).MaxLines(8)
+				ui.Text(c, s.Abstract).FontSize(mobS(13)).TextColor(pal.muted).MaxLines(8)
 			}
 			switch {
 			case loading:
-				ui.Text(c, "正在读取选集…").FontSize(12).TextColor(pal.faint)
+				ui.Text(c, "正在读取选集…").FontSize(mobS(12)).TextColor(pal.faint)
 			case errMsg != "":
-				ui.Text(c, errMsg).FontSize(12).TextColor(pal.accent).MaxLines(3)
+				ui.Text(c, errMsg).FontSize(mobS(12)).TextColor(pal.accent).MaxLines(3)
 			case len(eps) > 0:
-				ui.Text(c, "选集").FontSize(14).FontWeight(600).TextColor(pal.strong)
-				ui.Row(c).Wrap().Gap(8).Children(func() {
+				ui.Text(c, "选集").FontSize(mobS(14)).FontWeight(600).TextColor(pal.strong)
+				ui.Row(c).Wrap().Gap(mobS(8)).Children(func() {
 					for i := range eps {
 						idx := i
-						ui.Row(c.Key("mob-detail-ep-"+strconv.Itoa(i))).Size(56, 42).Radius(9).
+						ui.Row(c.Key("mob-detail-ep-"+strconv.Itoa(i))).Size(mobS(56), mobS(42)).Radius(mobS(9)).
 							AlignItems(ui.Center).Justify(ui.Center).
 							Background(pal.raised).Border(1, pal.hairline).
 							OnClick(func() {
 								a.mobileHGPlay(*s, eps, idx)
 							}).Children(func() {
-							ui.Text(c, strconv.Itoa(i+1)).FontSize(13).TextColor(pal.text)
+							ui.Text(c, strconv.Itoa(i+1)).FontSize(mobS(13)).TextColor(pal.text)
 						})
 					}
 				})
@@ -518,23 +539,23 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 // mobileBack floats the back mark over a full-bleed page, as the native apps
 // do, instead of taking a row off the top of the frame.
 func (a *app) mobileBack(c *ui.Context) {
-	ui.Row(c.Key("mob-back")).Absolute().Top(16).Left(14).Size(34, 34).
-		Radius(17).Background(ui.RGBA(0, 0, 0, 0.42)).
+	ui.Row(c.Key("mob-back")).Absolute().Top(mobS(16)).Left(mobS(14)).Size(mobS(34), mobS(34)).
+		Radius(mobS(17)).Background(ui.RGBA(0, 0, 0, 0.42)).
 		AlignItems(ui.Center).Justify(ui.Center).
 		OnClick(func() {
 			mob.detail = nil
 			a.mobilePickClose()
 			c.Invalidate()
 		}).Children(func() {
-		ui.Icon(c, iconBack).Size(18, 18).TextColor(white)
+		ui.Icon(c, iconBack).Size(mobS(18), mobS(18)).TextColor(white)
 	})
 }
 
 // mobilePlaceholder is scaffolding for the roots not wired yet.
 func (a *app) mobilePlaceholder(c *ui.Context, title, sub string) {
-	ui.Column(c.Key("mob-ph")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(8).Padding(24, 0).Children(func() {
-		ui.Text(c, title).FontSize(19).FontWeight(600).TextColor(pal.strong).MaxLines(2).TextAlign(ui.Center)
-		ui.Text(c, sub).FontSize(12).TextColor(pal.muted).MaxLines(2).TextAlign(ui.Center)
+	ui.Column(c.Key("mob-ph")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(8)).Padding(24, 0).Children(func() {
+		ui.Text(c, title).FontSize(mobS(19)).FontWeight(600).TextColor(pal.strong).MaxLines(2).TextAlign(ui.Center)
+		ui.Text(c, sub).FontSize(mobS(12)).TextColor(pal.muted).MaxLines(2).TextAlign(ui.Center)
 	})
 }
 

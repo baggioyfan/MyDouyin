@@ -261,26 +261,26 @@ func (a *app) mobileSearchView(c *ui.Context) {
 	src := mobileSources[mobileSourceIndex(mobSearch.mode)]
 	ui.Column(c.Key("mob-search")).Width(mob.w).Height(mob.h).
 		Background(mobInk).Children(func() {
-		ui.Row(c.Key("mob-search-bar")).Width(mob.w).Height(58).
-			Padding(8, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("mob-search-back")).Size(34, 34).Radius(17).
+		ui.Row(c.Key("mob-search-bar")).Width(mob.w).Height(mobS(58)).
+			Padding(8, 10).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
+			ui.Box(c.Key("mob-search-back")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.mobileSearchHide()
 				a.redraw()
 			}).Children(func() {
-				ui.Icon(c, iconBack).Size(16, 16).TextColor(mobRail)
+				ui.Icon(c, iconBack).Size(mobS(16), mobS(16)).TextColor(mobRail)
 			})
-			ui.Row(c.Key("mob-search-field")).Grow(1).Height(36).Radius(18).
-				Padding(12, 0, 6, 0).Gap(6).AlignItems(ui.Center).
+			ui.Row(c.Key("mob-search-field")).Grow(1).Height(mobS(36)).Radius(mobS(18)).
+				Padding(12, 0, 6, 0).Gap(mobS(6)).AlignItems(ui.Center).
 				Background(ui.RGBA(255, 255, 255, 0.09)).Children(func() {
-				ui.Icon(c, iconSearch).Size(14, 14).TextColor(mobDim)
+				ui.Icon(c, iconSearch).Size(mobS(14), mobS(14)).TextColor(mobDim)
 				hint := "搜索" + src.label
 				if mobSearch.mode == modeTVBox {
 					hint = "搜索片名"
 				}
 				in := ui.TextInputBase(c.Key("mob-search-input"), &mobSearch.query).
 					Bind(&mobSearch.input).Grow(1).MinWidth(0).
-					Placeholder(hint).FontSize(14).Label("搜索")
+					Placeholder(hint).FontSize(mobS(14)).Label("搜索")
 				if mobSearch.focus {
 					// The field is asking for the keyboard on the frame it
 					// opened, and stops asking once it has it.
@@ -291,22 +291,22 @@ func (a *app) mobileSearchView(c *ui.Context) {
 					a.mobileSearchRun()
 				}
 				if mobSearch.query != "" {
-					ui.Box(c.Key("mob-search-clear")).Size(24, 24).Radius(12).
+					ui.Box(c.Key("mob-search-clear")).Size(mobS(24), mobS(24)).Radius(mobS(12)).
 						AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 						mobSearch.query = ""
 						mobSearch.list.reset()
 						a.redraw()
 					}).Children(func() {
-						ui.Icon(c, iconClose).Size(12, 12).TextColor(mobDim)
+						ui.Icon(c, iconClose).Size(mobS(12), mobS(12)).TextColor(mobDim)
 					})
 				}
 			})
 			if mobSearch.query != "" {
-				ui.Box(c.Key("mob-search-go")).Height(34).Padding(10, 0).Radius(17).
+				ui.Box(c.Key("mob-search-go")).Height(mobS(34)).Padding(10, 0).Radius(mobS(17)).
 					AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 					a.mobileSearchRun()
 				}).Children(func() {
-					ui.Text(c, "搜索").FontSize(13.5).FontWeight(600).TextColor(white)
+					ui.Text(c, "搜索").FontSize(mobS(13.5)).FontWeight(600).TextColor(white)
 				})
 			}
 		})
@@ -375,13 +375,13 @@ func (a *app) mobileTVSourceSheet(c *ui.Context, t *tvApp) {
 		a.redraw()
 	})
 	ui.Column(c.Key("mob-tvsrc")).Absolute().Left(0).Right(0).Bottom(0).
-		Padding(14, 18).Gap(2).Radius(18).
+		Padding(14, 18).Gap(mobS(2)).Radius(mobS(18)).
 		Background(ui.Hex("#1B1B1F")).Children(func() {
-		ui.Text(c, mobTVSrc.title).FontSize(14).FontWeight(600).TextColor(white).
+		ui.Text(c, mobTVSrc.title).FontSize(mobS(14)).FontWeight(600).TextColor(white).
 			MaxLines(1)
 		ui.Text(c, fmt.Sprintf("%d 个来源，点一个播放", len(mobTVSrc.hits))).
-			FontSize(11.5).TextColor(mobDim)
-		ui.Box(c).Height(6)
+			FontSize(mobS(11.5)).TextColor(mobDim)
+		ui.Box(c).Height(mobS(6))
 		// A subscription can have the same series on a dozen sites: the list
 		// scrolls inside a cap rather than running off the frame.
 		listH := float32(len(mobTVSrc.hits))*45 + 8
@@ -391,18 +391,18 @@ func (a *app) mobileTVSourceSheet(c *ui.Context, t *tvApp) {
 		ui.Scroll(c.Key("mob-tvsrc-list")).Height(listH).Children(func() {
 			for i, v := range mobTVSrc.hits {
 				idx := i
-				ui.Row(c.Key("mob-tvsrc-row-"+strconv.Itoa(idx))).Height(44).Padding(12, 0).
-					Gap(8).Radius(10).AlignItems(ui.Center).Margin(0, 1).
+				ui.Row(c.Key("mob-tvsrc-row-"+strconv.Itoa(idx))).Height(mobS(44)).Padding(12, 0).
+					Gap(mobS(8)).Radius(mobS(10)).AlignItems(ui.Center).Margin(0, 1).
 					Background(ui.RGBA(255, 255, 255, 0.05)).OnClick(func() {
 					v := mobTVSrc.hits[idx]
 					mobTVSrc.close()
 					a.mobileTVPlaySite(t, v)
 				}).Children(func() {
 					ui.Text(c, tvFirst(v.SiteName, "来源 "+strconv.Itoa(idx+1))).
-						FontSize(13.5).TextColor(white).MaxLines(1)
+						FontSize(mobS(13.5)).TextColor(white).MaxLines(1)
 					ui.Box(c).Grow(1)
 					if v.Remarks != "" {
-						ui.Text(c, v.Remarks).FontSize(11).TextColor(mobDim).MaxLines(1)
+						ui.Text(c, v.Remarks).FontSize(mobS(11)).TextColor(mobDim).MaxLines(1)
 					}
 				})
 			}
@@ -422,11 +422,11 @@ func (a *app) mobileSearchResults(c *ui.Context, source string) {
 	switch {
 	case q == "":
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-			Gap(8).Padding(28, 0).Children(func() {
-			ui.Icon(c, iconSearch).Size(34, 34).TextColor(mobDim)
-			ui.Text(c, "搜索"+source).FontSize(15).FontWeight(600).TextColor(mobRail)
+			Gap(mobS(8)).Padding(28, 0).Children(func() {
+			ui.Icon(c, iconSearch).Size(mobS(34), mobS(34)).TextColor(mobDim)
+			ui.Text(c, "搜索"+source).FontSize(mobS(15)).FontWeight(600).TextColor(mobRail)
 			ui.Text(c, "输入关键词，结果会按两列铺开，点开就播。").
-				FontSize(12).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
+				FontSize(mobS(12)).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
 		})
 	case errMsg != "":
 		a.mobileError(c, errMsg, func() {
@@ -456,11 +456,11 @@ func (a *app) mobileTVSearchResults(c *ui.Context) {
 	switch {
 	case q == "":
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-			Gap(8).Padding(28, 0).Children(func() {
-			ui.Icon(c, iconSearch).Size(34, 34).TextColor(mobDim)
-			ui.Text(c, "搜索片源").FontSize(15).FontWeight(600).TextColor(mobRail)
+			Gap(mobS(8)).Padding(28, 0).Children(func() {
+			ui.Icon(c, iconSearch).Size(mobS(34), mobS(34)).TextColor(mobDim)
+			ui.Text(c, "搜索片源").FontSize(mobS(15)).FontWeight(600).TextColor(mobRail)
 			ui.Text(c, "输入片名，订阅里的站会同时搜；同一个片子来自几个站，只占一张海报。").
-				FontSize(12).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
+				FontSize(mobS(12)).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
 		})
 	case mobTVSearch.err != "":
 		a.mobileError(c, mobTVSearch.err, func() { a.mobileSearchRun() })
@@ -470,19 +470,19 @@ func (a *app) mobileTVSearchResults(c *ui.Context) {
 			return
 		}
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-			Gap(8).Padding(28, 0).Children(func() {
-			ui.Icon(c, iconSearch).Size(34, 34).TextColor(mobDim)
-			ui.Text(c, "没有找到「"+q+"」").FontSize(15).FontWeight(600).TextColor(mobRail)
+			Gap(mobS(8)).Padding(28, 0).Children(func() {
+			ui.Icon(c, iconSearch).Size(mobS(34), mobS(34)).TextColor(mobDim)
+			ui.Text(c, "没有找到「"+q+"」").FontSize(mobS(15)).FontWeight(600).TextColor(mobRail)
 			ui.Text(c, fmt.Sprintf("%d 个站都问过了，换个片名或到桌面端换个订阅。", mobTVSearch.total)).
-				FontSize(12).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
+				FontSize(mobS(12)).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
 		})
 	default:
-		ui.Row(c).Width(mob.w).Height(26).Padding(18, 0).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Width(mob.w).Height(mobS(26)).Padding(18, 0).AlignItems(ui.Center).Children(func() {
 			line := fmt.Sprintf("%d 个站 · %d 部", mobTVSearch.total, len(items))
 			if mobTVSearch.run {
 				line = fmt.Sprintf("已搜 %d/%d 个站 · %d 部", mobTVSearch.done, mobTVSearch.total, len(items))
 			}
-			ui.Text(c, line).FontSize(11.5).TextColor(mobDim)
+			ui.Text(c, line).FontSize(mobS(11.5)).TextColor(mobDim)
 		})
 		mobileGrid(c, items, a.mobileImages(), &mobSearch.scroll, mobileShapeFor(mobSearch.mode))
 	}

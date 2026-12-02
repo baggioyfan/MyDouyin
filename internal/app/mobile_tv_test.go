@@ -149,8 +149,11 @@ func TestMobileTVEpLabels(t *testing.T) {
 		t.Errorf("label = %q, want the number when the site has no name", got)
 	}
 	long := "第十二集：他终于在雨中回头看了她一眼"
-	if got := mobileTVEpLabel(long, 0); len([]rune(got)) > 12 {
+	if got := mobileTVEpLabel(long, 0); len([]rune(got)) > mobEpLabelMax {
 		t.Errorf("label = %q, want it shortened to fit the sheet", got)
+	}
+	if got := mobileTVEpLabel("第3集", 2); got != "第3集" {
+		t.Errorf("label = %q, want the name kept, not cut to its number", got)
 	}
 }
 

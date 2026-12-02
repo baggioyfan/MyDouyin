@@ -30,9 +30,8 @@ type mobileItem struct {
 	desc  string
 	badge string
 
-	// The feed's own marks; zero hides the count, as a series has no likes.
-	author                            string
-	likes, comments, collects, shares int
+	// Who posted it, when the source says.
+	author string
 
 	// open is what a tap does. A series' cell opens its episode list; a feed's
 	// page plays it, as the native feeds do.
@@ -187,11 +186,11 @@ func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollStat
 	// The desktop's numbers: 24 of padding on the left of a row and 16 on its
 	// right, 16 between cards, 26 under a row. Kept as they are so a phone and
 	// the desktop show the same picture of a page.
-	const pad, gap = 16, 16
+	pad, gap := mobS(16), mobS(16)
 	inner := mob.w - 2*pad
 	cols := max(2, int((inner+gap)/(shape.minWidth()+gap)))
 	colW := (inner - gap*float32(cols-1)) / float32(cols)
-	grid := ui.Scroll(c.Key("mob-grid")).Grow(1).Padding(pad, pad).Gap(16)
+	grid := ui.Scroll(c.Key("mob-grid")).Grow(1).Padding(pad, pad).Gap(mobS(16))
 	if st != nil {
 		grid = grid.TrackScroll(st)
 	}
@@ -211,23 +210,23 @@ func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollStat
 }
 
 func mobileGridCell(c *ui.Context, it mobileItem, im *images, colW float32, shape mobShape) {
-	ui.Column(c.Key("mob-cell-" + it.key)).Grow(1).Gap(8).OnClick(func() {
+	ui.Column(c.Key("mob-cell-" + it.key)).Grow(1).Gap(mobS(8)).OnClick(func() {
 		if it.open != nil {
 			it.open()
 		}
 	}).Children(func() {
-		ui.Box(c).Height(colW / shape.ratio()).Radius(10).Clip().Background(pal.well).Children(func() {
+		ui.Box(c).Height(colW / shape.ratio()).Radius(mobS(10)).Clip().Background(pal.well).Children(func() {
 			mobileCover(c, it.cover, im)
 			if it.badge != "" {
-				ui.Row(c).Absolute().Right(6).Bottom(6).Padding(6, 2).Radius(6).
+				ui.Row(c).Absolute().Right(mobS(6)).Bottom(mobS(6)).Padding(mobS(6), mobS(2)).Radius(mobS(6)).
 					Background(ui.RGBA(0, 0, 0, 0.55)).Children(func() {
-					ui.Text(c, it.badge).FontSize(10.5).TextColor(mobRail)
+					ui.Text(c, it.badge).FontSize(mobS(10.5)).TextColor(mobRail)
 				})
 			}
 		})
-		ui.Text(c, it.title).FontSize(14).TextColor(pal.text).MaxLines(2)
+		ui.Text(c, it.title).FontSize(mobS(14)).TextColor(pal.text).MaxLines(2)
 		if it.desc != "" {
-			ui.Text(c, it.desc).FontSize(12).TextColor(pal.faint).MaxLines(1)
+			ui.Text(c, it.desc).FontSize(mobS(12)).TextColor(pal.faint).MaxLines(1)
 		}
 	})
 }
@@ -319,8 +318,8 @@ type mobFeed struct {
 // in place.
 func (a *app) mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p *mobPager, f *mobFeed) int {
 	w, h := mob.w, mob.h-mobileChromeH()
-	if h < mobMinBodyH {
-		h = mobMinBodyH
+	if h < mobS(mobMinBodyH) {
+		h = mobS(mobMinBodyH)
 	}
 	n := len(items)
 	if n == 0 {
@@ -390,10 +389,9 @@ func mobileStreamPage(c *ui.Context, it mobileItem, w, h float32, im *images) {
 		})
 		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(h*0.52).
 			Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.82), 180)
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(140).
+		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(mobS(140)).
 			Gradient(ui.RGBA(0, 0, 0, 0.42), ui.RGBA(0, 0, 0, 0), 180)
 		mobilePlayMark(c)
-		mobileRail(c, it)
 		mobileStreamMeta(c, it)
 	})
 }
@@ -408,50 +406,24 @@ func mobilePlayMark(c *ui.Context) {
 	still := func(x, y float32, r ui.Rect) bool { return false }
 	ui.Column(c.Key("mob-play-mark")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		AlignItems(ui.Center).Justify(ui.Center).HitTest(still).Children(func() {
-		ui.Row(c).Size(62, 62).Radius(31).Background(ui.RGBA(0, 0, 0, 0.36)).
+		ui.Row(c).Size(mobS(62), mobS(62)).Radius(mobS(31)).Background(ui.RGBA(0, 0, 0, 0.36)).
 			AlignItems(ui.Center).Justify(ui.Center).HitTest(still).Children(func() {
-			ui.Icon(c, iconPlay).Size(26, 26).TextColor(mobRail)
+			ui.Icon(c, iconPlay).Size(mobS(26), mobS(26)).TextColor(mobRail)
 		})
-	})
-}
-
-// mobileRail is the column the native feed puts down the right: like, comment,
-// collect, share, each with its count when the source knows one.
-func mobileRail(c *ui.Context, it mobileItem) {
-	marks := []struct {
-		icon  *ui.SVG
-		count int
-	}{
-		{iconHeart, it.likes},
-		{iconComment, it.comments},
-		{iconStar, it.collects},
-		{iconShare, it.shares},
-	}
-	ui.Column(c.Key("mob-rail-" + it.key)).Absolute().Right(8).Bottom(112).Gap(16).
-		AlignItems(ui.Center).Children(func() {
-		for i, m := range marks {
-			ui.Column(c.Key("mob-rail-" + it.key + "-" + strconv.Itoa(i))).Gap(2).
-				AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, m.icon).Size(28, 28).TextColor(mobRail)
-				if m.count > 0 {
-					ui.Text(c, mobileCount(m.count)).FontSize(10.5).TextColor(mobRail)
-				}
-			})
-		}
 	})
 }
 
 // mobileStreamMeta is what the native feed writes over the bottom left: who
 // posted it, the title, the description and the badges.
 func mobileStreamMeta(c *ui.Context, it mobileItem) {
-	ui.Column(c.Key("mob-meta-" + it.key)).Absolute().Left(16).Right(64).Bottom(22).
-		Gap(8).Children(func() {
+	ui.Column(c.Key("mob-meta-" + it.key)).Absolute().Left(mobS(16)).Right(mobS(20)).Bottom(mobS(22)).
+		Gap(mobS(8)).Children(func() {
 		if it.author != "" {
-			ui.Text(c, it.author).FontSize(14).FontWeight(600).TextColor(mobRail).SingleLine()
+			ui.Text(c, it.author).FontSize(mobS(14)).FontWeight(600).TextColor(mobRail).SingleLine()
 		}
-		ui.Text(c, it.title).FontSize(18).FontWeight(600).TextColor(white).MaxLines(2)
+		ui.Text(c, it.title).FontSize(mobS(18)).FontWeight(600).TextColor(white).MaxLines(2)
 		if it.desc != "" {
-			ui.Text(c, it.desc).FontSize(13).TextColor(mobDim).MaxLines(2)
+			ui.Text(c, it.desc).FontSize(mobS(13)).TextColor(mobDim).MaxLines(2)
 		}
 		if it.badge != "" {
 			mobileChip(c, it.badge)
@@ -460,9 +432,9 @@ func mobileStreamMeta(c *ui.Context, it mobileItem) {
 }
 
 func mobileChip(c *ui.Context, text string) {
-	ui.Row(c).Padding(10, 5).Radius(13).Background(ui.RGBA(255, 255, 255, 0.14)).
+	ui.Row(c).Padding(mobS(10), mobS(5)).Radius(mobS(13)).Background(ui.RGBA(255, 255, 255, 0.14)).
 		Children(func() {
-			ui.Text(c, text).FontSize(11.5).TextColor(mobRail)
+			ui.Text(c, text).FontSize(mobS(11.5)).TextColor(mobRail)
 		})
 }
 
@@ -512,7 +484,7 @@ func (a *app) mobileImages() *images {
 // subscription, a site's categories, the shelves, the live sources, B站's PGC
 // tabs, YouTube's topics, a source's filter dimensions.
 func (a *app) mobilePillRow(c *ui.Context, key string, labels []string, active int, pick func(int)) {
-	ui.ScrollHorizontal(c.Key("mob-pill-" + key)).Height(38).Gap(8).
+	ui.ScrollHorizontal(c.Key("mob-pill-" + key)).Height(mobS(38)).Gap(mobS(8)).
 		AlignItems(ui.Center).Children(func() {
 		for i := range labels {
 			i := i
@@ -522,9 +494,9 @@ func (a *app) mobilePillRow(c *ui.Context, key string, labels []string, active i
 			if on {
 				bg, fg = pal.accent, white
 			}
-			ui.Row(c.Key("mob-pill-"+key+"-"+strconv.Itoa(i))).Padding(13, 6).Radius(14).
+			ui.Row(c.Key("mob-pill-"+key+"-"+strconv.Itoa(i))).Padding(mobS(13), mobS(6)).Radius(mobS(14)).
 				Background(bg).OnClick(func() { pick(i) }).Children(func() {
-				ui.Text(c, labels[i]).FontSize(12.5).TextColor(fg).SingleLine()
+				ui.Text(c, labels[i]).FontSize(mobS(12.5)).TextColor(fg).SingleLine()
 			})
 		}
 	})
@@ -534,9 +506,9 @@ func (a *app) mobilePillRow(c *ui.Context, key string, labels []string, active i
 // what a page of filters needs: several rows of pills in a row are one list of
 // words until each says what it narrows.
 func (a *app) mobileFilterRow(c *ui.Context, key, name string, labels []string, active int, pick func(int)) {
-	ui.ScrollHorizontal(c.Key("mob-filter-" + key)).Height(38).Gap(8).
+	ui.ScrollHorizontal(c.Key("mob-filter-" + key)).Height(mobS(38)).Gap(mobS(8)).
 		AlignItems(ui.Center).Children(func() {
-		ui.Text(c, name).FontSize(11.5).TextColor(pal.muted).SingleLine()
+		ui.Text(c, name).FontSize(mobS(11.5)).TextColor(pal.muted).SingleLine()
 		for i := range labels {
 			i := i
 			on := i == active
@@ -545,9 +517,9 @@ func (a *app) mobileFilterRow(c *ui.Context, key, name string, labels []string, 
 			if on {
 				bg, fg = pal.accent, white
 			}
-			ui.Row(c.Key("mob-filter-"+key+"-"+strconv.Itoa(i))).Padding(13, 6).Radius(14).
+			ui.Row(c.Key("mob-filter-"+key+"-"+strconv.Itoa(i))).Padding(mobS(13), mobS(6)).Radius(mobS(14)).
 				Background(bg).OnClick(func() { pick(i) }).Children(func() {
-				ui.Text(c, labels[i]).FontSize(12.5).TextColor(fg).SingleLine()
+				ui.Text(c, labels[i]).FontSize(mobS(12.5)).TextColor(fg).SingleLine()
 			})
 		}
 	})
@@ -558,21 +530,21 @@ func (a *app) mobileFilterRow(c *ui.Context, key, name string, labels []string, 
 func (a *app) mobileNeedLogin(c *ui.Context, title, note string) {
 	au := a.mobileAuthOf(a.mode)
 	ui.Column(c.Key("mob-need-login")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-		Gap(12).Padding(34, 0).Children(func() {
-		ui.Text(c, title).FontSize(17).FontWeight(600).TextColor(pal.strong).
+		Gap(mobS(12)).Padding(34, 0).Children(func() {
+		ui.Text(c, title).FontSize(mobS(17)).FontWeight(600).TextColor(pal.strong).
 			TextAlign(ui.Center).MaxLines(2).Width(mob.w - 68)
 		// Same as the TVBox intro: without a width the note runs past the
 		// padding instead of wrapping inside it.
-		ui.Text(c, note).FontSize(12.5).TextColor(pal.muted).MaxLines(4).
+		ui.Text(c, note).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(4).
 			TextAlign(ui.Center).Width(mob.w - 68)
 		if au.open == nil {
 			return
 		}
-		ui.Row(c).Padding(24, 11).Radius(10).Background(pal.accent).OnClick(func() {
+		ui.Row(c).Padding(mobS(24), mobS(11)).Radius(mobS(10)).Background(pal.accent).OnClick(func() {
 			au.open()
 			a.redraw()
 		}).Children(func() {
-			ui.Text(c, "登录").FontSize(13.5).TextColor(white)
+			ui.Text(c, "登录").FontSize(mobS(13.5)).TextColor(white)
 		})
 	})
 }
@@ -581,21 +553,21 @@ func (a *app) mobileNeedLogin(c *ui.Context, title, note string) {
 func (a *app) mobileLoading(c *ui.Context, msg string) {
 	ui.Column(c.Key("mob-loading")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
 		Children(func() {
-			ui.Text(c, msg).FontSize(13).TextColor(pal.muted)
+			ui.Text(c, msg).FontSize(mobS(13)).TextColor(pal.muted)
 		})
 }
 
 // mobileError is a failed page: what went wrong, and one way back.
 func (a *app) mobileError(c *ui.Context, msg string, retry func()) {
 	ui.Column(c.Key("mob-error")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-		Gap(12).Padding(30, 0).Children(func() {
-		ui.Text(c, "加载失败").FontSize(16).FontWeight(500).TextColor(pal.strong)
-		ui.Text(c, msg).FontSize(12).TextColor(pal.muted).MaxLines(4).TextAlign(ui.Center)
-		ui.Row(c).Padding(20, 9).Radius(10).Background(pal.accent).
+		Gap(mobS(12)).Padding(30, 0).Children(func() {
+		ui.Text(c, "加载失败").FontSize(mobS(16)).FontWeight(500).TextColor(pal.strong)
+		ui.Text(c, msg).FontSize(mobS(12)).TextColor(pal.muted).MaxLines(4).TextAlign(ui.Center)
+		ui.Row(c).Padding(mobS(20), mobS(9)).Radius(mobS(10)).Background(pal.accent).
 			OnClick(func() {
 				retry()
 			}).Children(func() {
-			ui.Text(c, "重试").FontSize(13).TextColor(white)
+			ui.Text(c, "重试").FontSize(mobS(13)).TextColor(white)
 		})
 	})
 }

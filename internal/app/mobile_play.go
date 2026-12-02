@@ -43,6 +43,13 @@ type mobilePlayable struct {
 	eps        []mobEpRef
 	index      int
 
+	// lines are the routes the same title is offered on -- 量子m3u8, 光速, the
+	// site's own -- when there is more than one, and line is the one playing.
+	// A source that offers a single route leaves both empty, and the drawer
+	// shows no switch rather than one that cannot do anything.
+	lines []mobLineRef
+	line  int
+
 	// qualities are the definitions this stream is offered in, the best first,
 	// and quality is the one it was resolved at. requal resolves the same thing
 	// at another definition, so the player switches gear without leaving the
@@ -68,6 +75,16 @@ type mobilePlayable struct {
 // itself.
 type mobEpRef struct {
 	label string
+	play  func()
+}
+
+// mobLineRef is one entry of a 播放源 list: the route's own name and what a tap
+// plays, which is the episode in hand resolved on that route. A source with
+// several routes fills one of these per route; the drawer draws them as the
+// same row of chips it draws episodes with.
+type mobLineRef struct {
+	label string
+	cur   bool // the route playing now
 	play  func()
 }
 
@@ -100,6 +117,8 @@ var mobPlay struct {
 
 	eps    []mobEpRef
 	ep     int
+	lines  []mobLineRef
+	line   int
 	drawer bool // the 选集 sheet is up
 
 	// queue is the feed the video was opened from, when one was: a swipe on
@@ -132,6 +151,11 @@ var mobPlay struct {
 
 	noAuto    bool // 连播 turned off: an episode that ends stays where it is
 	advancing bool // the next episode is being opened, so it opens once
+
+	// keepPanel asks the next resolve to leave the drawer and the lists it
+	// shows alone: switching 播放源 is another stream of the same episode, and
+	// the panel that asked for it should still be up when it lands.
+	keepPanel bool
 }
 
 // mobileRates are what the 倍速 sheet offers: the same choices, in the same
@@ -294,6 +318,10 @@ func (a *app) mobilePlayNeighbour(delta int) (mobileItem, bool) {
 func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, after time.Duration) {
 	switching := after > 0
 	mobPlay.mu.Lock()
+	if mobPlay.keepPanel {
+		// A line switch asked for the panel to stay: it is not a new title.
+		switching, mobPlay.keepPanel = true, false
+	}
 	mobPlay.gen++
 	gen := mobPlay.gen
 	oldRelease, oldSurface := mobPlay.release, mobPlay.surface
@@ -308,6 +336,7 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	if !switching {
 		mobPlay.cover = ""
 		mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
+		mobPlay.lines, mobPlay.line = nil, 0
 	}
 	mobPlay.qualOpen, mobPlay.rateOpen = false, false
 	mobPlay.advancing = false
@@ -371,6 +400,9 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 			mobPlay.sub, mobPlay.cover = pl.sub, pl.cover
 			if pl.eps != nil {
 				mobPlay.eps, mobPlay.ep = pl.eps, pl.index
+			}
+			if pl.lines != nil {
+				mobPlay.lines, mobPlay.line = pl.lines, pl.line
 			}
 			mobPlay.qualities, mobPlay.quality = pl.qualities, pl.quality
 			mobPlay.requal = pl.requal
@@ -444,6 +476,7 @@ func (a *app) mobilePlayClose() {
 	mobPlay.open, mobPlay.loading, mobPlay.err = false, false, ""
 	mobPlay.url, mobPlay.release, mobPlay.surface = "", nil, nil
 	mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
+	mobPlay.lines, mobPlay.line = nil, 0
 	mobPlay.queue, mobPlay.qidx = nil, 0
 	mobPlay.mu.Unlock()
 	if release != nil {
@@ -453,6 +486,16 @@ func (a *app) mobilePlayClose() {
 		surf.close()
 	}
 	a.redraw()
+}
+
+// mobilePlayLineSwitch resolves another route of the title playing and keeps
+// the drawer it was asked from: the panel stays up while the stream changes, so
+// a line and then an episode are two taps in the same place.
+func (a *app) mobilePlayLineSwitch(resolve mobilePlayableFrom, title, sub string) {
+	mobPlay.mu.Lock()
+	mobPlay.keepPanel = true
+	mobPlay.mu.Unlock()
+	a.mobilePlayResolve(resolve, title, sub, 0)
 }
 
 // mobilePlayEpisode steps to another entry of the 选集 list, resolving it
@@ -468,6 +511,20 @@ func (a *app) mobilePlayEpisode(idx int) {
 	play := func() {}
 	if idx >= 0 && idx < len(eps) && eps[idx].play != nil {
 		play = eps[idx].play
+	}
+	mobPlay.mu.Unlock()
+	play()
+}
+
+// mobilePlayLine switches to another 播放源 of the same title, the episode it
+// had reached going with it: a route is another copy of the same series, not
+// another series.
+func (a *app) mobilePlayLine(idx int) {
+	mobPlay.mu.Lock()
+	lines := mobPlay.lines
+	play := func() {}
+	if idx >= 0 && idx < len(lines) && lines[idx].play != nil {
+		play = lines[idx].play
 	}
 	mobPlay.mu.Unlock()
 	play()
@@ -505,6 +562,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 	loading, errMsg, url := mobPlay.loading, mobPlay.err, mobPlay.url
 	surf, title, sub := mobPlay.surface, mobPlay.title, mobPlay.sub
 	episodes, ep, drawer := mobPlay.eps, mobPlay.ep, mobPlay.drawer
+	lines := mobPlay.lines
 	cover := mobPlay.cover
 	mobPlay.mu.Unlock()
 
@@ -570,29 +628,29 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			default:
 				a.mobileLoading(c, "正在打开…")
 			}
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(150).
+			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(mobS(150)).
 				Gradient(ui.RGBA(0, 0, 0, 0.55), ui.RGBA(0, 0, 0, 0), 180)
-			ui.Row(c.Key("mob-play-top")).Absolute().Top(10).Left(10).Right(10).
-				Height(38).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Row(c.Key("mob-play-back")).Size(44, 44).Radius(22).
+			ui.Row(c.Key("mob-play-top")).Absolute().Top(mobS(10)).Left(mobS(10)).Right(mobS(10)).
+				Height(mobS(38)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key("mob-play-back")).Size(mobS(44), mobS(44)).Radius(mobS(22)).
 					Background(ui.RGBA(0, 0, 0, 0.4)).AlignItems(ui.Center).
 					Justify(ui.Center).OnClick(func() {
 					log.Printf("mobPlay back tap")
 					a.mobilePlayClose()
 				}).Children(func() {
-					ui.Icon(c, iconBack).Size(19, 19).TextColor(white)
+					ui.Icon(c, iconBack).Size(mobS(19), mobS(19)).TextColor(white)
 				})
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, title).FontSize(14.5).FontWeight(600).
+				ui.Column(c).Grow(1).Gap(mobS(2)).Children(func() {
+					ui.Text(c, title).FontSize(mobS(14.5)).FontWeight(600).
 						TextColor(white).MaxLines(1)
 					// Where it is and how long it is are on the bar at the foot,
 					// so the sub line keeps what the source said about it.
 					if sub != "" {
-						ui.Text(c, sub).FontSize(11.5).TextColor(mobDim).MaxLines(1)
+						ui.Text(c, sub).FontSize(mobS(11.5)).TextColor(mobDim).MaxLines(1)
 					}
 				})
-				if len(episodes) > 0 {
-					ui.Row(c.Key("mob-play-list")).Height(32).Padding(12, 0).Radius(16).
+				if len(episodes) > 0 || len(lines) > 1 {
+					ui.Row(c.Key("mob-play-list")).Height(mobS(32)).Padding(12, 0).Radius(mobS(16)).
 						Background(ui.RGBA(0, 0, 0, 0.42)).AlignItems(ui.Center).
 						OnClick(func() {
 							mobPlay.mu.Lock()
@@ -600,7 +658,13 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 							mobPlay.mu.Unlock()
 							c.Invalidate()
 						}).Children(func() {
-						ui.Text(c, "选集").FontSize(12.5).TextColor(white)
+						// The panel holds whichever lists this title has: the
+						// routes it is offered on, and its episodes.
+						word := "选集"
+						if len(episodes) <= 1 {
+							word = "播放源"
+						}
+						ui.Text(c, word).FontSize(mobS(12.5)).TextColor(white)
 					})
 				}
 			})
@@ -616,8 +680,8 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			if surf != nil {
 				a.mobilePlayFoot(c, surf, at, dur)
 			}
-			if drawer && len(episodes) > 0 {
-				a.mobileEpisodeSheet(c, episodes, ep)
+			if drawer && (len(episodes) > 0 || len(lines) > 1) {
+				a.mobileEpisodeSheet(c, episodes, ep, lines)
 			}
 			_ = url
 		})
@@ -635,7 +699,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 	h := mob.h
 	if h <= 0 {
-		h = mobMinBodyH
+		h = mobS(mobMinBodyH)
 	}
 	prev, hasPrev := a.mobilePlayNeighbour(-1)
 	next, hasNext := a.mobilePlayNeighbour(1)
@@ -707,7 +771,7 @@ func (a *app) mobileSwipePage(c *ui.Context, it mobileItem, ok bool, h float32, 
 			if !ok {
 				ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).
 					Children(func() {
-						ui.Text(c, end).FontSize(13).TextColor(mobDim)
+						ui.Text(c, end).FontSize(mobS(13)).TextColor(mobDim)
 					})
 				return
 			}
@@ -757,13 +821,13 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 
 	// No backing box: the bar, the clock and the switches sit on the picture
 	// itself, the way a phone's own player leaves them (#30).
-	ui.Row(c.Key("mob-play-foot")).Absolute().Left(14).Right(14).Bottom(foot).Height(44).
-		Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("mob-play-foot")).Absolute().Left(mobS(14)).Right(mobS(14)).Bottom(foot).Height(mobS(44)).
+		Gap(mobS(10)).AlignItems(ui.Center).Children(func() {
 		if total > 0 {
 			ui.Text(c, mobileClock(time.Duration(v*float64(time.Second)))).
-				FontSize(11).TextColor(white)
+				FontSize(mobS(11)).TextColor(white)
 			vv := v
-			bar := ui.SliderBase(c, &vv, 0, total).Height(28).Grow(1).PaddingX(9).
+			bar := ui.SliderBase(c, &vv, 0, total).Height(mobS(28)).Grow(1).PaddingX(9).
 				Draw(func(p *ui.Painter, r ui.Rect) {
 					y := r.Y + r.H/2 - 1.5
 					p.Fill(ui.Rect{X: r.X + 9, Y: y, W: r.W - 18, H: 3},
@@ -801,7 +865,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 				seeker.seek(time.Duration(land * float64(time.Second)))
 				c.Invalidate()
 			}
-			ui.Text(c, mobileClock(dur)).FontSize(11).TextColor(mobDim)
+			ui.Text(c, mobileClock(dur)).FontSize(mobS(11)).TextColor(mobDim)
 		} else {
 			ui.Box(c).Grow(1)
 		}
@@ -813,7 +877,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 			if noAuto {
 				fg = mobDim
 			}
-			ui.Row(c.Key("mob-play-auto")).Height(30).Padding(10, 0).
+			ui.Row(c.Key("mob-play-auto")).Height(mobS(30)).Padding(10, 0).
 				AlignItems(ui.Center).OnClick(func() {
 				mobPlay.mu.Lock()
 				mobPlay.noAuto = !mobPlay.noAuto
@@ -822,7 +886,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 				log.Printf("mobPlay auto-next tap: off=%v", now)
 				c.Invalidate()
 			}).Children(func() {
-				ui.Text(c, "连播").FontSize(11.5).TextColor(fg)
+				ui.Text(c, "连播").FontSize(mobS(11.5)).TextColor(fg)
 			})
 		}
 		// The definition, when the source offers more than one: a phone's own
@@ -832,7 +896,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 			if label == "" {
 				label = "清晰度"
 			}
-			ui.Row(c.Key("mob-play-qual")).Height(30).Padding(10, 0).
+			ui.Row(c.Key("mob-play-qual")).Height(mobS(30)).Padding(10, 0).
 				AlignItems(ui.Center).
 				OnClick(func() {
 					mobPlay.mu.Lock()
@@ -843,11 +907,11 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 					log.Printf("mobPlay quality tap: open=%v", now)
 					c.Invalidate()
 				}).Children(func() {
-				ui.Text(c, label).FontSize(11.5).TextColor(white)
+				ui.Text(c, label).FontSize(mobS(11.5)).TextColor(white)
 			})
 		}
 		if canRate {
-			ui.Row(c.Key("mob-play-rate")).Height(30).Padding(10, 0).
+			ui.Row(c.Key("mob-play-rate")).Height(mobS(30)).Padding(10, 0).
 				AlignItems(ui.Center).
 				OnClick(func() {
 					mobPlay.mu.Lock()
@@ -858,7 +922,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 					log.Printf("mobPlay rate tap: open=%v", now)
 					c.Invalidate()
 				}).Children(func() {
-				ui.Text(c, mobileRateLabel(rate)).FontSize(11.5).TextColor(white)
+				ui.Text(c, mobileRateLabel(rate)).FontSize(mobS(11.5)).TextColor(white)
 			})
 		}
 	})
@@ -912,10 +976,10 @@ const (
 
 // mobileFootMenu is the panel: a dark plate that rises over the picture.
 func mobileFootMenu(c *ui.Context, key string, bottom float32, items func()) {
-	ui.Column(c.Key(key)).Absolute().Right(14).
+	ui.Column(c.Key(key)).Absolute().Right(mobS(14)).
 		Bottom(bottom).
 		Width(mobileMenuW).
-		Padding(mobileMenuP).Gap(1).Radius(10).
+		Padding(mobileMenuP).Gap(1).Radius(mobS(10)).
 		Background(ui.Hex("#2b2b2e")).
 		Border(0.5, ui.RGBA(255, 255, 255, 0.14)).
 		Children(items)
@@ -924,13 +988,13 @@ func mobileFootMenu(c *ui.Context, key string, bottom float32, items func()) {
 // mobileFootChoice is one row of it: the label centred, the one in force in
 // the accent and a shade heavier, as the desktop marks its own.
 func mobileFootChoice(c *ui.Context, key, label string, on bool, pick func()) {
-	row := ui.Row(c.Key(key)).Height(mobileMenuH).Padding(10, 0).Radius(7).
+	row := ui.Row(c.Key(key)).Height(mobileMenuH).Padding(10, 0).Radius(mobS(7)).
 		AlignItems(ui.Center).Justify(ui.Center)
 	if row.Pressed() {
 		row.Background(ui.RGBA(255, 255, 255, 0.08))
 	}
 	row.OnClick(pick).Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(onOff(on, 700, 500)).
+		ui.Text(c, label).FontSize(mobS(13)).FontWeight(onOff(on, 700, 500)).
 			TextColor(onOff(on, pal.accent, white))
 	})
 }
@@ -956,21 +1020,21 @@ func mobileSeekLanded(bar ui.Element) (float64, bool) {
 // ask again, or leave.
 func (a *app) mobilePlayFailed(c *ui.Context, msg string) {
 	ui.Column(c.Key("mob-play-err")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-		AlignItems(ui.Center).Justify(ui.Center).Gap(14).Padding(30, 0).Children(func() {
-		ui.Text(c, "播放失败").FontSize(15).FontWeight(600).TextColor(white)
-		ui.Text(c, msg).FontSize(12).TextColor(mobDim).MaxLines(4).TextAlign(ui.Center)
-		ui.Row(c).Gap(10).Children(func() {
-			ui.Row(c).Padding(20, 9).Radius(10).Background(pal.accent).
+		AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(14)).Padding(30, 0).Children(func() {
+		ui.Text(c, "播放失败").FontSize(mobS(15)).FontWeight(600).TextColor(white)
+		ui.Text(c, msg).FontSize(mobS(12)).TextColor(mobDim).MaxLines(4).TextAlign(ui.Center)
+		ui.Row(c).Gap(mobS(10)).Children(func() {
+			ui.Row(c).Padding(mobS(20), mobS(9)).Radius(mobS(10)).Background(pal.accent).
 				OnClick(func() {
 					a.mobilePlayRetry()
 				}).Children(func() {
-				ui.Text(c, "重试").FontSize(13).TextColor(white)
+				ui.Text(c, "重试").FontSize(mobS(13)).TextColor(white)
 			})
-			ui.Row(c).Padding(20, 9).Radius(10).Background(ui.RGBA(255, 255, 255, 0.14)).
+			ui.Row(c).Padding(mobS(20), mobS(9)).Radius(mobS(10)).Background(ui.RGBA(255, 255, 255, 0.14)).
 				OnClick(func() {
 					a.mobilePlayClose()
 				}).Children(func() {
-				ui.Text(c, "返回").FontSize(13).TextColor(white)
+				ui.Text(c, "返回").FontSize(mobS(13)).TextColor(white)
 			})
 		})
 	})
@@ -991,10 +1055,12 @@ func (a *app) mobilePlayRetry() {
 	a.mobilePlayResolve(resolve, title, sub, 0)
 }
 
-// mobileEpisodeSheet is 选集: the list as a sheet over the player, the one
-// playing marked. The entries' words are the source's; the player only draws
-// them and hands a tap back.
-func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int) {
+// mobileEpisodeSheet is what a player's 选集 mark opens: the routes the title
+// is offered on and its episodes, in one panel over the video, with the route
+// and the episode playing marked. The words are the source's -- a site's own
+// episode names, a line's own name -- and the player only draws them and hands
+// a tap back, so a source gains both by filling a list.
+func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, lines []mobLineRef) {
 	ui.Box(c.Key("mob-ep-veil")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		Background(ui.RGBA(0, 0, 0, 0.45)).OnClick(func() {
 		mobPlay.mu.Lock()
@@ -1006,30 +1072,78 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int) {
 	if mob.h < 560 {
 		h = mob.h * 0.62
 	}
+	// A panel with both lists on it is taller than one with episodes alone.
+	if len(lines) > 1 && len(episodes) > 0 {
+		h += mobS(58)
+	}
 	ui.Column(c.Key("mob-ep-sheet")).Absolute().Left(0).Right(0).Bottom(0).Height(h).
-		Radius(18).Clip().Background(ui.Hex("#121214")).Padding(16, 12).Gap(10).
+		Radius(mobS(18)).Clip().Background(ui.Hex("#121214")).Padding(mobS(16), mobS(12)).Gap(mobS(10)).
 		Children(func() {
-			ui.Row(c).Height(22).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "选集").FontSize(15).FontWeight(600).TextColor(white).Grow(1)
-				ui.Text(c, strconv.Itoa(len(episodes))+" 集").FontSize(12).TextColor(mobDim)
+			ui.Row(c).Height(mobS(22)).AlignItems(ui.Center).Children(func() {
+				title := "选集"
+				if len(episodes) == 0 {
+					title = "播放源"
+				}
+				ui.Text(c, title).FontSize(mobS(15)).FontWeight(600).TextColor(white).Grow(1)
+				if len(episodes) > 0 {
+					ui.Text(c, strconv.Itoa(len(episodes))+" 集").FontSize(mobS(12)).TextColor(mobDim)
+				}
 			})
+			// 播放源: the routes the same title comes on. One route is no
+			// choice, so it is left out rather than drawn as a single dead chip.
+			if len(lines) > 1 {
+				ui.Row(c).Height(mobS(18)).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "播放源").FontSize(mobS(12)).TextColor(mobDim)
+				})
+				ui.ScrollHorizontal(c.Key("mob-line-row")).Height(mobS(38)).Gap(mobS(8)).
+					Children(func() {
+						for i := range lines {
+							idx := i
+							on := lines[i].cur
+							label := lines[i].label
+							if label == "" {
+								label = "线路 " + strconv.Itoa(i+1)
+							}
+							ui.Row(c.Key("mob-line-"+strconv.Itoa(i))).Height(mobS(34)).
+								Padding(mobS(14), 0).Radius(mobS(17)).AlignItems(ui.Center).
+								Background(ui.RGBA(255, 255, 255, onOff(on, float32(0.17), float32(0.06)))).
+								Border(1, onOff(on, pal.accent, ui.Transparent)).
+								OnClick(func() {
+									if on {
+										return
+									}
+									a.mobilePlayLine(idx)
+								}).Children(func() {
+								ui.Text(c, label).FontSize(mobS(13)).MaxLines(1).
+									TextColor(onOff(on, white, mobRail))
+							})
+						}
+					})
+			}
+			if len(episodes) == 0 {
+				return
+			}
 			ui.Scroll(c.Key("mob-ep-list")).Grow(1).Children(func() {
-				ui.Row(c).Wrap().Gap(8).Children(func() {
+				ui.Row(c).Wrap().Gap(mobS(8)).Children(func() {
 					for i := range episodes {
 						idx := i
 						on := idx == cur
-						ui.Row(c.Key("mob-ep-"+strconv.Itoa(i))).Size(52, 40).Radius(9).
+						label := episodes[i].label
+						if label == "" {
+							label = strconv.Itoa(i + 1)
+						}
+						// As wide as its own word: a site names its episodes
+						// ("第01集", "沙丘2 预告"), and a fixed square cut every
+						// name down to a number.
+						ui.Row(c.Key("mob-ep-"+strconv.Itoa(i))).Height(mobS(40)).
+							Padding(mobS(12), 0).Radius(mobS(9)).
 							AlignItems(ui.Center).Justify(ui.Center).
 							Background(ui.RGBA(255, 255, 255, onOff(on, float32(0.17), float32(0.06)))).
 							Border(1, onOff(on, pal.accent, ui.Transparent)).
 							OnClick(func() {
 								a.mobilePlayEpisode(idx)
 							}).Children(func() {
-							label := episodes[i].label
-							if label == "" {
-								label = strconv.Itoa(i + 1)
-							}
-							ui.Text(c, label).FontSize(13).
+							ui.Text(c, label).FontSize(mobS(13)).MaxLines(1).
 								TextColor(onOff(on, white, mobRail))
 						})
 					}

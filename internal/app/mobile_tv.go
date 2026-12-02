@@ -109,19 +109,19 @@ func (a *app) mobileTVBoot(c *ui.Context, t *tvApp) {
 // to paste a subscription into, and a phone with no source has nothing to show.
 func (a *app) mobileTVIntro(c *ui.Context) {
 	ui.Column(c.Key("mob-tv-intro")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-		Gap(14).Padding(34, 0).Children(func() {
-		ui.Text(c, "还没有片源").FontSize(19).FontWeight(600).TextColor(pal.strong)
+		Gap(mobS(14)).Padding(34, 0).Children(func() {
+		ui.Text(c, "还没有片源").FontSize(mobS(19)).FontWeight(600).TextColor(pal.strong)
 		// A sentence this long only wraps if it is given the width the padding
 		// leaves: a centred column hands its children the room they ask for, and
 		// a text asks for one line.
 		ui.Text(c, "接入内置的 11 个免费站源就能直接看；想换订阅，在桌面端的 MyTV 里添加。").
-			FontSize(12).TextColor(pal.muted).MaxLines(4).TextAlign(ui.Center).
+			FontSize(mobS(12)).TextColor(pal.muted).MaxLines(4).TextAlign(ui.Center).
 			Width(mob.w - 68)
-		ui.Row(c).Padding(24, 11).Radius(10).Background(pal.accent).OnClick(func() {
+		ui.Row(c).Padding(mobS(24), mobS(11)).Radius(mobS(10)).Background(pal.accent).OnClick(func() {
 			a.tvUseBuiltinCineFlow()
 			a.redraw()
 		}).Children(func() {
-			ui.Text(c, "接入内置片源").FontSize(13.5).TextColor(white)
+			ui.Text(c, "接入内置片源").FontSize(mobS(13.5)).TextColor(white)
 		})
 	})
 }
@@ -739,7 +739,53 @@ func (a *app) mobileTVResolveEp(ctx context.Context, t *tvApp, site tvbox.Site, 
 		pl.eps = a.mobileTVEpRefs(t, site, d, orig, routeIdx)
 		pl.index = epIdx
 	}
+	// The site's other routes are the same title on another line. They are
+	// offered from the player's own panel, so a line that fails to open is one
+	// chip away from another rather than a trip back to the poster.
+	if len(d.Routes) > 1 {
+		pl.lines = a.mobileTVSourceRefs(t, site, d, orig, routeIdx, epIdx)
+		pl.line = routeIdx
+	}
 	return pl, nil
+}
+
+// mobileTVSourceRefs fills the 播放源 row: one chip per route of the detail in
+// hand, the one playing marked. A tap resolves the same episode on that route,
+// and the panel stays up so the episode can be picked next.
+func (a *app) mobileTVSourceRefs(t *tvApp, site tvbox.Site, d *tvbox.VodDetail, orig tvbox.Vod, routeIdx, epIdx int) []mobLineRef {
+	title := tvFirst(d.Vod.Title, orig.Title)
+	refs := make([]mobLineRef, len(d.Routes))
+	for j := range d.Routes {
+		idx, route := j, d.Routes[j]
+		// Routes of one site rarely agree on how many episodes they carry, so
+		// the second watched on one route may be the last on another.
+		ep := epIdx
+		if ep >= len(route.Episodes) {
+			ep = len(route.Episodes) - 1
+		}
+		if ep < 0 {
+			ep = 0
+		}
+		refs[j] = mobLineRef{
+			label: mobileTVLineName(route.Flag, j),
+			cur:   j == routeIdx,
+			play: func() {
+				a.mobilePlayLineSwitch(func(ctx context.Context) (*mobilePlayable, error) {
+					return a.mobileTVResolveEp(ctx, t, site, d, orig, idx, ep)
+				}, title, mobileTVEpLine(route.Episodes, ep, route.Flag))
+			},
+		}
+	}
+	return refs
+}
+
+// mobileTVLineName is what a 播放源 chip writes: the site's own name for the
+// route, or its number when it has none.
+func mobileTVLineName(flag string, idx int) string {
+	if s := strings.TrimSpace(flag); s != "" {
+		return s
+	}
+	return "线路 " + strconv.Itoa(idx+1)
 }
 
 func (a *app) mobileTVEpRefs(t *tvApp, site tvbox.Site, d *tvbox.VodDetail, orig tvbox.Vod, routeIdx int) []mobEpRef {
@@ -779,9 +825,14 @@ func mobileTVEpLine(eps []tvbox.Episode, idx int, flag string) string {
 	return mobileTVJoin(label, flag)
 }
 
+// mobEpLabelMax is how many characters of a site's episode name the 选集 chip
+// shows. The chip is as wide as its word, so this is only what keeps a site
+// that writes a whole synopsis from making one chip wider than the sheet.
+const mobEpLabelMax = 16
+
 func mobileTEpilogueShort(s string) string {
-	if len([]rune(s)) > 12 {
-		return string([]rune(s)[:12])
+	if len([]rune(s)) > mobEpLabelMax {
+		return string([]rune(s)[:mobEpLabelMax])
 	}
 	return s
 }
