@@ -1,7 +1,11 @@
 package app
 
 import (
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/dy"
 )
@@ -141,5 +145,120 @@ func TestMobileTTPlayableKeepsSourceURL(t *testing.T) {
 	}
 	if pl.title != "标题" || pl.cover != "https://example.test/c.jpg" {
 		t.Errorf("title/cover = %q/%q, want the video's", pl.title, pl.cover)
+	}
+}
+
+// TestMobileTTDescTranslation pins the feed's 查看翻译: the toggle goes only
+// on words the source says are foreign, the first tap trades the words for
+// their Chinese in place, the next trades them back without asking the
+// service again, and one answer is kept -- a swipe away and back shows the
+// translation it already got, as the desktop's caption keeps its own.
+func TestMobileTTDescTranslation(t *testing.T) {
+	a := &app{posted: make(chan func(), 8)}
+	asks := 0
+	a.translateText = func(text, target string) (string, error) {
+		asks++
+		return "译：" + text, nil
+	}
+	pump := func() {
+		for done := false; !done; {
+			select {
+			case fn := <-a.posted:
+				fn()
+			default:
+				done = true
+			}
+		}
+	}
+	state := func(key string) (show bool, words string) {
+		w := mobDescWordsAt(key)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.show, w.words
+	}
+	waitFor := func(cond func() bool, what string) {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			pump()
+			if cond() {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatalf("%s never happened", what)
+	}
+
+	got := a.mobileTTItems([]dy.Video{
+		{ID: "1", PlayURL: "https://example.test/a.mp4", Desc: "hello world"},
+		{ID: "2", PlayURL: "https://example.test/b.mp4", Desc: "中文文案"},
+	})
+	if got[0].trans == nil {
+		t.Fatal("foreign words must carry the 查看翻译 toggle")
+	}
+	if got[1].trans != nil {
+		t.Fatal("Chinese words must not carry the toggle")
+	}
+
+	got[0].trans()
+	waitFor(func() bool {
+		show, words := state(got[0].key)
+		return show && words == "译：hello world"
+	}, "the translation")
+	if asks != 1 {
+		t.Fatalf("the service was asked %d times, want 1", asks)
+	}
+
+	// 查看原文 trades back for the original, and does not ask again.
+	got[0].trans()
+	pump()
+	if show, _ := state(got[0].key); show {
+		t.Fatal("the second tap must show the original")
+	}
+	// And back to the Chinese, still without a second ask.
+	got[0].trans()
+	pump()
+	if show, words := state(got[0].key); !show || words != "译：hello world" || asks != 1 {
+		t.Fatalf("third tap: show=%v asks=%d, want the kept translation shown again", show, asks)
+	}
+}
+
+// TestMobileTTDescTranslationRendering pins what the meta shows: the toggle
+// under the words it serves, the Chinese standing in for the original while
+// it is shown, and the label spelling out what it is doing while it waits.
+func TestMobileTTDescTranslationRendering(t *testing.T) {
+	saved := mob
+	t.Cleanup(func() { mob = saved })
+	mob.w, mob.h = 414, 800
+
+	it := mobileItem{key: "tt-9-0", title: "hello world", author: "@there"}
+	it.trans = func() {}
+
+	draw := func() []string {
+		tt := ui.NewTester(func(c *ui.Context) {
+			mobileStreamMeta(c, it)
+		}, 414, 800)
+		return tt.Texts()
+	}
+	texts := draw()
+	if !slices.Contains(texts, "查看翻译") {
+		t.Fatalf("want the toggle on foreign words, got %q", texts)
+	}
+
+	w := mobDescWordsAt(it.key)
+	w.mu.Lock()
+	w.busy = true
+	w.mu.Unlock()
+	if texts := draw(); !slices.Contains(texts, "翻译中…") {
+		t.Fatalf("while waiting the label must say so, got %q", texts)
+	}
+	w.mu.Lock()
+	w.busy, w.words, w.show = false, "译：hello world", true
+	w.mu.Unlock()
+	texts = draw()
+	if !slices.Contains(texts, "译：hello world") || slices.Contains(texts, "hello world") {
+		t.Fatalf("the Chinese must stand in for the original, got %q", texts)
+	}
+	if !slices.Contains(texts, "查看原文") {
+		t.Fatalf("want 查看原文 once translated, got %q", texts)
 	}
 }
