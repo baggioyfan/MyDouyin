@@ -528,7 +528,9 @@ func (a *app) mobilePlayQuality(label string) {
 func (a *app) mobilePlayClose() {
 	// Leaving the player puts the phone back upright: the feed under it is a
 	// column of full-screen videos, and a turned one would draw it sideways.
-	if mob.land {
+	// A tablet is not held anywhere -- it turns with the hand, and the feed
+	// under the player takes whatever shape that is.
+	if mob.land && !mob.tablet {
 		mobileSetLandscape(false)
 	}
 	mobPlay.mu.Lock()
@@ -1002,12 +1004,16 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 						c.Invalidate()
 					})
 				}
-				mobileKeyMark(c, "mob-play-land", iconRotate, 22,
-					onOff(mob.land, "竖屏播放", "横屏播放"), false, func() {
-						log.Printf("mobPlay landscape tap: on=%v", !mob.land)
-						mobileSetLandscape(!mob.land)
-						c.Invalidate()
-					})
+				// A tablet has no switch to offer: its screen turns with the
+				// hand, and the landscape layout follows the window by itself.
+				if !mob.tablet {
+					mobileKeyMark(c, "mob-play-land", iconRotate, 22,
+						onOff(mob.land, "竖屏播放", "横屏播放"), false, func() {
+							log.Printf("mobPlay landscape tap: on=%v", !mob.land)
+							mobileSetLandscape(!mob.land)
+							c.Invalidate()
+						})
+				}
 			})
 	})
 

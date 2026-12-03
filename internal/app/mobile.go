@@ -186,6 +186,22 @@ var mob struct {
 	// oriented says the phone has been asked to stay upright once. A frame
 	// with no player on it is drawn portrait, as every short-video app is.
 	oriented bool
+	// tablet says the screen is big enough to hold this frame sideways, so the
+	// turn is the device's and there is no switch to offer. Set by mobileView.
+	tablet bool
+}
+
+// mobileTabletShort is the shorter side, in points, a screen needs before it
+// counts as a tablet. A phone's short side sits around 400 whether it is held
+// upright or across, a 10-inch tablet's is 800 and up: nothing lands between.
+const mobileTabletShort = 600
+
+// mobileShort is the shorter of the frame's two sides.
+func mobileShort(w, h float32) float32 {
+	if h < w {
+		return h
+	}
+	return w
 }
 
 // mobileSetLandscape turns the screen on its side, or back upright: what the
@@ -194,6 +210,12 @@ var mob struct {
 // change, so the player and its stream survive the turn. A desktop has no
 // screen to turn; there the preview draws the frame turned instead.
 func mobileSetLandscape(on bool) {
+	// A tablet turns with the device: mobileView takes the turn from the
+	// window's shape every frame, so asking the platform for one would fight
+	// the hand holding it, and there is no state here to keep.
+	if mob.tablet {
+		return
+	}
 	mob.land = on
 	if !mobileDevice() {
 		return
@@ -245,14 +267,17 @@ func (a *app) mobileView(c *ui.Context) {
 	}
 	// The frame is drawn upright and stays upright, as a short-video app's is:
 	// the player's 横屏 switch is the one thing that turns it, and that asks
-	// for the turn itself. Asked once, when the frame is first built.
+	// for the turn itself. Asked once, when the frame is first built. A tablet
+	// is left to the device -- turning it is how its player goes full screen,
+	// and holding a 10-inch screen upright would letterbox it into a column.
+	w, h := c.Size()
+	mob.tablet = mobileDevice() && mobileShort(w, h) >= mobileTabletShort
 	if !mob.oriented {
 		mob.oriented = true
-		if mobileDevice() {
+		if mobileDevice() && !mob.tablet {
 			mygo.SetOrientations(mygo.OrientationPortrait)
 		}
 	}
-	w, h := c.Size()
 	// The frame is the whole screen. What mygo pads the root by -- the
 	// cutout, and any bar that is up -- is drawn over rather than reserved:
 	// the window's content starts below the notch and a phone's pictures do
@@ -279,6 +304,12 @@ func (a *app) mobileView(c *ui.Context) {
 		case w > 560:
 			mob.w = mobPreviewW // the preview's phone, centered in the window
 		}
+	}
+	if mobileDevice() && mob.tablet {
+		// The frame is the window, so the shape it is drawn in is the shape the
+		// device is held: a tablet on its side gets the player's landscape
+		// layout, and turning it back upright gets the column again.
+		mob.land = mob.w > mob.h
 	}
 	ui.Column(c.Key("mob-root")).Fill().
 		Background(onOff(mobPlay.open, ui.Transparent, mobInk)).
