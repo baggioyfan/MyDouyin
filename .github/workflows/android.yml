@@ -127,14 +127,17 @@ jobs:
           # 怎么折行都跟着走。
           #
           # 模块缓存是跨 run 复活的，补丁也就跟着活了下来：已经打过的那份
-          # 必须当成成功，否则第二次构建会在这里判失败。
-          if 'fun takes(x: Int, y: Int) = window is WebWindow' in s:
+          # 必须当成成功，否则第二次构建会在这里判失败。判断不能只认一个
+          # 空格 —— 被补过两次的那份成了 `=  window`，两个空格就骗过了旧
+          # 写法：既没跳过，正则也被自己的否定环视挡住，整步判失败。
+          line = re.compile(r'fun takes\(x: Int, y: Int\) =([^\n]*)')
+          m = line.search(s)
+          assert m, '未命中 takes：签名变了，看上面的 grep'
+          rest = m.group(1).strip()
+          if rest.startswith('window is WebWindow'):
               print('已经打过补丁，跳过')
           else:
-              pat = re.compile(r'fun takes\(x: Int, y: Int\) = (?!\s*window is WebWindow)')
-              m = pat.search(s)
-              assert m, '未命中 takes：签名变了，看上面的 grep'
-              s = s[:m.end()] + ' window is WebWindow && ' + s[m.end():]
+              s = s[:m.start(1)] + ' window is WebWindow && ' + rest + s[m.end(1):]
               open(p, 'w', encoding='utf-8').write(s)
               print('补上了')
           PY
