@@ -31,17 +31,29 @@ func mobileMakeSurface(a *app, url string, opts media.StreamOptions, gen int) {
 		a.mobilePlayAdopt(gen, nil, err)
 		return
 	}
+	surf := &mobilePhoneSurface{p: p}
 	// The page is built from the player's state, and the player is the only one
 	// that knows when that state changes: it prepared, it started, it hit the
 	// end. A device draws nothing on its own, so each report asks for a frame --
 	// without this the page keeps the one it was built with before the surface
 	// existed, which has no clock on it and never learns the episode ended.
-	p.OnState(func(videoplayer.State) { a.redraw() })
-	a.mobilePlayAdopt(gen, &mobilePhoneSurface{p: p}, nil)
+	// 平台只在 play() 之后才收倍速（VideoPlayerPlugin.kt 的 if (v.ready)），
+	// 所以每次状态变化都补一次：连播的下一集、续播、开局就带着设置里的
+	// 1.5x 时，都要等它就绪才真正生效。
+	p.OnState(func(videoplayer.State) {
+		surf.syncRate()
+		a.redraw()
+	})
+	a.mobilePlayAdopt(gen, surf, nil)
 }
 
 type mobilePhoneSurface struct {
 	p *videoplayer.Player
+	// rate is what it should play at, and applied the rate it now plays at.
+	// A rate asked for while loading is kept, not dropped: the platform takes
+	// one only once ready, so it waits here until then.
+	rate    float64
+	applied float64
 }
 
 func (s *mobilePhoneSurface) view(c *ui.Context) ui.Element {
@@ -90,6 +102,22 @@ func (s *mobilePhoneSurface) position() (time.Duration, time.Duration) {
 func (s *mobilePhoneSurface) seek(to time.Duration) { s.p.Seek(to) }
 
 // setRate plays it faster or slower, as the source's own app lets it.
-func (s *mobilePhoneSurface) setRate(r float64) { s.p.SetRate(r) }
+func (s *mobilePhoneSurface) setRate(r float64) {
+	if r <= 0 {
+		return
+	}
+	s.rate = r
+	s.syncRate()
+}
+
+// syncRate hands the platform the rate it should play at, once it can take it.
+func (s *mobilePhoneSurface) syncRate() {
+	if s.rate <= 0 || s.rate == s.applied || !s.p.State().Ready {
+		return
+	}
+	s.p.SetRate(s.rate)
+	s.applied = s.rate
+	log.Printf("mobPlay rate applied: %gx", s.rate)
+}
 
 func (s *mobilePhoneSurface) close() { s.p.Destroy() }

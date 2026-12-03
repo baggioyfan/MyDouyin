@@ -376,6 +376,13 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	oldRelease, oldSurface := mobPlay.release, mobPlay.surface
 	mobPlay.release, mobPlay.surface = nil, nil
 	mobPlay.open, mobPlay.err = true, ""
+	// 倍速是存进设置的一份偏好（桌面端一直照它播），手机端开局跟上：
+	// 重开 App 还接着上次的 1.5x，而不是又回到 1x。
+	if mobPlay.rate <= 0 {
+		if s := a.playSpeed(); s != 1 {
+			mobPlay.rate = s
+		}
+	}
 	// A video opens with its title and bar up, as a player's does: they are
 	// what say what is playing before the picture settles.
 	mobPlay.chrome, mobPlay.chromeAt = true, time.Now()
@@ -484,11 +491,19 @@ func (a *app) mobilePlayAdopt(gen int, surf mobileSurface, err error) {
 		mobPlay.err = err.Error()
 	} else {
 		mobPlay.surface = surf
-		// A changed definition lands where the old one had got to.
-		if after := mobPlay.after; surf != nil && after > 0 {
-			mobPlay.after = 0
-			if s, ok := surf.(interface{ seek(time.Duration) }); ok {
-				s.seek(after)
+		if surf != nil {
+			// 倍速跟着走：连播的下一集、续播、换集、换清晰度都新建一个
+			// surface，平台的 player 一律从 1x 起，不补一次就退回原速 ——
+			// 选了 1.5x 看完一集，下一集自己开播却慢回去了。
+			if r, ok := surf.(interface{ setRate(float64) }); ok && mobPlay.rate > 0 {
+				r.setRate(mobPlay.rate)
+			}
+			// A changed definition lands where the old one had got to.
+			if after := mobPlay.after; after > 0 {
+				mobPlay.after = 0
+				if s, ok := surf.(interface{ seek(time.Duration) }); ok {
+					s.seek(after)
+				}
 			}
 		}
 	}
@@ -1057,6 +1072,8 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 						mobPlay.rate, mobPlay.rateOpen = r, false
 						mobPlay.mu.Unlock()
 						log.Printf("mobPlay rate set: %s", mobileRateLabel(r))
+						// 选过的倍速也存进设置：桌面端和中途重开 App 都照它。
+						a.setSpeed(r)
 						rater.setRate(r)
 						c.Invalidate()
 					})
