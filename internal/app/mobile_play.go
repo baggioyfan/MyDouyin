@@ -1091,12 +1091,14 @@ func mobileEpCellW(upright float32) float32 {
 	return (upright - 2*mobS(16) - 3*mobS(8)) / 4
 }
 
-// mobileEpGrid is 选集 as a grid of equal cells. Every cell is the same width
-// whatever its label says, so the list reads as a grid of keys rather than a
-// ragged run of boxes, and each cell is a row of the 倍速 menu -- same plate,
-// same height, same radius, same centred type -- since both are lists the
-// player's own bar opens. cols of them across inner, which the caller sizes so
-// that a cell is the same box on a landscape screen as on an upright one.
+// mobileEpGrid is 选集 as a grid of cells. A cell is as wide as its own word
+// within the measure of the row (mobCellWidth), so a three-digit episode gets
+// the room it needs while one-digit ones keep the equal width the row was cut
+// into and the list still reads as a keypad rather than a ragged run of boxes.
+// Each cell is a row of the 倍速 menu -- same plate, same height, same radius,
+// same centred type -- since both are lists the player's own bar opens. cols of
+// them across inner, which the caller sizes so that a cell is the same box on a
+// landscape screen as on an upright one.
 func mobileEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, inner float32, cols int, tap func(int)) {
 	gap := mobS(8)
 	cols = max(1, cols)
@@ -1109,7 +1111,8 @@ func mobileEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, inner floa
 			if label == "" {
 				label = strconv.Itoa(i + 1)
 			}
-			cell := mobileMenuRow(c, key+"-"+strconv.Itoa(i), label, on).Width(cellW)
+			cell := mobileMenuRow(c, key+"-"+strconv.Itoa(i), label, on).
+				Width(mobCellWidth(c, label, cellW, inner))
 			cell.OnClick(func() { tap(idx) })
 		}
 	})

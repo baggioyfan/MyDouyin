@@ -52,3 +52,34 @@ func TestMobileEpisodeCellsKeepOneWidth(t *testing.T) {
 		t.Fatalf("an episode is %v across upright and %v in the landscape panel", upright, land)
 	}
 }
+
+// TestMobileCellWidthGrowsWithTheWord pins the two bounds of a cell's width: a
+// short label keeps the width the row was cut into -- so a hundred one-digit
+// episodes stay a keypad of equal keys -- a long one takes the room it needs,
+// and one longer than the row stops at the row instead of running past it.
+func TestMobileCellWidthGrowsWithTheWord(t *testing.T) {
+	saved := mob
+	t.Cleanup(func() { mob = saved })
+	mob.w, mob.h = 400, 800
+	const lo, hi = 68, 364
+	got := map[string]float32{}
+	ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			for _, s := range []string{"1", "78", "第12集 上", "第1024季第100集特别篇加长标题第二十三季第一百零一集完结合集"} {
+				got[s] = mobCellWidth(c, s, lo, hi)
+			}
+		})
+	}, 400, 800).Frame()
+	for _, s := range []string{"1", "78"} {
+		if got[s] != lo {
+			t.Fatalf("%q is %v wide, want the row's own width %v", s, got[s], lo)
+		}
+	}
+	if got["第12集 上"] <= lo {
+		t.Fatalf("第12集 上 is %v wide, want more than %v", got["第12集 上"], lo)
+	}
+	if got["第1024季第100集特别篇加长标题第二十三季第一百零一集完结合集"] != hi {
+		t.Fatalf("a word longer than the row is %v wide, want it held at %v",
+			got["第1024季第100集特别篇加长标题第二十三季第一百零一集完结合集"], hi)
+	}
+}

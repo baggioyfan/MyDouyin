@@ -575,16 +575,33 @@ func (a *app) mobileFilterRow(c *ui.Context, key, name string, labels []string, 
 	})
 }
 
+// mobCellWidth is how wide a box of a page is: as wide as the word it holds
+// plus the padding a chip keeps, so a three-digit episode or 第12集 上 gets the
+// room it needs instead of being clipped. It is held between two bounds -- lo,
+// which is the width the row was cut into, and hi, the whole row -- so a page
+// of one-digit episodes still reads as a keypad of equal keys rather than a
+// ragged run of boxes, and a word too long for a share of the row takes the row
+// to itself.
+//
+// The word is measured at weight 700 whatever the cell's own weight: a picked
+// cell is drawn heavier, and measuring at the weight it is drawn would make it a
+// hair wider than its neighbours the moment it is picked, nudging the row.
+func mobCellWidth(c *ui.Context, label string, lo, hi float32) float32 {
+	w, _ := c.MeasureText(0, ui.Span{Text: label, Size: mobS(mobCellFont), Weight: 700})
+	return min(max(w+2*mobS(14), lo), hi)
+}
+
 // mobilePageEpGrid is 选集 on a page of its own: a series' page, or a poster's
 // list of parts. It is the desktop's series page, cell for cell -- 38 high with
 // radius 10, on the raised plate with a hairline border, and the episode in
-// hand marked in the accent -- laid out as a grid of equal widths rather than
-// the desktop's run of boxes sized to their words, since a phone's page is
-// narrow enough that ragged cells read as a broken row.
+// hand marked in the accent -- laid out as a grid whose cells are as wide as
+// their own word within the measure of the row (mobCellWidth), so the desktop's
+// ragged run is a keypad on a phone without clipping a long label.
 func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur, cols int, tap func(int)) {
 	cols = max(2, cols)
 	gap := mobS(8)
-	cellW := (mob.w - 2*mobS(18) - gap*float32(cols-1)) / float32(cols)
+	inner := mob.w - 2*mobS(18)
+	cellW := (inner - gap*float32(cols-1)) / float32(cols)
 	ui.Row(c.Key(key)).Wrap().Gap(gap).Children(func() {
 		for i := range eps {
 			idx := i
@@ -593,7 +610,8 @@ func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur, cols int, 
 			if label == "" {
 				label = strconv.Itoa(i + 1)
 			}
-			cell := ui.Row(c.Key(key+"-"+strconv.Itoa(i))).Width(cellW).Height(mobS(mobCellH)).
+			cell := ui.Row(c.Key(key+"-"+strconv.Itoa(i))).
+				Width(mobCellWidth(c, label, cellW, inner)).Height(mobS(mobCellH)).
 				Radius(mobS(mobCellR)).AlignItems(ui.Center).Justify(ui.Center)
 			bg, edge, fg := mobCellInk(on, false, pal.raised)
 			cell.Background(bg).Border(1, edge)
