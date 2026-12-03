@@ -4,10 +4,13 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/hg"
 )
 
 // TestMobilePlayerShot renders the player's chrome -- its 选集 sheet, its 倍速
@@ -89,6 +92,34 @@ func TestMobilePlayerShot(t *testing.T) {
 	}
 	defer out.Close()
 	if err := png.Encode(out, tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+
+	// 红果's series page: its seasons, its ranges and its grid.
+	series := hg.Series{ID: "s1", Title: "总裁的替嫁新娘", EpisodeCount: 78, Score: "9.2"}
+	episodes := make([]hg.Episode, 78)
+	for i := range episodes {
+		episodes[i] = hg.Episode{Index: i + 1, ID: "e" + strconv.Itoa(i+1)}
+	}
+	savedEp, savedSn := mobHG.detailEps, mobHG.detailSeasons
+	t.Cleanup(func() { mobHG.detailEps, mobHG.detailSeasons = savedEp, savedSn })
+	mobHG.detailFor, mobHG.detailEps = "s1", episodes
+	mobHG.detailSeasons = []hg.Season{
+		{SeriesID: "s1", Label: "第1季"},
+		{SeriesID: "s2", Label: "第2季", ReleaseStatus: hg.ReleaseUpcoming},
+	}
+	mob.w, mob.h = 414, 896
+	dt := ui.NewTester(func(c *ui.Context) {
+		a.mobileTheme(c)
+		ui.Column(c).Fill().Background(mobInk).Children(func() { a.mobileDetailPage(c, &series) })
+	}, 414, 896)
+	dt.Frame()
+	dout, err := os.Create(filepath.Join(dir, "mob-series-page.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dout.Close()
+	if err := png.Encode(dout, dt.Image()); err != nil {
 		t.Fatal(err)
 	}
 }
