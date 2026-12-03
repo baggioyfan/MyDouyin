@@ -64,8 +64,18 @@ func TestMobilePlayerShot(t *testing.T) {
 		}
 	}
 
+	// The foot first, closed: the two lines of keys are what is being looked at.
+	mobPlay.mu.Lock()
+	mobPlay.drawer = false
+	mobPlay.mu.Unlock()
 	shot("mob-player-upright.png", 414, 896)
 	shot("mob-player-landscape.png", 896, 414)
+
+	// 选集 over it, the panel the 选集 key opens.
+	mobPlay.mu.Lock()
+	mobPlay.drawer = true
+	mobPlay.mu.Unlock()
+	shot("mob-player-sheet.png", 414, 896)
 
 	// 倍速 open, for the sheet above it to be compared with: the two are one
 	// menu family.

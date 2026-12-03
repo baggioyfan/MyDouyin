@@ -707,38 +707,10 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 							ui.Text(c, sub).FontSize(mobS(11.5)).TextColor(mobDim).MaxLines(1)
 						}
 					})
-					// 横屏/竖屏: a phone's player turns the picture on its side
-					// for a wide one, and back for a vertical feed. It sits with
-					// the 选集 switch, in the row the chrome keeps over the video.
-					ui.Row(c.Key("mob-play-land")).Size(mobS(32), mobS(32)).Radius(mobS(16)).
-						Background(ui.RGBA(0, 0, 0, 0.42)).AlignItems(ui.Center).
-						Justify(ui.Center).Label(onOff(mob.land, "竖屏播放", "横屏播放")).
-						OnClick(func() {
-							log.Printf("mobPlay landscape tap: on=%v", !mob.land)
-							mobileSetLandscape(!mob.land)
-							c.Invalidate()
-						}).Children(func() {
-						ui.Icon(c, onOff(mob.land, iconShrink, iconExpand)).
-							Size(mobS(15), mobS(15)).TextColor(white)
-					})
-					if len(episodes) > 0 || len(lines) > 1 {
-						ui.Row(c.Key("mob-play-list")).Height(mobS(32)).Padding(0, 12).Radius(mobS(16)).
-							Background(ui.RGBA(0, 0, 0, 0.42)).AlignItems(ui.Center).
-							OnClick(func() {
-								mobPlay.mu.Lock()
-								mobPlay.drawer = !mobPlay.drawer
-								mobPlay.mu.Unlock()
-								c.Invalidate()
-							}).Children(func() {
-							// The panel holds whichever lists this title has: the
-							// routes it is offered on, and its episodes.
-							word := "选集"
-							if len(episodes) <= 1 {
-								word = "播放源"
-							}
-							ui.Text(c, word).FontSize(mobS(12.5)).TextColor(white)
-						})
-					}
+					// The chrome over the video is the title and the way out. The
+					// switches -- 选集, 横竖屏 -- are keys on the foot's line,
+					// where a thumb already is; a top row put them out of reach
+					// on the largest phone this runs on.
 				})
 			}
 			// A held player shows where to start it again, and only then: the
@@ -852,10 +824,11 @@ func (a *app) mobileSwipePage(c *ui.Context, it mobileItem, ok bool, h float32, 
 		})
 }
 
-// mobilePlayFoot is the bar every phone's player keeps at its foot: the second
-// it is at, the bar that moves it, the definition it plays in, and how fast.
-// The bar owns the second it shows while a finger is on it, so the player's
-// clock does not drag it back.
+// mobilePlayFoot is the foot every phone's player keeps: the second it is at on
+// one line, and on the next the keys that move it -- 播放 or 暂停, the episode
+// either side, the definition, the speed, 选集, and which way up the picture
+// goes. The bar owns the second it shows while a finger is on it, so the
+// player's clock does not drag it back.
 func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Duration) {
 	seeker, canSeek := surf.(interface{ seek(time.Duration) })
 	rater, canRate := surf.(interface{ setRate(float64) })
@@ -869,7 +842,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 	held := !mobPlay.scrubAt.IsZero() && time.Since(mobPlay.scrubAt) < 800*time.Millisecond
 	quals, quality, qualOpen := mobPlay.qualities, mobPlay.quality, mobPlay.qualOpen
 	rate, rateOpen := mobPlay.rate, mobPlay.rateOpen
-	eps, noAuto := len(mobPlay.eps), mobPlay.noAuto
+	eps, epIdx, linesRef := len(mobPlay.eps), mobPlay.ep, len(mobPlay.lines)
 	mobPlay.mu.Unlock()
 	if rate <= 0 {
 		rate = 1
@@ -892,119 +865,149 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 	_, _, inset, _ := c.SafeArea()
 	foot := 14 + inset
 
-	// No backing box: the bar, the clock and the switches sit on the picture
-	// itself, the way a phone's own player leaves them (#30).
-	ui.Row(c.Key("mob-play-foot")).Absolute().Left(mobS(14)).Right(mobS(14)).Bottom(foot).Height(mobS(44)).
-		Gap(mobS(10)).AlignItems(ui.Center).Children(func() {
-		if total > 0 {
-			ui.Text(c, mobileClock(time.Duration(v*float64(time.Second)))).
-				FontSize(mobS(11)).TextColor(white)
-			vv := v
-			bar := ui.SliderBase(c, &vv, 0, total).Height(mobS(28)).Grow(1).PaddingX(9).
-				Draw(func(p *ui.Painter, r ui.Rect) {
-					y := r.Y + r.H/2 - 1.5
-					p.Fill(ui.Rect{X: r.X + 9, Y: y, W: r.W - 18, H: 3},
-						ui.RGBA(255, 255, 255, 0.3), 1.5)
-					if vv > 0 {
-						w := (r.W - 18) * float32(vv/total)
-						p.Fill(ui.Rect{X: r.X + 9, Y: y, W: w, H: 3}, pal.accent, 1.5)
-						p.Fill(ui.Rect{X: r.X + 9 + w - 5, Y: y - 4, W: 10, H: 11},
-							pal.accent, 5)
+	// Two lines, as the desktop keeps them: where it is on one, and the keys
+	// that move it on the other. One line could hold either the bar or the
+	// keys on a phone's width, not both, and the keys are the ones a thumb
+	// reaches for -- play, the episode either side, then what it plays at and
+	// where it goes next.
+	ui.Column(c.Key("mob-play-foot")).Absolute().Left(mobS(14)).Right(mobS(14)).
+		Bottom(foot).Gap(mobS(2)).Children(func() {
+		ui.Row(c.Key("mob-play-progress")).Height(mobS(30)).Gap(mobS(8)).
+			AlignItems(ui.Center).Children(func() {
+			if total > 0 {
+				ui.Text(c, mobileClock(time.Duration(v*float64(time.Second)))).
+					FontSize(mobS(11)).TextColor(white)
+				vv := v
+				bar := ui.SliderBase(c, &vv, 0, total).Height(mobS(28)).Grow(1).PaddingX(9).
+					Draw(func(p *ui.Painter, r ui.Rect) {
+						y := r.Y + r.H/2 - 1.5
+						p.Fill(ui.Rect{X: r.X + 9, Y: y, W: r.W - 18, H: 3},
+							ui.RGBA(255, 255, 255, 0.3), 1.5)
+						if vv > 0 {
+							w := (r.W - 18) * float32(vv/total)
+							p.Fill(ui.Rect{X: r.X + 9, Y: y, W: w, H: 3}, pal.accent, 1.5)
+							p.Fill(ui.Rect{X: r.X + 9 + w - 5, Y: y - 4, W: 10, H: 11},
+								pal.accent, 5)
+						}
+					})
+				if bar.Changed() {
+					now := time.Now()
+					mobPlay.mu.Lock()
+					mobPlay.scrub, mobPlay.scrubAt = vv, now
+					// The bar follows the finger on every frame; the player is asked
+					// to jump a few times during the drag and once more as it ends.
+					ask := now.Sub(mobPlay.seekAt) >= 250*time.Millisecond
+					if ask {
+						mobPlay.seekAt = now
 					}
+					if !bar.Pressed() { // let go on this frame: land it here
+						ask, mobPlay.seekPend = true, false
+					} else if ask {
+						mobPlay.seekPend = true
+					}
+					mobPlay.mu.Unlock()
+					if ask {
+						log.Printf("mobPlay seek: %.1fs of %.0fs", vv, total)
+						seeker.seek(time.Duration(vv * float64(time.Second)))
+					}
+					c.Invalidate()
+				} else if land, ok := mobileSeekLanded(bar); ok {
+					log.Printf("mobPlay seek: %.1fs of %.0fs", land, total)
+					seeker.seek(time.Duration(land * float64(time.Second)))
+					c.Invalidate()
+				}
+				ui.Text(c, mobileClock(dur)).FontSize(mobS(11)).TextColor(mobDim)
+			}
+		})
+
+		// The keys, left to right as the desktop's bar reads: 播放 or 暂停, the
+		// episode either side of it, then the switches, and 横竖屏 last where a
+		// desktop keeps 全屏. 连播 has no key: an episode that ends goes on to
+		// the next unless there is none, which is the whole of what it did.
+		ui.Row(c.Key("mob-play-keys")).Height(mobS(44)).AlignItems(ui.Center).
+			Children(func() {
+				playing := surf.playing()
+				mobileKeyMark(c, "mob-play-toggle", onOff(playing, iconPause, iconPlay), 20,
+					onOff(playing, "暂停", "播放"), false, func() {
+						surf.toggle()
+						c.Invalidate()
+					})
+				mobileKeyMark(c, "mob-play-prev", iconBack, 19, "上一集", epIdx <= 0, func() {
+					a.mobilePlayEpStep(-1)
 				})
-			if bar.Changed() {
-				now := time.Now()
-				mobPlay.mu.Lock()
-				mobPlay.scrub, mobPlay.scrubAt = vv, now
-				// The bar follows the finger on every frame; the player is asked
-				// to jump a few times during the drag and once more as it ends.
-				ask := now.Sub(mobPlay.seekAt) >= 250*time.Millisecond
-				if ask {
-					mobPlay.seekAt = now
+				mobileKeyMark(c, "mob-play-next", iconNext, 19, "下一集", epIdx+1 >= eps, func() {
+					a.mobilePlayEpStep(1)
+				})
+				ui.Box(c).Grow(1)
+				// The definition, when the source offers more than one: a
+				// phone's own app switches gear in the middle of a video, so
+				// this one does too.
+				if len(quals) > 0 {
+					label := quality
+					if label == "" {
+						label = "清晰度"
+					}
+					mobileKeyWord(c, "mob-play-qual", label, func() {
+						mobPlay.mu.Lock()
+						mobPlay.qualOpen = !mobPlay.qualOpen
+						mobPlay.rateOpen = false
+						now := mobPlay.qualOpen
+						mobPlay.mu.Unlock()
+						log.Printf("mobPlay quality tap: open=%v", now)
+						c.Invalidate()
+					})
 				}
-				if !bar.Pressed() { // let go on this frame: land it here
-					ask, mobPlay.seekPend = true, false
-				} else if ask {
-					mobPlay.seekPend = true
+				if canRate {
+					mobileKeyWord(c, "mob-play-rate", mobileRateLabel(rate), func() {
+						mobPlay.mu.Lock()
+						mobPlay.rateOpen = !mobPlay.rateOpen
+						mobPlay.qualOpen = false
+						now := mobPlay.rateOpen
+						mobPlay.mu.Unlock()
+						log.Printf("mobPlay rate tap: open=%v", now)
+						c.Invalidate()
+					})
 				}
-				mobPlay.mu.Unlock()
-				if ask {
-					log.Printf("mobPlay seek: %.1fs of %.0fs", vv, total)
-					seeker.seek(time.Duration(vv * float64(time.Second)))
+				if eps > 1 || linesRef > 1 {
+					// The panel holds whichever lists this title has: the
+					// routes it is offered on, and its episodes.
+					word := "选集"
+					if eps <= 1 {
+						word = "播放源"
+					}
+					mobileKeyWord(c, "mob-play-list", word, func() {
+						mobPlay.mu.Lock()
+						mobPlay.drawer = !mobPlay.drawer
+						mobPlay.mu.Unlock()
+						c.Invalidate()
+					})
 				}
-				c.Invalidate()
-			} else if land, ok := mobileSeekLanded(bar); ok {
-				log.Printf("mobPlay seek: %.1fs of %.0fs", land, total)
-				seeker.seek(time.Duration(land * float64(time.Second)))
-				c.Invalidate()
-			}
-			ui.Text(c, mobileClock(dur)).FontSize(mobS(11)).TextColor(mobDim)
-		} else {
-			ui.Box(c).Grow(1)
-		}
-		// 连播, when there is a next episode to go on to. These read as words
-		// beside the bar rather than boxes of their own: a chip per switch
-		// looked like a row of buttons over the video.
-		if eps > 1 {
-			fg := white
-			if noAuto {
-				fg = mobDim
-			}
-			ui.Row(c.Key("mob-play-auto")).Height(mobS(30)).Padding(0, 10).
-				AlignItems(ui.Center).OnClick(func() {
-				mobPlay.mu.Lock()
-				mobPlay.noAuto = !mobPlay.noAuto
-				now := mobPlay.noAuto
-				mobPlay.mu.Unlock()
-				log.Printf("mobPlay auto-next tap: off=%v", now)
-				c.Invalidate()
-			}).Children(func() {
-				ui.Text(c, "连播").FontSize(mobS(11.5)).TextColor(fg)
+				mobileKeyMark(c, "mob-play-land", iconRotate, 22,
+					onOff(mob.land, "竖屏播放", "横屏播放"), false, func() {
+						log.Printf("mobPlay landscape tap: on=%v", !mob.land)
+						mobileSetLandscape(!mob.land)
+						c.Invalidate()
+					})
 			})
-		}
-		// The definition, when the source offers more than one: a phone's own
-		// app switches gear in the middle of a video, so this one does too.
-		if len(quals) > 0 {
-			label := quality
-			if label == "" {
-				label = "清晰度"
-			}
-			ui.Row(c.Key("mob-play-qual")).Height(mobS(30)).Padding(0, 10).
-				AlignItems(ui.Center).
-				OnClick(func() {
-					mobPlay.mu.Lock()
-					mobPlay.qualOpen = !mobPlay.qualOpen
-					mobPlay.rateOpen = false
-					now := mobPlay.qualOpen
-					mobPlay.mu.Unlock()
-					log.Printf("mobPlay quality tap: open=%v", now)
-					c.Invalidate()
-				}).Children(func() {
-				ui.Text(c, label).FontSize(mobS(11.5)).TextColor(white)
-			})
-		}
-		if canRate {
-			ui.Row(c.Key("mob-play-rate")).Height(mobS(30)).Padding(0, 10).
-				AlignItems(ui.Center).
-				OnClick(func() {
-					mobPlay.mu.Lock()
-					mobPlay.rateOpen = !mobPlay.rateOpen
-					mobPlay.qualOpen = false
-					now := mobPlay.rateOpen
-					mobPlay.mu.Unlock()
-					log.Printf("mobPlay rate tap: open=%v", now)
-					c.Invalidate()
-				}).Children(func() {
-				ui.Text(c, mobileRateLabel(rate)).FontSize(mobS(11.5)).TextColor(white)
-			})
-		}
 	})
 
-	// The sheets open upwards from the bar, one at a time, in the same panel
-	// the desktop player opens its menus in.
-	top := foot + 52
+	// The sheets open upwards from the keys, one at a time, in the same panel
+	// the desktop player opens its menus in, and over the key that opened them
+	// rather than over the row's right edge: a panel of the menu's width hung
+	// off that edge would sit over 选集 and 横竖屏 instead of over its own key.
+	top := foot + 84
+	landW := float32(40) // the marks are a thumb's width square
+	listW, rateW := float32(0), float32(0)
+	if eps > 1 || linesRef > 1 {
+		listW = mobKeyWordW(c, onOff(eps <= 1, "播放源", "选集"))
+	}
+	if canRate {
+		rateW = mobKeyWordW(c, mobileRateLabel(rate))
+	}
+	rateRight := landW + listW
+	qualRight := rateRight + rateW
 	if qualOpen && len(quals) > 0 {
-		mobileFootMenu(c, "mob-play-quals", top, func() {
+		mobileFootMenu(c, "mob-play-quals", top, qualRight, func() {
 			for _, q := range quals {
 				q := q
 				mobileFootChoice(c, "mob-qual-"+q, q, q == quality, func() {
@@ -1019,7 +1022,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 		})
 	}
 	if rateOpen && canRate {
-		mobileFootMenu(c, "mob-play-rates", top, func() {
+		mobileFootMenu(c, "mob-play-rates", top, rateRight, func() {
 			for _, r := range mobileRates {
 				r := r
 				mobileFootChoice(c, "mob-rate-"+mobileRateLabel(r), mobileRateLabel(r),
@@ -1033,6 +1036,60 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 					})
 			}
 		})
+	}
+}
+
+// mobileKeyMark is one mark on the foot's key line: 播放/暂停 and the two
+// episode arrows. A square of a thumb's width, drawn at the size the mark
+// wants, and faded rather than dropped when there is nowhere to go -- a key
+// that vanishes moves its neighbours under a finger already on the way.
+func mobileKeyMark(c *ui.Context, key string, mark *ui.SVG, size float32, label string, dim bool, tap func()) {
+	fg := white
+	if dim {
+		fg = ui.RGBA(255, 255, 255, 0.28)
+	}
+	row := ui.Row(c.Key(key)).Size(mobS(40), mobS(44)).
+		AlignItems(ui.Center).Justify(ui.Center).Label(label)
+	if !dim {
+		row.OnClick(tap)
+	}
+	row.Children(func() {
+		ui.Icon(c, mark).Size(mobS(size), mobS(size)).TextColor(fg)
+	})
+}
+
+// mobileKeyWord is the same key spelled out, which is what 清晰度, 倍速,
+// 选集 and 播放源 are: a phone has no room for a mark and a word for each.
+func mobileKeyWord(c *ui.Context, key, word string, tap func()) {
+	ui.Row(c.Key(key)).Height(mobS(44)).Padding(0, mobS(7)).
+		AlignItems(ui.Center).Justify(ui.Center).OnClick(tap).Children(func() {
+		ui.Text(c, word).FontSize(mobS(11.5)).TextColor(white).SingleLine()
+	})
+}
+
+// mobKeyWordW is how wide that key is when it does not stretch, which is what
+// the menus need to find the key that opened them.
+func mobKeyWordW(c *ui.Context, word string) float32 {
+	w, _ := c.MeasureText(0, ui.Span{Text: word, Size: mobS(11.5), Weight: 500})
+	return w + 2*mobS(7)
+}
+
+// mobilePlayEpStep plays the episode before or after the one in hand, which is
+// what the two arrows beside 播放 are for. The desktop's series player keeps
+// the same pair; a phone's bar had only the swipe, which walks the feed the
+// video came from rather than the series it belongs to.
+func (a *app) mobilePlayEpStep(delta int) {
+	mobPlay.mu.Lock()
+	i := mobPlay.ep + delta
+	if !mobPlay.open || i < 0 || i >= len(mobPlay.eps) {
+		mobPlay.mu.Unlock()
+		return
+	}
+	play := mobPlay.eps[i].play
+	mobPlay.mu.Unlock()
+	log.Printf("mobPlay episode step: %+d to %d", delta, i)
+	if play != nil {
+		play()
 	}
 }
 
@@ -1052,8 +1109,8 @@ const (
 var mobileMenuPlate = ui.Hex("#2b2b2e")
 
 // mobileFootMenu is the panel: a dark plate that rises over the picture.
-func mobileFootMenu(c *ui.Context, key string, bottom float32, items func()) {
-	ui.Column(c.Key(key)).Absolute().Right(mobS(14)).
+func mobileFootMenu(c *ui.Context, key string, bottom, right float32, items func()) {
+	ui.Column(c.Key(key)).Absolute().Right(mobS(14)+right).
 		Bottom(bottom).
 		Width(mobileMenuW).
 		Padding(mobileMenuP).Gap(1).Radius(mobS(10)).
