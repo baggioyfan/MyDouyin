@@ -59,6 +59,10 @@ type StreamOptions struct {
 	DASH       *DASHSource // optional split-track DASH stream bridged to HLS
 	SABR       *SABRSource // optional YouTube SABR stream bridged to HLS
 	FilterAds  bool        // strip short inserted HLS ad bursts on VOD playlists
+	// SplitAudio plays a VOD HLS stream's sound apart from its picture,
+	// where splitAudioSupported, so that a change of speed does not stall
+	// the picture (#26).
+	SplitAudio bool
 
 	// Loudness is what the service says of the stream's loudness; with
 	// LoudnessNorm the player levels the stream toward LoudnessTargetLUFS.
@@ -89,6 +93,7 @@ type proxyRoute struct {
 	headers   map[string]string
 	client    *http.Client // fetches source upstream
 	filterAds bool
+	split     *hlsSplit // see StreamOptions.SplitAudio; nil for none
 	// passthrough: see StreamOptions.passthrough.
 	passthrough bool
 	plan        *cencPlan
@@ -462,6 +467,9 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 
 		segmentAudio: opts.onSegmentAudio,
 	}
+	if opts.SplitAudio && vod && splitAudioSupported && !opts.passthrough && len(opts.DecryptKey) == 0 {
+		route.split = &hlsSplit{ctx: routeCtx}
+	}
 
 	if opts.DASH != nil {
 		probeCtx, probeCancel := context.WithTimeout(ctx, 15*time.Second)
@@ -679,6 +687,10 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			if route.filterAds {
 				playlistText, _ = filterM3U8Ads(playlistText)
 			}
+			if route.split != nil {
+				playlistText = route.split.master(playlistText)
+				route.split.observe(playlistText, playlistURL)
+			}
 			rewritten := route.rewritePlaylist(probeCtx, playlistText, playlistURL, addr, token)
 			route.cachedBody = []byte(rewritten)
 			route.cachedType = "application/vnd.apple.mpegurl"
@@ -765,6 +777,9 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		}
 	}
 
+	if ext != ".m3u8" || route.flv != nil || route.mkvPlan != nil || route.plan != nil {
+		route.split = nil
+	}
 	p.mu.Lock()
 	p.routes[token] = route
 	p.mu.Unlock()
@@ -829,6 +844,15 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		stop := context.AfterFunc(route.ctx, cancel)
 		defer stop()
 		route.flv.serve(reqCtx, w, r, leaf)
+		return
+	}
+
+	if leaf == "audio.ts" && route.split != nil {
+		reqCtx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stop := context.AfterFunc(route.ctx, cancel)
+		defer stop()
+		route.serveSplitAudio(reqCtx, w, r)
 		return
 	}
 
@@ -903,6 +927,20 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	stop := context.AfterFunc(route.ctx, cancel)
 	defer stop()
+
+	if route.split != nil && route.split.current() == splitOn && r.Method == http.MethodGet && leaf == "seg.ts" {
+		// The picture alone, cut from the segment audio.ts plays the sound of.
+		ts, err := route.split.segment(target, route.fetchTS)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if route.split.accept(ts) {
+			ts = stripTS(ts, isVideoStreamType)
+		}
+		serveBytesWithRange(w, r, "video/mp2t", ts)
+		return
+	}
 
 	if remuxPlan != nil {
 		// Fetch the full upstream MPEG-TS segment and remux into fMP4 (moof+mdat).
@@ -1014,6 +1052,10 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		playlistText := string(body)
 		if route.filterAds {
 			playlistText, _ = filterM3U8Ads(playlistText)
+		}
+		if route.split != nil {
+			playlistText = route.split.master(playlistText)
+			route.split.observe(playlistText, resp.Request.URL)
 		}
 		rewritten := route.rewritePlaylist(reqCtx, playlistText, resp.Request.URL, route.addr, token)
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")

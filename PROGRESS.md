@@ -1,5 +1,21 @@
 # PROGRESS
 
+## Windows MyTV 调速不卡的已知局限（2026-12-03，#26）
+
+- **只拆了 HLS 的 TS 片源**：MyTV 点播的 HLS 若是普通 MPEG-TS 分片、音轨是 AAC 或 MPEG 音频，画面交给 MF（代理把音轨剥掉），声音走 `audio.ts` 由 mygo/audio 保调变速播放。直链 MP4、网盘文件、MKV、fMP4 分片、AES 加密、声音在单独 rendition 里的 HLS 都没拆，交给 MF 带声音播，调速仍会停 170–410ms。抖音、红果、B 站、YouTube 和所有直播都没动。
+- **拆分时只给 MF 留码率最高的那一路**：MF 在没有音轨时切码率，时钟会往回跳一个分片长（bipbop 实测回跳约 10 秒，带声音时不会），所以主列表只留一个 variant，不再自适应码率。
+- **拖进度后声音最多晚约 1 秒出来**：往回拖或跳出 15 秒外要重开 `audio.ts`，先要拉到那一段（经 Tailscale 转发的非凡片源实测约 0.9 秒），拉到之前只有画面；往前追不超过 15 秒的直接丢帧，不重开。
+- **对口型用的是分片里画面和声音首个 PTS 之差**（`segmentPTS`），没有用画面闪光加提示音实测过音画同步，只测了两路的播放位置差（±60ms 以内）。
+- **实测都是在 MSI 桌面会话里用探针跑的 `OpenVideoWithOptions` + 每帧 `Sync`**，和 App 的调用一样，但没有在 Windows App 界面里点着 MyTV 播过。非凡资源的 CDN 在 MSI 上 403，经 Mac 转发后测的。
+- **Windows 上 `TestSABRPlaysBeforeTheOpeningAnswerEnds`、`TestSABRProxyFMP4AndSeek` 原本就失败**（改动前的 HEAD 在 MSI 上同样失败），与这次无关。
+
+## 红果 Windows「HEVC 扩展已装好还是解不了」的已知局限（2026-12-03，#52）
+
+- **根因是推断，没在出问题的机器上复现**：报告者是 Windows 10 + AMD RX 6750 GRE，手头没有 AMD 卡。红果的 HEVC（字节的编码器）在 hvcC、VPS、SPS 里都写 Level 6.2（8K 的级别），实际只有 1080p；声明的 Level 高过解码器能力时会被拒，这在 AMD 编码器的 6.2 上有先例（OBS #11548、moonlight-tv #355），所以改成按画面大小声明 5.1。MSI（RTX 4070，Windows 11）上实测：原样 6.2、改成 5.1、甚至 255 都能播，说明 NVIDIA 不看 Level，这次改动不影响能播的机器；但能不能治好 AMD，要等报告者在新版上回话。没修好的话，横幅现在会带上 MF 的错误码，按错误码再查。
+- **只改交给 MF 的 hvcC**：红果第一帧里带内的那份 VPS/SPS 仍写 6.2（代理输出和原文件只差 hvcC 头、VPS、SPS 这 3 个字节）。MF 建拓扑读的是 hvcC；带内那份要改得在解密时逐样本找 NAL，没做。TS、FLV 转来的 fMP4 同理，帧里带的参数集原样。
+- **画面大于 1080p（亮度样本超过 2,228,224）的流不动**：它们可能真需要 5.1 以上，没有帧率和码率信息就不降。抖音 2K/4K 的 HEVC MP4 走直通，本来就不经过这里。
+- **同样的降级接在 DASH（红果双轨、B 站）、TS/FLV 转 fMP4（直播、MyTV）、MKV（MyTV）上**，只有 CENC 和 TS 两条有测试；DASH 和 MKV 是同一个函数的一行调用，没单独测。
+
 ## 红果「刷剧」与老板键的已知局限（2026-12-03，#47 #48）
 
 - **老板键没在真键盘上按到过**：测的时候 Mac 锁着屏（`loginwindow` 占着安全输入），CGEvent 和 osascript 发出的 Ctrl+Option+B 到不了任何 App。验证过的部分：在真窗口里录制、保存，`mygo.GlobalShortcut.Register` 返回成功；在真窗口里直接调回调，藏起、回来、再藏起都对（自动化读到的窗口 `visible` 依次是 false、true、false）。系统热键怎么投递是 mygo 现成的 Carbon（macOS）和 `RegisterHotKey`（Windows）做的。Windows 没有实机跑。暂停后再接着播没实测（测试版没登录也没在放视频），用的是「关闭窗口时缩到托盘」那条暂停的路，播放器的切换函数也是同一个。

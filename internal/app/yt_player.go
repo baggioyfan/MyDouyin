@@ -1629,7 +1629,7 @@ func (a *app) ytStagePopovers(c *ui.Context, yp *ytPlayer) bool {
 		pop.Children(func() {
 			for _, sp := range speeds {
 				on := math.Abs(a.playSpeed()-sp) < 0.01
-				lbl := fmt.Sprintf("%.2gx", sp)
+				lbl := fmt.Sprintf("%gx", sp)
 				btn := ui.ButtonBase(c.Key("ytsp:" + lbl)).Height(28).PaddingX(10).Radius(6).Center().FocusRing(false).Label(lbl)
 				if on {
 					btn.Background(pal.accent.Alpha(0.25))
