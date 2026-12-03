@@ -49,6 +49,13 @@ const (
 // ErrNoSystemPlayer is what every decoder here answers with.
 var ErrNoSystemPlayer = errors.New("media: this platform plays video through its own player, not through internal/media")
 
+// SupportsHEVCHardware and SupportsAV1Hardware are what the stream pickers ask
+// before offering a codec at all. This package cannot probe a phone's decoders
+// -- it does not own the player -- and PreferH264 above already asks for H.264,
+// which every phone decodes: answer no rather than guess yes.
+func SupportsHEVCHardware() bool { return false }
+func SupportsAV1Hardware() bool  { return false }
+
 // Live is the desktop player's handle. On a phone nothing opens one.
 type Live struct{}
 
