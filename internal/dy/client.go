@@ -1309,13 +1309,65 @@ func SearchVerifyPath(keyword string) string {
 // verification, it asks the app's page, as Comments does, and is ErrVerify
 // while the page is held back too.
 func (c *Client) Search(keyword string) Pager[Video] {
-	offset, id := 0, "" // later pages carry the search_id the first one returned
+	type entry struct {
+		Aweme *aweme `json:"aweme_info"`
+	}
+	return searchPager(c, searchPath, func(offset int) string { return searchQuery(keyword, offset) }, func(es []entry) []Video {
+		var list []aweme
+		for _, e := range es {
+			if e.Aweme != nil {
+				list = append(list, *e.Aweme)
+			}
+		}
+		return videos(list)
+	})
+}
+
+const liveSearchPath = "/aweme/v1/web/live/search/"
+
+func liveSearchQuery(keyword string, offset int) string {
+	return fmt.Sprintf("search_channel=aweme_live&keyword=%s&search_source=normal_search&query_correct_type=1&is_filter_search=0&from_group_id=&offset=%d&count=15&list_type=single", url.QueryEscape(keyword), offset)
+}
+
+// SearchLiveVerifyPath is SearchLive's first page as the app's page asks it.
+func SearchLiveVerifyPath(keyword string) string {
+	return pagePath(liveSearchPath, liveSearchQuery(keyword, 0))
+}
+
+// SearchLive pages through the rooms on air found for keyword, as the search
+// page's 直播 tab lists them: each entry's rawdata is the room as the live
+// list has it, stream_url included (seen 2026-12-03). It needs a login and
+// passes verification as Search does.
+func (c *Client) SearchLive(keyword string) Pager[Video] {
+	type entry struct {
+		Type  int
+		Lives struct {
+			Raw string `json:"rawdata"`
+		}
+	}
+	return searchPager(c, liveSearchPath, func(offset int) string { return liveSearchQuery(keyword, offset) }, func(es []entry) []Video {
+		var out []Video
+		for _, e := range es {
+			if e.Type != 1 {
+				continue
+			}
+			if v, ok := room([]byte(e.Lives.Raw), false); ok {
+				out = append(out, v)
+			}
+		}
+		return out
+	})
+}
+
+// searchPager pages through a search endpoint by the cursor each page gives
+// the next; later pages carry the search_id the first one returned. keep
+// turns a page's entries into what it shows.
+func searchPager[T any](c *Client, path string, query func(offset int) string, keep func([]T) []Video) Pager[Video] {
+	offset, id := 0, ""
 	return pager(func() ([]Video, bool, error) {
 		var r struct {
 			status
-			Data []struct {
-				Aweme *aweme `json:"aweme_info"`
-			}
+			Data    []T
 			HasMore int `json:"has_more"`
 			Cursor  int `json:"cursor"`
 			Extra   struct {
@@ -1325,11 +1377,11 @@ func (c *Client) Search(keyword string) Pager[Video] {
 				Type string `json:"search_nil_type"`
 			} `json:"search_nil_info"`
 		}
-		q := searchQuery(keyword, offset)
+		q := query(offset)
 		if id != "" {
 			q += "&search_id=" + url.QueryEscape(id)
 		}
-		if err := c.getJSONOrPage(searchPath, q, &r); err != nil {
+		if err := c.getJSONOrPage(path, q, &r); err != nil {
 			if r.Code == statusSearchNeedsLogin {
 				return nil, false, ErrNeedLogin
 			}
@@ -1338,18 +1390,12 @@ func (c *Client) Search(keyword string) Pager[Video] {
 		if r.Nil.Type == "verify_check" {
 			return nil, false, ErrVerify
 		}
-		var list []aweme
-		for _, d := range r.Data {
-			if d.Aweme != nil {
-				list = append(list, *d.Aweme)
-			}
-		}
 		more := r.HasMore != 0 && r.Cursor > offset
 		offset = r.Cursor
 		if id == "" {
 			id = r.Extra.LogID
 		}
-		return videos(list), more, nil
+		return keep(r.Data), more, nil
 	})
 }
 
@@ -2265,12 +2311,14 @@ func (c *Client) LiveRoom(ctx context.Context, webRID string) (Video, error) {
 
 // LiveRooms pages through the rooms on air that the live list recommends.
 // Each page is a fresh pick, which may repeat a room shown before; those
-// are left out.
+// are left out. Logged in, each page of 20 is all new; with no login the
+// picks keep coming back to one pool and bring 1 to 6 new rooms a page
+// (measured 2026-12-03), so a page of repeats does not end the list: three
+// in a row do.
 func (c *Client) LiveRooms() Pager[Video] {
 	seen := map[string]bool{}
-	n := 0
+	stale := 0
 	return pager(func() ([]Video, bool, error) {
-		n++
 		var r struct {
 			status
 			Data []struct {
@@ -2294,7 +2342,12 @@ func (c *Client) LiveRooms() Pager[Video] {
 				out = append(out, v)
 			}
 		}
-		return out, len(out) > 0 && n < 8, nil
+		if len(out) > 0 {
+			stale = 0
+		} else {
+			stale++
+		}
+		return out, stale < 3, nil
 	})
 }
 

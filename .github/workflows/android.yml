@@ -35,6 +35,10 @@ jobs:
       ANDROID_SDK_ROOT: ${{ github.workspace }}/.android-sdk
       ANDROID_HOME: ${{ github.workspace }}/.android-sdk
       GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false
+      # mygo 见 mygo.json 的 android.keystore 时要求这组环境变量；
+      # PKCS12 的 key 密码与 store 密码相同（同一把密钥）
+      MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      MYGO_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -75,9 +79,20 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-v2-${{ runner.os }}-${{ hashFiles('go.mod') }}
 
-      # 出包优先：不维护固定签名。runner 每次自己生成调试密钥，包名一样、
-      # 签名不一样，手机上装不上就卸载重装（登录态一起丢，接受）。
-      # 想改成固定签名再回来加：固定键恢复 + keytool 缺则生成 + 唯一键保存。
+      # 固定签名：证书复用 fqapp 项目已生成的那把（PKCS12，别名 fqapp）。
+      # 文件本体不进 git（.gitignore 的 signing/），从 Secrets 恢复 ——
+      # base64 存 ANDROID_KEYSTORE_BASE64，密码存 ANDROID_KEYSTORE_PASSWORD。
+      # 没设 Secrets 时这一步会失败，属于预期：签名是发版的前提。
+      - name: 恢复签名证书
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          [ -n "$ANDROID_KEYSTORE_B64" ] || { echo "ANDROID_KEYSTORE_BASE64 未设置"; exit 1; }
+          mkdir -p signing
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > signing/release.keystore
+          ls -l signing/release.keystore
+
       # 手机端的播放流全是 Go 侧回环代理吐的 http://127.0.0.1，而 targetSdk>=28
       # 默认禁明文，MediaPlayer 在连 socket 之前就被拦（error (1, -2147483648)）。
       # 这是框架 androidManifest() 缺的能力，先在这里补一刀验证播放链路，
@@ -162,6 +177,12 @@ jobs:
           ls -lh dist
           # 让日志里直接能看到编译错误以外的关键结果
           for f in dist/*.apk; do echo "APK: $f $(stat -c%s "$f") bytes"; done
+          # 签名核对：指纹必须是 fqapp 证书的 7d5397aa...，变了说明
+          # keystore 或密码配错，包发出去老用户就装不上了
+          "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --print-certs dist/*.apk \
+            | grep -i 'SHA-256'
+          "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --print-certs dist/*.apk \
+            | grep -qi '7d5397aa' || { echo "签名指纹不对，不是 fqapp 证书"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

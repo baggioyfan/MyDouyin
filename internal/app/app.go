@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -519,6 +520,10 @@ type app struct {
 	newYTService         func(yt.Config) yt.Service // test hook for lazy YouTube service creation
 	openYTStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	prepareYTSABR        func(ctx context.Context, svc yt.Service, ws *yt.WatchSession) (string, []byte, error)
+	// saveYTSABR is media.DownloadSABR; a test puts its own. ytSaving are the
+	// videos being saved, by ID, so a second click does not start another.
+	saveYTSABR           func(ctx context.Context, client *http.Client, headers map[string]string, src media.SABRSource, dst string, progress func(done, total time.Duration)) error
+	ytSaving             map[string]bool
 	newRRService         func(rr.Config) rr.Service // test hook for lazy Renren Video service creation
 	openRRStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	openExternalURL      func(rawURL string) error // test hook for external browser launches
@@ -3198,12 +3203,17 @@ func (a *app) toggle() {
 	a.preloadNextVideo(a.cur())
 }
 
-// search opens the videos found for q, and the accounts above them.
+// search opens the videos found for q, and the accounts above them; from
+// Douyin's 直播 tab or a search of it, the rooms on air found for q.
 func (a *app) search(q string) {
 	if q = strings.TrimSpace(q); q != "" {
 		a.query = q
 		if a.hub != nil {
 			a.hub.RecordSearch(q, a.shortVideoSource())
+		}
+		if !a.isTikTok() && len(a.pages) > 0 && a.cur().isLiveOnly() {
+			a.open(&page{title: "直播搜索：" + q, next: a.c.SearchLive(q), grid: true, liveOnly: true, covers: liveCovers, verifyPath: dy.SearchLiveVerifyPath(q)})
+			return
 		}
 		if a.isTikTok() && a.tt != nil {
 			p := &page{title: "搜索：" + q, next: a.tt.Search(q), grid: true}
@@ -3363,7 +3373,8 @@ func (a *app) selfCheck(dir string) {
 // would, logs when its picture first shows, then seeks to 60% (DY_YT_SEEK=s
 // to that second) as the progress bar does and logs when the picture plays
 // on from there, or with DY_YT_PLAY=s plays on to that second unseeked, and
-// quits. DY_YT_SHOT=file.png saves the home first, once its avatars are in. Run it with HOME pointed at a copy holding youtube-session.json and
+// quits. DY_YT_SAVE=1 downloads each instead, as the 下载 button does
+// (#58). DY_YT_SHOT=file.png saves the home first, once its avatars are in. Run it with HOME pointed at a copy holding youtube-session.json and
 // settings in the YouTube mode, so the user's own logins are not touched.
 func (a *app) ytCheck(ids []string) {
 	time.Sleep(2 * time.Second) // the window up
@@ -3421,6 +3432,14 @@ func (a *app) ytCheck(ids []string) {
 		})
 		if !wait(id+" first picture", start, time.Minute, func(yp *ytPlayer) bool { return videoPictureReady(yp.pl.vp) }) {
 			os.Exit(1)
+		}
+		if os.Getenv("DY_YT_SAVE") != "" { // downloads it as the 下载 button does, and logs how long that took
+			start := time.Now()
+			a.call(func() { a.ytDownload(a.yt.player) })
+			for saving := true; saving && time.Since(start) < time.Hour; time.Sleep(200 * time.Millisecond) {
+				a.call(func() { saving = a.ytSaving[id] })
+			}
+			continue
 		}
 		if sec, err := strconv.Atoi(os.Getenv("DY_YT_PLAY")); err == nil {
 			until := time.Duration(sec) * time.Second

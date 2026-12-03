@@ -1,5 +1,21 @@
 # PROGRESS
 
+## YouTube 4K 的已知局限（2026-12-03）
+
+- **4K 只走 AV1，VP9 的 4K 播不了**：YouTube 的 H.264 最高 1080p，4K 只有 AV1 和 VP9。实测 macOS 27.2（M6）的 AVPlayer 打开 MP4 封装的 4K VP9，进度在走，但 3.5 秒里一帧都没解出来（同样的 4K H.264 解出 102 帧），VideoToolbox 也报 VP9 不能硬解。所以只给了 AV1 版 4K 的视频才有 4K 选项，只有 VP9 版的仍最高 1080p。
+- **Windows 的 AV1 走合轨 fMP4，只在 2K、4K 用**：检测到装了 AV1 视频扩展、显卡有 AV1 解码能力（`SABRSupportsAV1`）才列出 2K、4K；选了才走 AV1，「自动」和 1080p 及以下仍是原来的 H.264 + MPEG-TS。MSI（RTX 4070 + Intel Arc）在桌面会话里实测：本地造的 12 秒 4K AV1 + AAC 经合轨 fMP4 HLS，约 1 秒出画，3840×2160，1 倍速走，拖到 8 秒从 8.46 秒接着播，截图有画面。没在 Windows 上用真 YouTube 视频播过（这次 YouTube 一直要求验证）；没有 AV1 硬解的 Windows 电脑看不到 2K、4K。
+- **真 YouTube 视频的 AV1 格式没核对过**：发版前格式列表拿不到（要求验证），用的是 SVT-AV1 本地编码的素材，没确认 YouTube 的 AV1 init 和分段跟它一样能被合轨。
+- **Windows 上两个 SABR 测试原本就失败**：`TestSABRProxyFMP4AndSeek`、`TestSABRPlaysBeforeTheOpeningAnswerEnds` 测的是 macOS 的分轨 fMP4，Windows 走 TS 拿不到 `video_seg_*.m4s`，主干上同样失败，不是这次改出来的。
+
+## YouTube 下载的已知局限（2026-12-03，#58）
+
+- **没用真 YouTube 下载过，速度不知道**：发版前实测时，这台机器上的正式版和测试版点开 YouTube 视频都被要求「确认不是机器人」，没起播，所以没量到下载一个 10 分钟视频要多久。SABR 是给边看边拉设计的，服务器会不会按播放进度限速、10 分钟视频要不要下 10 分钟，都还没确认。复测：完成登录验证后，`DY_YT_CHECK=aqz-KE-bpKQ DY_YT_SAVE=1` 跑同包标识的测试版，日志里 `youtube: saved` 那行有耗时。
+- **验证过的只有文件本身**：用 ffmpeg 造的 H.264/AAC 分轨分片素材，走假 SABR 服务器下载。900 帧视频一帧不少、能完整解码；macOS AVPlayer 和 Windows MediaPlayer（MSI）都能读出时长、播放、拖到第 20 秒。Windows 拖动的快慢没测准：SSH 会话里拖一次要 7～34 秒，普通 MP4 也一样，没在桌面会话里测。
+- **按正在播的清晰度下载**：1080p 及以下存 H.264（哪里都能放）；2K、4K 存 AV1，只有 YouTube 给了 AV1 版、这台电脑又能硬解 AV1 时才有。直播、会员和受 DRM 保护的视频不支持，点了会提示。
+- **下载是分片 MP4**（每个视频分段一个 moof+mdat），没改写成 moov 在前的普通 MP4。VLC、Windows「电影和电视」旧版是否都认，没测。
+- **下载中途退出 App 会留下 `.part` 文件**在「下载」文件夹里；下载期间关掉播放页不影响下载。
+- **一个视频一次下载**：点了以后按钮变成「下载中…」，另一路 SABR 会话和播放同时拉流，带宽两边分。
+
 ## MyTikTok 写入与直播列表的已知局限（2026-12-03，#42）
 
 - **本机没有 TikTok 账号，写入没实测**：图片帖、图片帖配乐、收藏换成 `/api/item/collect/`（取消是 `action=2`）这几项，都是报告者 @aiwenhan2012-star 在 macOS 上用真账号实测过的补丁；这边只用测试服务器核对了发出去的参数。
