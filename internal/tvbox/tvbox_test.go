@@ -676,3 +676,20 @@ func TestProxyBypassLocalAndLAN(t *testing.T) {
 		t.Fatalf("local LoadConfig with dead proxy failed: cfg=%+v err=%v", cfg, err)
 	}
 }
+
+func TestLocalPathWindowsFileURI(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"file://C:/a/b.json", filepath.FromSlash("C:/a/b.json")},
+		{"file:///C:/a/b.json", filepath.FromSlash("C:/a/b.json")},
+		{"file://c:/a/b.json", filepath.FromSlash("c:/a/b.json")},
+		{"file:///tmp/a/b.json", filepath.FromSlash("/tmp/a/b.json")},
+	}
+	for _, tc := range cases {
+		if got := localPath(tc.in); got != tc.want {
+			t.Errorf("localPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

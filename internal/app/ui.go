@@ -390,6 +390,10 @@ func (a *app) view(c *ui.Context) {
 		c.Toast(a.toast)
 		a.toast = ""
 	}
+	for _, t := range a.saveToasts {
+		c.AddToast(t)
+	}
+	a.saveToasts = nil
 	if a.isShortVideo() && a.pip != nil { // 小窗 follows what this window plays
 		a.pip.Invalidate()
 	}
@@ -568,7 +572,7 @@ func (a *app) usersRow(c *ui.Context, us []dy.User) {
 				ui.Text(c, u.Name).FontSize(11.5).TextColor(pal.muted).SingleLine().MaxWidth(64)
 			})
 			if b.Clicked() {
-				a.openAuthor(a.cur(), u.Name, u.ID)
+				a.openAuthorHandle(a.cur(), u.Name, u.ID, u.Handle)
 			}
 		}
 	})
@@ -580,6 +584,9 @@ func (a *app) mineHeader(c *ui.Context) {
 	a.profileHeader(c, a.me, true)
 	ui.Row(c).Height(40).PaddingX(24).Gap(26).AlignItems(ui.Center).Children(func() {
 		for _, name := range mineTabs {
+			if a.mine != nil && a.mine[name] == nil { // a tab the platform has no list for (TikTok: 观看历史, 稍后再看)
+				continue
+			}
 			on := name == a.mineTab
 			b := ui.ButtonBase(c.Key("mine:" + name)).Column().Gap(5).AlignItems(ui.Center).FocusRing(false).Label(name)
 			b.Children(func() {
@@ -599,6 +606,26 @@ func (a *app) mineHeader(c *ui.Context) {
 			if b.Clicked() { // the tab shown: refreshed
 				a.showMine(name)
 			}
+		}
+		if a.mineTab == "观看历史" && a.mine["观看历史"] != nil {
+			ui.Box(c).Grow(1)
+			a.historyFindField(c)
+		}
+	})
+}
+
+// historyFindField finds in 观看历史 what is typed, on Enter (#61).
+func (a *app) historyFindField(c *ui.Context) {
+	ui.Row(c.Key("history-find")).Width(260).Height(32).Radius(8).Padding(0, 4, 0, 10).Gap(6).
+		AlignItems(ui.Center).Background(pal.searchTint).Border(1, pal.searchBorder).Children(func() {
+		ui.Icon(c, iconSearch).Size(13, 13).TextColor(pal.faint)
+		in := ui.TextInputBase(c.Key("history-find-in"), &a.historyFind).Grow(1).MinWidth(0).
+			Placeholder("搜看过的视频：标题、作者").FontSize(13).Label("搜索观看历史")
+		if in.Submitted() && !in.Composing() {
+			a.findInHistory(a.historyFind)
+		}
+		if a.historyFind != "" && iconButton(c.Key("history-find-clear"), iconClose, 11, pal.muted, "清空").Clicked() {
+			a.historyFind = ""
 		}
 	})
 }
@@ -1381,7 +1408,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, alpha float32, active boo
 				}
 			})
 			if b.Clicked() {
-				a.openAuthor(p, s.v.Author, s.v.AuthorID)
+				a.openAuthorHandle(p, s.v.Author, s.v.AuthorID, s.v.AuthorHandle)
 			}
 			when := ago(s.v.Created, time.Now())
 			if s.v.Live != nil {
@@ -1548,7 +1575,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			if !live && show[barSpeed] {
 				a.speedMenu(c)
 			}
-			if !live && show[barLater] {
+			if !live && show[barLater] && !a.isTikTok() { // 稍后再看 is Douyin's own
 				on := a.later[s.v.ID]
 				b := iconButton(c.Key("later"), onOff(on, iconLaterOn, iconLater), 17, onOff(on, vid.accent, white), onOff(on, "移出稍后再看", "稍后再看"))
 				if a.laterBusy[s.v.ID] {
@@ -2348,7 +2375,7 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 			if ab.Clicked() {
 				switch {
 				case !works:
-					a.openAuthor(p, s.v.Author, s.v.AuthorID)
+					a.openAuthorHandle(p, s.v.Author, s.v.AuthorID, s.v.AuthorHandle)
 				case a.sheet == nil:
 					a.comments(s)
 					a.showSheetTab(a.sheet, sheetTabAuthor)
@@ -2434,6 +2461,9 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 			share := action("share", iconShare, "分享", shares, onOff(a.shareOpen, vid.accent, white))
 			if share.Clicked() {
 				a.shareOpen, a.shareQuery = !a.shareOpen, ""
+				if a.shareOpen {
+					a.loadShareFriends()
+				}
 			}
 			a.sharePanel(c, share, s)
 		}
@@ -2455,7 +2485,7 @@ func (a *app) rail(c *ui.Context, p *page, s *slot, height, alpha float32, activ
 }
 
 // sharePanel opens beside the rail's 分享, as Douyin's: a search, the
-// accounts followed, each with a button that sends them the video in a
+// friends Douyin's panel offers, each with a button that sends them the video in a
 // direct message (through the app's page, some seconds on), and below, copying
 // its link, saving it, and opening it on the web.
 func (a *app) sharePanel(c *ui.Context, anchor ui.Element, s *slot) {
@@ -2473,7 +2503,7 @@ func (a *app) sharePanel(c *ui.Context, anchor ui.Element, s *slot) {
 			ui.Scroll(c.Key("share-list")).Grow(1).Children(func() {
 				q := strings.ToLower(strings.TrimSpace(a.shareQuery))
 				shown := 0
-				for _, u := range a.follows {
+				for _, u := range a.shareFriends {
 					if q != "" && !strings.Contains(strings.ToLower(u.Name), q) {
 						continue
 					}
@@ -2503,8 +2533,14 @@ func (a *app) sharePanel(c *ui.Context, anchor ui.Element, s *slot) {
 				}
 				if shown == 0 {
 					text := "没有搜索到朋友"
-					if len(a.follows) == 0 {
-						text = "还没有关注的人"
+					switch {
+					case len(a.shareFriends) > 0:
+					case a.shareLoading:
+						text = "载入中…"
+					case a.shareMsg != "":
+						text = a.shareMsg
+					default:
+						text = "抖音的分享列表里还没有人"
 					}
 					ui.Text(c, text).FontSize(12.5).TextColor(vid.faint).Margin(16, 16)
 				}
@@ -2909,7 +2945,7 @@ func (a *app) commentAvatar(c *ui.Context, cm dy.Comment, size float32) {
 		a.avatar(c, pal, cm.Avatar, cm.Author, size)
 	})
 	if b.Clicked() {
-		a.openAuthor(a.cur(), cm.Author, cm.AuthorID)
+		a.openAuthorHandle(a.cur(), cm.Author, cm.AuthorID, cm.AuthorHandle)
 	}
 }
 
@@ -2917,7 +2953,7 @@ func (a *app) commentAvatar(c *ui.Context, cm dy.Comment, size float32) {
 // and when and where from, in its text size, beside its reply and like buttons.
 func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32, reply bool, rootID string) {
 	nameSize := size - 2
-	nameBtn := func(key, name, id string) {
+	nameBtn := func(key, name, id, handle string) {
 		if id == "" {
 			ui.Text(c, name).FontSize(nameSize).TextColor(pal.muted).SingleLine().Shrink(1).MinWidth(0)
 			return
@@ -2930,7 +2966,7 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 			}
 		})
 		if b.Clicked() {
-			a.openAuthor(a.cur(), name, id)
+			a.openAuthorHandle(a.cur(), name, id, handle)
 		}
 	}
 	if cm.AuthorID == "" && cm.ReplyToID == "" {
@@ -2941,10 +2977,10 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 		ui.Text(c, who).FontSize(nameSize).TextColor(pal.muted).SingleLine()
 	} else {
 		ui.Row(c.Key("who")).Gap(4).AlignItems(ui.Center).Children(func() {
-			nameBtn("author:"+cm.ID, cm.Author, cm.AuthorID)
+			nameBtn("author:"+cm.ID, cm.Author, cm.AuthorID, cm.AuthorHandle)
 			if cm.ReplyTo != "" {
 				ui.Text(c, "▸").FontSize(nameSize).TextColor(pal.faint)
-				nameBtn("replyto:"+cm.ID, cm.ReplyTo, cm.ReplyToID)
+				nameBtn("replyto:"+cm.ID, cm.ReplyTo, cm.ReplyToID, "")
 			}
 		})
 	}
@@ -3303,7 +3339,7 @@ func (a *app) worksHead(c *ui.Context, sh *sheet, u *dy.User) {
 			})
 		})
 		if who.Clicked() {
-			a.openAuthor(a.cur(), v.Author, v.AuthorID)
+			a.openAuthorHandle(a.cur(), v.Author, v.AuthorID, v.AuthorHandle)
 		}
 		if a.isTikTok() || v.AuthorID == "" || v.AuthorID == a.me.ID {
 			return
@@ -3463,7 +3499,7 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 								}
 							})
 							if b.Clicked() {
-								a.openAuthor(a.cur(), it.User.Name, it.User.ID)
+								a.openAuthorHandle(a.cur(), it.User.Name, it.User.ID, it.User.Handle)
 							}
 							ui.Text(c, it.Action).FontSize(12.5).TextColor(pal.muted).SingleLine()
 						})

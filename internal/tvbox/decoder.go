@@ -839,12 +839,17 @@ func unwrapLocalProxyURL(raw string) string {
 // localPath converts file:// URLs and ~/ paths into filesystem paths.
 func localPath(s string) string {
 	if strings.HasPrefix(strings.ToLower(s), "file://") {
-		if u, err := url.Parse(s); err == nil && u.Path != "" {
-			p := u.Path
-			if len(p) > 2 && p[0] == '/' && p[2] == ':' { // file:///C:/x on Windows
-				p = p[1:]
+		if u, err := url.Parse(s); err == nil {
+			if len(u.Host) == 2 && u.Host[1] == ':' && ((u.Host[0] >= 'A' && u.Host[0] <= 'Z') || (u.Host[0] >= 'a' && u.Host[0] <= 'z')) {
+				return filepath.FromSlash(u.Host + u.Path)
 			}
-			return filepath.FromSlash(p)
+			if u.Path != "" {
+				p := u.Path
+				if len(p) > 2 && p[0] == '/' && p[2] == ':' { // file:///C:/x on Windows
+					p = p[1:]
+				}
+				return filepath.FromSlash(p)
+			}
 		}
 		return filepath.FromSlash(s[len("file://"):])
 	}

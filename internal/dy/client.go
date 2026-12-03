@@ -89,6 +89,7 @@ type Video struct {
 	ID, Desc, Author string
 	AuthorID         string // sec_uid, which Posts takes
 	AuthorUID        string // the numeric ID, which Watched takes
+	AuthorHandle     string // uniqueId / @handle (TikTok profile fallback)
 	AuthorFollow     int    // 0: not following, 1: following, 2: mutual
 	Size             int64
 	PlayURL          string // carries audio; the bit_rate gears named adapt_* are video-only
@@ -1562,6 +1563,7 @@ func (p CommentPic) Full() string {
 type Comment struct {
 	ID, Author, Text, Place string // Place is the region Douyin shows, as 广东
 	AuthorID                string // the commenter's sec_uid, for opening their profile
+	AuthorHandle            string // uniqueId / @handle (TikTok profile fallback)
 	Avatar                  string // the author's picture
 	ReplyTo                 string // in a reply to a reply, whom it answers
 	ReplyToID               string // the answered user's sec_uid, when Douyin includes it
@@ -2316,8 +2318,10 @@ func (c *Client) Image(u string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 }
 
-// Download saves a video to dst. The CDN refuses a request without the Referer.
-func (c *Client) Download(u, dst string) error {
+// Download saves a video to dst, telling progress, when not nil, how much
+// of total (-1 unknown) it has. The CDN refuses a request without the
+// Referer.
+func (c *Client) Download(u, dst string, progress func(done, total int64)) error {
 	req, err := http.NewRequest("GET", u, nil)
 	if err != nil {
 		return err
@@ -2343,7 +2347,7 @@ func (c *Client) Download(u, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, resp.Body)
+	_, err = CopyProgress(f, resp.Body, resp.ContentLength, progress)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -2352,4 +2356,24 @@ func (c *Client) Download(u, dst string) error {
 		return err
 	}
 	return os.Rename(dst+".part", dst)
+}
+
+// CopyProgress copies src to dst as io.Copy does, telling progress, when not
+// nil, how much of total it has copied after each write.
+func CopyProgress(dst io.Writer, src io.Reader, total int64, progress func(done, total int64)) (int64, error) {
+	if progress == nil {
+		return io.Copy(dst, src)
+	}
+	return io.Copy(io.MultiWriter(dst, &progressWriter{total: total, progress: progress}), src)
+}
+
+type progressWriter struct {
+	done, total int64
+	progress    func(done, total int64)
+}
+
+func (w *progressWriter) Write(p []byte) (int, error) {
+	w.done += int64(len(p))
+	w.progress(w.done, w.total)
+	return len(p), nil
 }

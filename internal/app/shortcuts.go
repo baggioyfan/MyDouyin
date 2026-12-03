@@ -109,7 +109,7 @@ var keyActions = [actCount]keyAction{
 			a.collect(s)
 		}
 	}},
-	actAuthor: {"author", scopeDouyin, "进入作者主页", key1(ui.KeyF), func(a *app, s *slot) { a.openAuthor(a.cur(), s.v.Author, s.v.AuthorID) }},
+	actAuthor: {"author", scopeDouyin, "进入作者主页", key1(ui.KeyF), func(a *app, s *slot) { a.openAuthorHandle(a.cur(), s.v.Author, s.v.AuthorID, s.v.AuthorHandle) }},
 	actFollow: {"follow", scopeDouyin, "关注/取消关注", key1(ui.KeyG), func(a *app, s *slot) {
 		a.toggleFollow(s.v.AuthorID, s.v.AuthorUID, s.v.Author, s.v.AuthorFollow)
 	}},
@@ -187,7 +187,7 @@ var keyGroups = []struct {
 	acts  []keyActionID
 }{
 	{"播放", []fixedKey{
-		{"↑ / ↓  或  W / S", "上一个/下一个（红果：上一集/下一集，刷剧里换一部）"},
+		{"↑ / ↓  或  W / S", "上一个/下一个（红果：上一集/下一集，刷剧里换一部或换一集）"},
 		{"?", "快捷键列表"},
 	}, []keyActionID{actPlayPause, actSeekBack, actSeekForward, actClear, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset}},
 	{"抖音 / TikTok", nil, []keyActionID{actLike, actComments, actCollect, actAuthor, actFollow, actLater, actAutoNext, actDanmaku}},

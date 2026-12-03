@@ -74,7 +74,7 @@ func TestLiveFeed(t *testing.T) {
 		}
 	}
 	dst := t.TempDir() + "/v.mp4"
-	if err := c.Download(v.PlayURL, dst); err != nil {
+	if err := c.Download(v.PlayURL, dst, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(dst)

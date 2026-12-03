@@ -1534,7 +1534,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			sp := a.playSpeed()
 			sLbl := "倍速"
 			if math.Abs(sp-1) > 0.01 {
-				sLbl = fmt.Sprintf("%.2gx", sp)
+				sLbl = fmt.Sprintf("%gx", sp)
 			}
 			if ytHudPill(c, "yt-sp-btn", sLbl, yp.speedOpen) {
 				yp.speedOpen = !yp.speedOpen
