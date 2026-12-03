@@ -152,6 +152,26 @@ func (a *AudioDecoder) SetPosition(int64) error     { return ErrNoSystemPlayer }
 func (a *AudioDecoder) Read([]float32) (int, error) { return 0, ErrNoSystemPlayer }
 func (a *AudioDecoder) Close() error                { return nil }
 
+// Music is a 图文 post's music (album.go). Windows and macOS play it through
+// their own audio stack; a phone's player would own it, but nothing here has
+// one, so opening it says so and the slideshow shows silent.
+type Music struct{}
+
+func OpenMusic(context.Context, string, StreamOptions, time.Duration, time.Duration) (*Music, error) {
+	return nil, ErrNoSystemPlayer
+}
+
+func (m *Music) Play()                   {}
+func (m *Music) Pause()                  {}
+func (m *Music) Playing() bool           { return false }
+func (m *Music) SetMuted(bool)           {}
+func (m *Music) SetVolume(float64)       {}
+func (m *Music) SetLoudnessNorm(bool)    {}
+func (m *Music) Position() time.Duration { return 0 }
+func (m *Music) Duration() time.Duration { return 0 }
+func (m *Music) Err() error              { return ErrNoSystemPlayer }
+func (m *Music) Close()                  {}
+
 // WarmVideo is a stream preloaded ahead of a tap. The phone's player does its
 // own buffering, so this keeps the call shape and nothing else.
 type WarmVideo struct {
