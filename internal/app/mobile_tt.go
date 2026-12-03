@@ -205,7 +205,7 @@ func (a *app) mobileTTLivePage(ctx context.Context, cursor string) ([]mobileItem
 // mobileTTItems maps the client's videos to what a feed draws. A room in the
 // list has no file to play, so the feed leaves it to 直播. The words a TikTok
 // video carries are the feed's title, and where they are not Chinese they get
-// the 查看翻译 toggle -- the desktop's caption keeps the same pair under the
+// the 翻译 toggle -- the desktop's caption keeps the same pair under the
 // same words.
 func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 	items := make([]mobileItem, 0, len(vids))
@@ -240,11 +240,11 @@ func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 	return items
 }
 
-// mobileTTTranslate is the feed's 查看翻译: the first tap asks TikTok's
+// mobileTTTranslate is the feed's 文案翻译: the first tap asks TikTok's
 // service for Chinese and shows what came back in place of the words, the
 // next trades them back for the original without asking again -- the desktop
 // caption's own toggle, one answer kept for the item's life. A word the
-// service would not take goes back to 查看翻译, so a tap can retry it.
+// service would not take goes back to the start, so a tap can retry it.
 func (a *app) mobileTTTranslate(key, itemID, desc string) {
 	w := mobDescWordsAt(key)
 	w.mu.Lock()

@@ -33,12 +33,11 @@ type mobileItem struct {
 	// Who posted it, when the source says.
 	author string
 
-	// trans is TikTok's 查看翻译 for the words the meta shows: the first tap
-	// asks for Chinese and shows what came back in place of the title, the
-	// next trades them back for the original. nil everywhere but a TikTok
-	// feed's foreign words, where the desktop draws the same toggle under the
-	// caption; the answer is kept for the item, as the desktop's slot keeps
-	// its own.
+	// trans is TikTok's 文案翻译 on the feed: the first tap asks for Chinese
+	// and shows what came back in place of the title, the next trades them
+	// back for the original. nil everywhere but a TikTok feed's foreign
+	// words, where the desktop draws the same toggle under the caption; the
+	// answer is kept for the item, as the desktop's slot keeps its own.
 	trans func()
 
 	// open is what a tap does. A series' cell opens its episode list; a feed's
@@ -469,16 +468,17 @@ func mobileStreamMeta(c *ui.Context, it mobileItem) {
 			ui.Text(c, it.author).FontSize(mobS(14)).FontWeight(600).TextColor(mobRail).SingleLine()
 		}
 		ui.Text(c, title).FontSize(mobS(18)).FontWeight(600).TextColor(white).MaxLines(2)
-		// 查看翻译 stands under the words it serves, as the desktop's does
-		// under the caption: shown only where the source said the words are
-		// foreign, and spelling out what it is doing while it waits.
+		// The toggle keeps two letters wide: 中 offers the Chinese, 原 trades
+		// it back for the original, 翻译中 spells out what it is doing while
+		// it waits. It stands under the words it serves, and shows only where
+		// the source said the words are foreign.
 		if it.trans != nil {
-			label := "查看翻译"
+			label := "中"
 			switch {
 			case busy:
-				label = "翻译中…"
+				label = "翻译中"
 			case shown && words != "":
-				label = "查看原文"
+				label = "原"
 			}
 			ui.Row(c.Key("mob-trans-" + it.key)).AlignSelf(ui.Start).OnClick(it.trans).Children(func() {
 				ui.Text(c, label).FontSize(mobS(12)).FontWeight(500).TextColor(mobRail)

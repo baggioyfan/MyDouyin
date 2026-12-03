@@ -246,3 +246,27 @@ func TestMobileTVResolveHitsFallsToNextSite(t *testing.T) {
 		t.Error("a multi-site title must offer the next copy when a stream will not play")
 	}
 }
+
+// TestMobileTVCatChipsDropAll pins what the 片库 row offers: the site's own
+// 全部 is not on it -- 推荐 already stands for not picking, and 人人's 分类
+// rows carry no such option either.
+func TestMobileTVCatChipsDropAll(t *testing.T) {
+	labels, ids := mobileTVCatChips([]tvbox.Category{
+		{ID: "1", Name: "全部"},
+		{ID: "2", Name: "电影"},
+		{ID: "3", Name: "电视剧"},
+		{ID: "", Name: "全部"},
+	})
+	want := []string{"推荐", "电影", "电视剧"}
+	if len(labels) != len(want) {
+		t.Fatalf("labels = %q, want %q", labels, want)
+	}
+	for i := range want {
+		if labels[i] != want[i] {
+			t.Fatalf("labels = %q, want %q", labels, want)
+		}
+	}
+	if ids[0] != "" || ids[1] != "2" || ids[2] != "3" {
+		t.Fatalf("ids = %q, want the kept categories' own", ids)
+	}
+}

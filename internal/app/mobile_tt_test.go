@@ -148,7 +148,7 @@ func TestMobileTTPlayableKeepsSourceURL(t *testing.T) {
 	}
 }
 
-// TestMobileTTDescTranslation pins the feed's 查看翻译: the toggle goes only
+// TestMobileTTDescTranslation pins the feed's 文案翻译: the toggle goes only
 // on words the source says are foreign, the first tap trades the words for
 // their Chinese in place, the next trades them back without asking the
 // service again, and one answer is kept -- a swipe away and back shows the
@@ -193,7 +193,7 @@ func TestMobileTTDescTranslation(t *testing.T) {
 		{ID: "2", PlayURL: "https://example.test/b.mp4", Desc: "中文文案"},
 	})
 	if got[0].trans == nil {
-		t.Fatal("foreign words must carry the 查看翻译 toggle")
+		t.Fatal("foreign words must carry the 翻译 toggle")
 	}
 	if got[1].trans != nil {
 		t.Fatal("Chinese words must not carry the toggle")
@@ -208,7 +208,7 @@ func TestMobileTTDescTranslation(t *testing.T) {
 		t.Fatalf("the service was asked %d times, want 1", asks)
 	}
 
-	// 查看原文 trades back for the original, and does not ask again.
+	// 原 trades back for the original, and does not ask again.
 	got[0].trans()
 	pump()
 	if show, _ := state(got[0].key); show {
@@ -240,16 +240,16 @@ func TestMobileTTDescTranslationRendering(t *testing.T) {
 		return tt.Texts()
 	}
 	texts := draw()
-	if !slices.Contains(texts, "查看翻译") {
-		t.Fatalf("want the toggle on foreign words, got %q", texts)
+	if !slices.Contains(texts, "中") {
+		t.Fatalf("want the 中 toggle on foreign words, got %q", texts)
 	}
 
 	w := mobDescWordsAt(it.key)
 	w.mu.Lock()
 	w.busy = true
 	w.mu.Unlock()
-	if texts := draw(); !slices.Contains(texts, "翻译中…") {
-		t.Fatalf("while waiting the label must say so, got %q", texts)
+	if texts := draw(); !slices.Contains(texts, "翻译中") {
+		t.Fatalf("while waiting the label must say 翻译中, got %q", texts)
 	}
 	w.mu.Lock()
 	w.busy, w.words, w.show = false, "译：hello world", true
@@ -258,7 +258,7 @@ func TestMobileTTDescTranslationRendering(t *testing.T) {
 	if !slices.Contains(texts, "译：hello world") || slices.Contains(texts, "hello world") {
 		t.Fatalf("the Chinese must stand in for the original, got %q", texts)
 	}
-	if !slices.Contains(texts, "查看原文") {
-		t.Fatalf("want 查看原文 once translated, got %q", texts)
+	if !slices.Contains(texts, "原") {
+		t.Fatalf("want 原 once translated, got %q", texts)
 	}
 }
