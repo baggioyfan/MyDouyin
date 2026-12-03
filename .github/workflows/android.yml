@@ -75,40 +75,9 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-v2-${{ runner.os }}-${{ hashFiles('go.mod') }}
 
-      # 签名必须固定：手机上新包装不上去（INSTALL_FAILED_UPDATE_INCOMPATIBLE）
-      # 时只能卸载重装，登录态和源配置一起丢。让 runner 自己生成调试密钥不行——
-      # 它每台机器都新生一把；这里显式建一把，放在 AGP 默认读的位置。
-      #
-      # 恢复用固定键 + 前缀，保存用带 run id 的唯一键：缓存内容一旦写定就不再
-      # 变，用固定键保存的话「第一次存进去的内容」会永远压住后来生成的密钥。
-      # 打印的 sha256 是证据：两次构建这一行一样，签名就没变。
-      - name: 恢复调试签名密钥
-        id: ks
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.android
-          key: android-keystore-v1
-          restore-keys: android-keystore-
-
-      - name: 生成或复用调试签名密钥
-        run: |
-          set -euo pipefail
-          k="$HOME/.android/debug.keystore"
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$k" ]; then
-            keytool -genkeypair -keystore "$k" -storepass android -keypass android \
-              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            echo "新建了一把调试密钥"
-          fi
-          sha256sum "$k"
-
-      - name: 保存调试签名密钥
-        if: steps.ks.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.android
-          key: android-keystore-v1-${{ github.run_id }}
+      # 出包优先：不维护固定签名。runner 每次自己生成调试密钥，包名一样、
+      # 签名不一样，手机上装不上就卸载重装（登录态一起丢，接受）。
+      # 想改成固定签名再回来加：固定键恢复 + keytool 缺则生成 + 唯一键保存。
       # 手机端的播放流全是 Go 侧回环代理吐的 http://127.0.0.1，而 targetSdk>=28
       # 默认禁明文，MediaPlayer 在连 socket 之前就被拦（error (1, -2147483648)）。
       # 这是框架 androidManifest() 缺的能力，先在这里补一刀验证播放链路，
@@ -158,14 +127,17 @@ jobs:
           # 怎么折行都跟着走。
           #
           # 模块缓存是跨 run 复活的，补丁也就跟着活了下来：已经打过的那份
-          # 必须当成成功，否则第二次构建会在这里判失败。
-          if 'fun takes(x: Int, y: Int) = window is WebWindow' in s:
+          # 必须当成成功，否则第二次构建会在这里判失败。判断不能只认一个
+          # 空格 —— 被补过两次的那份成了 `=  window`，两个空格就骗过了旧
+          # 写法：既没跳过，正则也被自己的否定环视挡住，整步判失败。
+          line = re.compile(r'fun takes\(x: Int, y: Int\) =([^\n]*)')
+          m = line.search(s)
+          assert m, '未命中 takes：签名变了，看上面的 grep'
+          rest = m.group(1).strip()
+          if rest.startswith('window is WebWindow'):
               print('已经打过补丁，跳过')
           else:
-              pat = re.compile(r'fun takes\(x: Int, y: Int\) = (?!\s*window is WebWindow)')
-              m = pat.search(s)
-              assert m, '未命中 takes：签名变了，看上面的 grep'
-              s = s[:m.end()] + ' window is WebWindow && ' + s[m.end():]
+              s = s[:m.start(1)] + ' window is WebWindow && ' + rest + s[m.end(1):]
               open(p, 'w', encoding='utf-8').write(s)
               print('补上了')
           PY

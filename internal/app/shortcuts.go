@@ -29,9 +29,12 @@ const (
 	scopePlayer keyScope = iota // every player
 	scopeDouyin                 // 抖音 and TikTok's short videos
 	scopeHG                     // 红果短剧's episodes
+	scopeGlobal                 // system wide, the app focused or not: 老板键
 )
 
-func (s keyScope) overlaps(o keyScope) bool { return s == o || s == scopePlayer || o == scopePlayer }
+func (s keyScope) overlaps(o keyScope) bool {
+	return s == o || s == scopePlayer || o == scopePlayer || s == scopeGlobal || o == scopeGlobal
+}
 
 type keyActionID int
 
@@ -56,13 +59,14 @@ const (
 	actAutoNext
 	actDanmaku
 	actHGComments
+	actBoss
 	actCount
 	actNone keyActionID = -1
 )
 
 // keyAction is what a key does, and the keys that do it by default. run is
 // nil for the keys playerKeys and view handle themselves: play/pause and the
-// seeks.
+// seeks; and for 老板键, which the system takes (applyBossKey).
 type keyAction struct {
 	id    string // as settings.KeyBindings saves it
 	scope keyScope
@@ -115,6 +119,10 @@ var keyActions = [actCount]keyAction{
 		a.toast = onOff(a.autoNext, "已开启连播", "已关闭连播")
 	}},
 	actDanmaku: {"danmaku", scopeDouyin, "开启/关闭弹幕", key1(ui.KeyB), func(a *app, s *slot) {
+		if s.v.IsAlbum() {
+			a.indicate("图文不支持弹幕", "")
+			return
+		}
 		a.dmOff = !a.dmOff
 		if s.v.Live != nil {
 			s.clearDanmaku()
@@ -123,17 +131,39 @@ var keyActions = [actCount]keyAction{
 	}},
 
 	actHGComments: {"hgComments", scopeHG, "打开/关闭评论", key1(ui.KeyX), func(a *app, _ *slot) { a.hgToggleComments(a.hg.player) }},
+
+	// None by default: a key taken system wide is taken from every app.
+	actBoss: {"boss", scopeGlobal, "老板键", nil, nil},
 }
 
 // fixedKey is a key 快捷键 lists that cannot be bound elsewhere: one view
 // takes itself, or the window's.
 type fixedKey struct{ name, what string }
 
-// reservedKey names what keeps k, which no action can be bound to.
+// windowKeys are the keys view registers on the window, with ⌘ (Ctrl off
+// macOS): 切换模式, 置顶, 透明度 and 缩放.
+var windowKeys = []keyCombo{
+	{ui.Cmd, ui.Key1}, {ui.Cmd, ui.Key2}, {ui.Cmd, ui.Key3}, {ui.Cmd, ui.Key4}, {ui.Cmd, ui.Key5}, {ui.Cmd, ui.Key6}, {ui.Cmd, ui.Key7},
+	{ui.Cmd | ui.Shift, ui.KeyT}, {ui.Cmd | ui.Shift, ui.KeyBracketLeft}, {ui.Cmd | ui.Shift, ui.KeyBracketRight},
+	{ui.Cmd, ui.KeyEqual}, {ui.Cmd | ui.Shift, ui.KeyEqual}, {ui.Cmd, ui.KeyMinus}, {ui.Cmd, ui.Key0},
+}
+
+// systemKeys are the keys the system and text editing keep: quit, close,
+// hide and minimize the window; select all, copy, cut, paste and undo.
+var systemKeys = []keyCombo{
+	{ui.Cmd, ui.KeyQ}, {ui.Cmd, ui.KeyW}, {ui.Cmd, ui.KeyH}, {ui.Cmd, ui.KeyM},
+	{ui.Cmd, ui.KeyA}, {ui.Cmd, ui.KeyC}, {ui.Cmd, ui.KeyX}, {ui.Cmd, ui.KeyV}, {ui.Cmd, ui.KeyZ}, {ui.Cmd | ui.Shift, ui.KeyZ},
+	{ui.Alt, ui.KeyF4},
+}
+
+// reservedKey names what keeps k, which no action can be bound to. Other
+// keys with ⌘ or Ctrl can be bound (#48).
 func reservedKey(k keyCombo) (string, bool) {
 	switch {
-	case k.mods&ui.Cmd != 0:
+	case slices.Contains(windowKeys, k):
 		return "窗口快捷键", true
+	case slices.Contains(systemKeys, k):
+		return "系统快捷键", true
 	case k.mods == 0 && (k.key == ui.KeyUp || k.key == ui.KeyDown || k.key == ui.KeyW || k.key == ui.KeyS):
 		return "上一个/下一个", true
 	case k.mods == ui.Shift && k.key == ui.KeySlash:
@@ -146,6 +176,7 @@ func reservedKey(k keyCombo) (string, bool) {
 var (
 	pinKeyName        = onOff(runtime.GOOS == "darwin", "⌘⇧T", "Ctrl + Shift + T")
 	seeThroughKeyName = onOff(runtime.GOOS == "darwin", "⌘⇧[ / ⌘⇧]", "Ctrl + Shift + [ / ]")
+	zoomKeyName       = onOff(runtime.GOOS == "darwin", "⌘= / ⌘- / ⌘0", "Ctrl + = / - / 0")
 )
 
 // keyGroups are 快捷键's lists: the keys that cannot be bound, then the
@@ -156,7 +187,7 @@ var keyGroups = []struct {
 	acts  []keyActionID
 }{
 	{"播放", []fixedKey{
-		{"↑ / ↓  或  W / S", "上一个/下一个（红果：上一集/下一集）"},
+		{"↑ / ↓  或  W / S", "上一个/下一个（红果：上一集/下一集，刷剧里换一部）"},
 		{"?", "快捷键列表"},
 	}, []keyActionID{actPlayPause, actSeekBack, actSeekForward, actClear, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset}},
 	{"抖音 / TikTok", nil, []keyActionID{actLike, actComments, actCollect, actAuthor, actFollow, actLater, actAutoNext, actDanmaku}},
@@ -165,7 +196,30 @@ var keyGroups = []struct {
 		{onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6 / ⌘7", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6 / 7"), "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩 / YouTube / 人人视频 / MyTV"},
 		{pinKeyName, "窗口置顶"},
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
-	}, nil},
+		{zoomKeyName, "放大 / 缩小 / 还原界面"},
+	}, []keyActionID{actBoss}},
+}
+
+// globalKeyOK reports whether k can be taken system wide: with Ctrl, Alt
+// (Option) or ⌘ (Win) held, or an F key, so that typing in other apps keeps
+// its letters.
+func globalKeyOK(k keyCombo) bool {
+	return k.mods&(ui.Ctrl|ui.Alt|ui.Super) != 0 || k.key >= ui.KeyF1 && k.key <= ui.KeyF12
+}
+
+// accelerator is k as mygo.GlobalShortcut takes it, as "Ctrl+Alt+B".
+func (k keyCombo) accelerator() string {
+	var b strings.Builder
+	for _, m := range modNames {
+		if k.mods&m.mod != 0 {
+			b.WriteString(m.id + "+")
+		}
+	}
+	n, _ := lookupKey(k.key)
+	if len(n.label) == 1 { // a letter, a digit or a sign, as "="
+		return b.String() + n.label
+	}
+	return b.String() + n.id // a named key, as "Space" or "F2"
 }
 
 // keyName is a key a shortcut can be bound to: id as settings save it,
@@ -336,6 +390,7 @@ func (a *app) setKeyBindings(b keyBindings) {
 		overrides = nil
 	}
 	a.keys, a.keyOverrides = b, overrides
+	a.applyBossKey()
 }
 
 // keyOwners returns every action other than id (and skip) that k triggers
@@ -366,6 +421,9 @@ func (a *app) bindKey(id keyActionID, k keyCombo) {
 	for _, other := range keyOwners(&b, id, actNone, k) {
 		rest := slices.DeleteFunc(slices.Clone(b[other].combos), func(c keyCombo) bool { return c == k })
 		for _, old := range oldKeys {
+			if other == actBoss && !globalKeyOK(old) {
+				continue
+			}
 			if len(keyOwners(&b, other, id, old)) == 0 && !slices.Contains(rest, old) {
 				rest = append(rest, old)
 			}
@@ -387,19 +445,31 @@ type keyRecording struct {
 }
 
 // recordKey takes the key pressed while 快捷键 records: a key no other action
-// has binds; one another has asks to 交换. A modifier alone, Escape and the
-// keys the app keeps do not.
+// has binds; one another has asks to 交换; Backspace leaves the action
+// without a key. A modifier alone, Escape and the keys the app keeps do not.
 func (a *app) recordKey(ev ui.InputEvent) {
 	r := a.keyRec
 	if r == nil || ev.Kind != ui.InputKeyDown || ev.Repeat || r.other != actNone {
 		return
 	}
 	k := keyCombo{ev.Mods, ev.Key}
+	if k == (keyCombo{0, ui.KeyBackspace}) {
+		b := a.snapshotBindings()
+		b[r.id] = bind([]keyCombo{})
+		a.setKeyBindings(b)
+		a.toast = "「" + keyActions[r.id].what + "」不再有快捷键"
+		a.keyRec = nil
+		return
+	}
 	if _, ok := lookupKey(k.key); !ok {
 		return
 	}
 	if what, ok := reservedKey(k); ok {
 		r.note = k.label() + " 留给了「" + what + "」，换一个键"
+		return
+	}
+	if r.id == actBoss && !globalKeyOK(k) {
+		r.note = "老板键在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
 		return
 	}
 	b := a.snapshotBindings()
@@ -484,7 +554,7 @@ func (a *app) shownVideo() *slot {
 func (a *app) seekBy() func(d time.Duration) {
 	switch a.mode {
 	case modeDouyin, modeTikTok:
-		if s := a.shownVideo(); s != nil && s.v.Live == nil {
+		if s := a.shownVideo(); s != nil && s.v.Live == nil && !s.v.IsAlbum() {
 			return func(d time.Duration) { a.seek(s, s.at()+d) }
 		}
 	case modeHongguo:
@@ -544,6 +614,13 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 		return
 	}
 	c.OnShortcut(ui.Shift, ui.KeySlash, func() { a.openSettings(settingsKeys) })
+	if s != nil && len(s.photos()) > 1 { // the seek keys go through a 图文 post's pictures
+		for id, d := range map[keyActionID]int{actSeekBack: -1, actSeekForward: 1} {
+			for _, k := range a.bound(id).combos {
+				c.OnShortcut(k.mods, k.key, func() { a.stepPhoto(s, d) })
+			}
+		}
+	}
 	for id := range actCount {
 		run, in := keyActions[id].run, keyActions[id].scope
 		if run == nil || in != scopePlayer && in != scope {
@@ -640,23 +717,41 @@ func (a *app) liveShowing() bool {
 	return a.biliLivePlaying() || a.tvLivePlaying()
 }
 
+// albumShowing reports whether the player showing shows a 图文 post,
+// which has no speed.
+func (a *app) albumShowing() bool {
+	s := a.shownVideo()
+	return s != nil && s.v.IsAlbum()
+}
+
+// noSpeed says why the speed keys do nothing here, if they do nothing.
+func (a *app) noSpeed() bool {
+	switch {
+	case a.liveShowing():
+		a.indicate("直播不能调倍速", "")
+	case a.albumShowing():
+		a.indicate("图文不能调倍速", "")
+	default:
+		return false
+	}
+	return true
+}
+
 // nudgeSpeed plays a 调速步进 faster (sign 1) or slower (-1).
 func (a *app) nudgeSpeed(sign int) {
-	if a.liveShowing() {
-		a.indicate("直播不能调倍速", "")
+	if a.noSpeed() {
 		return
 	}
-	a.setSpeed(max(minSpeed, a.playSpeed()+float64(sign)*a.playSpeedStep()))
+	a.keySpeed(max(minSpeed, a.playSpeed()+float64(sign)*a.playSpeedStep()))
 	a.indicate("倍速", fmt.Sprintf("%gx", a.playSpeed()))
 }
 
 // resetSpeed plays at 1x again.
 func (a *app) resetSpeed() {
-	if a.liveShowing() {
-		a.indicate("直播不能调倍速", "")
+	if a.noSpeed() {
 		return
 	}
-	a.setSpeed(1)
+	a.keySpeed(1)
 	a.indicate("倍速", "1x")
 }
 
@@ -669,9 +764,9 @@ func (a *app) nudgeVolume(d float64) {
 // indicatorFade is how long the stage's indicator takes to fade out.
 const indicatorFade = time.Second
 
-// indicator is a value a key just set, shown in the middle of the stage as
-// Global Speed shows a page's video speed: large, and fading out as it
-// grows a little (#26). Pressing again shows the new value from the start.
+// indicator is a value a key just set, shown at the stage's top left as
+// Global Speed shows a page's video speed, fading out as it grows a little
+// (#26). Pressing again shows the new value from the start.
 type indicator struct {
 	label, value string    // as "倍速" "1.25x"; a message has no value
 	at           time.Time // when a stage first drew it; zero before
@@ -683,8 +778,9 @@ func (a *app) indicate(label, value string) {
 	a.indicator = indicator{label: label, value: value, fresh: true}
 }
 
-// stageIndicator draws the indicator in the middle of the stage it is
-// called in, clear of the stage's top bar, controls and subtitles.
+// stageIndicator draws the indicator at the top left of the stage it is
+// called in, below the stage's top bar and the window's buttons, where it
+// keeps off the subject of the picture.
 func (a *app) stageIndicator(c *ui.Context) {
 	in := &a.indicator
 	if in.label == "" {
@@ -701,12 +797,12 @@ func (a *app) stageIndicator(c *ui.Context) {
 	}
 	c.AnimationFrame()
 	p *= p // ease in: slow to start fading, as Global Speed's
-	ui.Column(c.Key("stage-indicator")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().ZIndex(20).Children(func() {
+	ui.Row(c.Key("stage-indicator")).Absolute().Top(56).Left(20).PassThrough().ZIndex(20).Children(func() {
 		// About the size of boostBadge's pill, so it says the value without
 		// taking the eye from the video.
 		ui.Row(c).AlignItems(ui.Baseline).Gap(6).PaddingY(6).PaddingX(14).Radius(100).
 			Background(ui.RGBA(0, 0, 0, 0.65)).Border(1, white.Alpha(0.2)). // over a white picture, 4.8:1 for the label
-			Opacity(1-p).Scale(0.97+0.06*p, 0.97+0.06*p).TransformOrigin(0.5, 0.5).Children(func() {
+			Opacity(1-p).Scale(0.97+0.06*p, 0.97+0.06*p).TransformOrigin(0, 0.5).Children(func() {
 			if in.value == "" {
 				ui.Text(c, in.label).FontSize(13).FontWeight(600).TextColor(white)
 				return

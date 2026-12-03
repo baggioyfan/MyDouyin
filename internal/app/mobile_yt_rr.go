@@ -172,7 +172,7 @@ func (a *app) mobileYTList(c *ui.Context, l *mobList, st *ui.ScrollState, loadin
 		if more && !loading && st != nil && st.Y > float32(l.pages)*1400 {
 			mobileFetch(a, l, cursor, fetch)
 		}
-		mobileGrid(c, items, im, st)
+		mobileGrid(c, items, im, st, mobileShapeFor(a.mode))
 	}
 }
 

@@ -35,10 +35,26 @@ const (
 	NativeAvailable = false
 	// PreferH264 asks the stream pickers for H.264, which every phone decodes.
 	PreferH264 = true
+
+	// How a live FLV's first HLS playlist starts (flv_fmp4.go, #41). The two
+	// desktop players need different answers -- AVPlayer wants 2 s held after
+	// the start point, Media Foundation wants 3 s of segments behind it -- and
+	// a phone is not one of them: Android's HLS reader wants a few segments to
+	// fill its buffer and can start at the edge, so it takes Media
+	// Foundation's numbers, which is also the lower latency of the two.
+	fragStartBack = 3000 // ms: start 3 s behind the newest keyframe
+	fragStartHold = 0    // ms: publish as soon as there is a fragment
 )
 
 // ErrNoSystemPlayer is what every decoder here answers with.
 var ErrNoSystemPlayer = errors.New("media: this platform plays video through its own player, not through internal/media")
+
+// SupportsHEVCHardware and SupportsAV1Hardware are what the stream pickers ask
+// before offering a codec at all. This package cannot probe a phone's decoders
+// -- it does not own the player -- and PreferH264 above already asks for H.264,
+// which every phone decodes: answer no rather than guess yes.
+func SupportsHEVCHardware() bool { return false }
+func SupportsAV1Hardware() bool  { return false }
 
 // Live is the desktop player's handle. On a phone nothing opens one.
 type Live struct{}
@@ -135,6 +151,26 @@ func (a *AudioDecoder) Len() int64                  { return 0 }
 func (a *AudioDecoder) SetPosition(int64) error     { return ErrNoSystemPlayer }
 func (a *AudioDecoder) Read([]float32) (int, error) { return 0, ErrNoSystemPlayer }
 func (a *AudioDecoder) Close() error                { return nil }
+
+// Music is a 图文 post's music (album.go). Windows and macOS play it through
+// their own audio stack; a phone's player would own it, but nothing here has
+// one, so opening it says so and the slideshow shows silent.
+type Music struct{}
+
+func OpenMusic(context.Context, string, StreamOptions, time.Duration, time.Duration) (*Music, error) {
+	return nil, ErrNoSystemPlayer
+}
+
+func (m *Music) Play()                   {}
+func (m *Music) Pause()                  {}
+func (m *Music) Playing() bool           { return false }
+func (m *Music) SetMuted(bool)           {}
+func (m *Music) SetVolume(float64)       {}
+func (m *Music) SetLoudnessNorm(bool)    {}
+func (m *Music) Position() time.Duration { return 0 }
+func (m *Music) Duration() time.Duration { return 0 }
+func (m *Music) Err() error              { return ErrNoSystemPlayer }
+func (m *Music) Close()                  {}
 
 // WarmVideo is a stream preloaded ahead of a tap. The phone's player does its
 // own buffering, so this keeps the call shape and nothing else.

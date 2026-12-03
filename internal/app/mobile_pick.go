@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"strconv"
 	"sync"
 	"time"
 
@@ -87,45 +86,31 @@ func (a *app) mobilePickView(c *ui.Context, p *mobPickPage) {
 	im := a.mobileImages()
 	title, sub, cover, eps, loading, errMsg := p.snapshot()
 	ui.Box(c.Key("mob-pick-page")).Width(mob.w).Grow(1).Children(func() {
-		ui.Scroll(c.Key("mob-pick")).Grow(1).Padding(18, 62).Gap(14).Children(func() {
-			ui.Row(c).Gap(14).AlignItems(ui.Start).Children(func() {
-				ui.Box(c).Size(96, 128).Radius(10).Clip().Background(pal.well).Children(func() {
+		ui.Scroll(c.Key("mob-pick")).Grow(1).Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
+			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
+				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(10)).Clip().Background(pal.well).Children(func() {
 					if cover != "" {
 						mobileCover(c, cover, im)
 					}
 				})
-				ui.Column(c).Grow(1).Gap(6).Children(func() {
-					ui.Text(c, title).FontSize(19).FontWeight(600).
+				ui.Column(c).Grow(1).Gap(mobS(6)).Children(func() {
+					ui.Text(c, title).FontSize(mobS(19)).FontWeight(600).
 						TextColor(pal.strong).MaxLines(3)
 					if sub != "" {
-						ui.Text(c, sub).FontSize(12).TextColor(pal.muted).MaxLines(2)
+						ui.Text(c, sub).FontSize(mobS(12)).TextColor(pal.muted).MaxLines(2)
 					}
 				})
 			})
 			switch {
 			case loading:
-				ui.Text(c, "正在读取选集…").FontSize(12).TextColor(pal.faint)
+				ui.Text(c, "正在读取选集…").FontSize(mobS(12)).TextColor(pal.faint)
 			case errMsg != "":
-				ui.Text(c, errMsg).FontSize(12).TextColor(pal.accent).MaxLines(4)
+				ui.Text(c, errMsg).FontSize(mobS(12)).TextColor(pal.accent).MaxLines(4)
 			case len(eps) > 1:
-				ui.Text(c, "选集").FontSize(14).FontWeight(600).TextColor(pal.strong)
-				ui.Row(c).Wrap().Gap(8).Children(func() {
-					for i := range eps {
-						idx := i
-						label := eps[i].label
-						if label == "" {
-							label = strconv.Itoa(idx + 1)
-						}
-						ui.Row(c.Key("mob-pick-ep-"+strconv.Itoa(idx))).Size(56, 42).
-							Radius(9).AlignItems(ui.Center).Justify(ui.Center).
-							Background(pal.raised).Border(1, pal.hairline).
-							OnClick(func() {
-								if eps[idx].play != nil {
-									eps[idx].play()
-								}
-							}).Children(func() {
-							ui.Text(c, label).FontSize(13).TextColor(pal.text)
-						})
+				ui.Text(c, "选集").FontSize(mobS(14)).FontWeight(600).TextColor(pal.strong)
+				mobilePageEpGrid(c, "mob-pick-ep", eps, -1, 5, func(idx int) {
+					if eps[idx].play != nil {
+						eps[idx].play()
 					}
 				})
 			}

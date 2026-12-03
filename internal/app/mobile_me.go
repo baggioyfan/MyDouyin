@@ -150,16 +150,16 @@ func (a *app) mobileAuthOf(mode appMode) mobileAuth {
 // the 追剧 the phone keeps for 红果.
 func (a *app) mobileAccountPage(c *ui.Context) {
 	au := a.mobileAuthOf(a.mode)
-	ui.Scroll(c.Key("mob-me")).Grow(1).Padding(18, 64).Gap(16).Children(func() {
-		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(56, 56).Radius(28).Clip().Background(pal.raised).
+	ui.Scroll(c.Key("mob-me")).Grow(1).Padding(mobS(18), mobS(64)).Gap(mobS(16)).Children(func() {
+		ui.Row(c).Gap(mobS(14)).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(mobS(56), mobS(56)).Radius(mobS(28)).Clip().Background(pal.raised).
 				Children(func() {
 					if au.avatar != "" {
 						mobileCover(c, au.avatar, a.mobileImages())
 					}
 				})
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, au.name).FontSize(17).FontWeight(600).
+			ui.Column(c).Grow(1).Gap(mobS(4)).Children(func() {
+				ui.Text(c, au.name).FontSize(mobS(17)).FontWeight(600).
 					TextColor(pal.strong).MaxLines(1)
 				line := "免登录"
 				if au.open != nil {
@@ -171,11 +171,11 @@ func (a *app) mobileAccountPage(c *ui.Context) {
 						line += " · " + au.detail
 					}
 				}
-				ui.Text(c, line).FontSize(12).TextColor(pal.muted).MaxLines(1)
+				ui.Text(c, line).FontSize(mobS(12)).TextColor(pal.muted).MaxLines(1)
 			})
 		})
 		if au.open == nil {
-			ui.Text(c, au.note).FontSize(12.5).TextColor(pal.muted).MaxLines(4)
+			ui.Text(c, au.note).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(4)
 			return
 		}
 		if au.signedIn {
@@ -195,7 +195,7 @@ func (a *app) mobileAccountPage(c *ui.Context) {
 			return
 		}
 		if au.note != "" {
-			ui.Text(c, au.note).FontSize(12.5).TextColor(pal.muted).MaxLines(3)
+			ui.Text(c, au.note).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(3)
 		}
 		mobileAction(c, "登录", true, func() {
 			au.open()
@@ -210,9 +210,9 @@ func mobileAction(c *ui.Context, label string, primary bool, tap func()) {
 	if primary {
 		bg, ink = pal.accent, white
 	}
-	ui.Row(c.Key("mob-act-" + label)).Height(44).Radius(12).Background(bg).
+	ui.Row(c.Key("mob-act-" + label)).Height(mobS(44)).Radius(mobS(12)).Background(bg).
 		AlignItems(ui.Center).Justify(ui.Center).OnClick(tap).Children(func() {
-		ui.Text(c, label).FontSize(14).FontWeight(600).TextColor(ink)
+		ui.Text(c, label).FontSize(mobS(14)).FontWeight(600).TextColor(ink)
 	})
 }
 
@@ -251,8 +251,8 @@ func (a *app) mobileLoginSheet(c *ui.Context) {
 	}
 	ui.Column(c.Key("mob-login")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		Background(ui.Hex("#0C0C0E")).Children(func() {
-		ui.Row(c).Height(52).Padding(10, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Row(c.Key("mob-login-close")).Size(34, 34).Radius(17).
+		ui.Row(c).Height(mobS(52)).Padding(0, 10).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("mob-login-close")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
 				Background(ui.RGBA(255, 255, 255, 0.08)).AlignItems(ui.Center).
 				Justify(ui.Center).OnClick(func() {
 				if au.close != nil {
@@ -260,9 +260,9 @@ func (a *app) mobileLoginSheet(c *ui.Context) {
 				}
 				a.redraw()
 			}).Children(func() {
-				ui.Icon(c, iconClose).Size(15, 15).TextColor(mobRail)
+				ui.Icon(c, iconClose).Size(mobS(15), mobS(15)).TextColor(mobRail)
 			})
-			ui.Text(c, "登录 "+au.name).FontSize(15).FontWeight(600).
+			ui.Text(c, "登录 "+au.name).FontSize(mobS(15)).FontWeight(600).
 				TextColor(white).Grow(1)
 		})
 		if au.web {
@@ -270,16 +270,16 @@ func (a *app) mobileLoginSheet(c *ui.Context) {
 			return
 		}
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-			Gap(14).Padding(24, 0).Children(func() {
-			ui.Box(c).Size(232, 232).Padding(14).Radius(16).Background(white).
+			Gap(mobS(14)).Padding(0, 24).Children(func() {
+			ui.Box(c).Size(mobS(232), mobS(232)).Padding(14).Radius(mobS(16)).Background(white).
 				Center().Children(func() {
 				if au.qr != nil {
-					ui.Image(c, au.qr).Size(204, 204).Fit(ui.Contain)
+					ui.Image(c, au.qr).Size(mobS(204), mobS(204)).Fit(ui.Contain)
 				} else {
 					ui.Spinner(c).TextColor(ui.Hex("#6b7280"))
 				}
 			})
-			ui.Text(c, au.status).FontSize(13).TextColor(mobRail).
+			ui.Text(c, au.status).FontSize(mobS(13)).TextColor(mobRail).
 				TextAlign(ui.Center).MaxLines(3)
 		})
 	})

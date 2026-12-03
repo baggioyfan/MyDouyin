@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -143,8 +144,19 @@ func TestSeeThroughMenuAndSlider(t *testing.T) {
 	if !tt.HasText("透明度") || !tt.HasText("0%") {
 		t.Fatalf("settings 窗口 group: %q", tt.Texts())
 	}
-	if err := tt.Click("窗口透明度"); err != nil {
-		t.Fatal(err)
+	// Under the fold of a short window: scrolled to, as by hand.
+	page, _ := tt.Find("调速步进") // a row of the page, not of the player behind it
+	for i := 0; ; i++ {
+		err := tt.Click("窗口透明度")
+		if err == nil {
+			break
+		}
+		if i == 10 {
+			t.Fatal(err)
+		}
+		tt.Wheel(page.X, page.Y, 0, 120)
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
 	}
 	tt.Key(0, ui.KeyEnd)
 	tt.Frame()
@@ -283,6 +295,56 @@ func TestKeyBindingSettings(t *testing.T) {
 	if b, _ := os.ReadFile(file); strings.Contains(string(b), "keyBindings") || a.bound(actSpeedUp).name != "]" {
 		t.Fatalf("after 恢复默认: %s", b)
 	}
+
+	// Keys with ⌘ (Ctrl off macOS) can be bound, but for the window's and
+	// the system's own (#48).
+	tt.Scroll(550, 200, 0, -5000) // back to the top of 快捷键
+	tt.Advance(time.Second)
+	tt.Frame()
+	tvClickScrolled(t, a, tt, "修改清屏的快捷键")
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.Key1)
+	tt.Frame()
+	if !tt.HasText("留给了「窗口快捷键」") {
+		t.Fatalf("⌘1 while recording: %q", tt.Texts())
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyJ)
+	tt.Frame()
+	if a.keyRec != nil || a.bound(actClear).combos[0] != (keyCombo{ui.Cmd | ui.Shift, ui.KeyJ}) {
+		t.Fatalf("⌘⇧J while recording: 清屏 %q, %q", a.bound(actClear).name, tt.Texts())
+	}
+
+	// 老板键 has no key until one is bound, and only one another app's
+	// typing cannot need: with Ctrl, Alt or ⌘, or an F key.
+	if a.bound(actBoss).name != "未设置" {
+		t.Fatalf("老板键 by default: %q", a.bound(actBoss).name)
+	}
+	tvClickScrolled(t, a, tt, "修改老板键的快捷键")
+	tt.Frame()
+	tt.Key(0, ui.KeyB)
+	tt.Frame()
+	if a.keyRec == nil || !tt.HasText("老板键在别的程序里也生效") {
+		t.Fatalf("B for 老板键: %q", tt.Texts())
+	}
+	tt.Key(ui.Ctrl|ui.Alt, ui.KeyB)
+	tt.Frame()
+	if a.keyRec != nil || a.bound(actBoss).combos[0].accelerator() != "Ctrl+Alt+B" {
+		t.Fatalf("Ctrl+Alt+B for 老板键: %v", a.bound(actBoss).combos)
+	}
+	again := &app{}
+	again.loadSettings(file)
+	if again.bound(actBoss).name != a.bound(actBoss).name {
+		t.Fatalf("老板键 read back as %q", again.bound(actBoss).name)
+	}
+	tvClickScrolled(t, a, tt, "修改老板键的快捷键")
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	if a.keyRec != nil || a.bound(actBoss).name != "未设置" {
+		t.Fatalf("⌫ for 老板键: %q", a.bound(actBoss).name)
+	}
+	tvClickScrolled(t, a, tt, "恢复默认")
+	tt.Frame()
 
 	// Rebinding a global player key onto X must swap both Douyin's X and
 	// Hongguo's X so neither disjoint mode stays in conflict with it.

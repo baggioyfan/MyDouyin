@@ -149,8 +149,11 @@ func TestMobileTVEpLabels(t *testing.T) {
 		t.Errorf("label = %q, want the number when the site has no name", got)
 	}
 	long := "第十二集：他终于在雨中回头看了她一眼"
-	if got := mobileTVEpLabel(long, 0); len([]rune(got)) > 12 {
+	if got := mobileTVEpLabel(long, 0); len([]rune(got)) > mobEpLabelMax {
 		t.Errorf("label = %q, want it shortened to fit the sheet", got)
+	}
+	if got := mobileTVEpLabel("第3集", 2); got != "第3集" {
+		t.Errorf("label = %q, want the name kept, not cut to its number", got)
 	}
 }
 
@@ -177,5 +180,69 @@ func TestMobileTVSize(t *testing.T) {
 		if got := mobileTVSize(n); got != want {
 			t.Errorf("mobileTVSize(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+// TestMobileTVDrawerHasRoutesAndNames pins the player's panel for a title that
+// comes on two routes: one chip per route, the playing one marked, and the
+// site's own episode names as the words of the 选集 list.
+func TestMobileTVDrawerHasRoutesAndNames(t *testing.T) {
+	svc := newFakeTVService()
+	a, tv := mobileTVApp(t, svc)
+	site := tvTestSites[1]
+
+	pl, err := a.mobileTVResolveVod(context.Background(), tv, site, tvbox.Vod{ID: "v1", Title: "漫长的季节"}, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pl.lines) != 2 {
+		t.Fatalf("routes = %d, want the detail's two", len(pl.lines))
+	}
+	if pl.line != 1 || !pl.lines[1].cur || pl.lines[0].cur {
+		t.Errorf("line = %d, cur = %v/%v, want the second one marked", pl.line, pl.lines[0].cur, pl.lines[1].cur)
+	}
+	if got := pl.lines[0].label; got != "夸克原画" {
+		t.Errorf("route label = %q, want the site's own name for it", got)
+	}
+	if len(pl.eps) != 2 || pl.index != 1 {
+		t.Fatalf("episodes = %d at %d, want 2 at the second", len(pl.eps), pl.index)
+	}
+	if got := pl.eps[0].label; got != "第1集" {
+		t.Errorf("episode label = %q, want the site's own name", got)
+	}
+}
+
+// TestMobileTVResolveHitsFallsToNextSite pins the fallback the desktop's
+// player does: the copy a title starts on failing to answer hands the resolve
+// to the next one, and the copy that answered still carries every site as its
+// 片源 row, with itself marked -- so a dead site costs a moment, not a
+// question, and the way off it stays open.
+func TestMobileTVResolveHitsFallsToNextSite(t *testing.T) {
+	svc := newFakeTVService()
+	svc.detailFail = map[string]bool{"alist": true}
+	a, tv := mobileTVApp(t, svc)
+
+	hits := []tvbox.Vod{
+		{SiteKey: "alist", SiteName: "Alist T4", ID: "v1", Title: "漫长的季节"},
+		{SiteKey: "cms", SiteName: "量子CMS", ID: "v1", Title: "漫长的季节"},
+	}
+	pl, err := a.mobileTVResolveHits(context.Background(), tv, "漫长的季节", hits, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.source != "http://cdn/ep.m3u8" {
+		t.Errorf("source = %q, want the site that answered", pl.source)
+	}
+	if len(pl.sites) != 2 {
+		t.Fatalf("sites = %d, want both copies carried", len(pl.sites))
+	}
+	if !pl.sites[1].cur || pl.sites[0].cur {
+		t.Errorf("the answering copy must be the marked one: cur = %v/%v", pl.sites[0].cur, pl.sites[1].cur)
+	}
+	if pl.sites[0].label != "Alist T4" || pl.sites[1].label != "量子CMS" {
+		t.Errorf("labels = %q/%q, want the sites' own names", pl.sites[0].label, pl.sites[1].label)
+	}
+	if pl.altNext == nil {
+		t.Error("a multi-site title must offer the next copy when a stream will not play")
 	}
 }

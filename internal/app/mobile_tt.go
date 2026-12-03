@@ -27,9 +27,9 @@ var mobTT struct {
 
 	// 关注 and 直播 hold their own pager: each counts the pages it has taken,
 	// so leaving for another root and coming back must not restart the walk.
-	follow     mobList
+	follow      mobList
 	followPager mobPager
-	followPage dy.Pager[dy.Video]
+	followPage  dy.Pager[dy.Video]
 
 	live     mobList
 	liveSC   ui.ScrollState
@@ -82,8 +82,10 @@ func (a *app) mobileTTFeed(c *ui.Context) {
 		a.mobileLoading(c, "正在加载 TikTok 推荐…")
 		return
 	}
-	if idx := mobileStreamFeed(c, items, im, &mobTT.pager); more && !loading && cursor != "" &&
-		idx >= len(items)-3 {
+	if idx := a.mobileStreamFeed(c, items, im, &mobTT.pager, &mobFeed{
+		list: &mobTT.feed,
+		grow: a.mobileFeedGrow(&mobTT.feed, a.mobileTTFeedPage),
+	}); more && !loading && cursor != "" && idx >= len(items)-3 {
 		mobileFetch(a, &mobTT.feed, cursor, a.mobileTTFeedPage)
 	}
 }
@@ -131,8 +133,10 @@ func (a *app) mobileTTFollow(c *ui.Context) {
 		a.mobileLoading(c, "正在加载关注…")
 		return
 	}
-	if idx := mobileStreamFeed(c, items, im, &mobTT.followPager); more && !loading && cursor != "" &&
-		idx >= len(items)-3 {
+	if idx := a.mobileStreamFeed(c, items, im, &mobTT.followPager, &mobFeed{
+		list: &mobTT.follow,
+		grow: a.mobileFeedGrow(&mobTT.follow, a.mobileTTFollowPage),
+	}); more && !loading && cursor != "" && idx >= len(items)-3 {
 		mobileFetch(a, &mobTT.follow, cursor, a.mobileTTFollowPage)
 	}
 }
@@ -179,7 +183,7 @@ func (a *app) mobileTTLive(c *ui.Context) {
 		if more && !loading && mobTT.liveSC.Y > float32(mobTT.live.pages)*1400 {
 			mobileFetch(a, &mobTT.live, cursor, a.mobileTTLivePage)
 		}
-		mobileGrid(c, items, im, &mobTT.liveSC)
+		mobileGrid(c, items, im, &mobTT.liveSC, mobCovers169)
 	}
 }
 
@@ -211,18 +215,16 @@ func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 			badge = mobileClock(v.Duration)
 		}
 		ttKey := "tt-" + v.ID + "-" + strconv.Itoa(i)
+		play := a.mobileTTPlayable(ttKey, v)
 		items = append(items, mobileItem{
-			key:      ttKey,
-			cover:    mobileTTCover(v),
-			title:    v.Desc,
-			badge:    badge,
-			author:   mobileTTHandle(v.Author),
-			likes:    v.Likes,
-			comments: v.Comments,
-			collects: v.Collects,
-			shares:   v.Shares,
-			open:     a.mobileTTTap(ttKey, v),
-			warm:     a.mobileWarmStart(ttKey, a.mobileTTPlayable(ttKey, v)),
+			key:    ttKey,
+			cover:  mobileTTCover(v),
+			title:  v.Desc,
+			badge:  badge,
+			author: mobileTTHandle(v.Author),
+			open:   a.mobileTTTap(ttKey, v),
+			play:   play,
+			warm:   a.mobileWarmStart(ttKey, play),
 		})
 	}
 	return items
@@ -428,15 +430,15 @@ func mobileTTHandle(name string) string {
 // second one of the phone's own.
 func (a *app) mobileTTLogin(c *ui.Context, what string) {
 	ui.Column(c.Key("mob-tt-login")).Grow(1).AlignItems(ui.Center).
-		Justify(ui.Center).Gap(14).Padding(30, 0).Children(func() {
-		ui.Text(c, "还没登录 TikTok").FontSize(16).FontWeight(600).TextColor(pal.strong)
-		ui.Text(c, what).FontSize(12.5).TextColor(pal.muted).MaxLines(3).TextAlign(ui.Center)
-		ui.Row(c).Padding(22, 10).Radius(11).Background(pal.accent).
+		Justify(ui.Center).Gap(mobS(14)).Padding(0, 30).Children(func() {
+		ui.Text(c, "还没登录 TikTok").FontSize(mobS(16)).FontWeight(600).TextColor(pal.strong)
+		ui.Text(c, what).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(3).TextAlign(ui.Center)
+		ui.Row(c).Padding(mobS(22), mobS(10)).Radius(mobS(11)).Background(pal.accent).
 			OnClick(func() {
 				a.openTikTokLogin()
 				a.redraw()
 			}).Children(func() {
-			ui.Text(c, "登录").FontSize(13.5).FontWeight(600).TextColor(white)
+			ui.Text(c, "登录").FontSize(mobS(13.5)).FontWeight(600).TextColor(white)
 		})
 	})
 }

@@ -4,6 +4,7 @@ package app
 
 import (
 	"errors"
+	"log"
 	"time"
 
 	"github.com/egoist/mygo/plugins/videoplayer"
@@ -48,9 +49,18 @@ func (s *mobilePhoneSurface) view(c *ui.Context) ui.Element {
 }
 
 func (s *mobilePhoneSurface) toggle() {
-	if s.p.State().Playing {
+	st := s.p.State()
+	log.Printf("mobPlay toggle: playing=%v ready=%v pos=%v", st.Playing, st.Ready, st.Position)
+	if st.Playing {
 		s.p.Pause()
 		return
+	}
+	// A playlist that sat paused has no buffer where it stopped, and Play()
+	// alone does not make the platform fetch that place again: it waits, looks
+	// playing, and the picture never moves -- what a pause looked like it had
+	// broken for good. Asking for the second it stopped at makes it fetch.
+	if st.Ready && st.Position > 0 {
+		s.p.Seek(st.Position)
 	}
 	s.p.Play()
 }

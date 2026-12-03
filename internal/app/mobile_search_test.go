@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/bili"
+	"douyin/internal/tvbox"
 )
 
 // resetMobileSearch puts the field back to closed and empty, so one test's word
@@ -20,6 +21,7 @@ func resetMobileSearch(t *testing.T) {
 		mobSearch.query = ""
 		mobSearch.pager = nil
 		mobSearch.list.reset()
+		mobTVSearch.reset()
 	}
 	clear()
 	t.Cleanup(clear)
@@ -130,13 +132,83 @@ func TestMobileSearchBackClosesTheField(t *testing.T) {
 	}
 }
 
-// TestMobileSearchableBySource pins which sources offer the field. TVBox asks
-// its sites one at a time and needs a pick first, so it must not offer one.
+// TestMobileTVSearchMergesSites pins the phone's MyTV search: the field asks
+// every searchable site at once, and one series sold by two sites is one
+// poster carrying the count rather than two rows selling the same thing.
+func TestMobileTVSearchMergesSites(t *testing.T) {
+	resetMobileFrame(t)
+	resetMobileSearch(t)
+	savedW, savedH := mob.w, mob.h
+	t.Cleanup(func() { mob.w, mob.h = savedW, savedH })
+	mob.w, mob.h = 414, 800
+
+	svc := newFakeTVService()
+	svc.hits = []tvbox.SearchHit{
+		{SiteKey: "alist", SiteName: "Alist T4", Items: []tvbox.Vod{{ID: "1", Title: "漫长的季节", Year: "2023"}}},
+		{SiteKey: "cms", SiteName: "量子CMS", Items: []tvbox.Vod{
+			{ID: "9", Title: "漫长的季节", Year: "2023"},
+			{ID: "2", Title: "狂飙"},
+		}},
+	}
+	a, _ := mobileTVApp(t, svc)
+	mobSearch.mode, mobSearch.open = modeTVBox, true
+	mobSearch.query = "漫长的季节"
+
+	a.mobileSearchRun()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		// The answers land on the app's own queue, which a test has to turn
+		// itself: a window would.
+		for drained := false; !drained; {
+			select {
+			case fn := <-a.posted:
+				fn()
+			default:
+				drained = true
+			}
+		}
+		if !mobTVSearch.run && len(mobTVSearch.hits) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the subscription's sites were never asked: err=%q total=%d hits=%d run=%v",
+				mobTVSearch.err, mobTVSearch.total, len(mobTVSearch.hits), mobTVSearch.run)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	items := a.mobileTVSearchItems()
+	if len(items) != 2 {
+		t.Fatalf("posters = %d, want 2: one per title", len(items))
+	}
+	if items[0].title != "漫长的季节" {
+		t.Errorf("first poster = %q, want the series both sites had", items[0].title)
+	}
+	if !strings.Contains(items[0].desc, "2 个源") {
+		t.Errorf("desc = %q, want the count of sites that had it", items[0].desc)
+	}
+	if items[0].open == nil {
+		t.Error("a poster without a tap plays nothing")
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) { a.mobileSearchView(c) }, 414, 800)
+	tt.Frame()
+	if !mobileTextHas(tt, "2 个站") {
+		t.Fatalf("the page does not say how many sites answered: %v", tt.Texts())
+	}
+	if !mobileTextHas(tt, "漫长的季节") {
+		t.Fatalf("the poster is not on the page: %v", tt.Texts())
+	}
+}
+
+// TestMobileSearchableBySource pins which sources offer the field. TVBox has
+// one, but it runs through its own aggregation (mobileTVSearchStart) rather
+// than a paged call, so every source offers it.
 func TestMobileSearchableBySource(t *testing.T) {
 	for _, src := range mobileSources {
-		want := src.mode != modeTVBox
-		if got := mobileSearchable(src.mode); got != want {
-			t.Errorf("%s offers search = %v, want %v", src.label, got, want)
+		if got := mobileSearchable(src.mode); !got {
+			t.Errorf("%s offers search = %v, want true", src.label, got)
 		}
 	}
 }
@@ -161,5 +233,76 @@ func waitMobileSearchItems(t *testing.T, want int) {
 			t.Fatalf("the list never held %d items", want)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestMobileTVMergedPosterPlaysWithoutAsking pins what a tap on a poster with
+// two sites does: it plays, the way the desktop's tap does. The desktop picks
+// one copy -- the one watched before, else the fastest, else the first -- and
+// keeps the rest as the player's 片源; the phone used to stop the tap with a
+// list asking which site, a question a viewer cannot answer before hearing
+// which one answers.
+func TestMobileTVMergedPosterPlaysWithoutAsking(t *testing.T) {
+	resetMobileFrame(t)
+	resetMobileSearch(t)
+	savedW, savedH := mob.w, mob.h
+	t.Cleanup(func() { mob.w, mob.h = savedW, savedH })
+	mob.w, mob.h = 414, 800
+
+	svc := newFakeTVService()
+	svc.hits = []tvbox.SearchHit{
+		{SiteKey: "alist", SiteName: "Alist T4", Items: []tvbox.Vod{{ID: "1", Title: "沙丘"}}},
+		{SiteKey: "cms", SiteName: "量子CMS", Items: []tvbox.Vod{{ID: "2", Title: "沙丘"}}},
+	}
+	a, tv := mobileTVApp(t, svc)
+	mobSearch.mode, mobSearch.open = modeTVBox, true
+	mobSearch.query = "沙丘"
+
+	a.mobileSearchRun()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		for drained := false; !drained; {
+			select {
+			case fn := <-a.posted:
+				fn()
+			default:
+				drained = true
+			}
+		}
+		if !mobTVSearch.run && len(mobTVSearch.hits) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sites never answered: %q", mobTVSearch.err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	items := a.mobileTVSearchItems()
+	if len(items) != 1 {
+		t.Fatalf("posters = %d, want the two sites' copies merged into one", len(items))
+	}
+	if pick := mobileTVPickHit(tv, []tvbox.Vod{
+		{SiteKey: "alist", ID: "1"}, {SiteKey: "cms", ID: "2"},
+	}); pick != 0 {
+		t.Fatalf("pick = %d, want the first copy with no history and no probe", pick)
+	}
+	if err := tv.store.SaveHistory(tvbox.HistoryEntry{
+		SiteKey: "cms", VodID: "2", Title: "沙丘",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if pick := mobileTVPickHit(tv, []tvbox.Vod{
+		{SiteKey: "alist", ID: "1"}, {SiteKey: "cms", ID: "2"},
+	}); pick != 1 {
+		t.Fatalf("pick = %d, want the copy watched before", pick)
+	}
+
+	items[0].open()
+	mobPlay.mu.Lock()
+	open := mobPlay.open
+	mobPlay.mu.Unlock()
+	if !open {
+		t.Fatal("a tap on a poster must start the player, not ask which site first")
 	}
 }

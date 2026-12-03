@@ -25,6 +25,7 @@ const (
 	hgRootFilter
 	hgRootNew
 	hgRootTrack
+	hgRootFeed // 刷剧 (hg_feed.go)
 )
 
 func (r hgRootKind) title() string {
@@ -41,6 +42,8 @@ func (r hgRootKind) title() string {
 		return "上新"
 	case hgRootTrack:
 		return "追剧"
+	case hgRootFeed:
+		return "刷剧"
 	default:
 		return "引力场"
 	}
@@ -198,6 +201,13 @@ type hgApp struct {
 	discChannel string
 	discPages   map[string]*hgSeriesList
 
+	// 刷剧 (hg_feed.go)
+	feed     []hg.Series
+	feedIdx  int
+	feedSeen map[string]bool
+	feedNav  time.Time  // the last move to another drama
+	feedFrom hgRootKind // where Back from 刷剧 goes
+
 	// Rank
 	rankContent  string
 	rankBoard    string
@@ -267,6 +277,7 @@ func newHGApp(cfg hg.Config) *hgApp {
 		cfg:            cfg,
 		discChannel:    hgDiscoverChannels[0],
 		discPages:      map[string]*hgSeriesList{},
+		feedSeen:       map[string]bool{},
 		rankSeen:       map[string]bool{},
 		filterSelected: map[string]string{},
 		filterResult:   newHGSeriesList(),
@@ -409,12 +420,22 @@ func (a *app) hgPop() {
 	}
 	a.hg.stack[len(a.hg.stack)-1] = nil
 	a.hg.stack = a.hg.stack[:len(a.hg.stack)-1]
+	if a.hg.root == hgRootFeed && len(a.hg.stack) == 0 {
+		a.hg.root = a.hg.feedFrom
+	}
 }
 
 func (a *app) hgSelectRoot(r hgRootKind) {
 	h := a.ensureHG()
 	if h.player != nil {
 		a.hgStopPlayer()
+	}
+	if r == hgRootFeed {
+		if h.root == hgRootFeed {
+			h.feedIdx = len(h.feed) // 刷剧 again: another drama
+		} else {
+			h.feedFrom = h.root
+		}
 	}
 	if h.root != r {
 		h.closeStackPrefetch()
@@ -483,6 +504,8 @@ func (a *app) hgEnsureRootLoaded() {
 		}
 	case hgRootTrack:
 		// Local HistoryStore; read directly on render.
+	case hgRootFeed:
+		a.hgFeedEnsure()
 	}
 }
 
@@ -559,6 +582,12 @@ func (a *app) hgRetryIfErrored() {
 	case hgRootNew:
 		if h.newResult.err.Kind != hg.ErrKindNone {
 			a.hgLoadNewReleases(len(h.newResult.items) == 0)
+		}
+	case hgRootFeed:
+		for _, ch := range hgDiscoverChannels {
+			if l := h.discoverList(ch); l.err.Kind != hg.ErrKindNone {
+				a.hgLoadDiscover(ch, len(l.items) == 0)
+			}
 		}
 	}
 }

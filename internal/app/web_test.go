@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -75,11 +76,11 @@ func TestWatchedPiggybacksOnWarmWeb(t *testing.T) {
 	var told []string
 	a := &app{signedIn: true, posted: make(chan func(), 16)}
 	a.web.a = a
-	a.sendWatched = func(id, uid string) error { told = append(told, id+"/"+uid); return nil }
+	a.sendWatched = func(id, uid string, _ int) error { told = append(told, id+"/"+uid); return nil }
 
 	a.markWatched(dy.Video{ID: "v1", AuthorUID: "u1"})
-	if a.watchSending || len(a.watched) != 1 || a.watchTimer == nil {
-		t.Fatalf("cold queue: sending=%v waiting=%d timer=%v", a.watchSending, len(a.watched), a.watchTimer != nil)
+	if a.telling != nil || len(a.watched) != 1 || a.watchTimer == nil {
+		t.Fatalf("cold queue: sending=%v waiting=%d timer=%v", a.telling != nil, len(a.watched), a.watchTimer != nil)
 	}
 
 	a.web.v = &mygo.WebView{}
@@ -106,8 +107,8 @@ func TestWatchedPiggybacksOnWarmWeb(t *testing.T) {
 		}
 	}
 	<-done
-	if !a.watchSending || a.watchTimer != nil {
-		t.Fatalf("warm release did not flush watched: sending=%v timer=%v", a.watchSending, a.watchTimer != nil)
+	if a.telling == nil || a.watchTimer != nil {
+		t.Fatalf("warm release did not flush watched: sending=%v timer=%v", a.telling != nil, a.watchTimer != nil)
 	}
 	select {
 	case fn := <-a.posted:
@@ -122,8 +123,8 @@ func TestWatchedPiggybacksOnWarmWeb(t *testing.T) {
 	// Each send uses the page, which would keep it up as long as videos are
 	// watched: what comes after waits for the next batch.
 	a.markWatched(dy.Video{ID: "v2", AuthorUID: "u2"})
-	if a.watchSending || len(a.watched) != 1 || a.watchTimer == nil || len(told) != 1 {
-		t.Fatalf("watched while warm: sending=%v waiting=%d timer=%v told=%q", a.watchSending, len(a.watched), a.watchTimer != nil, told)
+	if a.telling != nil || len(a.watched) != 1 || a.watchTimer == nil || len(told) != 1 {
+		t.Fatalf("watched while warm: sending=%v waiting=%d timer=%v told=%q", a.telling != nil, len(a.watched), a.watchTimer != nil, told)
 	}
 }
 
@@ -375,5 +376,26 @@ func TestLoginJSDetectsSecondVerifyWithoutHookingNatives(t *testing.T) {
 	}
 	if !strings.Contains(captchaStateJS, `#uc-second-verify`) {
 		t.Fatalf("captchaStateJS missing #uc-second-verify")
+	}
+}
+
+func TestPageDoesNotReopenAfterCancel(t *testing.T) {
+	a := &app{posted: make(chan func(), 4)}
+	a.web.a = a
+	ctx, cancel := context.WithCancel(context.Background())
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.web.page(ctx)
+		done <- err
+	}()
+	// Simulate the UI goroutine cancelling ctx and destroying a.web right before
+	// running page's queued callback.
+	fn := <-a.posted
+	cancel()
+	fn()
+
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled page() = %v, want context.Canceled (must not reopen webview)", err)
 	}
 }

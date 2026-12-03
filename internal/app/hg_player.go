@@ -81,6 +81,7 @@ type hgPlayer struct {
 	series     hg.Series
 	episodes   []hg.Episode
 	seasons    []hg.Season
+	feed       bool // in 刷剧: the wheel and ↑/↓ move to another drama
 	epIdx      int
 	epGroup    int
 	drawerOpen bool
@@ -1509,9 +1510,9 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 			}
 		}
 		if ev.DY > 0 {
-			a.hgStepEpisode(1)
+			a.hgSwipe(1)
 		} else {
-			a.hgStepEpisode(-1)
+			a.hgSwipe(-1)
 		}
 		return true
 	})
@@ -1647,6 +1648,9 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 			ui.Row(c).Height(24).PaddingX(9).Radius(12).AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.16)).Children(func() {
 				ui.Text(c, fmt.Sprintf("第 %d 集", epNum)).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
 			})
+		}
+		if hp.feed {
+			ui.Text(c, "滚动或 ↑↓ 换一部").FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.7)).SingleLine()
 		}
 		if hp.series.ID != "" {
 			favLabel := onOff(fav, "已追剧", "追剧")
@@ -2126,7 +2130,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 			}
 			for _, tb := range tabs {
 				on := hp.drawerTab == tb.idx
-				b := ui.ButtonBase(c.Key("hg-dtab:"+tb.key)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tb.label)
+				b := ui.ButtonBase(c.Key("hg-dtab:" + tb.key)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tb.label)
 				b.Children(func() {
 					col := pal.muted
 					if on {

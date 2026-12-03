@@ -301,7 +301,7 @@ func (a *app) mobilePagedGrid(c *ui.Context, l *mobList, st *ui.ScrollState, loa
 		if more && !loading && st != nil && st.Y > float32(l.pages)*1400 {
 			mobileFetch(a, l, cursor, fetch)
 		}
-		mobileGrid(c, items, im, st)
+		mobileGrid(c, items, im, st, mobCovers43)
 	}
 }
 

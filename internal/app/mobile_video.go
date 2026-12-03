@@ -8,7 +8,7 @@ import (
 )
 
 // mobileSurface is what a stream plays through on the frame's platform. The
-// player above it (mobile_play.go) hands it a loopback URL from ExposeProxy and
+// player above it (mobile_play.go) hands it a loopback URL from our proxy and
 // from then on only asks it to play, pause and report.
 //
 // Two implementations, one per kind of platform: the system's own player on a

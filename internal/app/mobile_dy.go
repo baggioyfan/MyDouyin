@@ -41,8 +41,8 @@ var mobDY struct {
 // scrolled to, and the pager that takes the next page of it.
 type mobPickFeed struct {
 	list  mobList
-	pager mobPager             // where the feed's pages rest
-	walk  dy.Pager[dy.Video]   // the list's own walk, which counts its pages
+	pager mobPager           // where the feed's pages rest
+	walk  dy.Pager[dy.Video] // the list's own walk, which counts its pages
 }
 
 // mobileDYPickFeed is the held state of one list, made on first use.
@@ -101,8 +101,10 @@ func (a *app) mobileDYFeed(c *ui.Context) {
 		a.mobileLoading(c, "正在加载推荐…")
 		return
 	}
-	if idx := mobileStreamFeed(c, items, im, &mobDY.pager); more && !loading && cursor != "" &&
-		idx >= len(items)-3 {
+	if idx := a.mobileStreamFeed(c, items, im, &mobDY.pager, &mobFeed{
+		list: &mobDY.feed,
+		grow: a.mobileFeedGrow(&mobDY.feed, a.mobileDYFeedPage),
+	}); more && !loading && cursor != "" && idx >= len(items)-3 {
 		mobileFetch(a, &mobDY.feed, cursor, a.mobileDYFeedPage)
 	}
 }
@@ -139,8 +141,10 @@ func (a *app) mobileDYList(c *ui.Context, key, what string, mk func() dy.Pager[d
 		a.mobileLoading(c, "正在加载"+what+"…")
 		return
 	}
-	if idx := mobileStreamFeed(c, items, im, &pl.pager); more && !loading && cursor != "" &&
-		idx >= len(items)-3 {
+	if idx := a.mobileStreamFeed(c, items, im, &pl.pager, &mobFeed{
+		list: &pl.list,
+		grow: a.mobileFeedGrow(&pl.list, a.mobileDYListPage(pl, mk)),
+	}); more && !loading && cursor != "" && idx >= len(items)-3 {
 		mobileFetch(a, &pl.list, cursor, a.mobileDYListPage(pl, mk))
 	}
 }
@@ -188,18 +192,16 @@ func (a *app) mobileDYItems(vids []dy.Video) []mobileItem {
 			badge = mobileClock(v.Duration)
 		}
 		key := v.ID + "-" + strconv.Itoa(i)
+		play := a.mobileDYPlayable(key, v)
 		items = append(items, mobileItem{
-			key:      key,
-			cover:    cover,
-			title:    v.Desc,
-			badge:    badge,
-			author:   author,
-			likes:    v.Likes,
-			comments: v.Comments,
-			collects: v.Collects,
-			shares:   v.Shares,
-			open:     a.mobileDYPlayTap(key, v),
-			warm:     a.mobileWarmStart(key, a.mobileDYPlayable(key, v)),
+			key:    key,
+			cover:  cover,
+			title:  v.Desc,
+			badge:  badge,
+			author: author,
+			open:   a.mobileDYPlayTap(key, v),
+			play:   play,
+			warm:   a.mobileWarmStart(key, play),
 		})
 	}
 	return items
@@ -316,7 +318,7 @@ func (a *app) mobileDYLive(c *ui.Context) {
 		if more && !loading && mobDY.liveSC.Y > float32(mobDY.live.pages)*1400 {
 			mobileFetch(a, &mobDY.live, cursor, a.mobileDYLivePage)
 		}
-		mobileGrid(c, items, im, &mobDY.liveSC)
+		mobileGrid(c, items, im, &mobDY.liveSC, mobCovers169)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -511,5 +512,130 @@ func TestPlayURLAutoCapsSDRAndBuildsFallbacks(t *testing.T) {
 	}
 	if pbHDR.Quality != 125 || pbHDR.DASH.Video.Codecs != "hvc1.2.4.L153.90" || len(pbHDR.FallbackDASH) == 0 {
 		t.Fatalf("expected explicit 125 HDR + fallbacks, got qn=%d fb=%d", pbHDR.Quality, len(pbHDR.FallbackDASH))
+	}
+}
+
+// Dolby (E-AC-3 / Atmos) and Hi-Res FLAC are parsed and chosen where the
+// player carries them; Windows' muxed fMP4 bridge keeps to AAC.
+func TestPlayURLPicksDolbyAudioWhereCarried(t *testing.T) {
+	for _, c := range []struct {
+		name, dolby, flac string
+		want              int
+	}{
+		{"dolby and flac", `{"type":1,"audio":[{"id":30250,"baseUrl":"https://upos.bilivideo.com/dolby.m4s","bandwidth":448000,"codecs":"ec-3","SegmentBase":{"Initialization":"0-700","indexRange":"701-900"}}]}`,
+			`{"display":true,"audio":{"id":30251,"baseUrl":"https://upos.bilivideo.com/flac.m4s","bandwidth":1500000,"codecs":"fLaC","SegmentBase":{"Initialization":"0-700","indexRange":"701-900"}}}`, 30250},
+		{"flac only", `{"type":0,"audio":null}`,
+			`{"display":true,"audio":{"id":30251,"baseUrl":"https://upos.bilivideo.com/flac.m4s","bandwidth":1500000,"codecs":"fLaC","SegmentBase":{"Initialization":"0-700","indexRange":"701-900"}}}`, 30251},
+		{"neither", `null`, `{"display":false,"audio":null}`, 30280},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"code":0,"result":{"video_info":{"quality":80,"timelength":60000,"accept_quality":[80],
+				"dash":{"duration":60,
+					"video":[{"id":80,"baseUrl":"https://upos.bilivideo.com/v.m4s","bandwidth":3000000,"codecs":"avc1.640032","codecid":7,"width":1920,"height":1080,"SegmentBase":{"Initialization":"0-999","indexRange":"1000-1500"}}],
+					"audio":[{"id":30280,"baseUrl":"https://upos.bilivideo.com/a192.m4s","bandwidth":192000,"codecs":"mp4a.40.2","SegmentBase":{"Initialization":"0-600","indexRange":"601-900"}}],
+					"dolby":` + c.dolby + `,"flac":` + c.flac + `}}}}`))
+		}))
+		cl := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client()})
+		cl.SetSession(Session{SESSDATA: "s", BiliJCT: "j", Account: Account{MID: 77, VIPType: 2}})
+		pb, err := cl.PGCPlayURL(context.Background(), 1, 2, 0)
+		srv.Close()
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		want := c.want
+		if runtime.GOOS == "windows" {
+			want = 30280
+		}
+		if pb.DASH == nil || pb.DASH.Audio == nil || pb.DASH.Audio.ID != want {
+			t.Fatalf("%s: audio %+v, want id %d", c.name, pb.DASH, want)
+		}
+		for _, fb := range pb.FallbackDASH {
+			if fb.Audio == nil || fb.Audio.ID != want {
+				t.Fatalf("%s: a fallback plays audio %+v, want id %d", c.name, fb.Audio, want)
+			}
+		}
+	}
+}
+
+func TestPlayURLPreferH264AutoSkipsHEVCOnly4K(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/pgc/player/web/v2/playurl" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":0,"result":{"video_info":{
+			"quality":120,"timelength":120000,
+			"accept_quality":[120,116,80],
+			"accept_description":["超清 4K","高清 1080P60","高清 1080P"],
+			"dash":{
+				"duration":120,
+				"video":[
+					{"id":120,"baseUrl":"https://upos.bilivideo.com/4k_hvc1.m4s","bandwidth":9000000,"codecs":"hvc1.1.6.L153.90","codecid":12,"width":3840,"height":2160,"SegmentBase":{"Initialization":"0-999","indexRange":"1000-1500"}},
+					{"id":116,"baseUrl":"https://upos.bilivideo.com/1080p60_hvc1.m4s","bandwidth":6000000,"codecs":"hvc1.1.6.L123.90","codecid":12,"width":1920,"height":1080,"SegmentBase":{"Initialization":"0-999","indexRange":"1000-1500"}},
+					{"id":80,"baseUrl":"https://upos.bilivideo.com/1080p_hvc1.m4s","bandwidth":2500000,"codecs":"hvc1.1.6.L120.90","codecid":12,"width":1920,"height":1080,"SegmentBase":{"Initialization":"0-999","indexRange":"1000-1500"}},
+					{"id":80,"baseUrl":"https://upos.bilivideo.com/1080p_avc1.m4s","bandwidth":3000000,"codecs":"avc1.640032","codecid":7,"width":1920,"height":1080,"SegmentBase":{"Initialization":"0-999","indexRange":"1000-1500"}}
+				],
+				"audio":[
+					{"id":30280,"baseUrl":"https://upos.bilivideo.com/a192.m4s","bandwidth":192000,"codecs":"mp4a.40.2","SegmentBase":{"Initialization":"0-600","indexRange":"601-900"}}
+				]
+			}
+		}}}`))
+	}))
+	defer srv.Close()
+
+	c := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client(), PreferH264: true})
+	c.SetSession(Session{SESSDATA: "s", BiliJCT: "j", Account: Account{MID: 77, VIPType: 2}})
+
+	// Auto mode (qn=0) with PreferH264 must skip HEVC-only 4K/1080P60 and pick 1080P AVC.
+	pbAuto, err := c.PGCPlayURL(context.Background(), 1, 2, 0)
+	if err != nil {
+		t.Fatalf("PGCPlayURL(auto): %v", err)
+	}
+	if pbAuto.DASH == nil || pbAuto.Quality != 80 || pbAuto.DASH.Video.CodecID != 7 || pbAuto.DASH.Video.Codecs != "avc1.640032" {
+		t.Fatalf("PreferH264 auto should pick 1080P AVC, got qn=%d dash=%+v", pbAuto.Quality, pbAuto.DASH)
+	}
+
+	// Explicit 4K (qn=120) honors user request for 4K HEVC while keeping 1080P AVC in FallbackDASH.
+	pb4K, err := c.PGCPlayURL(context.Background(), 1, 2, 120)
+	if err != nil {
+		t.Fatalf("PGCPlayURL(120): %v", err)
+	}
+	if pb4K.DASH == nil || pb4K.Quality != 120 || pb4K.DASH.Video.CodecID != 12 {
+		t.Fatalf("explicit qn=120 should pick 4K HEVC, got qn=%d dash=%+v", pb4K.Quality, pb4K.DASH)
+	}
+	has1080AVC := false
+	for _, fb := range pb4K.FallbackDASH {
+		if fb.Video.ID == 80 && fb.Video.CodecID == 7 {
+			has1080AVC = true
+			break
+		}
+	}
+	if !has1080AVC {
+		t.Fatalf("explicit qn=120 missing 1080P AVC in FallbackDASH: %+v", pb4K.FallbackDASH)
+	}
+}
+
+func TestScoreLiveStream(t *testing.T) {
+	// Windows HEVC-only live room: fmp4 > flv > ts (never unplayable HEVC-in-MPEG-TS).
+	winHEVCFMP4 := scoreLiveStream("windows", "http_hls", "fmp4", "hevc")
+	winHEVCFLV := scoreLiveStream("windows", "http_stream", "flv", "hevc")
+	winHEVCTS := scoreLiveStream("windows", "http_hls", "ts", "hevc")
+	if !(winHEVCFMP4 > winHEVCFLV && winHEVCFLV > winHEVCTS) {
+		t.Fatalf("windows HEVC-only ordering wrong: fmp4=%d flv=%d ts=%d", winHEVCFMP4, winHEVCFLV, winHEVCTS)
+	}
+
+	// Windows AVC+HEVC live room: ts/avc > fmp4/avc > fmp4/hevc > ts/hevc.
+	winAVCTS := scoreLiveStream("windows", "http_hls", "ts", "avc")
+	winAVCFMP4 := scoreLiveStream("windows", "http_hls", "fmp4", "avc")
+	if !(winAVCTS > winAVCFMP4 && winAVCFMP4 > winHEVCFMP4 && winHEVCFMP4 > winHEVCTS) {
+		t.Fatalf("windows AVC+HEVC ordering wrong: ts/avc=%d fmp4/avc=%d fmp4/hevc=%d ts/hevc=%d",
+			winAVCTS, winAVCFMP4, winHEVCFMP4, winHEVCTS)
+	}
+
+	// macOS: fmp4/avc > ts/avc.
+	macAVCFMP4 := scoreLiveStream("darwin", "http_hls", "fmp4", "avc")
+	macAVCTS := scoreLiveStream("darwin", "http_hls", "ts", "avc")
+	if !(macAVCFMP4 > macAVCTS) {
+		t.Fatalf("darwin ordering wrong: fmp4/avc=%d ts/avc=%d", macAVCFMP4, macAVCTS)
 	}
 }

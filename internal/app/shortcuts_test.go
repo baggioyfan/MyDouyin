@@ -171,10 +171,17 @@ func TestSpeedKeys(t *testing.T) {
 	// The stage's indicator: its label alone, the speed button's being "倍速：…".
 	says := func(value string) bool { return tt.HasText("倍速") && tt.HasText(value) }
 
+	before := a.speedBits.Load()
 	for range 3 {
 		tt.Key(0, ui.KeyBracketRight)
 		tt.Frame()
 	}
+	// The indicator says each press at once; the players wait for the last.
+	if a.speed != 1.3 || a.speedBits.Load() != before || !says("1.3x") {
+		t.Fatalf("] ×3 by 0.1, pressing: %gx, players at %gx", a.speed, math.Float64frombits(a.speedBits.Load()))
+	}
+	time.Sleep(speedSettle)
+	tt.Frame()
 	if a.speed != 1.3 || math.Float64frombits(a.speedBits.Load()) != 1.3 || !says("1.3x") {
 		t.Fatalf("] ×3 by 0.1: %gx, texts %q", a.speed, tt.Texts())
 	}
@@ -223,6 +230,14 @@ func TestSpeedKeysMyTV(t *testing.T) {
 	}
 	fp.mu.Lock()
 	got := fp.speed
+	fp.mu.Unlock()
+	if got != 1 {
+		t.Fatalf("[ ×2 in MyTV, pressing: player at %g; want 1 until the presses stop", got)
+	}
+	time.Sleep(speedSettle)
+	tt.Frame()
+	fp.mu.Lock()
+	got = fp.speed
 	fp.mu.Unlock()
 	if a.speed != 0.5 || got != 0.5 {
 		t.Fatalf("[ ×2 in MyTV: speed %g, player at %g; want 0.5", a.speed, got)

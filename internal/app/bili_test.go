@@ -236,7 +236,7 @@ func (s *stubBiliService) ResolveShortLink(ctx context.Context, rawURL string) (
 	}
 	return rawURL, nil
 }
-func (s *stubBiliService) MediaClient() *http.Client                          { return nil }
+func (s *stubBiliService) MediaClient() *http.Client { return nil }
 
 func (s *stubBiliService) LoggedIn() bool {
 	s.mu.Lock()
@@ -1884,7 +1884,9 @@ func TestBiliHistoryTwoColumnsResumes(t *testing.T) {
 		{Video: bili.Video{AID: 2, BVID: "BV1hs0000002", CID: 12, Title: "看完了的视频", Duration: 5 * time.Minute}, Progress: -1, Business: "archive"},
 	}
 	svc := &stubBiliService{loggedIn: true, account: bili.Account{MID: 1, Name: "我"},
-		historyFn: func(context.Context, bili.HistoryCursor) (bili.HistoryPage, error) { return bili.HistoryPage{Items: items}, nil }}
+		historyFn: func(context.Context, bili.HistoryCursor) (bili.HistoryPage, error) {
+			return bili.HistoryPage{Items: items}, nil
+		}}
 	a, tt, _ := newBiliTestApp(t, svc)
 	a.switchMode(modeBili)
 	tt.SetSize(1620, 900)
