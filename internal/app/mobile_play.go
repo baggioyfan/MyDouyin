@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"sort"
 	"strconv"
@@ -49,6 +50,16 @@ type mobilePlayable struct {
 	// shows no switch rather than one that cannot do anything.
 	lines []mobLineRef
 	line  int
+
+	// sites are the other copies of this title on other TVBox sites, the
+	// desktop player's 片源 row: a copy that answers badly is one tap away
+	// rather than a trip back to the poster that started it.
+	sites []mobLineRef
+
+	// altNext is what to try when the stream that was opened will not play:
+	// the next copy's resolve, which walks its own candidates in turn. nil
+	// for a title with one copy.
+	altNext func()
 
 	// qualities are the definitions this stream is offered in, the best first,
 	// and quality is the one it was resolved at. requal resolves the same thing
@@ -119,7 +130,12 @@ var mobPlay struct {
 	ep     int
 	lines  []mobLineRef
 	line   int
-	drawer bool // the 选集 sheet is up
+	sites  []mobLineRef // 片源: the title's other copies on other sites
+	drawer bool         // the 选集 sheet is up
+
+	// altNext is the next copy to try when this one will not play, kept so a
+	// failed stream hands itself to the next site rather than dead-ending.
+	altNext func()
 
 	// queue is the feed the video was opened from, when one was: a swipe on
 	// the video walks it. A single video played from a page of its own leaves
@@ -374,6 +390,9 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 		mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
 		mobPlay.lines, mobPlay.line = nil, 0
 	}
+	// The next copy, if any, rides with the resolve that answers: an older
+	// one belongs to the playback that just ended.
+	mobPlay.sites, mobPlay.altNext = nil, nil
 	mobPlay.qualOpen, mobPlay.rateOpen = false, false
 	mobPlay.advancing = false
 	mobPlay.mu.Unlock()
@@ -440,6 +459,7 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 			if pl.lines != nil {
 				mobPlay.lines, mobPlay.line = pl.lines, pl.line
 			}
+			mobPlay.sites, mobPlay.altNext = pl.sites, pl.altNext
 			mobPlay.qualities, mobPlay.quality = pl.qualities, pl.quality
 			mobPlay.requal = pl.requal
 			mobPlay.mu.Unlock()
@@ -603,7 +623,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 	loading, errMsg, url := mobPlay.loading, mobPlay.err, mobPlay.url
 	surf, title, sub := mobPlay.surface, mobPlay.title, mobPlay.sub
 	episodes, ep, drawer := mobPlay.eps, mobPlay.ep, mobPlay.drawer
-	lines := mobPlay.lines
+	lines, sites, altNext := mobPlay.lines, mobPlay.sites, mobPlay.altNext
 	sheet := mobPlay.qualOpen || mobPlay.rateOpen
 	cover := mobPlay.cover
 	mobPlay.mu.Unlock()
@@ -681,7 +701,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			case loading:
 				a.mobileLoading(c, "正在解析播放地址…")
 			case errMsg != "":
-				a.mobilePlayFailed(c, errMsg)
+				a.mobilePlayFailed(c, errMsg, altNext)
 			default:
 				a.mobileLoading(c, "正在打开…")
 			}
@@ -725,8 +745,8 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			if surf != nil && showChrome {
 				a.mobilePlayFoot(c, surf, at, dur)
 			}
-			if drawer && (len(episodes) > 0 || len(lines) > 1) {
-				a.mobileEpisodeSheet(c, episodes, ep, lines)
+			if drawer && (len(episodes) > 0 || len(lines) > 1 || len(sites) > 1) {
+				a.mobileEpisodeSheet(c, episodes, ep, lines, sites)
 			}
 			_ = url
 		})
@@ -1194,18 +1214,33 @@ func mobileSeekLanded(bar ui.Element) (float64, bool) {
 
 // mobilePlayFailed is a stream that would not resolve, and the two ways out:
 // ask again, or leave.
-func (a *app) mobilePlayFailed(c *ui.Context, msg string) {
+// mobilePlayFailed is a stream that would not open, and the ways out: the
+// same one again, the title's next copy when it has one, or out of the
+// player. 换片源 is the desktop's auto-fallback, one tap later: it starts the
+// next copy's resolve, which walks its own candidates in turn, so the tap
+// does not stop to ask which site -- the question the tap on the poster no
+// longer asks either.
+func (a *app) mobilePlayFailed(c *ui.Context, msg string, altNext func()) {
 	ui.Column(c.Key("mob-play-err")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(14)).Padding(0, 30).Children(func() {
 		ui.Text(c, "播放失败").FontSize(mobS(15)).FontWeight(600).TextColor(white)
 		ui.Text(c, msg).FontSize(mobS(12)).TextColor(mobDim).MaxLines(4).TextAlign(ui.Center)
-		ui.Row(c).Gap(mobS(10)).Children(func() {
+		ui.Row(c).Gap(mobS(10)).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Padding(mobS(20), mobS(9)).Radius(mobS(10)).Background(pal.accent).
 				OnClick(func() {
 					a.mobilePlayRetry()
 				}).Children(func() {
 				ui.Text(c, "重试").FontSize(mobS(13)).TextColor(white)
 			})
+			if altNext != nil {
+				next := altNext
+				ui.Row(c).Padding(mobS(20), mobS(9)).Radius(mobS(10)).
+					Background(ui.RGBA(255, 255, 255, 0.14)).OnClick(func() {
+					next()
+				}).Children(func() {
+					ui.Text(c, "换片源").FontSize(mobS(13)).TextColor(white)
+				})
+			}
 			ui.Row(c).Padding(mobS(20), mobS(9)).Radius(mobS(10)).Background(ui.RGBA(255, 255, 255, 0.14)).
 				OnClick(func() {
 					a.mobilePlayClose()
@@ -1236,7 +1271,7 @@ func (a *app) mobilePlayRetry() {
 // and the episode playing marked. The words are the source's -- a site's own
 // episode names, a line's own name -- and the player only draws them and hands
 // a tap back, so a source gains both by filling a list.
-func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, lines []mobLineRef) {
+func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, lines, sites []mobLineRef) {
 	ui.Box(c.Key("mob-ep-veil")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		Background(ui.RGBA(0, 0, 0, 0.45)).OnClick(func() {
 		mobPlay.mu.Lock()
@@ -1286,6 +1321,43 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 					ui.Text(c, strconv.Itoa(len(episodes))+" 集").FontSize(mobS(12)).TextColor(mobDim)
 				}
 			})
+			// 片源: the same title's other copies on other TVBox sites, the
+			// desktop player's row of them. A copy that answers badly is one
+			// tap away, not a trip back to the poster that started this.
+			if len(sites) > 1 {
+				ui.Row(c).Height(mobS(18)).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf("片源 (%d)", len(sites))).FontSize(mobS(12)).TextColor(mobDim)
+				})
+				ui.ScrollHorizontal(c.Key("mob-site-row")).Height(mobileMenuH + 6).Gap(mobS(8)).
+					AlignItems(ui.Center).Children(func() {
+					for i := range sites {
+						idx := i
+						on := sites[i].cur
+						label := sites[i].label
+						if label == "" {
+							label = "来源 " + strconv.Itoa(i+1)
+						}
+						row := ui.Row(c.Key("mob-site-"+strconv.Itoa(i))).Height(mobileMenuH).
+							Padding(0, mobS(12)).Radius(mobS(7)).AlignItems(ui.Center).
+							Background(mobileMenuPlate)
+						if row.Pressed() {
+							row.Background(ui.RGBA(255, 255, 255, 0.08))
+						}
+						row.OnClick(func() {
+							if on {
+								return
+							}
+							if p := sites[idx].play; p != nil {
+								p()
+							}
+						}).Children(func() {
+							ui.Text(c, label).FontSize(mobS(13)).
+								FontWeight(onOff(on, 700, 500)).SingleLine().
+								TextColor(onOff(on, pal.accent, white))
+						})
+					}
+				})
+			}
 			// 播放源: the routes the same title comes on. One route is no
 			// choice, so it is left out rather than drawn as a single dead chip.
 			// The rows are the menu's own, scrolled sideways: a line names
@@ -1304,7 +1376,7 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 							label = "线路 " + strconv.Itoa(i+1)
 						}
 						row := ui.Row(c.Key("mob-line-"+strconv.Itoa(i))).Height(mobileMenuH).
-							Padding(mobS(12), 0).Radius(mobS(7)).AlignItems(ui.Center).
+							Padding(0, mobS(12)).Radius(mobS(7)).AlignItems(ui.Center).
 							Background(mobileMenuPlate)
 						if row.Pressed() {
 							row.Background(ui.RGBA(255, 255, 255, 0.08))

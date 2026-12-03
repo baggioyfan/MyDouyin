@@ -211,3 +211,38 @@ func TestMobileTVDrawerHasRoutesAndNames(t *testing.T) {
 		t.Errorf("episode label = %q, want the site's own name", got)
 	}
 }
+
+// TestMobileTVResolveHitsFallsToNextSite pins the fallback the desktop's
+// player does: the copy a title starts on failing to answer hands the resolve
+// to the next one, and the copy that answered still carries every site as its
+// 片源 row, with itself marked -- so a dead site costs a moment, not a
+// question, and the way off it stays open.
+func TestMobileTVResolveHitsFallsToNextSite(t *testing.T) {
+	svc := newFakeTVService()
+	svc.detailFail = map[string]bool{"alist": true}
+	a, tv := mobileTVApp(t, svc)
+
+	hits := []tvbox.Vod{
+		{SiteKey: "alist", SiteName: "Alist T4", ID: "v1", Title: "漫长的季节"},
+		{SiteKey: "cms", SiteName: "量子CMS", ID: "v1", Title: "漫长的季节"},
+	}
+	pl, err := a.mobileTVResolveHits(context.Background(), tv, "漫长的季节", hits, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pl.source != "http://cdn/ep.m3u8" {
+		t.Errorf("source = %q, want the site that answered", pl.source)
+	}
+	if len(pl.sites) != 2 {
+		t.Fatalf("sites = %d, want both copies carried", len(pl.sites))
+	}
+	if !pl.sites[1].cur || pl.sites[0].cur {
+		t.Errorf("the answering copy must be the marked one: cur = %v/%v", pl.sites[0].cur, pl.sites[1].cur)
+	}
+	if pl.sites[0].label != "Alist T4" || pl.sites[1].label != "量子CMS" {
+		t.Errorf("labels = %q/%q, want the sites' own names", pl.sites[0].label, pl.sites[1].label)
+	}
+	if pl.altNext == nil {
+		t.Error("a multi-site title must offer the next copy when a stream will not play")
+	}
+}

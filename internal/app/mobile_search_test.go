@@ -236,10 +236,13 @@ func waitMobileSearchItems(t *testing.T, want int) {
 	}
 }
 
-// TestMobileTVMergedPosterAsksForSource pins the other half of the merge: one
-// poster from two sites opens the source list instead of guessing, and the
-// list carries the sites themselves rather than their names alone.
-func TestMobileTVMergedPosterAsksForSource(t *testing.T) {
+// TestMobileTVMergedPosterPlaysWithoutAsking pins what a tap on a poster with
+// two sites does: it plays, the way the desktop's tap does. The desktop picks
+// one copy -- the one watched before, else the fastest, else the first -- and
+// keeps the rest as the player's 片源; the phone used to stop the tap with a
+// list asking which site, a question a viewer cannot answer before hearing
+// which one answers.
+func TestMobileTVMergedPosterPlaysWithoutAsking(t *testing.T) {
 	resetMobileFrame(t)
 	resetMobileSearch(t)
 	savedW, savedH := mob.w, mob.h
@@ -251,7 +254,7 @@ func TestMobileTVMergedPosterAsksForSource(t *testing.T) {
 		{SiteKey: "alist", SiteName: "Alist T4", Items: []tvbox.Vod{{ID: "1", Title: "沙丘"}}},
 		{SiteKey: "cms", SiteName: "量子CMS", Items: []tvbox.Vod{{ID: "2", Title: "沙丘"}}},
 	}
-	a, _ := mobileTVApp(t, svc)
+	a, tv := mobileTVApp(t, svc)
 	mobSearch.mode, mobSearch.open = modeTVBox, true
 	mobSearch.query = "沙丘"
 
@@ -279,11 +282,27 @@ func TestMobileTVMergedPosterAsksForSource(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("posters = %d, want the two sites' copies merged into one", len(items))
 	}
-	items[0].open()
-	if !mobTVSrc.open {
-		t.Fatal("a poster with two sites must ask which one to play")
+	if pick := mobileTVPickHit(tv, []tvbox.Vod{
+		{SiteKey: "alist", ID: "1"}, {SiteKey: "cms", ID: "2"},
+	}); pick != 0 {
+		t.Fatalf("pick = %d, want the first copy with no history and no probe", pick)
 	}
-	if len(mobTVSrc.hits) != 2 {
-		t.Fatalf("the source list holds %d, want 2", len(mobTVSrc.hits))
+	if err := tv.store.SaveHistory(tvbox.HistoryEntry{
+		SiteKey: "cms", VodID: "2", Title: "沙丘",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if pick := mobileTVPickHit(tv, []tvbox.Vod{
+		{SiteKey: "alist", ID: "1"}, {SiteKey: "cms", ID: "2"},
+	}); pick != 1 {
+		t.Fatalf("pick = %d, want the copy watched before", pick)
+	}
+
+	items[0].open()
+	mobPlay.mu.Lock()
+	open := mobPlay.open
+	mobPlay.mu.Unlock()
+	if !open {
+		t.Fatal("a tap on a poster must start the player, not ask which site first")
 	}
 }

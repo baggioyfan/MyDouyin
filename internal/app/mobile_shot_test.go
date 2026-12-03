@@ -28,6 +28,7 @@ func TestMobilePlayerShot(t *testing.T) {
 		mobPlay.mu.Lock()
 		mobPlay.open, mobPlay.surface, mobPlay.url = false, nil, ""
 		mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
+		mobPlay.lines, mobPlay.sites, mobPlay.altNext = nil, nil, nil
 		mobPlay.rateOpen, mobPlay.qualOpen = false, false
 		mobPlay.mu.Unlock()
 		mobPick = nil
@@ -36,12 +37,20 @@ func TestMobilePlayerShot(t *testing.T) {
 	a.posted = make(chan func(), 64)
 
 	eps := mobileSeriesRefs(24, func(int) {})
+	// Two other sites carried the same title: the 片源 row the desktop's
+	// player keeps, and the phone now does too.
+	sites := []mobLineRef{
+		{label: "量子资源", cur: true, play: func() {}},
+		{label: "光速资源", play: func() {}},
+		{label: "红牛资源", play: func() {}},
+	}
 	surf := &shotSurface{at: 42 * time.Second, dur: 6 * time.Minute, plays: true}
 	mobPlay.mu.Lock()
 	mobPlay.open, mobPlay.surface = true, surf
 	mobPlay.url = "loopback"
 	mobPlay.title, mobPlay.sub = "总裁的替嫁新娘", "第 12 集 · 06:00"
 	mobPlay.eps, mobPlay.ep, mobPlay.drawer = eps, 11, true
+	mobPlay.sites = sites
 	mobPlay.chrome, mobPlay.chromeAt = true, time.Now()
 	mobPlay.rate, mobPlay.rateOpen = 1.5, false
 	mobPlay.mu.Unlock()

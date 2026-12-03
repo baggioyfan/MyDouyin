@@ -40,6 +40,9 @@ type fakeTVService struct {
 	groups     []tvbox.LiveGroup
 	cues       []tvbox.SubtitleCue
 	loadedURLs []string
+	// detailFail marks sites whose Detail answers with an error, so a test
+	// can stage a dead source under a live one.
+	detailFail map[string]bool
 	catCalls   []string // tid|page|filters
 	playCalls  []string // flag|url
 	subFetches []string
@@ -234,6 +237,9 @@ func (f *fakeTVService) Detail(_ context.Context, site tvbox.Site, id string) (*
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.detailCalls = append(f.detailCalls, site.Key+"|"+id)
+	if f.detailFail[site.Key] {
+		return nil, errors.New("站挂了")
+	}
 	return f.detail, nil
 }
 func (f *fakeTVService) Search(context.Context, tvbox.Site, string, int) (*tvbox.PageResult, error) {

@@ -76,7 +76,6 @@ func (a *app) mobileSearchShow() {
 	mobSearch.list.reset()
 	mobSearch.scroll = ui.ScrollState{}
 	mobTVSearch.reset()
-	mobTVSrc.close()
 	a.redraw()
 }
 
@@ -86,7 +85,6 @@ func (a *app) mobileSearchHide() {
 	mobSearch.pager = nil
 	mobSearch.list.reset()
 	mobTVSearch.reset()
-	mobTVSrc.close()
 }
 
 // mobileSearchRun asks the source for what the field says. The list starts over
@@ -311,103 +309,22 @@ func (a *app) mobileSearchView(c *ui.Context) {
 			}
 		})
 		a.mobileSearchResults(c, src.label)
-		if mobSearch.mode == modeTVBox {
-			a.mobileTVSourceSheet(c, a.ensureTV())
-		}
 	})
 }
 
-// mobileTVSourceSheet is the list a merged poster opens when more than one
-// site had it: a site that cannot play the episode is a dead end, and the
-// phone has no detail page to fall back to, so the sources are the fallback.
-type mobTVSrcState struct {
-	open  bool
-	title string
-	hits  []tvbox.Vod
-}
-
-var mobTVSrc mobTVSrcState
-
-func (s *mobTVSrcState) close() { *s = mobTVSrcState{} }
-
-// mobileTVPlaySite plays one site's copy of a series. The site is looked up by
-// key rather than built from the hit: a Site needs its Type and API to ask for
-// a detail, and a hit only carries the key and the name.
-func (a *app) mobileTVPlaySite(t *tvApp, v tvbox.Vod) {
-	if t == nil {
-		return
-	}
-	site, ok := t.site(v.SiteKey)
-	if !ok {
-		a.toast = "这个来源已经不在订阅里了"
-		a.redraw()
-		return
-	}
-	a.mobileTVOpenVod(t, site, v)()
-}
-
-// mobileTVOpenMerged is what a tap on a poster does: play the one site that
-// had it, or ask which of them to play.
+// mobileTVOpenMerged is what a tap on a poster does. The desktop answers the
+// same tap by picking a copy and playing it -- the one watched before, else
+// the fastest site its probe measured, else the first -- and keeps the rest
+// as the player's 片源 row, where a site that answers badly is one tap away.
+// The phone did the picking first, which stopped a tap to ask a question the
+// desktop never asks, and offered no way back in if the pick refused to play.
 func (a *app) mobileTVOpenMerged(t *tvApp, g tvbox.MergedVod) func() {
 	return func() {
-		switch len(g.Hits) {
-		case 0:
+		if len(g.Hits) == 0 {
 			return
-		case 1:
-			a.mobileTVPlaySite(t, g.Hits[0])
-		default:
-			mobTVSrc.open = true
-			mobTVSrc.title = tvFirst(g.Title, "选一个来源")
-			mobTVSrc.hits = append([]tvbox.Vod(nil), g.Hits...)
-			a.redraw()
 		}
+		a.mobileTVPlayHits(t, tvFirst(g.Title, ""), g.Hits, -1)
 	}
-}
-
-// mobileTVSourceSheet draws the veil under the list and the list itself.
-func (a *app) mobileTVSourceSheet(c *ui.Context, t *tvApp) {
-	if !mobTVSrc.open {
-		return
-	}
-	ui.Box(c.Key("mob-tvsrc-veil")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-		Background(ui.RGBA(0, 0, 0, 0.55)).OnClick(func() {
-		mobTVSrc.close()
-		a.redraw()
-	})
-	ui.Column(c.Key("mob-tvsrc")).Absolute().Left(0).Right(0).Bottom(0).
-		Padding(14, 18).Gap(mobS(2)).Radius(mobS(18)).
-		Background(ui.Hex("#1B1B1F")).Children(func() {
-		ui.Text(c, mobTVSrc.title).FontSize(mobS(14)).FontWeight(600).TextColor(white).
-			MaxLines(1)
-		ui.Text(c, fmt.Sprintf("%d 个来源，点一个播放", len(mobTVSrc.hits))).
-			FontSize(mobS(11.5)).TextColor(mobDim)
-		ui.Box(c).Height(mobS(6))
-		// A subscription can have the same series on a dozen sites: the list
-		// scrolls inside a cap rather than running off the frame.
-		listH := float32(len(mobTVSrc.hits))*45 + 8
-		if cap := mob.h * 0.55; listH > cap {
-			listH = cap
-		}
-		ui.Scroll(c.Key("mob-tvsrc-list")).Height(listH).Children(func() {
-			for i, v := range mobTVSrc.hits {
-				idx := i
-				ui.Row(c.Key("mob-tvsrc-row-"+strconv.Itoa(idx))).Height(mobS(44)).Padding(0, 12).
-					Gap(mobS(8)).Radius(mobS(10)).AlignItems(ui.Center).Margin(0, 1).
-					Background(ui.RGBA(255, 255, 255, 0.05)).OnClick(func() {
-					v := mobTVSrc.hits[idx]
-					mobTVSrc.close()
-					a.mobileTVPlaySite(t, v)
-				}).Children(func() {
-					ui.Text(c, tvFirst(v.SiteName, "来源 "+strconv.Itoa(idx+1))).
-						FontSize(mobS(13.5)).TextColor(white).MaxLines(1)
-					ui.Box(c).Grow(1)
-					if v.Remarks != "" {
-						ui.Text(c, v.Remarks).FontSize(mobS(11)).TextColor(mobDim).MaxLines(1)
-					}
-				})
-			}
-		})
-	})
 }
 
 // mobileSearchResults draws what the source answered: the two-column grid the

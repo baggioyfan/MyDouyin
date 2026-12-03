@@ -280,8 +280,125 @@ func (a *app) mobileTVVodItems(t *tvApp, site tvbox.Site, list []tvbox.Vod) []mo
 
 func (a *app) mobileTVOpenVod(t *tvApp, site tvbox.Site, v tvbox.Vod) func() {
 	return func() {
-		a.mobilePlayStart(a.mobileTVPlayableVod(t, site, v, 0, 0), v.Title, mobileTVJoin(v.TypeName, v.Year))
+		// routeIdx -1: the detail answers with the routes and the client picks
+		// one, the way the desktop's player does -- not blind route 0, which a
+		// site can fill with a dead or parse-only line.
+		a.mobilePlayStart(a.mobileTVPlayableVod(t, site, v, -1, 0), v.Title, mobileTVJoin(v.TypeName, v.Year))
 	}
+}
+
+// --- 片源：one title on several sites ---
+
+// mobileTVPlayHits plays one title found on several sites, starting from the
+// copy a caller asked for or, with start -1, from the desktop's own pick. The
+// other copies ride along as the player's 片源, and a copy that will not
+// resolve hands the resolve to the next one, so a tap plays something rather
+// than asking which something first.
+func (a *app) mobileTVPlayHits(t *tvApp, title string, hits []tvbox.Vod, start int) {
+	pick := start
+	if pick < 0 || pick >= len(hits) {
+		pick = mobileTVPickHit(t, hits)
+	}
+	if title == "" {
+		title = tvFirst(hits[pick].Title, "播放")
+	}
+	a.mobilePlayStart(func(ctx context.Context) (*mobilePlayable, error) {
+		return a.mobileTVResolveHits(ctx, t, title, hits, pick)
+	}, title, "")
+}
+
+// mobileTVPickHit is the desktop's rule, copied: the copy watched before,
+// else the fastest site the one-tap probe measured, else the first.
+func mobileTVPickHit(t *tvApp, hits []tvbox.Vod) int {
+	pick := -1
+	if t.store != nil {
+		for i, v := range hits {
+			if _, ok := t.store.LookupHistory(v.SiteKey, v.ID); ok {
+				pick = i
+				break
+			}
+		}
+	}
+	if pick < 0 {
+		pick = max(0, t.fastestProbe(hits))
+	}
+	return pick
+}
+
+// mobileTVResolveHits resolves one copy of the title and, when it will not,
+// walks the rest in turn -- the fallback the desktop's player does on a dead
+// stream, done at resolve time where a phone's play starts. The copy that
+// answered carries the other sites as its 片源 row.
+func (a *app) mobileTVResolveHits(ctx context.Context, t *tvApp, title string, hits []tvbox.Vod, start int) (*mobilePlayable, error) {
+	if t == nil || t.svc == nil {
+		return nil, errors.New("片源客户端未就绪")
+	}
+	n := len(hits)
+	if start < 0 || start >= n {
+		start = 0
+	}
+	var lastErr error
+	for off := 0; off < n; off++ {
+		i := (start + off) % n
+		v := hits[i]
+		site, ok := t.site(v.SiteKey)
+		if !ok {
+			lastErr = fmt.Errorf("片源「%s」已不在订阅里", tvFirst(v.SiteName, v.SiteKey))
+			continue
+		}
+		pl, err := a.mobileTVResolveVod(ctx, t, site, v, -1, 0)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		// The second line names the site too: a title on five sites is five
+		// streams that all say 第 3 集, and the site is what tells them apart.
+		pl.sub = mobileTVJoin(pl.sub, tvFirst(site.Name, site.Key))
+		pl.sites = a.mobileTVHitSites(t, title, hits, i)
+		if n > 1 {
+			next := (i + 1) % n
+			pl.altNext = func() { a.mobileTVPlayHits(t, title, hits, next) }
+		}
+		return pl, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("这些片源都没给出可播放的地址")
+	}
+	return nil, lastErr
+}
+
+// mobileTVHitSites is the 片源 row: the same title's other copies, one tap
+// away at the same episode, the copy playing now marked. A site listed twice
+// keeps the remark it printed on its poster to tell its two entries apart,
+// which is what the desktop's row writes too.
+func (a *app) mobileTVHitSites(t *tvApp, title string, hits []tvbox.Vod, cur int) []mobLineRef {
+	if len(hits) < 2 {
+		return nil
+	}
+	counts := make(map[string]int, len(hits))
+	for _, v := range hits {
+		counts[v.SiteKey]++
+	}
+	seen := make(map[string]int, len(hits))
+	refs := make([]mobLineRef, len(hits))
+	for i, v := range hits {
+		idx := i
+		label := tvFirst(v.SiteName, v.SiteKey)
+		if counts[v.SiteKey] > 1 {
+			seen[v.SiteKey]++
+			suffix := strings.TrimSpace(v.Remarks)
+			if suffix == "" || len([]rune(suffix)) > 8 {
+				suffix = strconv.Itoa(seen[v.SiteKey])
+			}
+			label += " · " + suffix
+		}
+		refs[i] = mobLineRef{label: label, cur: i == cur, play: func() {
+			a.mobilePlayLineSwitch(func(ctx context.Context) (*mobilePlayable, error) {
+				return a.mobileTVResolveHits(ctx, t, title, hits, idx)
+			}, title, "")
+		}}
+	}
+	return refs
 }
 
 // --- 发现 ---
@@ -355,7 +472,7 @@ func (a *app) mobileTVOpenDiscover(t *tvApp, it tvbox.DiscoverItem) func() {
 				if err != nil || pr == nil || len(pr.Items) == 0 {
 					continue
 				}
-				return a.mobileTVResolveVod(ctx, t, site, pr.Items[0], 0, 0)
+				return a.mobileTVResolveVod(ctx, t, site, pr.Items[0], -1, 0)
 			}
 			return nil, errors.New("订阅里的片源都没搜到「" + title + "」")
 		}, title, mobileTVJoin(it.Year, it.Area))
@@ -691,7 +808,9 @@ func (a *app) mobileTVPlayableVod(t *tvApp, site tvbox.Site, v tvbox.Vod, routeI
 }
 
 // mobileTVResolveVod asks a site for one title's detail and then resolves an
-// episode of it, which is what a poster stands for.
+// episode of it, which is what a poster stands for. routeIdx -1 is the
+// desktop's pick: the route it remembered for this title, else the first
+// direct m3u8 one, else the first route that answered with episodes.
 func (a *app) mobileTVResolveVod(ctx context.Context, t *tvApp, site tvbox.Site, v tvbox.Vod, routeIdx, epIdx int) (*mobilePlayable, error) {
 	if t == nil || t.svc == nil {
 		return nil, errors.New("片源客户端未就绪")
@@ -702,6 +821,9 @@ func (a *app) mobileTVResolveVod(ctx context.Context, t *tvApp, site tvbox.Site,
 	}
 	if d == nil {
 		return nil, errors.New("这个片源没有给出详情")
+	}
+	if routeIdx < 0 {
+		routeIdx = tvbox.PickDefaultRoute(d.Routes, "")
 	}
 	return a.mobileTVResolveEp(ctx, t, site, d, v, routeIdx, epIdx)
 }
