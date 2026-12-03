@@ -35,6 +35,15 @@ const (
 	NativeAvailable = false
 	// PreferH264 asks the stream pickers for H.264, which every phone decodes.
 	PreferH264 = true
+
+	// How a live FLV's first HLS playlist starts (flv_fmp4.go, #41). The two
+	// desktop players need different answers -- AVPlayer wants 2 s held after
+	// the start point, Media Foundation wants 3 s of segments behind it -- and
+	// a phone is not one of them: Android's HLS reader wants a few segments to
+	// fill its buffer and can start at the edge, so it takes Media
+	// Foundation's numbers, which is also the lower latency of the two.
+	fragStartBack = 3000 // ms: start 3 s behind the newest keyframe
+	fragStartHold = 0    // ms: publish as soon as there is a fragment
 )
 
 // ErrNoSystemPlayer is what every decoder here answers with.
