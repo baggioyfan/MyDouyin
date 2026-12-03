@@ -50,8 +50,12 @@ type mobHGState struct {
 
 	// The series page's episodes: kept for the one series open, so a rebuild
 	// does not ask again and a second series does not read the first's list.
+	// detailSeasons are the seasons the title comes in, and detailGroup which
+	// thirty-episode range its page shows -- the desktop's分页, on a phone.
 	detailFor     string
 	detailEps     []hg.Episode
+	detailSeasons []hg.Season
+	detailGroup   int
 	detailLoading bool
 	detailErr     string
 }
@@ -67,10 +71,16 @@ func (h *mobHGState) detailSnapshot(id string) ([]hg.Episode, bool, string) {
 	return h.detailEps, h.detailLoading, h.detailErr
 }
 
-// mobileHGDetailLoad reads a series' episodes for its page, once per series.
+// mobileHGDetailLoad reads a series' episodes for its page, once per series,
+// with the seasons the title comes in: the page shows 第几季 above the
+// episodes, so the two arrive together.
 func (a *app) mobileHGDetailLoad(s hg.Series) {
 	if mobHG.detailFor == s.ID && (mobHG.detailLoading || len(mobHG.detailEps) > 0) {
 		return
+	}
+	if mobHG.detailFor != s.ID {
+		// Another title: its own seasons and its own ranges, not the last one's.
+		mobHG.detailSeasons, mobHG.detailGroup = nil, 0
 	}
 	mobHG.detailFor, mobHG.detailLoading = s.ID, true
 	mobHG.detailEps, mobHG.detailErr = nil, ""
@@ -78,11 +88,18 @@ func (a *app) mobileHGDetailLoad(s hg.Series) {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		eps, err := a.mobileHGEpisodes(ctx, s)
+		seasons := a.mobileHGSeasons(ctx, s)
 		a.post(func() {
 			if mobHG.detailFor != s.ID {
 				return
 			}
 			mobHG.detailLoading = false
+			// A season's own id answers with the one season it is, where the
+			// title answered with all of them: a list of one is no choice, so
+			// what the page already has of them stays.
+			if len(seasons) > 1 {
+				mobHG.detailSeasons = seasons
+			}
 			if err != nil {
 				mobHG.detailErr = err.Error()
 			} else {
@@ -91,6 +108,37 @@ func (a *app) mobileHGDetailLoad(s hg.Series) {
 			a.redraw()
 		})
 	}()
+}
+
+// mobileHGSeasons is the seasons a title comes in, or nothing when the service
+// keeps no such list.
+func (a *app) mobileHGSeasons(ctx context.Context, s hg.Series) []hg.Season {
+	h := a.ensureHG()
+	if h == nil || h.svc == nil {
+		return nil
+	}
+	seasons, err := h.svc.Seasons(ctx, s.ID)
+	if err != nil {
+		return nil
+	}
+	return seasons
+}
+
+// mobileHGSeasonSwitch moves the page to another season of the same title: a
+// series id of its own, the shelf page otherwise unchanged.
+func (a *app) mobileHGSeasonSwitch(s *hg.Series, sn hg.Season) {
+	next := hg.Series{
+		ID:            sn.SeriesID,
+		Title:         hgFirstNonEmpty(sn.Title, s.Title),
+		CoverURL:      hgFirstNonEmpty(sn.CoverURL, s.CoverURL),
+		EpisodeCount:  sn.EpisodeCount,
+		ReleaseStatus: sn.ReleaseStatus,
+		StatusText:    sn.StatusText,
+	}
+	mob.detail = &next
+	mobHG.detailGroup = 0
+	a.mobileHGDetailLoad(next)
+	a.redraw()
 }
 
 // mobileHGRoot draws the root the bottom bar is on.

@@ -141,11 +141,19 @@ const (
 // and a page that zoomed further would trade content for empty margin.
 const mobScaleMax float32 = 1.5
 
+// mobS measures against the frame's short side, not its width: a phone held
+// sideways is still a phone, and the 414 it was written for is the side it is
+// shortest across. Measuring the width scaled a landscape player's chrome up
+// 1.5 times, which is what a tablet needs and a turned phone does not.
 func mobS(v float32) float32 {
-	if mob.w <= mobPreviewW {
+	short := mob.w
+	if mob.h > 0 && mob.h < short {
+		short = mob.h
+	}
+	if short <= mobPreviewW {
 		return v
 	}
-	k := mob.w / mobPreviewW
+	k := short / mobPreviewW
 	if k > mobScaleMax {
 		k = mobScaleMax
 	}
@@ -171,6 +179,30 @@ var mob struct {
 	detail  *hg.Series
 	w, h    float32 // the frame's size, set by mobileView
 	feed    ui.ScrollState
+
+	// land is the screen turned on its side: the player's 横屏 switch asks the
+	// platform for it, and mobileView draws the preview turned when it is on.
+	land bool
+	// oriented says the phone has been asked to stay upright once. A frame
+	// with no player on it is drawn portrait, as every short-video app is.
+	oriented bool
+}
+
+// mobileSetLandscape turns the screen on its side, or back upright: what the
+// player's 横屏 switch does. On a phone it asks the platform, which turns the
+// screen without rebuilding the app -- the manifest takes the configuration
+// change, so the player and its stream survive the turn. A desktop has no
+// screen to turn; there the preview draws the frame turned instead.
+func mobileSetLandscape(on bool) {
+	mob.land = on
+	if !mobileDevice() {
+		return
+	}
+	if on {
+		mygo.SetOrientations(mygo.OrientationLandscape)
+		return
+	}
+	mygo.SetOrientations(mygo.OrientationPortrait)
 }
 
 // mobileSourceIndex is where m sits in mobileSources, or 0 if it is not there.
@@ -211,26 +243,52 @@ func (a *app) mobileView(c *ui.Context) {
 		mobBars = true
 		mygo.SystemBars.SetHidden(true)
 	}
+	// The frame is drawn upright and stays upright, as a short-video app's is:
+	// the player's 横屏 switch is the one thing that turns it, and that asks
+	// for the turn itself. Asked once, when the frame is first built.
+	if !mob.oriented {
+		mob.oriented = true
+		if mobileDevice() {
+			mygo.SetOrientations(mygo.OrientationPortrait)
+		}
+	}
 	w, h := c.Size()
-	// The frame is the whole screen: with those bars hidden, what the safe area
-	// reports for them is space nothing occupies. Reserving it left a black
-	// strip above the top bar that a phone's own app does not have, so the page
-	// starts at the very edge.
-	top, _, bottom, _ := c.SafeArea()
+	// The frame is the whole screen. What mygo pads the root by -- the
+	// cutout, and any bar that is up -- is drawn over rather than reserved:
+	// the window's content starts below the notch and a phone's pictures do
+	// not, so the frame is laid back over that padding and takes the size of
+	// the window itself. Without it the top bar stood a notch too low and the
+	// page ended a notch above the screen's bottom.
+	top, _, bottom, left := c.SafeArea()
 	mob.w, mob.h = w, h
 	// The preview is a window on a desktop, where those bars are the desktop's
 	// and the phone inside it keeps clear of them.
 	if !mobileDevice() {
 		mob.h = h - top - bottom
 	}
-	if !mobileDevice() && w > 560 {
-		mob.w = mobPreviewW // the preview's phone, centered in the window
+	if !mobileDevice() {
+		switch {
+		case mobPlay.open && mob.land:
+			// A turned phone in the preview: the frame takes the phone's short
+			// side for its height and the window's for its width, so what is
+			// drawn is the shape the picture plays in on a handset.
+			if mob.h > w {
+				mob.h = w
+			}
+			mob.w, mob.h = mob.h, mobPreviewW
+		case w > 560:
+			mob.w = mobPreviewW // the preview's phone, centered in the window
+		}
 	}
 	ui.Column(c.Key("mob-root")).Fill().
 		Background(onOff(mobPlay.open, ui.Transparent, mobInk)).
 		AlignItems(ui.Center).Children(func() {
-		ui.Column(c.Key("mob-frame")).Width(mob.w).Height(mob.h).Clip().
-			Background(onOff(mobPlay.open, ui.Transparent, mobInk)).Children(func() {
+		frame := ui.Column(c.Key("mob-frame")).Width(mob.w).Height(mob.h).Clip().
+			Background(onOff(mobPlay.open, ui.Transparent, mobInk))
+		if mobileDevice() {
+			frame.Absolute().Top(-top).Left(-left)
+		}
+		frame.Children(func() {
 			// The player covers everything: a video on a phone is the whole
 			// screen, its own back mark the only way out.
 			if mobPlay.open {
@@ -488,8 +546,12 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 	if len(eps) == 0 && !loading && errMsg == "" {
 		a.mobileHGDetailLoad(*s)
 	}
+	// The page runs the frame's whole width: 18 points of margin at each side,
+	// and clear of the back mark at the top, which floats over it. It used to
+	// keep 62 at each side for that mark, which left a column in the middle of
+	// a phone's page.
 	ui.Box(c.Key("mob-detail-page")).Width(mob.w).Grow(1).Children(func() {
-		ui.Scroll(c.Key("mob-detail")).Grow(1).Padding(mobS(18), mobS(62)).Gap(mobS(14)).Children(func() {
+		ui.Scroll(c.Key("mob-detail")).Grow(1).Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
 			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
 				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(10)).Clip().Background(pal.well).Children(func() {
 					mobileCover(c, s.CoverURL, im)
@@ -516,30 +578,85 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 			case errMsg != "":
 				ui.Text(c, errMsg).FontSize(mobS(12)).TextColor(pal.accent).MaxLines(3)
 			case len(eps) > 0:
-				ui.Text(c, "选集").FontSize(mobS(14)).FontWeight(600).TextColor(pal.strong)
-				ui.Row(c).Wrap().Gap(mobS(8)).Children(func() {
-					for i := range eps {
-						idx := i
-						ui.Row(c.Key("mob-detail-ep-"+strconv.Itoa(i))).Size(mobS(56), mobS(42)).Radius(mobS(9)).
-							AlignItems(ui.Center).Justify(ui.Center).
-							Background(pal.raised).Border(1, pal.hairline).
-							OnClick(func() {
-								a.mobileHGPlay(*s, eps, idx)
-							}).Children(func() {
-							ui.Text(c, strconv.Itoa(i+1)).FontSize(mobS(13)).TextColor(pal.text)
-						})
-					}
-				})
+				a.mobileHGDetailEps(c, s, eps)
 			}
 		})
 		a.mobileBack(c)
 	})
 }
 
+// mobileHGDetailEps is 选集 on a series' page: the seasons the title comes in,
+// the range of episodes in view, and the episodes themselves. It is the
+// desktop's series page in a phone's measure -- thirty to a range as the
+// desktop groups them, and five to a row, every cell the same width -- so a
+// hundred-episode serial reads as a keypad rather than a column of numbers.
+func (a *app) mobileHGDetailEps(c *ui.Context, s *hg.Series, eps []hg.Episode) {
+	head := func(text string) {
+		ui.Text(c, text).FontSize(mobS(14)).FontWeight(600).TextColor(pal.strong)
+	}
+	if seasons := mobHG.detailSeasons; len(seasons) > 1 {
+		head("季")
+		ui.ScrollHorizontal(c.Key("mob-detail-seasons")).Height(mobS(40)).Gap(mobS(8)).
+			AlignItems(ui.Center).Children(func() {
+			for i := range seasons {
+				i := i
+				sn := seasons[i]
+				on := sn.SeriesID == s.ID || sn.Current
+				label := hgSeasonBaseLabel(sn, i)
+				if sn.IsUpcoming() {
+					label += " · 待上线"
+				}
+				// 待上线 is a season nothing plays yet: it is drawn, and says
+				// why a tap does nothing, as the desktop's own pill does.
+				mobilePill(c, "mob-detail-season-"+strconv.Itoa(i), label, on, func() {
+					if sn.IsUpcoming() || sn.SeriesID == "" || on {
+						return
+					}
+					a.mobileHGSeasonSwitch(s, sn)
+				})
+			}
+		})
+	}
+	groups := (len(eps) + hgEpisodeGroupSize - 1) / hgEpisodeGroupSize
+	g := mobHG.detailGroup
+	if g < 0 || g >= groups {
+		g, mobHG.detailGroup = 0, 0
+	}
+	head("选集")
+	if groups > 1 {
+		ui.ScrollHorizontal(c.Key("mob-detail-ranges")).Height(mobS(40)).Gap(mobS(8)).
+			AlignItems(ui.Center).Children(func() {
+			for i := 0; i < groups; i++ {
+				i := i
+				lo := i*hgEpisodeGroupSize + 1
+				hi := min(len(eps), (i+1)*hgEpisodeGroupSize)
+				mobilePill(c, "mob-detail-range-"+strconv.Itoa(i),
+					strconv.Itoa(lo)+"-"+strconv.Itoa(hi), i == g, func() {
+						mobHG.detailGroup = i
+						c.Invalidate()
+					})
+			}
+		})
+	}
+	start, end := g*hgEpisodeGroupSize, min(len(eps), (g+1)*hgEpisodeGroupSize)
+	refs := make([]mobEpRef, 0, end-start)
+	for i := start; i < end; i++ {
+		idx, ep := i, eps[i]
+		label := strconv.Itoa(ep.Index)
+		if ep.Index <= 0 {
+			label = strconv.Itoa(i + 1)
+		}
+		refs = append(refs, mobEpRef{label: label, play: func() { a.mobileHGPlay(*s, eps, idx) }})
+	}
+	mobilePageEpGrid(c, "mob-detail-ep", refs, -1, 5, func(i int) { refs[i].play() })
+}
+
 // mobileBack floats the back mark over a full-bleed page, as the native apps
-// do, instead of taking a row off the top of the frame.
+// do, instead of taking a row off the top of the frame. It sits where the
+// status bar was: the frame runs to the screen's edge, so the top corner is
+// the first place a thumb looks.
 func (a *app) mobileBack(c *ui.Context) {
-	ui.Row(c.Key("mob-back")).Absolute().Top(mobS(16)).Left(mobS(14)).Size(mobS(34), mobS(34)).
+	ui.Row(c.Key("mob-back")).Absolute().Top(mobS(6)).Left(mobS(14)).Size(mobS(34), mobS(34)).
 		Radius(mobS(17)).Background(ui.RGBA(0, 0, 0, 0.42)).
 		AlignItems(ui.Center).Justify(ui.Center).
 		OnClick(func() {

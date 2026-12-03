@@ -482,24 +482,33 @@ func (a *app) mobileImages() *images {
 	return a.img
 }
 
+// mobilePill is one pill of a narrowing row, drawn the way the desktop draws
+// its own (hgPill, biliPill): a hairline edge over the page, and the one in
+// force in the accent over a wash of it. The phone used to paint the chosen
+// pill as a solid accent block with white type, which no page of the desktop
+// does -- the two would look like two apps' idea of "selected".
+func mobilePill(c *ui.Context, key, label string, on bool, tap func()) {
+	bg := onOff(on, pal.accent.Alpha(0.14), ui.Transparent)
+	border := onOff(on, pal.accent.Alpha(0.4), pal.hairline)
+	fg := onOff(on, pal.accent, pal.muted)
+	row := ui.Row(c.Key(key)).Height(mobS(30)).Padding(mobS(12), 0).Radius(mobS(15)).
+		AlignItems(ui.Center).Background(bg).Border(1, border)
+	row.OnClick(tap).Children(func() {
+		ui.Text(c, label).FontSize(mobS(12.5)).FontWeight(onOff(on, 600, 500)).
+			TextColor(fg).SingleLine()
+	})
+}
+
 // mobilePillRow is the row of pills that narrows a page: the sites of a
 // subscription, a site's categories, the shelves, the live sources, B站's PGC
 // tabs, YouTube's topics, a source's filter dimensions.
 func (a *app) mobilePillRow(c *ui.Context, key string, labels []string, active int, pick func(int)) {
-	ui.ScrollHorizontal(c.Key("mob-pill-" + key)).Height(mobS(38)).Gap(mobS(8)).
+	ui.ScrollHorizontal(c.Key("mob-pill-" + key)).Height(mobS(40)).Gap(mobS(8)).
 		AlignItems(ui.Center).Children(func() {
 		for i := range labels {
 			i := i
-			on := i == active
-			bg := pal.well
-			fg := pal.muted
-			if on {
-				bg, fg = pal.accent, white
-			}
-			ui.Row(c.Key("mob-pill-"+key+"-"+strconv.Itoa(i))).Padding(mobS(13), mobS(6)).Radius(mobS(14)).
-				Background(bg).OnClick(func() { pick(i) }).Children(func() {
-				ui.Text(c, labels[i]).FontSize(mobS(12.5)).TextColor(fg).SingleLine()
-			})
+			mobilePill(c, "mob-pill-"+key+"-"+strconv.Itoa(i), labels[i], i == active,
+				func() { pick(i) })
 		}
 	})
 }
@@ -508,20 +517,43 @@ func (a *app) mobilePillRow(c *ui.Context, key string, labels []string, active i
 // what a page of filters needs: several rows of pills in a row are one list of
 // words until each says what it narrows.
 func (a *app) mobileFilterRow(c *ui.Context, key, name string, labels []string, active int, pick func(int)) {
-	ui.ScrollHorizontal(c.Key("mob-filter-" + key)).Height(mobS(38)).Gap(mobS(8)).
+	ui.ScrollHorizontal(c.Key("mob-filter-" + key)).Height(mobS(40)).Gap(mobS(8)).
 		AlignItems(ui.Center).Children(func() {
 		ui.Text(c, name).FontSize(mobS(11.5)).TextColor(pal.muted).SingleLine()
 		for i := range labels {
 			i := i
-			on := i == active
-			bg := pal.well
-			fg := pal.muted
-			if on {
-				bg, fg = pal.accent, white
+			mobilePill(c, "mob-filter-"+key+"-"+strconv.Itoa(i), labels[i], i == active,
+				func() { pick(i) })
+		}
+	})
+}
+
+// mobilePageEpGrid is 选集 on a page of its own: a series' page, or a poster's
+// list of parts. It is the desktop's series page, cell for cell -- 38 high with
+// radius 10, on the raised plate with a hairline border, and the episode in
+// hand marked in the accent -- laid out as a grid of equal widths rather than
+// the desktop's run of boxes sized to their words, since a phone's page is
+// narrow enough that ragged cells read as a broken row.
+func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur, cols int, tap func(int)) {
+	cols = max(2, cols)
+	gap := mobS(8)
+	cellW := (mob.w - 2*mobS(18) - gap*float32(cols-1)) / float32(cols)
+	ui.Row(c.Key(key)).Wrap().Gap(gap).Children(func() {
+		for i := range eps {
+			idx := i
+			on := idx == cur
+			label := eps[i].label
+			if label == "" {
+				label = strconv.Itoa(i + 1)
 			}
-			ui.Row(c.Key("mob-filter-"+key+"-"+strconv.Itoa(i))).Padding(mobS(13), mobS(6)).Radius(mobS(14)).
-				Background(bg).OnClick(func() { pick(i) }).Children(func() {
-				ui.Text(c, labels[i]).FontSize(mobS(12.5)).TextColor(fg).SingleLine()
+			cell := ui.Row(c.Key(key+"-"+strconv.Itoa(i))).Width(cellW).Height(mobS(38)).
+				Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+				Background(onOff(on, pal.accent.Alpha(0.14), pal.raised)).
+				Border(1, onOff(on, pal.accent.Alpha(0.5), pal.hairline))
+			cell.OnClick(func() { tap(idx) }).Children(func() {
+				ui.Text(c, label).FontSize(mobS(13)).SingleLine().
+					FontWeight(onOff(on, 700, 500)).
+					TextColor(onOff(on, pal.accent, pal.text))
 			})
 		}
 	})

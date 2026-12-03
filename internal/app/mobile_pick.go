@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"strconv"
 	"sync"
 	"time"
 
@@ -87,7 +86,7 @@ func (a *app) mobilePickView(c *ui.Context, p *mobPickPage) {
 	im := a.mobileImages()
 	title, sub, cover, eps, loading, errMsg := p.snapshot()
 	ui.Box(c.Key("mob-pick-page")).Width(mob.w).Grow(1).Children(func() {
-		ui.Scroll(c.Key("mob-pick")).Grow(1).Padding(mobS(18), mobS(62)).Gap(mobS(14)).Children(func() {
+		ui.Scroll(c.Key("mob-pick")).Grow(1).Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
 			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
 				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(10)).Clip().Background(pal.well).Children(func() {
 					if cover != "" {
@@ -109,23 +108,9 @@ func (a *app) mobilePickView(c *ui.Context, p *mobPickPage) {
 				ui.Text(c, errMsg).FontSize(mobS(12)).TextColor(pal.accent).MaxLines(4)
 			case len(eps) > 1:
 				ui.Text(c, "选集").FontSize(mobS(14)).FontWeight(600).TextColor(pal.strong)
-				ui.Row(c).Wrap().Gap(mobS(8)).Children(func() {
-					for i := range eps {
-						idx := i
-						label := eps[i].label
-						if label == "" {
-							label = strconv.Itoa(idx + 1)
-						}
-						ui.Row(c.Key("mob-pick-ep-"+strconv.Itoa(idx))).Size(mobS(56), mobS(42)).
-							Radius(mobS(9)).AlignItems(ui.Center).Justify(ui.Center).
-							Background(pal.raised).Border(1, pal.hairline).
-							OnClick(func() {
-								if eps[idx].play != nil {
-									eps[idx].play()
-								}
-							}).Children(func() {
-							ui.Text(c, label).FontSize(mobS(13)).TextColor(pal.text)
-						})
+				mobilePageEpGrid(c, "mob-pick-ep", eps, -1, 5, func(idx int) {
+					if eps[idx].play != nil {
+						eps[idx].play()
 					}
 				})
 			}

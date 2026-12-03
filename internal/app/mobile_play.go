@@ -506,6 +506,11 @@ func (a *app) mobilePlayQuality(label string) {
 
 // mobilePlayClose ends playback and takes the page away.
 func (a *app) mobilePlayClose() {
+	// Leaving the player puts the phone back upright: the feed under it is a
+	// column of full-screen videos, and a turned one would draw it sideways.
+	if mob.land {
+		mobileSetLandscape(false)
+	}
 	mobPlay.mu.Lock()
 	release, surf := mobPlay.release, mobPlay.surface
 	mobPlay.gen++
@@ -701,6 +706,20 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 						if sub != "" {
 							ui.Text(c, sub).FontSize(mobS(11.5)).TextColor(mobDim).MaxLines(1)
 						}
+					})
+					// 横屏/竖屏: a phone's player turns the picture on its side
+					// for a wide one, and back for a vertical feed. It sits with
+					// the 选集 switch, in the row the chrome keeps over the video.
+					ui.Row(c.Key("mob-play-land")).Size(mobS(32), mobS(32)).Radius(mobS(16)).
+						Background(ui.RGBA(0, 0, 0, 0.42)).AlignItems(ui.Center).
+						Justify(ui.Center).Label(onOff(mob.land, "竖屏播放", "横屏播放")).
+						OnClick(func() {
+							log.Printf("mobPlay landscape tap: on=%v", !mob.land)
+							mobileSetLandscape(!mob.land)
+							c.Invalidate()
+						}).Children(func() {
+						ui.Icon(c, onOff(mob.land, iconShrink, iconExpand)).
+							Size(mobS(15), mobS(15)).TextColor(white)
 					})
 					if len(episodes) > 0 || len(lines) > 1 {
 						ui.Row(c.Key("mob-play-list")).Height(mobS(32)).Padding(12, 0).Radius(mobS(16)).
@@ -1028,13 +1047,17 @@ const (
 	mobileMenuP = 5  // the panel's padding, and so the gap to its edge
 )
 
+// mobileMenuPlate is that menu's plate, and the plate every list opened from
+// the player's bar is drawn on: 选集 is the same menu as 倍速, with more rows.
+var mobileMenuPlate = ui.Hex("#2b2b2e")
+
 // mobileFootMenu is the panel: a dark plate that rises over the picture.
 func mobileFootMenu(c *ui.Context, key string, bottom float32, items func()) {
 	ui.Column(c.Key(key)).Absolute().Right(mobS(14)).
 		Bottom(bottom).
 		Width(mobileMenuW).
 		Padding(mobileMenuP).Gap(1).Radius(mobS(10)).
-		Background(ui.Hex("#2b2b2e")).
+		Background(mobileMenuPlate).
 		Border(0.5, ui.RGBA(255, 255, 255, 0.14)).
 		Children(items)
 }
@@ -1042,14 +1065,53 @@ func mobileFootMenu(c *ui.Context, key string, bottom float32, items func()) {
 // mobileFootChoice is one row of it: the label centred, the one in force in
 // the accent and a shade heavier, as the desktop marks its own.
 func mobileFootChoice(c *ui.Context, key, label string, on bool, pick func()) {
+	mobileMenuRow(c, key, label, on).OnClick(pick)
+}
+
+// mobileMenuRow is the shape a row of those menus has, and the shape every
+// list the player opens uses: the menu's plate and radius, its height, and its
+// word centred at the same type -- marked the same way too, the one in force
+// in the accent and a shade heavier.
+func mobileMenuRow(c *ui.Context, key, label string, on bool) ui.Element {
 	row := ui.Row(c.Key(key)).Height(mobileMenuH).Padding(10, 0).Radius(mobS(7)).
-		AlignItems(ui.Center).Justify(ui.Center)
+		AlignItems(ui.Center).Justify(ui.Center).Background(mobileMenuPlate)
 	if row.Pressed() {
 		row.Background(ui.RGBA(255, 255, 255, 0.08))
 	}
-	row.OnClick(pick).Children(func() {
+	return row.Children(func() {
 		ui.Text(c, label).FontSize(mobS(13)).FontWeight(onOff(on, 700, 500)).
-			TextColor(onOff(on, pal.accent, white))
+			TextColor(onOff(on, pal.accent, white)).SingleLine()
+	})
+}
+
+// mobileEpCellW is how wide one 选集 cell is: four of them, with the sheet's
+// padding and gaps, across the phone's upright width. A landscape panel is
+// sized from it, which is what keeps an episode the same box either way round.
+func mobileEpCellW(upright float32) float32 {
+	return (upright - 2*mobS(16) - 3*mobS(8)) / 4
+}
+
+// mobileEpGrid is 选集 as a grid of equal cells. Every cell is the same width
+// whatever its label says, so the list reads as a grid of keys rather than a
+// ragged run of boxes, and each cell is a row of the 倍速 menu -- same plate,
+// same height, same radius, same centred type -- since both are lists the
+// player's own bar opens. cols of them across inner, which the caller sizes so
+// that a cell is the same box on a landscape screen as on an upright one.
+func mobileEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, inner float32, cols int, tap func(int)) {
+	gap := mobS(8)
+	cols = max(1, cols)
+	cellW := (inner - gap*float32(cols-1)) / float32(cols)
+	ui.Row(c.Key(key)).Wrap().Gap(gap).Children(func() {
+		for i := range eps {
+			idx := i
+			on := idx == cur
+			label := eps[i].label
+			if label == "" {
+				label = strconv.Itoa(i + 1)
+			}
+			cell := mobileMenuRow(c, key+"-"+strconv.Itoa(i), label, on).Width(cellW)
+			cell.OnClick(func() { tap(idx) })
+		}
 	})
 }
 
@@ -1124,9 +1186,35 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 	})
 	// The panel is as tall as what it holds, up to a share of the screen: five
 	// episodes leave a sheet of five, not a sheet of empty.
-	ui.Column(c.Key("mob-ep-sheet")).Absolute().Left(0).Right(0).Bottom(0).
-		MaxHeight(mob.h*0.62).
-		Radius(mobS(18)).Clip().Background(ui.Hex("#121214")).Padding(mobS(16), mobS(12)).Gap(mobS(10)).
+	//
+	// Held sideways, it is a panel down the right edge instead: a sheet that
+	// rises from the foot would take the whole height of a landscape picture,
+	// where a column at the side leaves the video in view while an episode is
+	// picked. Its width follows from the cells rather than from the screen --
+	// three of them, at the size they have upright -- so an episode is the same
+	// box whichever way the phone is held, and the panel is no wider than that.
+	side := mob.w > mob.h
+	pad := mobS(16)
+	gap := mobS(8)
+	upright := mob.w
+	if side {
+		upright = mob.h // the width the phone has when it stands up
+	}
+	cellW := mobileEpCellW(upright)
+	cols := 4
+	inner := mob.w - 2*pad
+	panelW := float32(0)
+	panel := ui.Column(c.Key("mob-ep-sheet"))
+	switch {
+	case side:
+		cols = 3
+		inner = cellW*float32(cols) + gap*float32(cols-1)
+		panelW = inner + 2*pad
+		panel.Absolute().Top(mobS(10)).Right(mobS(10)).Bottom(mobS(10)).Width(panelW)
+	default:
+		panel.Absolute().Left(0).Right(0).Bottom(0).MaxHeight(mob.h * 0.62)
+	}
+	panel.Radius(mobS(18)).Clip().Background(ui.Hex("#121214")).Padding(pad, mobS(12)).Gap(mobS(10)).
 		Children(func() {
 			ui.Row(c).Height(mobS(22)).AlignItems(ui.Center).Children(func() {
 				title := "选集"
@@ -1140,63 +1228,51 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 			})
 			// 播放源: the routes the same title comes on. One route is no
 			// choice, so it is left out rather than drawn as a single dead chip.
+			// The rows are the menu's own, scrolled sideways: a line names
+			// itself, and the name is what the row is wide.
 			if len(lines) > 1 {
 				ui.Row(c).Height(mobS(18)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "播放源").FontSize(mobS(12)).TextColor(mobDim)
 				})
-				ui.ScrollHorizontal(c.Key("mob-line-row")).Height(mobS(38)).Gap(mobS(8)).
-					Children(func() {
-						for i := range lines {
-							idx := i
-							on := lines[i].cur
-							label := lines[i].label
-							if label == "" {
-								label = "线路 " + strconv.Itoa(i+1)
-							}
-							ui.Row(c.Key("mob-line-"+strconv.Itoa(i))).Height(mobS(34)).
-								Padding(mobS(14), 0).Radius(mobS(17)).AlignItems(ui.Center).
-								Background(ui.RGBA(255, 255, 255, onOff(on, float32(0.17), float32(0.06)))).
-								Border(1, onOff(on, pal.accent, ui.Transparent)).
-								OnClick(func() {
-									if on {
-										return
-									}
-									a.mobilePlayLine(idx)
-								}).Children(func() {
-								ui.Text(c, label).FontSize(mobS(13)).MaxLines(1).
-									TextColor(onOff(on, white, mobRail))
-							})
+				ui.ScrollHorizontal(c.Key("mob-line-row")).Height(mobileMenuH + 6).Gap(mobS(8)).
+					AlignItems(ui.Center).Children(func() {
+					for i := range lines {
+						idx := i
+						on := lines[i].cur
+						label := lines[i].label
+						if label == "" {
+							label = "线路 " + strconv.Itoa(i+1)
 						}
-					})
+						row := ui.Row(c.Key("mob-line-"+strconv.Itoa(i))).Height(mobileMenuH).
+							Padding(mobS(12), 0).Radius(mobS(7)).AlignItems(ui.Center).
+							Background(mobileMenuPlate)
+						if row.Pressed() {
+							row.Background(ui.RGBA(255, 255, 255, 0.08))
+						}
+						row.OnClick(func() {
+							if on {
+								return
+							}
+							a.mobilePlayLine(idx)
+						}).Children(func() {
+							ui.Text(c, label).FontSize(mobS(13)).
+								FontWeight(onOff(on, 700, 500)).SingleLine().
+								TextColor(onOff(on, pal.accent, white))
+						})
+					}
+				})
 			}
 			if len(episodes) == 0 {
 				return
 			}
-			ui.Scroll(c.Key("mob-ep-list")).MaxHeight(mob.h * 0.44).Children(func() {
-				ui.Row(c).Wrap().Gap(mobS(8)).Children(func() {
-					for i := range episodes {
-						idx := i
-						on := idx == cur
-						label := episodes[i].label
-						if label == "" {
-							label = strconv.Itoa(i + 1)
-						}
-						// As wide as its own word: a site names its episodes
-						// ("第01集", "沙丘2 预告"), and a fixed square cut every
-						// name down to a number.
-						ui.Row(c.Key("mob-ep-"+strconv.Itoa(i))).Height(mobS(40)).
-							Padding(mobS(12), 0).Radius(mobS(9)).
-							AlignItems(ui.Center).Justify(ui.Center).
-							Background(ui.RGBA(255, 255, 255, onOff(on, float32(0.17), float32(0.06)))).
-							Border(1, onOff(on, pal.accent, ui.Transparent)).
-							OnClick(func() {
-								a.mobilePlayEpisode(idx)
-							}).Children(func() {
-							ui.Text(c, label).FontSize(mobS(13)).MaxLines(1).
-								TextColor(onOff(on, white, mobRail))
-						})
-					}
-				})
+			list := ui.Scroll(c.Key("mob-ep-list"))
+			if side {
+				list = list.Grow(1)
+			} else {
+				list = list.MaxHeight(mob.h * 0.44)
+			}
+			list.Children(func() {
+				mobileEpGrid(c, "mob-ep", episodes, cur, inner, cols, a.mobilePlayEpisode)
 			})
 		})
 }
