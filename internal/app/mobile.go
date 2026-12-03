@@ -595,7 +595,6 @@ func (a *app) mobileHGDetailEps(c *ui.Context, s *hg.Series, eps []hg.Episode) {
 		ui.Text(c, text).FontSize(mobS(14)).FontWeight(600).TextColor(pal.strong)
 	}
 	if seasons := mobHG.detailSeasons; len(seasons) > 1 {
-		head("季")
 		ui.ScrollHorizontal(c.Key("mob-detail-seasons")).Height(mobS(40)).Gap(mobS(8)).
 			AlignItems(ui.Center).Children(func() {
 			for i := range seasons {
