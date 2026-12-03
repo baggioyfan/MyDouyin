@@ -18,6 +18,43 @@ import (
 // loads the next page of a channel.
 const hgFeedMinFresh = 6
 
+// hgFeedScopes are what 刷剧 can be set to play (#62); a.hgFeedScope is the
+// value chosen, "" for all of 发现, else the one channel it picks from.
+var hgFeedScopes = []struct{ label, value string }{{"全部", ""}, {"真人剧", "真人剧"}, {"漫剧", "漫剧"}}
+
+// hgFeedChannels are the channels of 发现 刷剧 picks from.
+func (a *app) hgFeedChannels() []string {
+	if a.hgFeedScope != "" {
+		return []string{a.hgFeedScope}
+	}
+	return hgDiscoverChannels
+}
+
+// hgFeedNoun is what 刷剧 plays, as its messages name it.
+func (a *app) hgFeedNoun() string {
+	return onOff(a.hgFeedScope == "", "短剧", a.hgFeedScope)
+}
+
+// hgSetFeedScope makes 刷剧 play only scope from the next drama on, and moves
+// on to one at once while a drama of 刷剧 plays.
+func (a *app) hgSetFeedScope(scope string) {
+	if a.hgFeedScope == scope {
+		return
+	}
+	a.hgFeedScope = scope
+	h := a.hg
+	if h == nil {
+		return
+	}
+	if h.feedIdx < len(h.feed) {
+		h.feed = h.feed[:h.feedIdx+1] // those after were picked from the scope before
+	}
+	if hp := h.player; hp != nil && hp.feed {
+		h.feedNav = time.Time{}
+		a.hgFeedStep(1)
+	}
+}
+
 // hgFeedEnsure starts 刷剧 on the drama it was on, or on a random one once
 // 发现 has some; it loads them first.
 func (a *app) hgFeedEnsure() {
@@ -42,7 +79,7 @@ func (a *app) hgFeedEnsure() {
 func (a *app) hgFeedPick() (hg.Series, bool) {
 	h := a.hg
 	var fresh, watched []hg.Series
-	for _, ch := range hgDiscoverChannels {
+	for _, ch := range a.hgFeedChannels() {
 		for _, s := range h.discoverList(ch).items {
 			if h.feedSeen[s.ID] || s.ID == "" || s.IsUpcoming() {
 				continue
@@ -80,7 +117,7 @@ func (a *app) hgFeedPick() (hg.Series, bool) {
 // hgFeedLoadMore loads the next page of the first channel that has one.
 func (a *app) hgFeedLoadMore() {
 	h := a.hg
-	for _, ch := range hgDiscoverChannels {
+	for _, ch := range a.hgFeedChannels() {
 		l := h.discoverList(ch)
 		switch {
 		case l.loading:
@@ -98,7 +135,7 @@ func (a *app) hgFeedLoadMore() {
 }
 
 func (a *app) hgFeedLoading() bool {
-	for _, ch := range hgDiscoverChannels {
+	for _, ch := range a.hgFeedChannels() {
 		if a.hg.discoverList(ch).loading {
 			return true
 		}
@@ -106,14 +143,22 @@ func (a *app) hgFeedLoading() bool {
 	return false
 }
 
-// hgFeedOpen plays s in place of the drama playing.
+// hgFeedOpen plays s in place of the drama playing, 网页全屏 or 全屏 kept,
+// and its panel as the drama before left it: 刷剧 does not open 选集 by
+// itself on each drama, as a drama opened from a list does (#62).
 func (a *app) hgFeedOpen(s hg.Series) {
 	h := a.hg
-	a.hgStopPlayer()
+	drawer, tab, commentTab := false, hgDrawerTabEpisodes, 0
+	if old := h.player; old != nil && old.feed {
+		drawer, tab, commentTab = old.drawerOpen, old.drawerTab, old.commentTab
+	}
+	a.hgReleasePlayer()
 	h.closeStackPrefetch()
 	h.stack = nil
 	a.hgOpenPlayer(s, nil, 0)
-	h.player.feed = true
+	hp := h.player
+	hp.feed = true
+	hp.drawerOpen, hp.drawerInit, hp.drawerTab, hp.commentTab = drawer, true, tab, commentTab
 }
 
 // hgFeedStep moves 刷剧 to the drama after (delta 1) or before (-1).
@@ -132,7 +177,7 @@ func (a *app) hgFeedStep(delta int) {
 	if next >= len(h.feed) {
 		s, ok := a.hgFeedPick()
 		if !ok {
-			a.indicate("正在找更多短剧…", "")
+			a.indicate("正在找更多"+a.hgFeedNoun()+"…", "")
 			return
 		}
 		h.feed = append(h.feed, s)
@@ -146,24 +191,81 @@ func (a *app) hgFeedStep(delta int) {
 }
 
 // hgSwipe is what the wheel and ↑/↓ do over the episode player: another
-// episode, or in 刷剧 another drama.
+// episode, or in 刷剧 another drama; 刷剧 set to 换一集 (#62) goes on to
+// another episode, and past the drama's first or last to another drama.
 func (a *app) hgSwipe(delta int) {
 	if hp := a.hg.player; hp != nil && hp.feed {
+		if next := hp.epIdx + delta; a.hgFeedEpisodes && next >= 0 && next < len(hp.episodes) {
+			a.hgStepEpisode(delta)
+			return
+		}
 		a.hgFeedStep(delta)
 		return
 	}
 	a.hgStepEpisode(delta)
 }
 
+// hgSegmented is a switch of labels over the video, sel the one on, as 刷剧's
+// bar has them; it gives the one clicked, -1 for none, and whether the
+// pointer is over it, which keeps the bar shown.
+func hgSegmented(c *ui.Context, key, name string, labels []string, sel int) (clicked int, hovered bool) {
+	clicked = -1
+	ui.Row(c.Key(key)).Height(28).Padding(0, 2, 0, 2).Radius(14).Shrink(0).AlignItems(ui.Center).
+		Background(ui.RGBA(255, 255, 255, 0.12)).Children(func() {
+		for i, label := range labels {
+			on := i == sel
+			b := ui.ButtonBase(c.Key(key + ":" + label)).Height(24).PaddingX(10).Radius(12).Center().
+				FocusRing(false).Label(name + "：" + label)
+			switch {
+			case on:
+				b.Background(ui.RGBA(255, 255, 255, 0.92))
+			case b.Hovered():
+				b.Background(ui.RGBA(255, 255, 255, 0.14))
+			}
+			b.Children(func() {
+				ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(onOff(on, ui.RGB(20, 20, 20), ui.RGBA(255, 255, 255, 0.78))).SingleLine()
+			})
+			hovered = hovered || b.Hovered()
+			if b.Clicked() {
+				clicked = i
+			}
+		}
+	})
+	return clicked, hovered
+}
+
+// hgFeedBar is 刷剧's part of the bar over the video (#62): what the wheel
+// and ↑/↓ move to, and what it plays. It tells whether the pointer is over it.
+func (a *app) hgFeedBar(c *ui.Context) bool {
+	ui.Text(c, "滚动或 ↑↓").FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.7)).SingleLine().Shrink(1).MinWidth(0)
+	step, overStep := hgSegmented(c, "hg-feed-swipe", "刷剧下滑", []string{"换一部", "换一集"}, onOff(a.hgFeedEpisodes, 1, 0))
+	if step >= 0 {
+		a.hgFeedEpisodes = step == 1
+	}
+	labels := make([]string, len(hgFeedScopes))
+	sel := 0
+	for i, sc := range hgFeedScopes {
+		labels[i] = sc.label
+		if sc.value == a.hgFeedScope {
+			sel = i
+		}
+	}
+	scope, overScope := hgSegmented(c, "hg-feed-scope", "刷剧范围", labels, sel)
+	if scope >= 0 {
+		a.hgSetFeedScope(hgFeedScopes[scope].value)
+	}
+	return overStep || overScope
+}
+
 // hgFeedView is 刷剧 before a drama plays: 发现 loading, or failing.
 func (a *app) hgFeedView(c *ui.Context, h *hgApp) {
 	ui.Column(c.Key("hg-feed-wait")).Grow(1).Center().Padding(24).Children(func() {
-		for _, ch := range hgDiscoverChannels {
+		for _, ch := range a.hgFeedChannels() {
 			if l := h.discoverList(ch); l.err.Kind != hg.ErrKindNone && !a.hgFeedLoading() {
 				a.hgErrorBanner(c, "hg-feed", l.err, func() { a.hgLoadDiscover(ch, len(l.items) == 0) })
 				return
 			}
 		}
-		ui.Text(c, "正在挑短剧…").FontSize(13).TextColor(pal.faint)
+		ui.Text(c, "正在挑"+a.hgFeedNoun()+"…").FontSize(13).TextColor(pal.faint)
 	})
 }

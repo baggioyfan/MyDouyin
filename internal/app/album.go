@@ -71,9 +71,17 @@ func (a *app) prepareAlbum(ctx context.Context, s *slot) {
 	cancel := s.cancel
 	go func() {
 		var fresh *dy.Video
-		if cached && v.ID != "" && a.c != nil {
+		if cached && v.ID != "" && a.c != nil && !a.isTikTok() {
 			if fv, err := a.c.Video(v.ID); err == nil && fv.IsAlbum() {
 				v, fresh = fv, &fv
+			}
+		}
+		// TikTok's lists leave out the music's address; its item detail has it.
+		if a.isTikTok() && a.tt != nil && v.ID != "" && v.Album.MusicURL == "" {
+			if fv, err := a.tt.Video(v.ID); err == nil && fv.IsAlbum() && fv.Album.MusicURL != "" {
+				v, fresh = fv, &fv
+			} else if err != nil {
+				log.Printf("tiktok: detail of photo post %s: %v", v.ID, err)
 			}
 		}
 		var music musicPlayer
@@ -227,7 +235,7 @@ func (a *app) refreshPhotos(s *slot) {
 // the signed addresses of a list loaded long ago, or of the disk cache,
 // expired.
 func (a *app) refreshAlbum(s *slot) {
-	if s.photosFresh || a.c == nil {
+	if s.photosFresh || a.c == nil || a.isTikTok() { // a.c reads Douyin, not TikTok
 		return
 	}
 	s.photosFresh = true
@@ -312,6 +320,35 @@ type liveClip struct {
 	pl     players
 	cancel context.CancelFunc
 	failed bool
+	// from is how long the picture had shown when the clip showed its
+	// first picture, -1 before; done is the clip played through once.
+	from time.Duration
+	done bool
+}
+
+// clipEndMargin is how early a clip that played through gives way to its
+// picture: Media Foundation's loop shows the clip's start again within
+// it (a 1.578 s clip went from 1.569 s to 0.056 s, MSI, 2026-12-03).
+const clipEndMargin = 100 * time.Millisecond
+
+// clipDone reports whether c, the clip of picture ph, has played through
+// once, by the slideshow's clock, which pauses with it. The picture then
+// shows still, as a Live Photo does: the clip is Douyin's only 720p one
+// and framed apart from the picture, so a loop showed a softer picture
+// jumping back to its start, cut off wherever the dwell ended it (#59).
+func (a *app) clipDone(c *liveClip, ph dy.Photo) bool {
+	if c.done {
+		return true
+	}
+	shown := c.s.clock.elapsed(a.clockNow())
+	if c.from < 0 {
+		if videoPictureReady(c.pl.vp) && c.pl.vp.Playing() {
+			c.from = shown
+		}
+		return false
+	}
+	c.done = ph.LiveDuration > 0 && shown-c.from >= ph.LiveDuration-clipEndMargin
+	return c.done
 }
 
 // openLiveClip opens a 实况 clip as a video plays, looping. Its sound
@@ -360,6 +397,10 @@ func (a *app) syncClip() {
 	case c.pl.vp == nil: // opening, or failed
 	case c.pl.vp.Err() != nil:
 		a.clipFailed(c, c.pl.vp.Err())
+	case a.clipDone(c, ph):
+		if c.pl.vp.Playing() {
+			c.pl.pause()
+		}
 	case a.albumPlaying(s) != c.pl.vp.Playing():
 		if a.albumPlaying(s) {
 			c.pl.play(s.v.Album.MusicURL == "")
@@ -372,7 +413,7 @@ func (a *app) syncClip() {
 // openClip opens picture i's clip of s, url; syncClip plays it once open.
 func (a *app) openClip(s *slot, i int, url string) {
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &liveClip{s: s, idx: i, url: url, cancel: cancel}
+	c := &liveClip{s: s, idx: i, url: url, cancel: cancel, from: -1}
 	a.clip = c
 	open := a.openLivePhoto
 	if open == nil {
@@ -423,10 +464,10 @@ func (a *app) closeClip() {
 }
 
 // clipPlayer is what plays the clip of s's picture shown, nil while none
-// does.
+// does or once it played through.
 func (a *app) clipPlayer(s *slot) videoPlayer {
 	c := a.clip
-	if c == nil || c.s != s {
+	if c == nil || c.s != s || c.done {
 		return nil
 	}
 	if _, i := s.photoAt(); c.idx != i {
@@ -701,12 +742,12 @@ func (a *app) savePhotos(s *slot, all bool) {
 	if s.saved == "保存中…" || !s.v.IsAlbum() {
 		return
 	}
-	home, err := os.UserHomeDir()
+	downloads, err := downloadsDir()
 	if err != nil {
 		s.saved = "下载失败：" + err.Error()
 		return
 	}
-	dir := filepath.Join(home, "Downloads", albumDir("抖音", s.v))
+	dir := filepath.Join(downloads, albumDir("抖音", s.v))
 	ps := s.photos()
 	n, from := len(ps), 0
 	if !all {
@@ -760,17 +801,17 @@ func (a *app) saveLiveClip(s *slot) {
 	if s.saved == "保存中…" || !ph.IsLive() || a.c == nil {
 		return
 	}
-	home, err := os.UserHomeDir()
+	downloads, err := downloadsDir()
 	if err != nil {
 		s.saved = "下载失败：" + err.Error()
 		return
 	}
-	dir := filepath.Join(home, "Downloads", albumDir("抖音", s.v))
+	dir := filepath.Join(downloads, albumDir("抖音", s.v))
 	dst := filepath.Join(dir, photoName(len(s.photos()), i, ".mp4"))
 	download := a.c.Download
 	s.saved = "保存中…"
 	go func() {
-		err := download(ph.LiveVideoURL, dst)
+		err := download(ph.LiveVideoURL, dst, nil) // a few hundred KB
 		a.post(func() {
 			if err != nil {
 				log.Printf("douyin: 实况 clip %d of %s: %v", i+1, s.v.ID, err)

@@ -187,7 +187,7 @@ func newDASHPlan(ctx context.Context, client *http.Client, src *DASHSource, head
 			aInit = aState.initBytes
 			aMeta = aState.meta
 		}
-		initMP4, err := buildDASHMuxedInit(vState.initBytes, vState.meta, aInit, aMeta, vState.track.Width, vState.track.Height)
+		initMP4, err := buildDASHMuxedInit(vState.initBytes, vState.meta, aInit, aMeta, vState.track.Width, vState.track.Height, 0)
 		if err != nil {
 			return nil, err
 		}

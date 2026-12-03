@@ -2511,12 +2511,14 @@ func tvErrorText(err error) string {
 	var dns *net.DNSError
 	var cert *tls.CertificateVerificationError
 	switch code := tvbox.HTTPStatus(err); {
-	case errors.As(err, &timeout) && timeout.Timeout():
+	case (errors.As(err, &timeout) && timeout.Timeout()) || isWinsockErrno(err, 10060):
 		return "请求超时，请稍后重试"
 	case errors.As(err, &dns):
 		return "找不到这个网址的服务器，检查一下地址有没有写错"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case isConnRefused(err):
 		return "服务器拒绝连接，检查地址和端口，确认服务已经启动"
+	case isWinsockErrno(err, 10065) || isWinsockErrno(err, 10051):
+		return "网络不可达，检查网络和地址"
 	case errors.As(err, &cert):
 		return "服务器的 HTTPS 证书无效，可以试试把 https:// 换成 http://"
 	case errors.Is(err, fs.ErrNotExist):
@@ -2533,6 +2535,15 @@ func tvErrorText(err error) string {
 		return "连不上服务器，检查网络和地址"
 	}
 	return strings.TrimPrefix(err.Error(), "tvbox: ")
+}
+
+func isConnRefused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || isWinsockErrno(err, 10061) // WSAECONNREFUSED on Windows
+}
+
+func isWinsockErrno(err error, code uintptr) bool {
+	var errno syscall.Errno
+	return errors.As(err, &errno) && uintptr(errno) == code
 }
 
 // --- Hub ---

@@ -1278,7 +1278,7 @@ func TestBuildDASHMuxedInitRenamesHEV1ToHVC1WithoutMutatingInput(t *testing.T) {
 		t.Fatalf("ParseInitTrack(audio): %v", err)
 	}
 
-	initMP4, err := buildDASHMuxedInit(vInit, vMeta, aInit, aMeta, 0, 0)
+	initMP4, err := buildDASHMuxedInit(vInit, vMeta, aInit, aMeta, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("buildDASHMuxedInit: %v", err)
 	}

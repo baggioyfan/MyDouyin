@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -170,9 +171,9 @@ func (s *slot) at() time.Duration {
 	return s.resume
 }
 
-// speeds are the choices of the speed menu, fastest first: Douyin's, and
-// 2.5x and 3x above them (#50).
-var speeds = []float64{3, 2.5, 2, 1.5, 1.25, 1, 0.75}
+// speeds are the choices of the speed menu, fastest first: Douyin's, with
+// 1.75x between them and 2.5x and 3x above them (#50).
+var speeds = []float64{3, 2.5, 2, 1.75, 1.5, 1.25, 1, 0.75}
 
 const (
 	ahead               = 2 // fetch another page before reaching the end of the list
@@ -288,6 +289,10 @@ type app struct {
 	follows   []dy.User // the accounts it follows, atop 关注
 	followMsg string    // why they did not load
 
+	// saveToasts are a download's progress and outcome, each changing the
+	// toast of its ID in place, for the view to add (#57).
+	saveToasts []ui.Toast
+
 	dySync, ttSync accountSync    // when each platform's account and follows were last fetched (platform.go)
 	relations      relationDialog // the 关注 / 粉丝 lists, opened from the counts (orbit.go)
 
@@ -386,10 +391,10 @@ type app struct {
 	bossHidden       bool
 	bossResume       func()
 	bossAcc, bossErr string
-	dmText      string // the bullet comment being written
-	dmBox       ui.Handle
-	later       map[string]bool // the videos in 稍后再看, by ID, as far as known
-	laterBusy   map[string]bool // those with a change on its way
+	dmText           string // the bullet comment being written
+	dmBox            ui.Handle
+	later            map[string]bool // the videos in 稍后再看, by ID, as far as known
+	laterBusy        map[string]bool // those with a change on its way
 	// sendDanmaku and setLater write to Douyin; a test puts its own.
 	sendDanmaku func(id string, at time.Duration, text string) error
 	setLater    func(id string, on bool) error
@@ -400,19 +405,26 @@ type app struct {
 
 	posted chan func() // what post runs, in a test without a window
 
-	// The rail's share panel: open, its search, and how sending a video to an
+	// The rail's share panel: open, its search, whom Douyin's panel offers
+	// (loaded as it opens, or why not), and how sending a video to an
 	// account went, by video and account ID: "sending", "done".
-	shareOpen  bool
-	shareQuery string
-	shareBox   ui.Handle
-	shared     map[string]string
-	// sendShare sends a video to an account by name; a test puts its own.
-	sendShare func(v dy.Video, name string) error
+	shareOpen    bool
+	shareQuery   string
+	shareBox     ui.Handle
+	shareFriends []dy.User
+	shareLoading bool
+	shareMsg     string
+	shared       map[string]string
+	// friendsToShare and sendShare are dy's ShareFriends and ShareTo; a test
+	// puts its own.
+	friendsToShare func() ([]dy.User, error)
+	sendShare      func(v dy.Video, u dy.User) error
 
 	// setLiked, setSaved, and setFollowed write to Douyin; a test puts its own.
-	// setSaved takes the item's dy.Video.AwemeType, 68 for a 图文 post.
+	// setSaved takes the whole item: Douyin wants its AwemeType (68 for a 图文
+	// post), TikTok its author's secUid.
 	setLiked    func(id string, on bool) error
-	setSaved    func(id string, awemeType int, on bool) error
+	setSaved    func(v dy.Video, on bool) error
 	setFollowed func(uid, secUID string, on bool) (int, error)
 	followState map[string]int  // latest follow_status by sec_uid (0, 1, 2)
 	followBusy  map[string]bool // follow/unfollow request in flight by sec_uid
@@ -444,7 +456,8 @@ type app struct {
 	watched     []dy.Video // watched, not yet told
 	telling     []dy.Video // the batch being told, nil when none
 	watchTimer  *time.Timer
-	historyWait int // 观看历史's gen while it waits for them to be told to load (freshHistory), 0 none
+	historyWait int    // 观看历史's gen while it waits for them to be told to load (freshHistory), 0 none
+	historyFind string // what is typed in 观看历史's search field (#61)
 
 	settingsOpen bool         // the settings dialog (settings.go)
 	settingsPage settingsPage // the page of it shown
@@ -488,6 +501,8 @@ type app struct {
 	hgDirect             bool
 	hgSignerURL          string
 	hgSignerToken        string
+	hgFeedScope          string // what 红果刷剧 plays, one of hgFeedScopes' values (#62)
+	hgFeedEpisodes       bool   // 刷剧's wheel and ↑/↓ go to another episode before another drama (#62)
 	hgSignerURLBox       ui.Handle
 	hgSignerTokenBox     ui.Handle
 	hgSignerURLFocused   bool
@@ -505,6 +520,10 @@ type app struct {
 	newYTService         func(yt.Config) yt.Service // test hook for lazy YouTube service creation
 	openYTStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	prepareYTSABR        func(ctx context.Context, svc yt.Service, ws *yt.WatchSession) (string, []byte, error)
+	// saveYTSABR is media.DownloadSABR; a test puts its own. ytSaving are the
+	// videos being saved, by ID, so a second click does not start another.
+	saveYTSABR           func(ctx context.Context, client *http.Client, headers map[string]string, src media.SABRSource, dst string, progress func(done, total time.Duration)) error
+	ytSaving             map[string]bool
 	newRRService         func(rr.Config) rr.Service // test hook for lazy Renren Video service creation
 	openRRStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	openExternalURL      func(rawURL string) error // test hook for external browser launches
@@ -605,6 +624,54 @@ func (a *app) showMine(name string) {
 	}
 }
 
+// findInHistory opens the videos of 观看历史 whose caption or author holds
+// every word of query, paging through it from the top on a pager of its
+// own, so that 观看历史 itself stays as it was scrolled (#61).
+func (a *app) findInHistory(query string) {
+	h := a.mine["观看历史"]
+	words := strings.Fields(strings.ToLower(query))
+	if h == nil || h.restart == nil || len(words) == 0 {
+		return
+	}
+	q := &page{title: "观看历史里的「" + strings.Join(strings.Fields(query), " ") + "」", grid: true, covers: h.covers}
+	q.next = historyMatches(h.restart(), words, func(n int) {
+		a.post(func() {
+			if q.fetching {
+				q.msg = fmt.Sprintf("已找过 %d 条观看记录…", n)
+			}
+		})
+	})
+	a.open(q)
+}
+
+// historyMatches pages through src giving only the videos whose caption or
+// author holds every one of words (lower-cased). A page of src with none goes
+// on to the next, since an empty page ends a list; scanned is told how many
+// videos it has looked at so far.
+func historyMatches(src dy.Pager[dy.Video], words []string, scanned func(int)) dy.Pager[dy.Video] {
+	n := 0
+	return func() ([]dy.Video, error) {
+		for {
+			vs, err := src()
+			if err != nil || len(vs) == 0 {
+				return nil, err
+			}
+			n += len(vs)
+			var out []dy.Video
+			for _, v := range vs {
+				text := strings.ToLower(v.Desc + "\n" + v.Author)
+				if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
+					out = append(out, v)
+				}
+			}
+			if len(out) > 0 {
+				return out, nil
+			}
+			scanned(n)
+		}
+	}
+}
+
 // showTab shows 精选's tab id, as it was left if it was open before.
 func (a *app) showTab(id int) {
 	p := a.tabPages[id]
@@ -628,8 +695,8 @@ func (a *app) collect(s *slot) {
 	if a.setSaved == nil {
 		return
 	}
-	save, kind := a.setSaved, s.v.AwemeType
-	a.write(s, &s.saving, &s.v.Saved, &s.v.Collects, func(id string, on bool) error { return save(id, kind, on) }, "收藏")
+	save, v := a.setSaved, s.v
+	a.write(s, &s.saving, &s.v.Saved, &s.v.Collects, func(_ string, on bool) error { return save(v, on) }, "收藏")
 }
 
 // followStatus returns the latest known follow status (0, 1, or 2) for secUID.
@@ -855,6 +922,26 @@ func (a *app) applyLoginRecheck(what string, st loginCheck) {
 	a.openLogin()
 }
 
+// loadShareFriends asks again whom Douyin's share panel offers, as the
+// panel opens: they change as the user messages people (#53).
+func (a *app) loadShareFriends() {
+	if a.friendsToShare == nil || a.shareLoading {
+		return
+	}
+	a.shareLoading = true
+	go func() {
+		us, err := a.friendsToShare()
+		a.post(func() {
+			a.shareLoading = false
+			if err != nil {
+				a.shareMsg = "朋友列表没载入：" + err.Error()
+				return
+			}
+			a.shareFriends, a.shareMsg = us, ""
+		})
+	}()
+}
+
 // shareTo sends v to u in a direct message, the panel's button showing how
 // it goes; one that fails can be tried again, and says why.
 func (a *app) shareTo(v dy.Video, u dy.User) {
@@ -867,7 +954,7 @@ func (a *app) shareTo(v dy.Video, u dy.User) {
 	key := v.ID + "|" + u.ID
 	a.shared[key] = "sending"
 	go func() {
-		err := a.sendShare(v, u.Name)
+		err := a.sendShare(v, u)
 		a.post(func() {
 			if err != nil {
 				delete(a.shared, key)
@@ -1009,7 +1096,7 @@ func (a *app) setLoudnessNorm(on bool) {
 // toggleLater puts v in 稍后再看, or takes it out: at once on screen, then
 // on Douyin, the screen put back if Douyin did not take it.
 func (a *app) toggleLater(v dy.Video) {
-	if a.setLater == nil || a.laterBusy[v.ID] || v.Live != nil {
+	if a.setLater == nil || a.isTikTok() || a.laterBusy[v.ID] || v.Live != nil { // setLater is Douyin's
 		return
 	}
 	if a.later == nil {
@@ -1499,7 +1586,8 @@ func (a *app) loadAuthorProfile(sh *sheet) {
 	var get func(string) (dy.User, error)
 	switch {
 	case a.isTikTok() && a.tt != nil:
-		get = a.tt.Profile
+		tt, handle := a.tt, sh.v.AuthorHandle
+		get = func(id string) (dy.User, error) { return tt.ProfileWithHandle(id, handle) }
 	case !a.isTikTok() && a.c != nil:
 		get = a.c.Profile
 	default:
@@ -1632,6 +1720,13 @@ func (a *app) feedPager(sh *sheet, t sheetTab, start int64) dy.Pager[dy.Video] {
 	return nil
 }
 
+// ttPostsHeldBack is what an author's videos say when TikTok answers them
+// empty, as it does a device it has flagged: its own web page shows the
+// profile with no videos and no captcha to pass, past five minutes and a
+// new ttwid, while For You and the comments still load (#60, 2026-12-03).
+// Nothing the app asks gets them, so it says so, not TikTok's raw reply.
+const ttPostsHeldBack = "TikTok 暂时不让这台设备看 TA 的作品（TikTok 网页上也一样），稍后再试"
+
 // moreFeed loads the next page of tab t's videos, through the page playing
 // them once there is one.
 func (a *app) moreFeed(sh *sheet, t sheetTab) {
@@ -1661,6 +1756,9 @@ func (a *app) moreFeed(sh *sheet, t sheetTab) {
 			}
 			if err != nil {
 				f.msg = err.Error()
+				if errors.Is(err, tiktok.ErrVerify) {
+					f.msg = ttPostsHeldBack
+				}
 				if p != nil {
 					p.msg = f.msg
 				}
@@ -2112,6 +2210,10 @@ func (a *app) more(p *page) {
 			if err != nil {
 				p.msg = err.Error()
 				switch {
+				case errors.Is(err, tiktok.ErrVerify) && p.authorID != "":
+					p.msg = ttPostsHeldBack
+				case errors.Is(err, tiktok.ErrNoSuchAPI): // asking again gets the same: stop, not retry each frame
+					p.msg, p.done = "TikTok 网页版已经没有这个列表的接口了，暂时看不了", true
 				case !errors.Is(err, dy.ErrVerify) || p.verifyPath == "":
 				case p.verified: // passed, and held back still: asking again would only flash the verification
 					p.msg, p.verified = "验证过了，抖音仍没给结果，稍后再搜一次", false
@@ -2543,36 +2645,59 @@ func (a *app) prepare(s *slot) {
 }
 
 // save downloads the video at the chosen quality to Downloads, through the
-// platform's own client: streaming does not retain a full file.
+// platform's own client: streaming does not retain a full file. A toast
+// tells how far it is, then what it came to.
 func (a *app) save(s *slot) {
 	if s.v.IsAlbum() {
 		a.savePhotos(s, true)
 		return
 	}
-	home, err := os.UserHomeDir()
+	dir, err := downloadsDir()
 	if err != nil {
 		s.saved = "下载失败：" + err.Error()
 		return
 	}
 	s.saved = "保存中…"
 	u := videoQuality(s.v, a.quality).URL
-	dst := filepath.Join(home, "Downloads", fileName("抖音", s.v))
+	dst := filepath.Join(dir, fileName("抖音", s.v))
 	download := a.c.Download
 	if a.isTikTok() && a.tt != nil {
-		dst = filepath.Join(home, "Downloads", fileName("TikTok", s.v))
+		dst = filepath.Join(dir, fileName("TikTok", s.v))
 		download = a.tt.Download
 	}
+	id := "save:" + dst
+	a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: "下载中…", Timeout: -1})
 	go func() {
-		err := download(u, dst)
+		shown := ""
+		err := download(u, dst, func(done, total int64) {
+			if title := downloadProgress(done, total); title != shown {
+				shown = title
+				a.post(func() {
+					if s.saved == "保存中…" {
+						a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: title, Timeout: -1})
+					}
+				})
+			}
+		})
 		a.post(func() {
 			if err != nil {
 				s.saved = "下载失败：" + err.Error()
 			} else {
 				s.saved = "已存到 下载/" + filepath.Base(dst)
 			}
-			a.toast = s.saved
+			a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: s.saved})
 		})
 	}()
+}
+
+// downloadProgress is what a download's toast says: the share done, by
+// whole percents so that it changes a hundred times at most, and the size.
+func downloadProgress(done, total int64) string {
+	const mb = 1 << 20
+	if total <= 0 {
+		return fmt.Sprintf("下载中 %.0f MB", float64(done)/mb)
+	}
+	return fmt.Sprintf("下载中 %d%%（共 %.1f MB）", done*100/total, float64(total)/mb)
 }
 
 // fileName is a video's name in Downloads: its platform, author and id,
@@ -3078,12 +3203,17 @@ func (a *app) toggle() {
 	a.preloadNextVideo(a.cur())
 }
 
-// search opens the videos found for q, and the accounts above them.
+// search opens the videos found for q, and the accounts above them; from
+// Douyin's 直播 tab or a search of it, the rooms on air found for q.
 func (a *app) search(q string) {
 	if q = strings.TrimSpace(q); q != "" {
 		a.query = q
 		if a.hub != nil {
 			a.hub.RecordSearch(q, a.shortVideoSource())
+		}
+		if !a.isTikTok() && len(a.pages) > 0 && a.cur().isLiveOnly() {
+			a.open(&page{title: "直播搜索：" + q, next: a.c.SearchLive(q), grid: true, liveOnly: true, covers: liveCovers, verifyPath: dy.SearchLiveVerifyPath(q)})
+			return
 		}
 		if a.isTikTok() && a.tt != nil {
 			p := &page{title: "搜索：" + q, next: a.tt.Search(q), grid: true}
@@ -3135,6 +3265,12 @@ func (a *app) suggest() {
 // openAuthor opens a user's videos, their profile above, unless p is that
 // page already.
 func (a *app) openAuthor(p *page, name, id string) {
+	a.openAuthorHandle(p, name, id, "")
+}
+
+// openAuthorHandle is openAuthor with an optional handle (TikTok uniqueId)
+// for falling back to /@handle when /api/user/detail/ returns empty.
+func (a *app) openAuthorHandle(p *page, name, id, handle string) {
 	if id == "" || p.authorID == id {
 		return
 	}
@@ -3146,7 +3282,7 @@ func (a *app) openAuthor(p *page, name, id string) {
 		q := &page{title: "@" + name, authorID: id, next: a.tt.Posts(id), grid: true, covers: portraitCovers}
 		a.open(q)
 		go func() {
-			if u, err := a.tt.Profile(id); err == nil {
+			if u, err := a.tt.ProfileWithHandle(id, handle); err == nil {
 				a.post(func() { q.user = &u })
 			}
 		}()
@@ -3237,7 +3373,8 @@ func (a *app) selfCheck(dir string) {
 // would, logs when its picture first shows, then seeks to 60% (DY_YT_SEEK=s
 // to that second) as the progress bar does and logs when the picture plays
 // on from there, or with DY_YT_PLAY=s plays on to that second unseeked, and
-// quits. DY_YT_SHOT=file.png saves the home first, once its avatars are in. Run it with HOME pointed at a copy holding youtube-session.json and
+// quits. DY_YT_SAVE=1 downloads each instead, as the 下载 button does
+// (#58). DY_YT_SHOT=file.png saves the home first, once its avatars are in. Run it with HOME pointed at a copy holding youtube-session.json and
 // settings in the YouTube mode, so the user's own logins are not touched.
 func (a *app) ytCheck(ids []string) {
 	time.Sleep(2 * time.Second) // the window up
@@ -3295,6 +3432,14 @@ func (a *app) ytCheck(ids []string) {
 		})
 		if !wait(id+" first picture", start, time.Minute, func(yp *ytPlayer) bool { return videoPictureReady(yp.pl.vp) }) {
 			os.Exit(1)
+		}
+		if os.Getenv("DY_YT_SAVE") != "" { // downloads it as the 下载 button does, and logs how long that took
+			start := time.Now()
+			a.call(func() { a.ytDownload(a.yt.player) })
+			for saving := true; saving && time.Since(start) < time.Hour; time.Sleep(200 * time.Millisecond) {
+				a.call(func() { saving = a.ytSaving[id] })
+			}
+			continue
 		}
 		if sec, err := strconv.Atoi(os.Getenv("DY_YT_PLAY")); err == nil {
 			until := time.Duration(sec) * time.Second
@@ -3391,11 +3536,12 @@ func Run() error {
 	a.photos.keep, a.photos.budget, a.photos.releasePixels = photoKeep, photoBudget, true
 	a.openMusic = openMusic
 	a.openLivePhoto = a.openLiveClip
-	a.setLiked, a.setSaved, a.likeComment = c.SetLiked, c.SetSaved, c.SetCommentLiked
+	a.setLiked, a.setSaved, a.likeComment = c.SetLiked, douyinSave(c), c.SetCommentLiked
 	a.setFollowed = c.SetFollowed
 	a.publishComment, a.uploadCommentImage = c.PublishComment, c.UploadCommentImage
 	a.replies = c.Replies
-	a.sendShare = func(v dy.Video, name string) error { return c.ShareTo(v, name, false) }
+	a.friendsToShare = c.ShareFriends
+	a.sendShare = func(v dy.Video, u dy.User) error { return c.ShareTo(v, u, false) }
 	a.setLater = c.SetWatchLater
 	a.sendWatched = c.Watched
 	a.sendDanmaku = func(id string, at time.Duration, text string) error {
@@ -3444,6 +3590,10 @@ func Run() error {
 			BackgroundColor:      onOff(a.orbit.theme == "dark" || a.orbit.theme == "" && mygo.Theme.IsDark(), darkPal.bgHex, lightPal.bgHex),
 			Content:              ui.View(a.view),
 		})
+		// loadSettings ran before the window, when applyThemeSource could not
+		// reach the native parts: without this, Windows' caption buttons are
+		// drawn for the system's appearance, black on a dark page (#57, #59).
+		a.applyThemeSource()
 		stopReleases := a.hgWatchReleases()
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
 		a.applyBossKey()

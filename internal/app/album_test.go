@@ -444,9 +444,8 @@ func TestAlbumLink(t *testing.T) {
 // 图片 the one shown.
 func TestSaveAlbumPhotos(t *testing.T) {
 	a, tt, _ := newAlbumApp(t, albumVideo("p", 3, ""))
-	home := t.TempDir() // after fakeDouyin's own HOME
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	home := t.TempDir()
+	useDownloads(t, filepath.Join(home, "Downloads"))
 	s := a.cur().list[0]
 	dir := filepath.Join(home, "Downloads", "抖音-作者-p")
 	a.save(s)
@@ -517,7 +516,7 @@ func TestAlbumNavPinsHUDAndPhotoViewer(t *testing.T) {
 func TestCollectAlbum(t *testing.T) {
 	a, tt, _ := newAlbumApp(t, albumVideo("p", 2, ""))
 	var kinds []int
-	a.setSaved = func(_ string, kind int, _ bool) error { kinds = append(kinds, kind); return nil }
+	a.setSaved = func(v dy.Video, _ bool) error { kinds = append(kinds, v.AwemeType); return nil }
 	tt.Key(0, ui.KeyC)
 	waitFor(t, a, tt, func() bool { return len(kinds) == 1 })
 	if kinds[0] != 68 {
@@ -724,6 +723,24 @@ func TestLivePhotoPlaysClip(t *testing.T) {
 	waitFor(t, a, tt, func() bool { _, open := o.clips(); return len(open) == 0 })
 	if s.clock.idx != 3 || a.clip != nil || tt.HasText("实况") || showsClip(tt, 400, 300) {
 		t.Fatalf("a still after: picture %d, badge %v", s.clock.idx, tt.HasText("实况"))
+	}
+}
+
+// A 实况 clip shorter than its picture's dwell plays once; then the
+// picture shows still, the clip paused, till the next picture (#59).
+func TestLivePhotoClipPlaysOnce(t *testing.T) {
+	o := &clipOpener{}
+	a, tt, _ := newAlbumAppWith(t, func(a *app) { a.openLivePhoto = o.open }, liveAlbum("p", 2, "https://x.test/m.mp3", map[int]time.Duration{0: 2 * time.Second}))
+	s := a.cur().list[0]
+	waitFor(t, a, tt, func() bool { return showsClip(tt, 400, 300) })
+	run(a, tt, 2*time.Second-clipEndMargin-200*time.Millisecond)
+	if !showsClip(tt, 400, 300) {
+		t.Fatal("the clip gave way before playing through")
+	}
+	run(a, tt, 400*time.Millisecond)
+	_, open := o.clips()
+	if s.clock.idx != 0 || showsClip(tt, 400, 300) || len(open) != 1 || open[0].Playing() {
+		t.Fatalf("played through: picture %d, clip shown %v, %d open, playing %v", s.clock.idx, showsClip(tt, 400, 300), len(open), len(open) == 1 && open[0].Playing())
 	}
 }
 
@@ -936,8 +953,7 @@ func TestSaveLiveClip(t *testing.T) {
 	o := &clipOpener{}
 	a, tt, _ := newAlbumAppWith(t, func(a *app) { a.openLivePhoto = o.open }, liveAlbum("p", 3, "", map[int]time.Duration{1: 2 * time.Second}))
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	useDownloads(t, filepath.Join(home, "Downloads"))
 	s := a.cur().list[0]
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)

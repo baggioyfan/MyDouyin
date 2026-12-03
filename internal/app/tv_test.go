@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -2815,5 +2816,24 @@ func TestTVSubtitleSize(t *testing.T) {
 	}
 	if a.current().SubtitleSize != 1.5 {
 		t.Fatalf("saved 字幕大小 %v", a.current().SubtitleSize)
+	}
+}
+
+func TestTVExplainErrWindowsWinsock(t *testing.T) {
+	refused := fmt.Errorf("connectex: %w", syscall.Errno(10061))
+	if got := tvErrorText(refused); !strings.Contains(got, "拒绝连接") {
+		t.Fatalf("WSAECONNREFUSED = %q", got)
+	}
+	timedOut := fmt.Errorf("connectex: %w", syscall.Errno(10060))
+	if got := tvErrorText(timedOut); !strings.Contains(got, "超时") {
+		t.Fatalf("WSAETIMEDOUT = %q", got)
+	}
+	hostUnreach := fmt.Errorf("connectex: %w", syscall.Errno(10065))
+	if got := tvErrorText(hostUnreach); !strings.Contains(got, "网络不可达") {
+		t.Fatalf("WSAEHOSTUNREACH = %q", got)
+	}
+	netUnreach := fmt.Errorf("connectex: %w", syscall.Errno(10051))
+	if got := tvErrorText(netUnreach); !strings.Contains(got, "网络不可达") {
+		t.Fatalf("WSAENETUNREACH = %q", got)
 	}
 }
