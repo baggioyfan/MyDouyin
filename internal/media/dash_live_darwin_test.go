@@ -46,11 +46,11 @@ func TestLiveBiliDASHPlayback(t *testing.T) {
 	t.Logf("DASH(%s): qn=%d video=%s (%s, %dx%d) audio=%v", det.BVID, pb.Quality, pb.DASH.Video.Codecs, pb.DASH.Video.InitRange, pb.DASH.Video.Width, pb.DASH.Video.Height, pb.DASH.Audio != nil)
 
 	for _, tc := range []struct {
-		name    string
-		forceTS bool
+		name       string
+		forceMuxed bool
 	}{
-		{name: "macOS_HLSv7_fMP4", forceTS: false},
-		{name: "Windows_MPEGTS_HLS", forceTS: true},
+		{name: "macOS_HLSv7_fMP4"},
+		{name: "Windows_MuxedFMP4_HLS", forceMuxed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := &media.DASHSource{
@@ -64,8 +64,8 @@ func TestLiveBiliDASHPlayback(t *testing.T) {
 					Height:     pb.DASH.Video.Height,
 					FrameRate:  pb.DASH.Video.FrameRate,
 				},
-				Duration:    pb.Duration,
-				ForceMPEGTS: tc.forceTS,
+				Duration:       pb.Duration,
+				ForceMuxedFMP4: tc.forceMuxed,
 			}
 			if pb.DASH.Audio != nil {
 				src.Audio = &media.DASHTrack{

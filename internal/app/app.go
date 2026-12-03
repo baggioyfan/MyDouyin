@@ -379,6 +379,12 @@ type app struct {
 	quitting    bool
 	uiScale     float32 // 界面大小, one of uiScales; 0 for 100% (#37)
 	tray        *mygo.Tray
+	// 老板键 (#48): bossHidden while it hid the window, bossResume plays
+	// on what it paused; bossAcc is the key it took system wide, bossErr
+	// why it could not.
+	bossHidden       bool
+	bossResume       func()
+	bossAcc, bossErr string
 	dmText      string // the bullet comment being written
 	dmBox       ui.Handle
 	later       map[string]bool // the videos in 稍后再看, by ID, as far as known
@@ -3438,6 +3444,7 @@ func Run() error {
 		})
 		stopReleases := a.hgWatchReleases()
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
+		a.applyBossKey()
 		a.win.OnClose(func(e *mygo.CloseEvent) {
 			if a.keepInTray() {
 				e.PreventDefault()

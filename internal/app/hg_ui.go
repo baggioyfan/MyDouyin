@@ -67,6 +67,8 @@ func (a *app) hgView(c *ui.Context) {
 						a.hgNewView(c, h)
 					case hgRootTrack:
 						a.hgTrackView(c, h)
+					case hgRootFeed:
+						a.hgFeedView(c, h)
 					}
 				})
 			})
@@ -98,6 +100,7 @@ func (a *app) hgDock(c *ui.Context, h *hgApp, winH float32) {
 	}
 	items := []hgDockItem{
 		{key: "orbit", icon: iconOrbit, label: "引力场", root: hgRootOrbit},
+		{key: "feed", icon: iconShuffle, label: "刷剧", root: hgRootFeed},
 		{key: "discover", icon: iconCompass, label: "发现", root: hgRootDiscover},
 		{key: "rank", icon: iconTrend, label: "榜单", root: hgRootRank},
 		{key: "filter", icon: iconGrid, label: "分类", root: hgRootFilter},

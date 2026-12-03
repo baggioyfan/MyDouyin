@@ -142,8 +142,8 @@ func (a *app) view(c *ui.Context) {
 		onArrow(c, ui.KeyUp, letters, func() { a.step(-1) })
 	}
 	if a.hgPlaying() && !modalOpen && !textFocused {
-		onArrow(c, ui.KeyDown, true, func() { a.hgStepEpisode(1) })
-		onArrow(c, ui.KeyUp, true, func() { a.hgStepEpisode(-1) })
+		onArrow(c, ui.KeyDown, true, func() { a.hgSwipe(1) })
+		onArrow(c, ui.KeyUp, true, func() { a.hgSwipe(-1) })
 	}
 	if a.biliPlaying() && !modalOpen && !textFocused {
 		onArrow(c, ui.KeyDown, true, func() { a.biliStepPart(1) })
