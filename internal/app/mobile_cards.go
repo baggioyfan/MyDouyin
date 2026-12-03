@@ -218,7 +218,7 @@ func mobileGridCell(c *ui.Context, it mobileItem, im *images, colW float32, shap
 		ui.Box(c).Height(colW / shape.ratio()).Radius(mobS(10)).Clip().Background(pal.well).Children(func() {
 			mobileCover(c, it.cover, im)
 			if it.badge != "" {
-				ui.Row(c).Absolute().Right(mobS(6)).Bottom(mobS(6)).Padding(mobS(6), mobS(2)).Radius(mobS(6)).
+				ui.Row(c).Absolute().Right(mobS(6)).Bottom(mobS(6)).Padding(mobS(2), mobS(6)).Radius(mobS(6)).
 					Background(ui.RGBA(0, 0, 0, 0.55)).Children(func() {
 					ui.Text(c, it.badge).FontSize(mobS(10.5)).TextColor(mobRail)
 				})
@@ -434,7 +434,7 @@ func mobileStreamMeta(c *ui.Context, it mobileItem) {
 func mobileChip(c *ui.Context, text string) {
 	// As wide as its word: the column it sits in stretches its children, which
 	// drew a timer as a bar across the foot of the video.
-	ui.Row(c).Padding(mobS(10), mobS(5)).Radius(mobS(13)).Background(ui.RGBA(255, 255, 255, 0.14)).
+	ui.Row(c).Padding(mobS(5), mobS(10)).Radius(mobS(13)).Background(ui.RGBA(255, 255, 255, 0.14)).
 		AlignSelf(ui.Start).Children(func() {
 		ui.Text(c, text).FontSize(mobS(11.5)).TextColor(mobRail)
 	})
@@ -482,19 +482,66 @@ func (a *app) mobileImages() *images {
 	return a.img
 }
 
+// The measure of a box on a page of the phone: an episode, a season, a range of
+// episodes. One height, one radius, one type -- every one of them is drawn from
+// these, and a row of them is a row of the same box holding different words.
+const (
+	mobCellH    = 38
+	mobCellR    = 10
+	mobCellFont = 13
+)
+
+// mobCellInk is how such a box is painted: the raised plate with a hairline when
+// it is not in hand, a wash of the accent with a rim of it when it is, and a
+// faded hairline for one that is drawn but cannot be picked.
+//
+// Everything on a page reads from this one place. The seasons, the ranges and
+// the episodes used to carry their own colour, radius and padding, and drifted:
+// a selected range came out with a heavier rim and narrower ends than the ranges
+// beside it, on a page where the three rows are meant to be the same keypad.
+func mobCellInk(on, dim bool, off ui.Color) (bg, edge, fg ui.Color) {
+	bg, edge, fg = off, pal.hairline, pal.text
+	switch {
+	case dim:
+		bg, edge, fg = ui.Transparent, pal.hairline, pal.faint
+	case on:
+		bg, edge, fg = pal.accent.Alpha(0.14), pal.accent.Alpha(0.5), pal.accent
+	}
+	return
+}
+
 // mobilePill is one pill of a narrowing row, drawn the way the desktop draws
 // its own (hgPill, biliPill): a hairline edge over the page, and the one in
 // force in the accent over a wash of it. The phone used to paint the chosen
 // pill as a solid accent block with white type, which no page of the desktop
 // does -- the two would look like two apps' idea of "selected".
+//
+// The radius is 10 and not half the height: a pill's rounded ends eat their
+// width where a short label has none to spare, which left 第1季 and 1-30
+// touching their own edge. A rounded box is the shape the rest of a page's
+// cells have too.
 func mobilePill(c *ui.Context, key, label string, on bool, tap func()) {
-	bg := onOff(on, pal.accent.Alpha(0.14), ui.Transparent)
-	border := onOff(on, pal.accent.Alpha(0.4), pal.hairline)
-	fg := onOff(on, pal.accent, pal.muted)
-	row := ui.Row(c.Key(key)).Height(mobS(30)).Padding(mobS(12), 0).Radius(mobS(15)).
-		AlignItems(ui.Center).Background(bg).Border(1, border)
+	mobileChipBox(c, key, label, on, false, ui.Transparent, 34, mobCellFont, tap)
+}
+
+// mobilePageChip is the same box at the measure of a page's cells, so a chip
+// and a cell of the same page are one material, one radius, one height and one
+// marking, and differ only in what they hold.
+func mobilePageChip(c *ui.Context, key, label string, on, dim bool, tap func()) {
+	mobileChipBox(c, key, label, on, dim, pal.raised, mobCellH, mobCellFont, tap)
+}
+
+// mobileChipBox is the one chip: the radius, the padding and the marking every
+// row of them shares, so the pills of a page cannot drift apart. h and fs are
+// measures, not styles: a filter row's chips stand on their own, a page's sit
+// in the grid of its cells. dim is drawn and cannot be picked -- a season that
+// has not started, which says so rather than looking like one that would work.
+func mobileChipBox(c *ui.Context, key, label string, on, dim bool, off ui.Color, h, fs float32, tap func()) {
+	bg, edge, fg := mobCellInk(on, dim, off)
+	row := ui.Row(c.Key(key)).Height(mobS(h)).Padding(0, mobS(14)).Radius(mobS(mobCellR)).
+		AlignItems(ui.Center).Background(bg).Border(1, edge)
 	row.OnClick(tap).Children(func() {
-		ui.Text(c, label).FontSize(mobS(12.5)).FontWeight(onOff(on, 600, 500)).
+		ui.Text(c, label).FontSize(mobS(fs)).FontWeight(onOff(on && !dim, 700, 500)).
 			TextColor(fg).SingleLine()
 	})
 }
@@ -546,14 +593,13 @@ func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur, cols int, 
 			if label == "" {
 				label = strconv.Itoa(i + 1)
 			}
-			cell := ui.Row(c.Key(key+"-"+strconv.Itoa(i))).Width(cellW).Height(mobS(38)).
-				Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
-				Background(onOff(on, pal.accent.Alpha(0.14), pal.raised)).
-				Border(1, onOff(on, pal.accent.Alpha(0.5), pal.hairline))
+			cell := ui.Row(c.Key(key+"-"+strconv.Itoa(i))).Width(cellW).Height(mobS(mobCellH)).
+				Radius(mobS(mobCellR)).AlignItems(ui.Center).Justify(ui.Center)
+			bg, edge, fg := mobCellInk(on, false, pal.raised)
+			cell.Background(bg).Border(1, edge)
 			cell.OnClick(func() { tap(idx) }).Children(func() {
-				ui.Text(c, label).FontSize(mobS(13)).SingleLine().
-					FontWeight(onOff(on, 700, 500)).
-					TextColor(onOff(on, pal.accent, pal.text))
+				ui.Text(c, label).FontSize(mobS(mobCellFont)).SingleLine().
+					FontWeight(onOff(on, 700, 500)).TextColor(fg)
 			})
 		}
 	})
@@ -564,7 +610,7 @@ func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur, cols int, 
 func (a *app) mobileNeedLogin(c *ui.Context, title, note string) {
 	au := a.mobileAuthOf(a.mode)
 	ui.Column(c.Key("mob-need-login")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-		Gap(mobS(12)).Padding(34, 0).Children(func() {
+		Gap(mobS(12)).Padding(0, 34).Children(func() {
 		ui.Text(c, title).FontSize(mobS(17)).FontWeight(600).TextColor(pal.strong).
 			TextAlign(ui.Center).MaxLines(2).Width(mob.w - 68)
 		// Same as the TVBox intro: without a width the note runs past the
@@ -594,7 +640,7 @@ func (a *app) mobileLoading(c *ui.Context, msg string) {
 // mobileError is a failed page: what went wrong, and one way back.
 func (a *app) mobileError(c *ui.Context, msg string, retry func()) {
 	ui.Column(c.Key("mob-error")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-		Gap(mobS(12)).Padding(30, 0).Children(func() {
+		Gap(mobS(12)).Padding(0, 30).Children(func() {
 		ui.Text(c, "加载失败").FontSize(mobS(16)).FontWeight(500).TextColor(pal.strong)
 		ui.Text(c, msg).FontSize(mobS(12)).TextColor(pal.muted).MaxLines(4).TextAlign(ui.Center)
 		ui.Row(c).Padding(mobS(20), mobS(9)).Radius(mobS(10)).Background(pal.accent).

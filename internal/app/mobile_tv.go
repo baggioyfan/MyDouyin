@@ -109,7 +109,7 @@ func (a *app) mobileTVBoot(c *ui.Context, t *tvApp) {
 // to paste a subscription into, and a phone with no source has nothing to show.
 func (a *app) mobileTVIntro(c *ui.Context) {
 	ui.Column(c.Key("mob-tv-intro")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-		Gap(mobS(14)).Padding(34, 0).Children(func() {
+		Gap(mobS(14)).Padding(0, 34).Children(func() {
 		ui.Text(c, "还没有片源").FontSize(mobS(19)).FontWeight(600).TextColor(pal.strong)
 		// A sentence this long only wraps if it is given the width the padding
 		// leaves: a centred column hands its children the room they ask for, and

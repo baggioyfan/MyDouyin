@@ -251,7 +251,7 @@ func (a *app) mobileLoginSheet(c *ui.Context) {
 	}
 	ui.Column(c.Key("mob-login")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		Background(ui.Hex("#0C0C0E")).Children(func() {
-		ui.Row(c).Height(mobS(52)).Padding(10, 0).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Height(mobS(52)).Padding(0, 10).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
 			ui.Row(c.Key("mob-login-close")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
 				Background(ui.RGBA(255, 255, 255, 0.08)).AlignItems(ui.Center).
 				Justify(ui.Center).OnClick(func() {
@@ -270,7 +270,7 @@ func (a *app) mobileLoginSheet(c *ui.Context) {
 			return
 		}
 		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-			Gap(mobS(14)).Padding(24, 0).Children(func() {
+			Gap(mobS(14)).Padding(0, 24).Children(func() {
 			ui.Box(c).Size(mobS(232), mobS(232)).Padding(14).Radius(mobS(16)).Background(white).
 				Center().Children(func() {
 				if au.qr != nil {

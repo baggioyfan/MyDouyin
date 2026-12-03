@@ -430,7 +430,7 @@ func mobileTTHandle(name string) string {
 // second one of the phone's own.
 func (a *app) mobileTTLogin(c *ui.Context, what string) {
 	ui.Column(c.Key("mob-tt-login")).Grow(1).AlignItems(ui.Center).
-		Justify(ui.Center).Gap(mobS(14)).Padding(30, 0).Children(func() {
+		Justify(ui.Center).Gap(mobS(14)).Padding(0, 30).Children(func() {
 		ui.Text(c, "还没登录 TikTok").FontSize(mobS(16)).FontWeight(600).TextColor(pal.strong)
 		ui.Text(c, what).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(3).TextAlign(ui.Center)
 		ui.Row(c).Padding(mobS(22), mobS(10)).Radius(mobS(11)).Background(pal.accent).

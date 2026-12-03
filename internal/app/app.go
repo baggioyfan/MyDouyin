@@ -187,8 +187,8 @@ type page struct {
 	next         dy.Pager[dy.Video]
 	list         []*slot
 	grid         bool
-	playing      bool // a grid page playing its idx
-	liveOnly     bool // dedicated 直播 page: never filtered by skipLive
+	playing      bool   // a grid page playing its idx
+	liveOnly     bool   // dedicated 直播 page: never filtered by skipLive
 	sheetAway    *sheet // the panel the live room at idx put away: the next video opens it again (#29)
 	gridList     ui.ListState
 	idx          int

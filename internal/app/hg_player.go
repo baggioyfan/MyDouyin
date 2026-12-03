@@ -2126,7 +2126,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 			}
 			for _, tb := range tabs {
 				on := hp.drawerTab == tb.idx
-				b := ui.ButtonBase(c.Key("hg-dtab:"+tb.key)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tb.label)
+				b := ui.ButtonBase(c.Key("hg-dtab:" + tb.key)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tb.label)
 				b.Children(func() {
 					col := pal.muted
 					if on {

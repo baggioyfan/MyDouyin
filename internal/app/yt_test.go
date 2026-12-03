@@ -20,37 +20,37 @@ import (
 type stubYTService struct {
 	mu sync.Mutex
 
-	homeFn       func(ctx context.Context, cont string) (yt.FeedPage, error)
-	topicFn      func(ctx context.Context, channelID, cont string) (yt.FeedPage, error)
-	subsFn       func(ctx context.Context, cont string) (yt.FeedPage, error)
-	libraryFn    func(ctx context.Context, browseID, cont string) (yt.FeedPage, error)
-	ownersFn     func(items []yt.Video)
-	searchFn     func(ctx context.Context, query, cont string) (yt.FeedPage, error)
+	homeFn        func(ctx context.Context, cont string) (yt.FeedPage, error)
+	topicFn       func(ctx context.Context, channelID, cont string) (yt.FeedPage, error)
+	subsFn        func(ctx context.Context, cont string) (yt.FeedPage, error)
+	libraryFn     func(ctx context.Context, browseID, cont string) (yt.FeedPage, error)
+	ownersFn      func(items []yt.Video)
+	searchFn      func(ctx context.Context, query, cont string) (yt.FeedPage, error)
 	suggestFn     func(ctx context.Context, query string) ([]string, error)
 	watchFn       func(ctx context.Context, videoID string) (*yt.WatchSession, error)
 	watchDetailFn func(ctx context.Context, videoID, channelID string, needPage bool) (yt.VideoDetail, error)
 	fetchTextFn   func(ctx context.Context, rawURL string) (string, error)
 	commentsFn    func(ctx context.Context, token string) (yt.CommentPage, error)
-	channelFn    func(ctx context.Context, channelID, cont string) (yt.ChannelInfo, error)
-	fetchSubFn   func(ctx context.Context, track yt.SubtitleTrack) ([]yt.SubtitleCue, error)
-	transSubFn   func(ctx context.Context, cues []yt.SubtitleCue, targetLang string) ([]yt.SubtitleCue, error)
-	setLikedFn   func(ctx context.Context, videoID string, like bool) error
-	setSubFn     func(ctx context.Context, channelID string, sub bool) error
-	watchLatFn   func(ctx context.Context, videoID string) error
-	startLoginFn func(ctx context.Context) (yt.DeviceAuthCode, error)
-	pollLoginFn  func(ctx context.Context, deviceCode string) (yt.DeviceAuthPollResult, error)
-	logoutFn     func() error
-	accountFn    func(ctx context.Context) (yt.Account, error)
+	channelFn     func(ctx context.Context, channelID, cont string) (yt.ChannelInfo, error)
+	fetchSubFn    func(ctx context.Context, track yt.SubtitleTrack) ([]yt.SubtitleCue, error)
+	transSubFn    func(ctx context.Context, cues []yt.SubtitleCue, targetLang string) ([]yt.SubtitleCue, error)
+	setLikedFn    func(ctx context.Context, videoID string, like bool) error
+	setSubFn      func(ctx context.Context, channelID string, sub bool) error
+	watchLatFn    func(ctx context.Context, videoID string) error
+	startLoginFn  func(ctx context.Context) (yt.DeviceAuthCode, error)
+	pollLoginFn   func(ctx context.Context, deviceCode string) (yt.DeviceAuthPollResult, error)
+	logoutFn      func() error
+	accountFn     func(ctx context.Context) (yt.Account, error)
 
-	hasSession   bool
-	fastReady    bool
-	mediaClient  *http.Client
-	account      yt.Account
-	proxies      []string
-	likedCalls   int
-	subCalls     int
-	signedJSURL  string
-	signedSTS    int
+	hasSession  bool
+	fastReady   bool
+	mediaClient *http.Client
+	account     yt.Account
+	proxies     []string
+	likedCalls  int
+	subCalls    int
+	signedJSURL string
+	signedSTS   int
 }
 
 func (s *stubYTService) Home(ctx context.Context, cont string) (yt.FeedPage, error) {
@@ -311,7 +311,7 @@ func (s *stubYTService) MediaClient() *http.Client {
 func (s *stubYTService) MediaHeaders() map[string]string {
 	return map[string]string{"Origin": "https://www.youtube.com"}
 }
-func (s *stubYTService) Image(context.Context, string) ([]byte, error)     { return nil, nil }
+func (s *stubYTService) Image(context.Context, string) ([]byte, error) { return nil, nil }
 func (s *stubYTService) FetchText(ctx context.Context, rawURL string) (string, error) {
 	s.mu.Lock()
 	fn := s.fetchTextFn

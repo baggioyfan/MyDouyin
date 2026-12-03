@@ -1220,7 +1220,7 @@ func (a *app) biliTryFallbackDASH(bp *biliPlayer) {
 	}
 	nextPB := bp.pb
 	var (
-		cand *bili.DASHStream
+		cand    *bili.DASHStream
 		useDurl bool
 	)
 	if len(nextPB.FallbackDASH) > 0 {

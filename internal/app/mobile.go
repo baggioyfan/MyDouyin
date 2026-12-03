@@ -432,7 +432,7 @@ func (a *app) mobileSourceMenu(c *ui.Context) {
 		for i, s := range mobileSources {
 			mode, idx := s.mode, i
 			on := idx == mob.src
-			ui.Row(c.Key("mob-src-row-"+strconv.Itoa(i))).Height(mobS(40)).Padding(11, 0).
+			ui.Row(c.Key("mob-src-row-"+strconv.Itoa(i))).Height(mobS(40)).Padding(0, mobS(11)).
 				Gap(mobS(8)).Radius(mobS(9)).AlignItems(ui.Center).
 				Background(onOff(on, ui.RGBA(255, 255, 255, 0.07), ui.Transparent)).
 				OnClick(func() {
@@ -605,9 +605,9 @@ func (a *app) mobileHGDetailEps(c *ui.Context, s *hg.Series, eps []hg.Episode) {
 				if sn.IsUpcoming() {
 					label += " · 待上线"
 				}
-				// 待上线 is a season nothing plays yet: it is drawn, and says
-				// why a tap does nothing, as the desktop's own pill does.
-				mobilePill(c, "mob-detail-season-"+strconv.Itoa(i), label, on, func() {
+				// 待上线 is a season nothing plays yet: it is drawn, dim, and
+				// a tap does nothing, as the desktop's own pill does.
+				mobilePageChip(c, "mob-detail-season-"+strconv.Itoa(i), label, on, sn.IsUpcoming(), func() {
 					if sn.IsUpcoming() || sn.SeriesID == "" || on {
 						return
 					}
@@ -629,8 +629,8 @@ func (a *app) mobileHGDetailEps(c *ui.Context, s *hg.Series, eps []hg.Episode) {
 				i := i
 				lo := i*hgEpisodeGroupSize + 1
 				hi := min(len(eps), (i+1)*hgEpisodeGroupSize)
-				mobilePill(c, "mob-detail-range-"+strconv.Itoa(i),
-					strconv.Itoa(lo)+"-"+strconv.Itoa(hi), i == g, func() {
+				mobilePageChip(c, "mob-detail-range-"+strconv.Itoa(i),
+					strconv.Itoa(lo)+"-"+strconv.Itoa(hi), i == g, false, func() {
 						mobHG.detailGroup = i
 						c.Invalidate()
 					})

@@ -722,7 +722,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 							Size(mobS(15), mobS(15)).TextColor(white)
 					})
 					if len(episodes) > 0 || len(lines) > 1 {
-						ui.Row(c.Key("mob-play-list")).Height(mobS(32)).Padding(12, 0).Radius(mobS(16)).
+						ui.Row(c.Key("mob-play-list")).Height(mobS(32)).Padding(0, 12).Radius(mobS(16)).
 							Background(ui.RGBA(0, 0, 0, 0.42)).AlignItems(ui.Center).
 							OnClick(func() {
 								mobPlay.mu.Lock()
@@ -950,7 +950,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 			if noAuto {
 				fg = mobDim
 			}
-			ui.Row(c.Key("mob-play-auto")).Height(mobS(30)).Padding(10, 0).
+			ui.Row(c.Key("mob-play-auto")).Height(mobS(30)).Padding(0, 10).
 				AlignItems(ui.Center).OnClick(func() {
 				mobPlay.mu.Lock()
 				mobPlay.noAuto = !mobPlay.noAuto
@@ -969,7 +969,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 			if label == "" {
 				label = "清晰度"
 			}
-			ui.Row(c.Key("mob-play-qual")).Height(mobS(30)).Padding(10, 0).
+			ui.Row(c.Key("mob-play-qual")).Height(mobS(30)).Padding(0, 10).
 				AlignItems(ui.Center).
 				OnClick(func() {
 					mobPlay.mu.Lock()
@@ -984,7 +984,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 			})
 		}
 		if canRate {
-			ui.Row(c.Key("mob-play-rate")).Height(mobS(30)).Padding(10, 0).
+			ui.Row(c.Key("mob-play-rate")).Height(mobS(30)).Padding(0, 10).
 				AlignItems(ui.Center).
 				OnClick(func() {
 					mobPlay.mu.Lock()
@@ -1073,7 +1073,7 @@ func mobileFootChoice(c *ui.Context, key, label string, on bool, pick func()) {
 // word centred at the same type -- marked the same way too, the one in force
 // in the accent and a shade heavier.
 func mobileMenuRow(c *ui.Context, key, label string, on bool) ui.Element {
-	row := ui.Row(c.Key(key)).Height(mobileMenuH).Padding(10, 0).Radius(mobS(7)).
+	row := ui.Row(c.Key(key)).Height(mobileMenuH).Padding(0, 10).Radius(mobS(7)).
 		AlignItems(ui.Center).Justify(ui.Center).Background(mobileMenuPlate)
 	if row.Pressed() {
 		row.Background(ui.RGBA(255, 255, 255, 0.08))
@@ -1136,7 +1136,7 @@ func mobileSeekLanded(bar ui.Element) (float64, bool) {
 // ask again, or leave.
 func (a *app) mobilePlayFailed(c *ui.Context, msg string) {
 	ui.Column(c.Key("mob-play-err")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-		AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(14)).Padding(30, 0).Children(func() {
+		AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(14)).Padding(0, 30).Children(func() {
 		ui.Text(c, "播放失败").FontSize(mobS(15)).FontWeight(600).TextColor(white)
 		ui.Text(c, msg).FontSize(mobS(12)).TextColor(mobDim).MaxLines(4).TextAlign(ui.Center)
 		ui.Row(c).Gap(mobS(10)).Children(func() {

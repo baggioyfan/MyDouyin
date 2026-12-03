@@ -94,17 +94,17 @@ type biliLivePlayer struct {
 	followBusy bool
 
 	// Real-time WebSocket danmaku & live chat
-	startedAt  time.Time
-	wsStop     func()
-	wsGen      int
-	wsOnline   bool
-	msgSeq     int64
-	messages   []biliLiveMsg
-	screenDMs  []bili.Danmaku // live bullets fed to GPU danmakuLayer
-	dm         dmField
-	chatList   ui.ListState
-	chatDraft  string
-	chatBox    ui.Handle
+	startedAt   time.Time
+	wsStop      func()
+	wsGen       int
+	wsOnline    bool
+	msgSeq      int64
+	messages    []biliLiveMsg
+	screenDMs   []bili.Danmaku // live bullets fed to GPU danmakuLayer
+	dm          dmField
+	chatList    ui.ListState
+	chatDraft   string
+	chatBox     ui.Handle
 	chatSending bool
 }
 
@@ -657,7 +657,7 @@ func (a *app) biliLiveCard(c *ui.Context, b *biliApp, r bili.LiveRoom) ui.Elemen
 	return ui.Column(c).AlignItems(ui.Stretch).Gap(6).Children(func() {
 		mainBtn := ui.ButtonBase(c.Key("blive-main")).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(r.Title)
 		mainBtn.Children(func() {
-			cover := ui.Box(c).AspectRatio(16.0 / 9.0).Radius(6).Clip().Background(pal.well).
+			cover := ui.Box(c).AspectRatio(16.0/9.0).Radius(6).Clip().Background(pal.well).
 				Border(1, onOff(mainBtn.Hovered(), pal.cardHoverBd, pal.cardBorder))
 			cover.Children(func() {
 				if bmp := b.img.getSized(bili.ResizeImageURL(r.Cover, 640, 360), coverEdge); bmp != nil {
