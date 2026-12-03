@@ -1657,7 +1657,7 @@ func TestHGTheaterFitWindow(t *testing.T) {
 			waitUntil(t, a, tt, "player ready", func() bool { return a.hg.player != nil && a.hg.player.pl.vp != nil && !a.hg.player.loading })
 			hp := a.hg.player
 			hp.drawerOpen, hp.drawerInit, hp.paused, a.theater = tc.drawer, true, true, true
-			tt.SetZoom(tc.zoom)
+			a.uiScale = tc.zoom // 界面大小, which the view zooms by
 			tt.SetSize(tc.w, tc.h)
 			tt.Frame()
 			tt.Frame()

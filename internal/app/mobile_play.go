@@ -17,7 +17,7 @@ import (
 )
 
 // The phone's player. A page hands it a mobilePlayable -- the stream a source's
-// client resolved -- and the frame plays it through media.ExposeProxy: the
+// client resolved -- and the frame plays it through media.ExposePlayerProxy: the
 // proxy rewrites the source's headers, its HLS playlists and its CENC
 // decryption into a loopback URL that a plain player can read, so the surface
 // below it needs to know nothing about any source.
@@ -407,7 +407,7 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 			} else {
 				// Background, not the resolve's context: the route outlives the
 				// call that made it, and release is what ends it.
-				url, release, err = media.ExposeProxy(context.Background(), pl.source, pl.opts, pl.vod)
+				url, release, err = media.ExposePlayerProxy(context.Background(), pl.source, pl.opts, pl.vod)
 				if err != nil {
 					release = nil
 				}

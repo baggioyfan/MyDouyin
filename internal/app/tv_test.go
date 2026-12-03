@@ -597,6 +597,30 @@ func TestTVPosterLongPressSearchesTitle(t *testing.T) {
 	}
 }
 
+// Right-clicking a poster in the search results searches again from inside
+// the results list, which must not tear down the list mid-frame.
+func TestTVRightClickInSearchResultsSearchesAgain(t *testing.T) {
+	svc := newFakeTVService()
+	svc.hits = []tvbox.SearchHit{{SiteKey: "cms", SiteName: "量子CMS", Items: []tvbox.Vod{{ID: "c1", Title: "复仇者联盟"}, {ID: "c2", Title: "复仇者联盟2"}}}}
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	for _, merged := range []bool{true, false} {
+		a.tvSearch("复仇者")
+		s := a.tv.top().search
+		s.mergedMode = merged
+		waitTV(t, a, tt, "results", func() bool { _, ok := tt.Find("复仇者联盟2"); return ok && !s.running })
+		if err := tt.RightClick("复仇者联盟2"); err != nil {
+			t.Fatal(err)
+		}
+		tvFrames(a, tt, 2)
+		if top := a.tv.top(); top.kind != tvPageSearch || top.search.query != "复仇者联盟2" {
+			t.Fatalf("merged=%v: query=%q", merged, top.search.query)
+		}
+	}
+}
+
 // Opening a VOD resolves the first route's episode with its headers, loads
 // the Chinese subtitle, saves progress, and moves to the next episode at the end.
 func TestTVPlayEpisodeSubtitleCheckpointAutoNext(t *testing.T) {
@@ -2634,5 +2658,156 @@ func TestTVMovyNodeAndEpisodeCarry(t *testing.T) {
 	_, _, _, fp2 := opened.last()
 	if !slices.Contains(fp2.seekLog(), 3*time.Minute) {
 		t.Fatalf("back-to-site lost the position, seeks = %v", fp2.seekLog())
+	}
+}
+
+func TestTVNeedsExternalPlayerAutoHandoff(t *testing.T) {
+	svc := newFakeTVService()
+	svc.play.Headers, svc.play.Subs = nil, nil
+	a, tt, _ := newTVTestApp(t, svc)
+	a.openTVStream = func(_ context.Context, _ string, _ media.StreamOptions, _, _ bool) (players, error) {
+		return players{}, fmt.Errorf("%w: MKV audio is A_TRUEHD", media.ErrNeedsExternalPlayer)
+	}
+	launched := make(chan string, 2)
+	a.launchExternalPlayer = func(p tvbox.ExternalPlayer, url, _ string, _ map[string]string) error {
+		launched <- p.Name + "|" + url
+		return nil
+	}
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tv.extPlayers = []tvbox.ExternalPlayer{{ID: "iina", Name: "IINA"}}
+
+	// With an external player available, ErrNeedsExternalPlayer hands off automatically.
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1", Title: "蓝光原盘"})
+	waitTV(t, a, tt, "auto handoff", func() bool { return a.tv.player != nil && a.tv.player.ext == tvExtHanded })
+	if got := <-launched; got != "IINA|http://cdn/ep.m3u8" {
+		t.Fatalf("launched = %q", got)
+	}
+
+	// Without an external player (or after switching back to built-in), it shows a clear hint instead of looping.
+	a.tv.extPlayers = nil
+	a.tvUseBuiltIn(a.tv.player)
+	waitTV(t, a, tt, "error hint", func() bool { return a.tv.player.errMsg != "" })
+	if !strings.Contains(a.tv.player.errMsg, "A_TRUEHD") || !strings.Contains(a.tv.player.errMsg, "外部播放器") {
+		t.Fatalf("errMsg = %q", a.tv.player.errMsg)
+	}
+}
+
+// A MyTV video Windows has no decoder for offers the free HEVC extension,
+// as 红果 does, and plays again once it is in.
+func TestTVOffersHEVCInstall(t *testing.T) {
+	svc := newFakeTVService()
+	svc.play.Subs = nil
+	a, tt, opened := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1"})
+	waitTV(t, a, tt, "playing", func() bool { return a.tv.player != nil && a.tv.player.pl.vp != nil })
+	_, _, _, fp := opened.last()
+	fp.setErr(errors.New("video: Media Foundation could not play the video (error 4, 0xc00d5212)"))
+	tt.Frame()
+	if !tt.HasText("HEVC 视频扩展") {
+		t.Fatalf("no install offer: %q", tt.Texts())
+	}
+	installed := false
+	a.installHEVCExt = func(context.Context, func(int)) (bool, error) {
+		installed = true
+		return false, nil
+	}
+	if err := tt.Click("一键安装"); err != nil {
+		t.Fatal(err)
+	}
+	waitTV(t, a, tt, "played again", func() bool {
+		_, _, _, again := opened.last()
+		return installed && again != fp && a.tv.player.pl.vp != nil
+	})
+}
+
+// A subtitle shows in the menu as its language and source over the release
+// it was made for, both inside its own item, however long the release: a
+// wrapped label used to spill over the items under it.
+func TestTVSubtitleMenuItemsKeepApart(t *testing.T) {
+	svc := newFakeTVService()
+	zhRelease := "Marvel.Studios'.Avengers.Age.of.Ultron.2015.WEB-DSNP"
+	enRelease := "Avengers.Age.of.Ultron.2015.UHD.BluRay.2160p.DTS-HD.MA.7.1.HEVC.REMUX-FraMeSToR"
+	svc.play.Subs = []tvbox.SubtitleTrack{
+		{URL: "http://s/1.srt", Name: "简体中文 · " + zhRelease + " · subf2m"},
+		{URL: "http://s/2.srt", Name: "英文 · " + enRelease + " · subf2m"},
+	}
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1"})
+	waitTV(t, a, tt, "playing", func() bool { return a.tv.player != nil && a.tv.player.pl.vp != nil })
+	if err := tt.Click("字幕：字幕"); err != nil { // the first track picked
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tvFrames(a, tt, 2)
+	items := map[string]ui.Rect{}
+	var order []ui.Rect
+	for _, in := range tt.AccessAll() {
+		if in.Role == ui.RoleMenuItemRadio {
+			items[in.Name] = in.Bounds
+			order = append(order, in.Bounds)
+		}
+	}
+	for i := 1; i < len(order); i++ {
+		if order[i].Y < order[i-1].Y+order[i-1].H {
+			t.Fatalf("item %d %v over item %d %v", i, order[i], i-1, order[i-1])
+		}
+	}
+	inside := func(r, in ui.Rect) bool {
+		return r.X >= in.X && r.Y >= in.Y && r.X+r.W <= in.X+in.W+0.5 && r.Y+r.H <= in.Y+in.H+0.5
+	}
+	for _, s := range svc.play.Subs {
+		item, ok := items[s.Name]
+		if !ok {
+			t.Fatalf("no item for %q", s.Name)
+		}
+		lang, _, _ := strings.Cut(s.Name, " · ")
+		release := strings.TrimSuffix(strings.TrimPrefix(s.Name, lang+" · "), " · subf2m")
+		for _, text := range []string{lang + " · subf2m", tvBreakDots.Replace(release)} {
+			r, ok := tt.Find(text)
+			if !ok || !inside(r, item) {
+				t.Fatalf("%q at %v (shown %v), outside its item %v", text, r, ok, item)
+			}
+		}
+	}
+}
+
+// 字幕大小 in the subtitle menu makes the subtitles larger, and is kept.
+func TestTVSubtitleSize(t *testing.T) {
+	svc := newFakeTVService()
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tvOpenVod(tvbox.Vod{SiteKey: "alist", ID: "v1"})
+	waitTV(t, a, tt, "subtitles", func() bool { return a.tv.player != nil && len(a.tv.player.cues) > 0 })
+	tt.SetSize(1380, 994)
+	tvFrames(a, tt, 2)
+	before, ok := tt.Find("你好")
+	if !ok {
+		t.Fatalf("no subtitle shown: %q", tt.Texts())
+	}
+	if err := tt.Click("字幕：字幕"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tvFrames(a, tt, 1)
+	if err := tt.Click("字幕大小：特大"); err != nil {
+		t.Fatal(err)
+	}
+	tvFrames(a, tt, 2)
+	after, _ := tt.Find("你好")
+	if after.H < before.H*1.4 {
+		t.Fatalf("subtitle %v high, before %v", after.H, before.H)
+	}
+	if a.current().SubtitleSize != 1.5 {
+		t.Fatalf("saved 字幕大小 %v", a.current().SubtitleSize)
 	}
 }

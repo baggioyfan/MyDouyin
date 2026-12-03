@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -143,8 +144,19 @@ func TestSeeThroughMenuAndSlider(t *testing.T) {
 	if !tt.HasText("透明度") || !tt.HasText("0%") {
 		t.Fatalf("settings 窗口 group: %q", tt.Texts())
 	}
-	if err := tt.Click("窗口透明度"); err != nil {
-		t.Fatal(err)
+	// Under the fold of a short window: scrolled to, as by hand.
+	page, _ := tt.Find("调速步进") // a row of the page, not of the player behind it
+	for i := 0; ; i++ {
+		err := tt.Click("窗口透明度")
+		if err == nil {
+			break
+		}
+		if i == 10 {
+			t.Fatal(err)
+		}
+		tt.Wheel(page.X, page.Y, 0, 120)
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
 	}
 	tt.Key(0, ui.KeyEnd)
 	tt.Frame()

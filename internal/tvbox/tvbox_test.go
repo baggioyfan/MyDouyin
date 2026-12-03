@@ -600,12 +600,14 @@ func TestExternalPlayers(t *testing.T) {
 		url, format, goos string
 		want              bool
 	}{
-		{"https://v/a.mkv?x=1", "", "darwin", true},
-		{"https://v/a", "video/x-matroska", "darwin", true},
+		{"https://v/a.mkv?x=1", "", "darwin", false},
+		{"https://v/a", "video/x-matroska", "darwin", false},
+		{"https://v/a.flv", "", "darwin", false},
 		{"https://v/a.rmvb", "", "darwin", true},
+		{"https://v/a.avi", "", "darwin", true},
 		{"https://v/a.m3u8", "", "darwin", false},
 		{"https://v/a.mkv", "", "windows", false},
-		{"https://v/a.flv", "", "windows", true},
+		{"https://v/a.flv", "", "windows", false},
 		{"https://v/a.rmvb", "", "windows", true},
 		{"https://v/a.mp4", "", "windows", false},
 	}

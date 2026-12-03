@@ -1026,6 +1026,16 @@ func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel 
 			tp.status = fmt.Sprintf("线路 %d 不可用，正在切换线路 %d…", (tp.lineIdx+len(tp.channel.URLs)-1)%len(tp.channel.URLs)+1, tp.lineIdx+1)
 			return
 		}
+		if !tp.live && errors.Is(err, media.ErrNeedsExternalPlayer) {
+			if _, ok := t.tvExternalPlayer(); ok && tp.ext != tvExtBuiltIn {
+				tp.resume = max(0, resume)
+				a.tvHandoff(tp, true)
+				return
+			}
+			reason := strings.TrimPrefix(err.Error(), media.ErrNeedsExternalPlayer.Error()+": ")
+			tp.errMsg = "内置播放器暂不支持此片源（" + reason + "），请点击「" + a.tvHandoffLabel() + "」使用外部播放器"
+			return
+		}
 		if !tp.live && a.tvFallbackVOD(tp) {
 			return
 		}
@@ -1386,6 +1396,38 @@ func tvSubtitleLabel(s tvbox.SubtitleTrack, idx int) string {
 	return tvFirst(s.Name, s.Lang, fmt.Sprintf("字幕 %d", idx+1))
 }
 
+var tvBreakDots = strings.NewReplacer(".", ".\u200b", "_", "_\u200b")
+
+// tvSubChoice is subtitle i in the menu, named name, the nth of that name:
+// its language and source, and under them the release it was made for,
+// which tells one language's tracks apart. tvbox names an online track
+// "语言 · release · source".
+func tvSubChoice(c *ui.Context, i int, name string, nth int, on bool) ui.Element {
+	parts := strings.Split(name, " · ")
+	title, release := name, ""
+	switch {
+	case len(parts) >= 3:
+		title, release = parts[0]+" · "+parts[len(parts)-1], strings.Join(parts[1:len(parts)-1], " · ")
+	case len(parts) == 2:
+		title, release = parts[0], parts[1]
+	}
+	if nth > 1 {
+		title = fmt.Sprintf("%s (%d)", title, nth)
+		name = fmt.Sprintf("%s (%d)", name, nth)
+	}
+	b := ui.ButtonBase(c.Key(fmt.Sprint("tv-sub:", i))).Role(ui.RoleMenuItemRadio).Checked(on).Label(name).
+		Column().Gap(2).Padding(6, 10).Radius(7).FocusRing(false)
+	if b.Hovered() || b.FocusVisible() {
+		b.Background(vid.press)
+	}
+	return b.Children(func() {
+		ui.Text(c, title).FontSize(13).FontWeight(onOff(on, 700, 500)).TextColor(onOff(on, vid.accent, vid.text)).SingleLine()
+		if release != "" { // a release name breaks at its dots, having no spaces
+			ui.Text(c, tvBreakDots.Replace(release)).FontSize(11.5).TextColor(vid.text.Alpha(0.55)).TextAlign(ui.Center).MaxLines(2)
+		}
+	})
+}
+
 // --- External player handoff ---
 
 func (a *app) tvHandoffLabel() string {
@@ -1669,7 +1711,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 			c.After(250 * time.Millisecond)
 		}
 
-		a.tvSubtitleOverlay(c, tp, at, onOff(wantControls, float32(76), 28))
+		a.tvSubtitleOverlay(c, tp, at, onOff(wantControls, float32(76), 28), bounds.H)
 		a.tvStageStatus(c, tp)
 		a.stageIndicator(c)
 
@@ -1682,7 +1724,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 }
 
 // tvSubtitleOverlay draws the external subtitle cue showing at at.
-func (a *app) tvSubtitleOverlay(c *ui.Context, tp *tvPlayer, at time.Duration, bottom float32) {
+func (a *app) tvSubtitleOverlay(c *ui.Context, tp *tvPlayer, at time.Duration, bottom, stageH float32) {
 	if tp.subIdx < 0 || len(tp.cues) == 0 || a.clear {
 		return
 	}
@@ -1692,9 +1734,10 @@ func (a *app) tvSubtitleOverlay(c *ui.Context, tp *tvPlayer, at time.Duration, b
 	}
 	ui.Row(c.Key("tv-subtitle-layer")).Absolute().Left(48).Right(48).Bottom(bottom).
 		Justify(ui.Center).AlignItems(ui.End).PassThrough().ZIndex(6).Children(func() {
-		ui.Box(c.Key("tv-subtitle-pill")).MaxWidth(760).Padding(6, 14).Radius(10).
+		size := a.subtitleFont(stageH)
+		ui.Box(c.Key("tv-subtitle-pill")).MaxWidth(size*44).Padding(size*0.36, size*0.82).Radius(10).
 			Background(ui.RGBA(0, 0, 0, 0.62)).PassThrough().Children(func() {
-			ui.Text(c, text).FontSize(17).FontWeight(600).TextColor(white).MaxLines(3).TextAlign(ui.Center).PassThrough()
+			ui.Text(c, text).FontSize(size).FontWeight(600).TextColor(white).MaxLines(3).TextAlign(ui.Center).PassThrough()
 		})
 	})
 }
@@ -1715,12 +1758,16 @@ func (a *app) tvStageTop(c *ui.Context, tp *tvPlayer, alpha float32, active bool
 	}
 	hovered := false
 	padL, padR := a.windowButtonsInset(c, 16)
-	col := ui.Column(c.Key("tv-stage-top")).Absolute().Top(0).Left(0).Right(0).Padding(12, padR, 12, padL).Gap(8).ZIndex(12)
+	// The column takes no pointer, which goes to tv-theater-drag under it
+	// past its rows; the title row moves the window itself (#31).
+	col := ui.Column(c.Key("tv-stage-top")).Absolute().Top(0).Left(0).Right(0).Padding(12, padR, 12, padL).Gap(8).ZIndex(12).PassThrough()
 	col.Children(func() {
 		if showTitle {
 			row := ui.Row(c.Key("tv-stage-title")).Gap(10).AlignItems(ui.Center).Opacity(alpha)
 			if !active {
 				row.PassThrough()
+			} else if a.theater && !a.fullScreen() {
+				row.DragWindow()
 			}
 			row.Children(func() {
 				if a.theater {
@@ -1759,8 +1806,12 @@ func (a *app) tvStageTop(c *ui.Context, tp *tvPlayer, alpha float32, active bool
 
 func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 	errMsg := tp.errMsg
+	needsCodec := false
 	if errMsg == "" && tp.pl.vp != nil && tp.pl.vp.Err() != nil && !errors.Is(tp.pl.vp.Err(), io.EOF) {
 		errMsg = "播放失败：" + tp.pl.vp.Err().Error()
+		if needsCodec = codecMissing(tp.pl.vp.Err()); needsCodec {
+			errMsg = a.hevcFixMessage("Windows 缺少这个视频的解码器，多半是 HEVC(H.265)。点「一键安装」装上微软官方免费的 HEVC 视频扩展，装好会自动重新播放")
+		}
 	}
 	if errMsg == "" && tp.detailErr != "" {
 		errMsg = tp.detailErr
@@ -1808,6 +1859,9 @@ func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 							a.tvOpenPanLogin("config")
 						}
 					}
+				}
+				if needsCodec {
+					a.hevcFixButtons(c, "tv", func() { a.tvRetry(tp) })
 				}
 				if tp.streamURL() != "" && tvPrimaryButton(c, "tv-err-ext", a.tvHandoffLabel(), 32) {
 					a.tvHandoff(tp, false)
@@ -2368,7 +2422,7 @@ func (a *app) tvSubMenu(c *ui.Context, tp *tvPlayer) {
 		a.tvCloseMenus(tp)
 		tp.subMenuOpen = open
 	}
-	barMenu(c, "tv-sub-menu", btn, &tp.subMenuOpen, 180, func() {
+	barMenu(c, "tv-sub-menu", btn, &tp.subMenuOpen, 300, func() {
 		if choice(c, "关闭字幕", tp.subIdx < 0).Clicked() {
 			tp.subMenuOpen = false
 			a.tvLoadSubtitle(tp, -1)
@@ -2377,24 +2431,26 @@ func (a *app) tvSubMenu(c *ui.Context, tp *tvPlayer) {
 		if tp.res != nil {
 			subs = tp.res.Subs
 		}
-		labels := make(map[string]int, len(subs)) // choice keys by label
-		for i, s := range subs {
-			label := tvSubtitleLabel(s, i)
-			if labels[label]++; labels[label] > 1 {
-				label = fmt.Sprintf("%s (%d)", label, labels[label])
-			}
-			if choice(c, label, i == tp.subIdx).Clicked() {
-				tp.subMenuOpen = false
-				if i != tp.subIdx {
-					a.tvLoadSubtitle(tp, i)
+		ui.Scroll(c.Key("tv-sub-list")).MaxHeight(360).Shrink(0).Gap(1).Children(func() {
+			labels := make(map[string]int, len(subs))
+			for i, s := range subs {
+				label := tvSubtitleLabel(s, i)
+				n := labels[label] + 1
+				labels[label] = n
+				if tvSubChoice(c, i, label, n, i == tp.subIdx).Clicked() {
+					tp.subMenuOpen = false
+					if i != tp.subIdx {
+						a.tvLoadSubtitle(tp, i)
+					}
 				}
 			}
-		}
+		})
 		if !tp.live && a.tv != nil && a.tv.extra() != nil {
 			if choice(c, onOff(tp.onlineSubLoading, "搜索中…", "在线搜索字幕"), false).Clicked() {
 				a.tvSearchOnlineSubs(tp)
 			}
 		}
+		a.subtitleSizeRow(c, "tv-sub-size")
 	})
 }
 

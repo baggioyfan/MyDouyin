@@ -65,7 +65,7 @@ func (a *app) mobileWarmStart(key string, resolve mobilePlayableFrom) func() {
 			if err != nil {
 				return "", nil, err
 			}
-			return media.ExposeProxy(context.Background(), pl.source, pl.opts, pl.vod)
+			return media.ExposePlayerProxy(context.Background(), pl.source, pl.opts, pl.vod)
 		})
 	}
 }
@@ -108,7 +108,7 @@ func mobileWarmPrime(key string, makeRoute func() (string, func(), error)) {
 
 // mobileWarmTake hands over the route prepared for key, if there is one and
 // it succeeded. The handover is the one read: the caller's release ends the
-// route when playback moves on, as any ExposeProxy route's would. A taker
+// route when playback moves on, as any exposed route's would. A taker
 // that gives up while the preparation is still running marks the route for
 // the worker to close as it lands.
 func mobileWarmTake(ctx context.Context, key string) (string, func(), bool) {

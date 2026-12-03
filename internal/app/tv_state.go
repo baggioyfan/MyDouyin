@@ -1221,14 +1221,18 @@ func (a *app) tvSearch(q string) {
 	}
 	p := t.top()
 	if p == nil {
-		p = &tvPage{kind: tvPageSearch, search: &tvSearchState{}}
+		p = &tvPage{kind: tvPageSearch}
 		t.stack = append(t.stack, p)
 	}
 	p.title = "搜索 · " + q
-	s := p.search
-	s.gen++
+	// A new state rather than the old one cleared: a poster right-clicked in
+	// the results searches while their list is still building from it.
+	if old := p.search; old != nil {
+		old.gen++ // its searches still running drop their results
+	}
+	s := &tvSearchState{query: q, mergedMode: true}
+	p.search = s
 	gen := s.gen
-	*s = tvSearchState{query: q, gen: gen, mergedMode: true}
 	sites := t.searchSites(tvSearchMaxSites)
 	var libs []tvbox.RemoteLibrary
 	cine := t.cine()

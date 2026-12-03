@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"douyin/internal/dy"
@@ -14,12 +15,13 @@ import (
 
 // Douyin's page tells it of each video as it plays (history/write and
 // aweme/stats); the recommend feed leaves out what it knows was watched.
-// Those writes go through the app's Douyin page, some 400 MB while open
-// (web.go), so they are told in batches, the page open seconds at a time.
+// Those writes go through the app's Douyin page (web.go), so they are told
+// in batches, the page open seconds at a time. Not much later than that:
+// the phone's 观看历史 shows only what was told (#38).
 const (
 	watchedAfter = 2 * time.Second // played this far, a video counts as watched
 	watchBatch   = 20              // told once this many are waiting
-	watchWait    = 8 * time.Minute // or once the first has waited this long
+	watchWait    = time.Minute     // or once the first has waited this long
 )
 
 // markWatched queues v to tell Douyin it was watched, while logged in, and
@@ -51,7 +53,7 @@ func (a *app) markWatched(v dy.Video) {
 func (a *app) freshHistory() {
 	h := a.mine["观看历史"]
 	a.empty(h)
-	if len(a.watched) > 0 || a.watchSending {
+	if len(a.watched) > 0 || a.telling != nil {
 		h.fetching, a.historyWait = true, h.gen
 		a.sendWatchedNow()
 	}
@@ -61,7 +63,7 @@ func (a *app) freshHistory() {
 // account it was watched on.
 type pendingWatched struct {
 	Account string      `json:"account"`
-	Videos  [][2]string `json:"videos"` // ID, the author's numeric ID
+	Videos  [][3]string `json:"videos"` // ID, the author's numeric ID, its aweme_type ("" from before 图文, a video)
 }
 
 func (a *app) watchedFile() string {
@@ -69,14 +71,16 @@ func (a *app) watchedFile() string {
 }
 
 // keepWatched writes what waits to be told as the window closes, the page
-// that tells it going with the window.
+// that tells it going with the window: the batch being told too, as the
+// window may close mid-batch, one it set off by losing focus.
 func (a *app) keepWatched() {
-	if a.settingsFile == "" || a.me.ID == "" || len(a.watched) == 0 {
+	vs := append(slices.Clone(a.telling), a.watched...)
+	if a.settingsFile == "" || a.me.ID == "" || len(vs) == 0 {
 		return
 	}
 	k := pendingWatched{Account: a.me.ID}
-	for _, v := range a.watched {
-		k.Videos = append(k.Videos, [2]string{v.ID, v.AuthorUID})
+	for _, v := range vs {
+		k.Videos = append(k.Videos, [3]string{v.ID, v.AuthorUID, strconv.Itoa(v.AwemeType)})
 	}
 	b, _ := json.Marshal(k)
 	if err := os.WriteFile(a.watchedFile(), b, 0o600); err != nil {
@@ -100,12 +104,13 @@ func (a *app) resumeWatched(account string) {
 		return
 	}
 	for _, v := range k.Videos {
-		a.markWatched(dy.Video{ID: v[0], AuthorUID: v[1]})
+		kind, _ := strconv.Atoi(v[2])
+		a.markWatched(dy.Video{ID: v[0], AuthorUID: v[1], AwemeType: kind})
 	}
 }
 
 func (a *app) flushWatchedIfWarm() {
-	if a.watchSending || len(a.watched) == 0 || !a.signedIn || !a.web.warmIdle() {
+	if a.telling != nil || len(a.watched) == 0 || !a.signedIn || !a.web.warmIdle() {
 		return
 	}
 	a.sendWatchedNow()
@@ -135,7 +140,7 @@ func (a *app) watchedCheck(id string) {
 		fail("no author ID (%q), or already in 观看历史: pick another video", v.AuthorUID)
 	}
 	start := time.Now()
-	if err := a.c.Watched(id, v.AuthorUID); err != nil {
+	if err := a.c.Watched(id, v.AuthorUID, v.AwemeType); err != nil {
 		fail("told: %v", err)
 	}
 	took := time.Since(start)
@@ -162,16 +167,16 @@ func (a *app) sendWatchedNow() {
 		a.watchTimer.Stop()
 		a.watchTimer = nil
 	}
-	if a.watchSending || len(a.watched) == 0 {
+	if a.telling != nil || len(a.watched) == 0 {
 		return
 	}
 	vs := a.watched
-	a.watched, a.watchSending = nil, true
+	a.watched, a.telling = nil, vs
 	go func() {
 		sent := 0
 		var err error
 		for _, v := range vs {
-			if err = a.sendWatched(v.ID, v.AuthorUID); err != nil {
+			if err = a.sendWatched(v.ID, v.AuthorUID, v.AwemeType); err != nil {
 				break
 			}
 			sent++
@@ -183,7 +188,7 @@ func (a *app) sendWatchedNow() {
 			log.Printf("douyin: told %d of %d videos watched: %v", sent, len(vs), err)
 		}
 		a.post(func() {
-			a.watchSending = false
+			a.telling = nil
 			switch {
 			case a.historyWait != 0 && len(a.watched) > 0: // 观看历史 waits for these too
 				a.sendWatchedNow()

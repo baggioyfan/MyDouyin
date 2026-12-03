@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -462,6 +465,106 @@ func TestStreamProxyHeadRestDroppedUpstreamResumes(t *testing.T) {
 	}
 }
 
+// MYDOUYIN_NO_HEAD_CACHE=1 has every read go to the upstream, for an A/B
+// of the head cache on a user's machine (#40).
+func TestStreamProxyNoHeadCacheReadsTheUpstream(t *testing.T) {
+	t.Setenv("MYDOUYIN_NO_HEAD_CACHE", "1")
+	payload := bytes.Repeat([]byte("0123456789abcdef"), (1<<20)/16)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.ServeContent(w, r, "clip.mp4", time.Unix(1700000000, 0), bytes.NewReader(payload))
+	}))
+	defer srv.Close()
+	pu, release, err := localProxy.register(context.Background(), srv.URL+"/clip.mp4", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	req, _ := http.NewRequest(http.MethodGet, pu, nil)
+	req.Header.Set("Range", "bytes=0-4095")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !bytes.Equal(got, payload[:4096]) {
+		t.Fatalf("read %d bytes of the head, want 4096", len(got))
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("upstream hits = %d, want 2: the preflight and the read", hits.Load())
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
+// MYDOUYIN_VIDEO_DIAG=1 logs each read of a VOD with where the bytes past
+// the head came from: the preflight's body the first time, a request of
+// its own after.
+func TestStreamProxyVideoDiagLogsReads(t *testing.T) {
+	var buf lockedBuffer
+	videoDiag.mu.Lock()
+	videoDiag.log = log.New(&buf, "", 0)
+	videoDiag.mu.Unlock()
+	videoDiag.on.Store(true)
+	t.Cleanup(func() {
+		videoDiag.on.Store(false)
+		videoDiag.mu.Lock()
+		videoDiag.log = nil
+		videoDiag.mu.Unlock()
+	})
+	payload := bytes.Repeat([]byte("0123456789abcdef"), (1<<20)/16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "clip.mp4", time.Unix(1700000000, 0), bytes.NewReader(payload))
+	}))
+	defer srv.Close()
+	pu, release, err := localProxy.register(context.Background(), srv.URL+"/clip.mp4", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for range 2 {
+		resp, err := http.Get(pu)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}
+	tail := strconv.Itoa(len(payload) - vodHeadCacheSize)
+	want := []string{
+		"headRest=used",
+		"bytesFromHeadRest=" + tail + " bytesFromFallback=0",
+		"headRest=none",
+		"bytesFromHeadRest=0 bytesFromFallback=" + tail,
+	}
+	deadline := time.Now().Add(2 * time.Second) // a handler logs as it returns
+	for _, w := range want {
+		for !strings.Contains(buf.String(), w) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the diagnostics lack %q:\n%s", w, buf.String())
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -571,4 +674,83 @@ func TestStreamProxyRejectsNonMediaTextHead(t *testing.T) {
 	}
 	rel()
 	_ = pu
+}
+
+// testStsd is an stsd box whose sample entries are of types, 0x56 bytes each.
+func testStsd(types ...string) []byte {
+	b := binary.BigEndian.AppendUint32([]byte("stsd\x00\x00\x00\x00"), uint32(len(types)))
+	for _, typ := range types {
+		entry := make([]byte, 0x56)
+		binary.BigEndian.PutUint32(entry, 0x56)
+		copy(entry[4:], typ)
+		b = append(b, entry...)
+	}
+	return append(binary.BigEndian.AppendUint32(nil, uint32(len(b)+4)), b...)
+}
+
+func TestHEV1PatchRenamesEveryStsdEntry(t *testing.T) {
+	join := func(stsd []byte) []byte {
+		return bytes.Join([][]byte{[]byte("ftyp....moov....trak"), stsd, []byte("mdat: hev1 dvhe stay as they are")}, nil)
+	}
+	src := join(testStsd("avc1", "hev1", "dvhe"))
+	want := join(testStsd("avc1", "hvc1", "dvh1"))
+
+	inPlace := bytes.Clone(src)
+	patchHEV1InPlace(inPlace)
+	if !bytes.Equal(inPlace, want) {
+		t.Fatalf("in place:\n got %q\nwant %q", inPlace, want)
+	}
+	for _, chunk := range []int{1, 7, 33, len(src)} {
+		var out bytes.Buffer
+		pw := &hev1PatchWriter{dst: &out}
+		for rest := src; len(rest) > 0; {
+			n := min(chunk, len(rest))
+			if _, err := pw.Write(rest[:n]); err != nil {
+				t.Fatal(err)
+			}
+			rest = rest[n:]
+		}
+		if err := pw.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(out.Bytes(), want) {
+			t.Fatalf("%d-byte writes:\n got %q\nwant %q", chunk, out.Bytes(), want)
+		}
+	}
+}
+
+// A moov at the end of the file has its stsd past the cached head: the built-in
+// player gets it renamed, an external player gets the file as it is.
+func TestStreamProxyRenamesHEV1PastTheHeadButNotForExternalPlayers(t *testing.T) {
+	defer func(old bool) { rewriteHEV1 = old }(rewriteHEV1)
+	rewriteHEV1 = true
+
+	at := vodHeadCacheSize - 20 // the stsd straddles the head and the tail
+	file := bytes.Repeat([]byte{'x'}, vodHeadCacheSize+4096)
+	want := bytes.Clone(file)
+	copy(file[at:], testStsd("hev1", "dvhe"))
+	copy(want[at:], testStsd("hvc1", "dvh1"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(file))
+	}))
+	defer srv.Close()
+
+	pu, release, err := localProxy.register(context.Background(), srv.URL+"/moov-at-end.mp4", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if got := getText(t, pu); got != string(want) {
+		t.Fatalf("built-in player: stsd at %d not renamed (%q)", at, got[at:at+120])
+	}
+
+	ext, extRelease, err := ExposeProxy(context.Background(), srv.URL+"/moov-at-end.mp4", StreamOptions{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extRelease()
+	if got := getText(t, ext); got != string(file) {
+		t.Fatal("external player did not get the file's own bytes")
+	}
 }
