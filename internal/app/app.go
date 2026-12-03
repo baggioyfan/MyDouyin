@@ -170,8 +170,9 @@ func (s *slot) at() time.Duration {
 	return s.resume
 }
 
-// speeds are the choices of the speed menu, fastest first, as Douyin's.
-var speeds = []float64{2, 1.5, 1.25, 1, 0.75}
+// speeds are the choices of the speed menu, fastest first: Douyin's, and
+// 2.5x and 3x above them (#50).
+var speeds = []float64{3, 2.5, 2, 1.5, 1.25, 1, 0.75}
 
 const (
 	ahead               = 2 // fetch another page before reaching the end of the list
@@ -1301,9 +1302,10 @@ type sheet struct {
 	list     ui.ListState
 	rows     []commentRow
 
-	threads map[string]*thread // the replies of comments, by comment ID, once asked for
-	liking  map[string]bool    // the comments, by ID, whose like is on its way
-	draft   commentDraft       // the comment being composed at the bottom of the panel
+	threads map[string]*thread       // the replies of comments, by comment ID, once asked for
+	liking  map[string]bool          // the comments, by ID, whose like is on its way
+	trans   map[string]*commentTrans // TikTok comments' translations, by comment ID, once asked for (#51)
+	draft   commentDraft             // the comment being composed at the bottom of the panel
 
 	// tab is the tab asked for, which the tabs mark at once. While fading,
 	// from is still on screen until it has faded out (commentPanel).

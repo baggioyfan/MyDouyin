@@ -33,6 +33,13 @@ type mobileItem struct {
 	// Who posted it, when the source says.
 	author string
 
+	// trans is TikTok's 文案翻译 on the feed: the first tap asks for Chinese
+	// and shows what came back in place of the title, the next trades them
+	// back for the original. nil everywhere but a TikTok feed's foreign
+	// words, where the desktop draws the same toggle under the caption; the
+	// answer is kept for the item, as the desktop's slot keeps its own.
+	trans func()
+
 	// open is what a tap does. A series' cell opens its episode list; a feed's
 	// page plays it, as the native feeds do.
 	open func()
@@ -415,13 +422,68 @@ func mobilePlayMark(c *ui.Context) {
 
 // mobileStreamMeta is what the native feed writes over the bottom left: who
 // posted it, the title, the description and the badges.
+// mobDescWords is what TikTok's translation answered for one feed page's
+// words, kept past the swipe: the Chinese it gave, whether they stand in for
+// the original now, and whether an answer is still owed. Swiping back shows
+// the translation it already got instead of asking the service again, which
+// is what the desktop's slot does by keeping its own.
+type mobDescWords struct {
+	mu    sync.Mutex
+	words string
+	show  bool
+	busy  bool
+}
+
+var mobDescTrans struct {
+	mu sync.Mutex
+	m  map[string]*mobDescWords
+}
+
+func mobDescWordsAt(key string) *mobDescWords {
+	mobDescTrans.mu.Lock()
+	defer mobDescTrans.mu.Unlock()
+	if mobDescTrans.m == nil {
+		mobDescTrans.m = map[string]*mobDescWords{}
+	}
+	w := mobDescTrans.m[key]
+	if w == nil {
+		w = &mobDescWords{}
+		mobDescTrans.m[key] = w
+	}
+	return w
+}
+
 func mobileStreamMeta(c *ui.Context, it mobileItem) {
+	w := mobDescWordsAt(it.key)
+	w.mu.Lock()
+	shown, busy, words := w.show, w.busy, w.words
+	w.mu.Unlock()
+	title := it.title
+	if shown && words != "" {
+		title = words
+	}
 	ui.Column(c.Key("mob-meta-" + it.key)).Absolute().Left(mobS(16)).Right(mobS(20)).Bottom(mobS(22)).
 		Gap(mobS(8)).Children(func() {
 		if it.author != "" {
 			ui.Text(c, it.author).FontSize(mobS(14)).FontWeight(600).TextColor(mobRail).SingleLine()
 		}
-		ui.Text(c, it.title).FontSize(mobS(18)).FontWeight(600).TextColor(white).MaxLines(2)
+		ui.Text(c, title).FontSize(mobS(18)).FontWeight(600).TextColor(white).MaxLines(2)
+		// The toggle keeps two letters wide: 中 offers the Chinese, 原 trades
+		// it back for the original, 翻译中 spells out what it is doing while
+		// it waits. It stands under the words it serves, and shows only where
+		// the source said the words are foreign.
+		if it.trans != nil {
+			label := "中"
+			switch {
+			case busy:
+				label = "翻译中"
+			case shown && words != "":
+				label = "原"
+			}
+			ui.Row(c.Key("mob-trans-" + it.key)).AlignSelf(ui.Start).OnClick(it.trans).Children(func() {
+				ui.Text(c, label).FontSize(mobS(12)).FontWeight(500).TextColor(mobRail)
+			})
+		}
 		if it.desc != "" {
 			ui.Text(c, it.desc).FontSize(mobS(13)).TextColor(mobDim).MaxLines(2)
 		}
@@ -610,7 +672,7 @@ func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur, cols int, 
 			if label == "" {
 				label = strconv.Itoa(i + 1)
 			}
-			cell := ui.Row(c.Key(key+"-"+strconv.Itoa(i))).
+			cell := ui.Row(c.Key(key + "-" + strconv.Itoa(i))).
 				Width(mobCellWidth(c, label, cellW, inner)).Height(mobS(mobCellH)).
 				Radius(mobS(mobCellR)).AlignItems(ui.Center).Justify(ui.Center)
 			bg, edge, fg := mobCellInk(on, false, pal.raised)

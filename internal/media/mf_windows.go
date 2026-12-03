@@ -19,6 +19,7 @@ import (
 	"io"
 	"math"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -194,6 +195,10 @@ type Live struct {
 	seekTarget  time.Duration
 	seekSince   time.Time
 
+	// split plays the sound of a stream the proxy split (SplitAudio); nil
+	// while Media Foundation plays it with the picture.
+	split *splitAudio
+
 	// Loudness levelling (loudness_windows.go): the leveler drives the
 	// engine's volume, from LoudnessMeta or, without it, from the peaks
 	// the process's audio session meters.
@@ -289,6 +294,11 @@ func openStreamOptions(ctx context.Context, source string, opts StreamOptions, v
 			return nil, err
 		}
 		release = rel
+		if s := localProxy.splitOf(proxyURL); s != nil {
+			l := newLive(vp, release, vod, opts)
+			l.split = &splitAudio{split: s, base: proxyURL[:strings.LastIndexByte(proxyURL, '/')+1] + "audio.ts"}
+			return l, nil
+		}
 	}
 	return newLive(vp, release, vod, opts), nil
 }
@@ -328,6 +338,16 @@ func (l *Live) Sync() {
 		}
 		if diff < 1500*time.Millisecond || time.Since(l.seekSince) > 1500*time.Millisecond {
 			l.seeking = false
+		}
+	}
+	if l.split != nil {
+		switch l.split.split.current() {
+		case splitOn:
+			l.split.syncLocked(l)
+		case splitOff:
+			// Media Foundation plays the sound, as the proxy now serves it.
+			l.split.close()
+			l.split = nil
 		}
 	}
 }
@@ -377,6 +397,9 @@ func (l *Live) Pause() {
 	}
 	l.paused = true
 	l.vp.Pause()
+	if l.split != nil && l.split.p != nil {
+		l.split.p.Pause()
+	}
 	l.syncMeterLocked()
 	VideoDiagf("player pause")
 }
@@ -396,6 +419,9 @@ func (l *Live) SetSpeed(speed float64) {
 	if !l.paused {
 		l.vp.SetRate(speed)
 	}
+	if l.split != nil && l.split.p != nil {
+		l.split.setSpeed(speed)
+	}
 }
 
 func (l *Live) SetMuted(muted bool) {
@@ -406,7 +432,7 @@ func (l *Live) SetMuted(muted bool) {
 	}
 	l.muted = muted
 	l.vp.SetMuted(muted)
-	l.syncMeterLocked()
+	l.applyVolumeLocked()
 }
 
 func (l *Live) SetVolume(volume float64) {
@@ -602,7 +628,12 @@ func (l *Live) Close() error {
 	l.vp = nil
 	rel := l.release
 	l.release = nil
+	split := l.split
+	l.split = nil
 	l.mu.Unlock()
+	if split != nil {
+		split.close()
+	}
 
 	// Cancel the loopback proxy route first so a read the engine is blocked
 	// on fails at once, then shut the engine down here, on the caller's

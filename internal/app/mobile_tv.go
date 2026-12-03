@@ -160,11 +160,11 @@ func (a *app) mobileTVVod(c *ui.Context, t *tvApp) {
 	}
 
 	// 推荐 heads the row: it is the site's home, which is what a visitor sees
-	// before they pick anything.
-	labels, ids := []string{"推荐"}, []string{""}
-	for _, cat := range mobTV.cats {
-		labels, ids = append(labels, cat.Name), append(ids, cat.ID)
-	}
+	// before they pick anything. A site's own 全部 is left out of what
+	// follows -- the row opens on 推荐, which already stands for not picking,
+	// and 人人's 分类 rows carry no such option either, so a chip that
+	// repeats the row's start is one the phone does not keep.
+	labels, ids := mobileTVCatChips(mobTV.cats)
 	active := 0
 	for i, id := range ids {
 		if id == mobTV.catID {
@@ -188,6 +188,21 @@ func (a *app) mobileTVVod(c *ui.Context, t *tvApp) {
 		return
 	}
 	a.mobilePagedGrid(c, &mobTV.grid, &mobTV.scroll, "正在载入…", a.mobileTVVodPage(t, site, mobTV.catID))
+}
+
+// mobileTVCatChips is what the 片库 row offers: 推荐 first, then the site's
+// categories, its 全部 left out -- 推荐 already stands for not picking, and
+// 人人's 分类 rows carry no such option either, so a chip that repeats the
+// row's start is one the phone does not keep.
+func mobileTVCatChips(cats []tvbox.Category) ([]string, []string) {
+	labels, ids := []string{"推荐"}, []string{""}
+	for _, cat := range cats {
+		if strings.TrimSpace(cat.Name) == "全部" {
+			continue
+		}
+		labels, ids = append(labels, cat.Name), append(ids, cat.ID)
+	}
+	return labels, ids
 }
 
 // mobileTVLoadCats fetches one site's categories, which the 片库 row offers

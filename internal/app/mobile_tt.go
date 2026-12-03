@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/dy"
+	"douyin/internal/tiktok"
 )
 
 // The phone's TikTok roots. 推荐 and 关注 are the two video walls and 直播 is
@@ -202,7 +203,10 @@ func (a *app) mobileTTLivePage(ctx context.Context, cursor string) ([]mobileItem
 }
 
 // mobileTTItems maps the client's videos to what a feed draws. A room in the
-// list has no file to play, so the feed leaves it to 直播.
+// list has no file to play, so the feed leaves it to 直播. The words a TikTok
+// video carries are the feed's title, and where they are not Chinese they get
+// the 翻译 toggle -- the desktop's caption keeps the same pair under the
+// same words.
 func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 	items := make([]mobileItem, 0, len(vids))
 	for i := range vids {
@@ -216,6 +220,11 @@ func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 		}
 		ttKey := "tt-" + v.ID + "-" + strconv.Itoa(i)
 		play := a.mobileTTPlayable(ttKey, v)
+		var trans func()
+		if strings.TrimSpace(v.Desc) != "" && !tiktok.IsMostlyChinese(v.Desc) {
+			id, words := v.ID, v.Desc
+			trans = func() { a.mobileTTTranslate(ttKey, id, words) }
+		}
 		items = append(items, mobileItem{
 			key:    ttKey,
 			cover:  mobileTTCover(v),
@@ -225,9 +234,63 @@ func (a *app) mobileTTItems(vids []dy.Video) []mobileItem {
 			open:   a.mobileTTTap(ttKey, v),
 			play:   play,
 			warm:   a.mobileWarmStart(ttKey, play),
+			trans:  trans,
 		})
 	}
 	return items
+}
+
+// mobileTTTranslate is the feed's 文案翻译: the first tap asks TikTok's
+// service for Chinese and shows what came back in place of the words, the
+// next trades them back for the original without asking again -- the desktop
+// caption's own toggle, one answer kept for the item's life. A word the
+// service would not take goes back to the start, so a tap can retry it.
+func (a *app) mobileTTTranslate(key, itemID, desc string) {
+	w := mobDescWordsAt(key)
+	w.mu.Lock()
+	switch {
+	case w.busy:
+		w.mu.Unlock()
+		return
+	case w.words != "":
+		w.show = !w.show
+		w.mu.Unlock()
+		a.post(func() {
+			if a.win != nil {
+				a.win.Invalidate()
+			}
+		})
+		return
+	}
+	w.busy = true
+	w.mu.Unlock()
+
+	fn := a.translateText
+	if fn == nil && a.tt != nil {
+		fn = func(text, target string) (string, error) {
+			return a.tt.TranslateDescription(itemID, text, target)
+		}
+	}
+	if fn == nil {
+		w.mu.Lock()
+		w.busy = false
+		w.mu.Unlock()
+		return
+	}
+	go func() {
+		words, err := fn(desc, "zh")
+		a.post(func() {
+			w.mu.Lock()
+			w.busy = false
+			if err == nil && strings.TrimSpace(words) != "" {
+				w.words, w.show = words, true
+			}
+			w.mu.Unlock()
+			if a.win != nil {
+				a.win.Invalidate()
+			}
+		})
+	}()
 }
 
 // mobileTTLiveItems maps the rooms to tiles: the cover, who is on, and how many
