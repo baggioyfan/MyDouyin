@@ -214,10 +214,41 @@ var mobPlay struct {
 	keepPanel bool
 }
 
-// mobileRates are what the 倍速 sheet offers: the same choices, in the same
-// order, as the desktop player's menu (speeds, fastest first), so a video
-// watches the same on either end and the two lists cannot drift apart.
-var mobileRates = speeds
+// mobileRates are what the 倍速 sheet offers: the desktop player's speeds,
+// fastest first, less the two steps a phone's bar leaves out -- 0.75 and 1.25,
+// which are too small a change to reach for on a screen that is mostly video
+// (2026-12-04). The rest are the same choices in the same order, so a video
+// watched on either end goes as fast.
+var mobileRates = mobileRatesFrom(speeds)
+
+// mobileRatesFrom drops 0.75 and 1.25 from a list of speeds.
+func mobileRatesFrom(all []float64) []float64 {
+	out := make([]float64, 0, len(all))
+	for _, r := range all {
+		if r == 0.75 || r == 1.25 {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// mobileRatePick is the offered step nearest a stored preference. A speed the
+// phone does not offer (0.75, chosen on the desktop) would otherwise play with
+// no step marked as the one in hand.
+func mobileRatePick(r float64) float64 {
+	best, gap := r, -1.0
+	for _, o := range mobileRates {
+		d := o - r
+		if d < 0 {
+			d = -d
+		}
+		if gap < 0 || d < gap {
+			best, gap = o, d
+		}
+	}
+	return best
+}
 
 // mobQueue is the feed an open video came from: the list itself, where in it
 // the video sits, and how to ask for another page of it. The player walks the
@@ -425,7 +456,7 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	// 重开 App 还接着上次的 1.5x，而不是又回到 1x。
 	if mobPlay.rate <= 0 {
 		if s := a.playSpeed(); s != 1 {
-			mobPlay.rate = s
+			mobPlay.rate = mobileRatePick(s)
 		}
 	}
 	// A video opens with its title and bar up, as a player's does: they are
@@ -795,20 +826,20 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 				// to the video either side. It comes after the surface so it
 				// takes the presses, and before the chrome so that keeps its
 				// own.
-			a.mobileSwipeStage(c, func() {
-				// A tap on a hidden page only brings the chrome back: the
-				// press that finds the bar is not the press that holds the
-				// video. While paused the chrome is up whatever the flag
-				// says -- the bar never hides on a held video -- so such a
-				// tap can only mean resume; raising chrome then would eat
-				// it and leave the mark on the video dead.
-				if playing && a.mobileRaiseChrome() {
+				a.mobileSwipeStage(c, func() {
+					// A tap on a hidden page only brings the chrome back: the
+					// press that finds the bar is not the press that holds the
+					// video. While paused the chrome is up whatever the flag
+					// says -- the bar never hides on a held video -- so such a
+					// tap can only mean resume; raising chrome then would eat
+					// it and leave the mark on the video dead.
+					if playing && a.mobileRaiseChrome() {
+						c.Invalidate()
+						return
+					}
+					surf.toggle()
 					c.Invalidate()
-					return
-				}
-				surf.toggle()
-				c.Invalidate()
-			})
+				})
 			}
 			switch {
 			case surf != nil:

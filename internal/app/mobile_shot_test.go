@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/dy"
 	"douyin/internal/hg"
 )
 
@@ -196,3 +197,58 @@ func (s *shotSurface) position() (time.Duration, time.Duration) { return s.at, s
 func (s *shotSurface) seek(time.Duration)                       {}
 func (s *shotSurface) setRate(float64)                          {}
 func (s *shotSurface) close()                                   {}
+
+// TestMobileFollowShot renders 关注 the way the phone lays it: the accounts
+// followed across the top, their videos under them. Dy_MOB_SHOT only, as the
+// player's shots are.
+func TestMobileFollowShot(t *testing.T) {
+	dir := os.Getenv("DY_MOB_SHOT")
+	if dir == "" {
+		t.Skip("no DY_MOB_SHOT")
+	}
+	savedMob, savedPal := mob, pal
+	savedPicks := mobDY.picks
+	t.Cleanup(func() { mob, pal, mobDY.picks = savedMob, savedPal, savedPicks })
+
+	us := []dy.User{
+		{ID: "u1", Name: "小满同学"}, {ID: "u2", Name: "阿哲"},
+		{ID: "u3", Name: "山野记"}, {ID: "u4", Name: "老陈说剧"},
+		{ID: "u5", Name: "一只柚子"}, {ID: "u6", Name: "海边的人"},
+		{ID: "u7", Name: "深夜食堂"}, {ID: "u8", Name: "北方以南"},
+	}
+	a := &app{signedIn: true, follows: us}
+	pl := mobileDYPickFeed("follow")
+	pl.list.mu.Lock()
+	for i := 0; i < 12; i++ {
+		pl.list.items = append(pl.list.items, mobileItem{
+			key: "v" + strconv.Itoa(i), title: "关注的人发的视频 " + strconv.Itoa(i+1),
+			author: "@作者" + strconv.Itoa(i+1), badge: "0" + strconv.Itoa(i%9+1) + ":12",
+		})
+	}
+	pl.list.loaded = true
+	pl.list.mu.Unlock()
+
+	for _, size := range []struct {
+		name string
+		w, h float32
+	}{{"mob-follow-upright.png", 414, 896}, {"mob-follow-tablet.png", 1440, 900}} {
+		mob.w, mob.h = size.w, size.h
+		tt := ui.NewTester(func(c *ui.Context) {
+			a.mobileTheme(c)
+			ui.Column(c).Fill().Background(mobInk).Children(func() {
+				a.mobileFollowRow(c)
+				a.mobileDYGrid(c, "follow", "关注", func() dy.Pager[dy.Video] { return nil })
+			})
+		}, int(size.w), int(size.h))
+		tt.Frame()
+		out, err := os.Create(filepath.Join(dir, size.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(out, tt.Image()); err != nil {
+			out.Close()
+			t.Fatal(err)
+		}
+		out.Close()
+	}
+}

@@ -72,7 +72,7 @@ func (a *app) mobileDYRoot(c *ui.Context, key string) {
 	case "picks":
 		a.mobileDYPicks(c)
 	case "follow":
-		a.mobileDYGrid(c, "follow", "关注", func() dy.Pager[dy.Video] { return a.c.FollowFeed() })
+		a.mobileDYFollow(c)
 	case "drama":
 		a.mobileDYList(c, "drama", "短剧", func() dy.Pager[dy.Video] { return a.c.Picks(mobileDYDramaTab) })
 	case "live":
@@ -205,10 +205,150 @@ func (a *app) mobileDYGrid(c *ui.Context, key, what string, mk func() dy.Pager[d
 		a.mobileLoading(c, "正在加载"+what+"…")
 		return
 	}
-	if more && !loading && cursor != "" && pl.grid.MaxY > 0 && pl.grid.Y >= pl.grid.MaxY-mob.h {
+	if more && !loading && cursor != "" && mobileGridFoot(&pl.grid, mob.h-mobileChromeH()) {
 		mobileFetch(a, &pl.list, cursor, a.mobileDYListPage(pl, mk))
 	}
 	mobileGrid(c, items, im, &pl.grid, mobCovers43)
+}
+
+// mobileDYFollow is 关注 the way the desktop draws it: the accounts the
+// signed-in user follows across the top, the list's videos under them. Tapping
+// an account opens what it posts, which is what the desktop's row does.
+func (a *app) mobileDYFollow(c *ui.Context) {
+	if a.signedIn {
+		// Who is followed changes on the web, on the phone and on the desktop:
+		// entered again, the row is read again. The sync gate is what paces it
+		// -- a page redrawn every frame asks the client no more than once in
+		// its cooldown.
+		a.refreshFollows()
+	}
+	a.mobileFollowRow(c)
+	a.mobileDYGrid(c, "follow", "关注", func() dy.Pager[dy.Video] { return a.c.FollowFeed() })
+}
+
+// mobileFollowRow is 关注's row of accounts: an avatar over its name, scrolling
+// sideways. It is the desktop's usersRow at a thumb's size, and it reads the
+// same list (a.follows), so an unfollow made on either end leaves the row.
+func (a *app) mobileFollowRow(c *ui.Context) {
+	if !a.signedIn {
+		return
+	}
+	im := a.mobileImages()
+	visible := func(id string) bool {
+		st, changed := a.followState[id]
+		return !changed || st > 0 || a.followBusy[id]
+	}
+	var us []dy.User
+	for _, u := range a.follows {
+		if u.ID != "" && visible(u.ID) {
+			us = append(us, u)
+		}
+	}
+	if len(us) == 0 {
+		return
+	}
+	ui.ScrollHorizontal(c.Key("mob-follow-users")).Height(mobS(94)).
+		Padding(mobS(10), mobS(16), mobS(6), mobS(16)).Gap(mobS(6)).
+		AlignItems(ui.Center).Children(func() {
+		for _, u := range us {
+			u := u
+			ui.Column(c.Key("mob-fu-" + u.ID)).Width(mobS(64)).Gap(mobS(6)).
+				AlignItems(ui.Center).OnClick(func() { a.mobileUserOpen(u) }).
+				Children(func() {
+					// A ring says the account is there to be opened, and
+					// the picture sits inside it as the desktop's does.
+					ui.Box(c).Size(mobS(54), mobS(54)).Radius(mobS(27)).
+						Clip().Background(pal.well).Center().Children(func() {
+						mobileCover(c, u.Avatar, im)
+					})
+					ui.Text(c, u.Name).FontSize(mobS(11)).TextColor(pal.muted).
+						SingleLine().MaxWidth(mobS(62))
+				})
+		}
+	})
+}
+
+// mobUser is 关注's row's account page: whose it is, and the videos it posts.
+// Like mobHist, it is a package variable -- the phone's own state, out of the
+// fields upstream edits.
+type mobUserPage struct {
+	user dy.User
+	list mobList
+	grid ui.ScrollState
+	walk dy.Pager[dy.Video]
+}
+
+var mobUser *mobUserPage
+
+// mobileUserOpen puts an account's videos over the frame, from the top.
+func (a *app) mobileUserOpen(u dy.User) {
+	if u.ID == "" || a.c == nil {
+		return
+	}
+	if p := mobUser; p != nil && p.user.ID == u.ID {
+		return
+	}
+	p := &mobUserPage{user: u, walk: a.c.Posts(u.ID)}
+	mobUser = p
+	mobileFetch(a, &p.list, "", a.mobileUserPage)
+	a.redraw()
+}
+
+// mobileUserPage takes one page of an account's posts.
+func (a *app) mobileUserPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	p := mobUser
+	if p == nil || p.walk == nil {
+		return nil, "", false, fmt.Errorf("没有可看的作者")
+	}
+	vids, err := p.walk()
+	if err != nil {
+		return nil, "", false, err
+	}
+	return a.mobileDYItems(vids), "next", len(vids) > 0, nil
+}
+
+// mobileUserView is the page itself: who it is, over the grid of what they
+// post, with the back mark floating over both. nil once it has been left.
+func (a *app) mobileUserView(c *ui.Context) {
+	p := mobUser
+	if p == nil {
+		return
+	}
+	im := a.mobileImages()
+	loading, errMsg, items, _, more, cursor := p.list.snapshot()
+	ui.Column(c.Key("mob-user")).Width(mob.w).Grow(1).Children(func() {
+		ui.Row(c).Width(mob.w).Padding(mobS(54), mobS(18), mobS(12), mobS(18)).
+			Gap(mobS(12)).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(mobS(54), mobS(54)).Radius(mobS(27)).Clip().
+				Background(pal.well).Center().Children(func() {
+				mobileCover(c, p.user.Avatar, im)
+			})
+			ui.Column(c).Grow(1).Gap(mobS(4)).Children(func() {
+				ui.Text(c, p.user.Name).FontSize(mobS(17)).FontWeight(600).
+					TextColor(pal.strong).SingleLine()
+				line := p.user.Handle
+				if line == "" {
+					line = "TA 的作品"
+				}
+				ui.Text(c, line).FontSize(mobS(12)).TextColor(pal.muted).SingleLine()
+			})
+		})
+		switch {
+		case errMsg != "":
+			a.mobileError(c, errMsg, func() {
+				p.list.reset()
+				a.redraw()
+			})
+		case len(items) == 0:
+			a.mobileLoading(c, "正在加载 TA 的作品…")
+		default:
+			if more && !loading && cursor != "" && mobileGridFoot(&p.grid, mob.h-mobileChromeH()) {
+				mobileFetch(a, &p.list, cursor, a.mobileUserPage)
+			}
+			mobileGrid(c, items, im, &p.grid, mobCovers43)
+		}
+	})
+	a.mobileBack(c)
 }
 
 // mobileDYListPage takes one page of a list. The pager counts its own pages, so
@@ -378,7 +518,10 @@ func (a *app) mobileDYLive(c *ui.Context) {
 	case len(items) == 0:
 		a.mobileLoading(c, "正在看看谁在直播…")
 	default:
-		if more && !loading && mobDY.liveSC.Y > float32(mobDY.live.pages)*1400 {
+		// The wall's next page used to be guessed at in pixels -- a count of
+		// pages against a fixed 1400 -- which no real frame matches. The grid's
+		// own scroll says where its foot is, as every other grid's does.
+		if more && !loading && cursor != "" && mobileGridFoot(&mobDY.liveSC, mob.h-mobileChromeH()) {
 			mobileFetch(a, &mobDY.live, cursor, a.mobileDYLivePage)
 		}
 		mobileGrid(c, items, im, &mobDY.liveSC, mobCovers169)

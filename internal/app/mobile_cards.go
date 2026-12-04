@@ -189,6 +189,22 @@ func mobileShapeFor(mode appMode) mobShape {
 	return mobCovers34
 }
 
+// mobileGridFoot says a grid has come to where its next page is wanted: at its
+// foot, or -- the case that stalled 关注 -- not filling the frame at all. A
+// page of five videos laid as one row has no foot to reach (MaxY is zero), and
+// waiting for a scroll that cannot happen left the page on that one page for
+// ever (2026-12-04). The lookahead asks for the next page half a screen early,
+// so the finger arrives at what it fetched rather than at a wait.
+func mobileGridFoot(st *ui.ScrollState, view float32) bool {
+	if st == nil {
+		return false
+	}
+	if st.MaxY <= 0 {
+		return true
+	}
+	return st.Y >= st.MaxY-view*0.5
+}
+
 func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollState, shape mobShape) {
 	// The desktop's numbers: 24 of padding on the left of a row and 16 on its
 	// right, 16 between cards, 26 under a row. Kept as they are so a phone and

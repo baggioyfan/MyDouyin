@@ -339,6 +339,10 @@ func (a *app) mobileView(c *ui.Context) {
 				a.mobileHistoryView(c)
 				return
 			}
+			if mobUser != nil {
+				a.mobileUserView(c)
+				return
+			}
 			// The field is a page of its own: it covers the frame the way a
 			// native app's search does, so what is under it is not drawn twice.
 			if mobSearch.open {
@@ -378,7 +382,8 @@ func (a *app) mobileCanPop() bool {
 	if a.mobileLoginOn() || mobPlay.open || mobSearch.open {
 		return true
 	}
-	return mob.detail != nil || mobPick != nil || mobHist != nil || mob.srcOpen || mob.root != 0
+	return mob.detail != nil || mobPick != nil || mobHist != nil || mobUser != nil ||
+		mob.srcOpen || mob.root != 0
 }
 
 // mobilePop takes one step back through what the phone shows: the sheet in
@@ -406,6 +411,8 @@ func (a *app) mobilePop(c *ui.Context) {
 		a.mobilePickClose()
 	case mobHist != nil:
 		mobHist = nil
+	case mobUser != nil:
+		mobUser = nil
 	case mob.srcOpen:
 		mob.srcOpen = false
 	case mob.root != 0:
