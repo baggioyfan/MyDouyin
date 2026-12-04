@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/hg"
+	"douyin/internal/hub"
 )
 
 // resumeFixture is a three-episode serial and the history store behind its
@@ -96,6 +97,37 @@ func TestMobileDetailResumeIgnoresAnotherSeasonsEntry(t *testing.T) {
 	}
 	if _, _, ok := a.mobileDetailResume(&series, eps); ok {
 		t.Fatal("another season's entry was taken for this one's")
+	}
+}
+
+// TestMobileDetailResumeReadsTheTimelinesMark pins where a phone's own watching
+// is written: the player records into the hub timeline, not into 红果's history
+// (that one is the desktop player's), so a title watched only on the phone must
+// still offer 继续播放. This is the case that had no key at all.
+func TestMobileDetailResumeReadsTheTimelinesMark(t *testing.T) {
+	a, series, eps := resumeFixture(t)
+	log, err := hub.OpenLog("")
+	if err != nil {
+		t.Fatalf("no hub log: %v", err)
+	}
+	a.hub = log
+	log.Record(hub.Item{
+		Source: hub.Hongguo, ID: series.ID, Title: series.Title,
+		Episode: 3, Progress: 12 * time.Minute, Duration: 40 * time.Minute,
+		WatchedAt: time.Now(),
+	})
+	idx, at, ok := a.mobileDetailResume(&series, eps)
+	if !ok {
+		t.Fatal("a title watched on the phone offered no 继续播放")
+	}
+	if idx != 2 || at != 12*time.Minute {
+		t.Fatalf("resumed at entry %d %v, want the third entry at 12m", idx, at)
+	}
+
+	// The same timeline entry for another title is not this one's.
+	other := hg.Series{ID: "s9", Title: "别的剧"}
+	if _, _, ok := a.mobileDetailResume(&other, eps); ok {
+		t.Fatal("another title's timeline entry was taken for this one's")
 	}
 }
 

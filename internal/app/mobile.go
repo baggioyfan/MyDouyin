@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/hg"
+	"douyin/internal/hub"
 )
 
 // The phone build draws the pages in this file and the mobile_*.go ones.
@@ -626,38 +627,45 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 	})
 }
 
+// mobResumeMark is where a title stopped: the episode it was on and how far
+// into it. Two stores answer that question and each misses what the other has
+// -- the hub timeline is what a phone's player writes (and what the desktop
+// writes too), while 红果's own history is only ever written by the desktop's
+// 红果 player, and is the only one that knows the second inside an episode or
+// the ids of the episodes behind it.
+type mobResumeMark struct {
+	epID  string
+	index int // 集号, as 红果 numbers them
+	at    time.Duration
+	dur   time.Duration
+	when  time.Time
+}
+
 // mobileDetailResume is where this title left off, and which of the page's
-// episodes that is. The reading is 追剧's: the progress this device keeps,
-// merged with the signed-in account's, so a title started on another machine
-// resumes here too. ok is false when there is nothing to resume, or when the
+// episodes that is. ok is false when there is nothing to resume, or when the
 // page has not read the episodes yet -- a key with no entry to land on is a key
 // that would open the first episode and call it a resume.
 func (a *app) mobileDetailResume(s *hg.Series, eps []hg.Episode) (idx int, at time.Duration, ok bool) {
-	// a.hg and not ensureHG: this runs every frame the page is drawn, and a
-	// page reached without 红果 ever having been opened has no history to read
-	// -- building the client here would be a network start for nothing.
-	h := a.hg
-	if h == nil || h.hist == nil || s == nil || s.ID == "" || len(eps) == 0 {
+	if s == nil || s.ID == "" || len(eps) == 0 {
 		return 0, 0, false
 	}
-	e, has := hgMergedProgress(h, s.ID)
+	mark, has := a.mobileResumeMark(s.ID)
 	if !has {
 		return 0, 0, false
 	}
 	idx = -1
-	if e.EpisodeID != "" {
+	if mark.epID != "" {
 		for i := range eps {
-			if eps[i].ID == e.EpisodeID {
+			if eps[i].ID == mark.epID {
 				idx = i
 				break
 			}
 		}
 	}
-	// An entry written before the id was kept has the number alone, and a
-	// season switched under the page has none of this season's ids.
-	if idx < 0 && e.EpisodeIndex > 0 {
+	// A mark written before the id was kept has the number alone.
+	if idx < 0 && mark.index > 0 {
 		for i := range eps {
-			if eps[i].Index == e.EpisodeIndex {
+			if eps[i].Index == mark.index {
 				idx = i
 				break
 			}
@@ -666,16 +674,13 @@ func (a *app) mobileDetailResume(s *hg.Series, eps []hg.Episode) (idx int, at ti
 	if idx < 0 {
 		return 0, 0, false
 	}
-	at = e.Position
-	if p, seen := e.Positions[e.EpisodeID]; seen && p > 0 {
-		at = p
-	}
+	at = mark.at
 	// Watched through is not a point to resume at: the next episode is where
 	// the viewer actually is. The last one played out starts over, since there
 	// is nothing after it.
 	dur := eps[idx].Duration
 	if dur <= 0 {
-		dur = e.Duration
+		dur = mark.dur
 	}
 	if at > 0 && dur > 0 && at >= dur-mobResumeMargin {
 		if idx+1 < len(eps) {
@@ -687,6 +692,34 @@ func (a *app) mobileDetailResume(s *hg.Series, eps []hg.Episode) (idx int, at ti
 		at = 0
 	}
 	return idx, at, true
+}
+
+// mobileResumeMark reads where a title stopped, from the newer of the two
+// stores that keep it. a.hg and not ensureHG: a page reached without 红果 ever
+// having been opened has no history to read, and building the client there
+// would be a network start for nothing.
+func (a *app) mobileResumeMark(seriesID string) (mobResumeMark, bool) {
+	var mark mobResumeMark
+	found := false
+	if a.hub != nil {
+		if it, ok := a.hub.Get(hub.Hongguo, seriesID); ok && it.ID != "" {
+			if !it.Live && (it.Episode > 0 || it.Progress > 0) {
+				mark = mobResumeMark{index: it.Episode, at: it.Progress, dur: it.Duration, when: it.WatchedAt}
+				found = true
+			}
+		}
+	}
+	if h := a.hg; h != nil && h.hist != nil {
+		if e, ok := hgMergedProgress(h, seriesID); ok && (!found || e.UpdatedAt.After(mark.when)) {
+			at := e.Position
+			if p, seen := e.Positions[e.EpisodeID]; seen && p > 0 && e.EpisodeID != "" {
+				at = p
+			}
+			mark = mobResumeMark{epID: e.EpisodeID, index: e.EpisodeIndex, at: at, dur: e.Duration, when: e.UpdatedAt}
+			found = true
+		}
+	}
+	return mark, found
 }
 
 // mobResumeMargin is how close to the end counts as watched through, the same
