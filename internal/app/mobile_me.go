@@ -76,10 +76,10 @@ func (a *app) mobileAuthOf(mode appMode) mobileAuth {
 			}
 		} else {
 			au.qr, au.status = a.login.qr, a.login.status
-			// On a phone the scraped QR is of no use -- the Douyin app that
-			// scans it sits on this very screen -- so the page itself is the
-			// way in: 短信、密码 inside the embedded page, and the login
-			// poller picks the session up from the cookie store.
+			// A phone cannot scan a code on its own screen, yet a tablet's
+			// code is scanned by another phone: Douyin's login page is asked
+			// for the desktop one and the code drawn here, with the page a
+			// tap away for 短信、密码 (mobileLoginSheet).
 			if a.web.v != nil {
 				au.web = true
 				au.webView = func(c *ui.Context) ui.Element {
@@ -256,6 +256,13 @@ func (a *app) mobileLoginSheet(c *ui.Context) {
 	if !a.mobileLoginOn() {
 		return
 	}
+	// Douyin hands a phone's page no code to scan, so its login asks for the
+	// desktop page and draws the code itself: a tablet's code is scanned by
+	// the phone in the user's hand. The page shows instead while Douyin asks
+	// to verify more than the scan, when the code is slow to come, or when
+	// the user asks for 短信、密码.
+	code := a.mode == modeDouyin
+	page := a.mobileLoginPage(au.web)
 	ui.Column(c.Key("mob-login")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		Background(ui.Hex("#0C0C0E")).Children(func() {
 		ui.Row(c).Height(mobS(52)).Padding(0, 10).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
@@ -271,8 +278,22 @@ func (a *app) mobileLoginSheet(c *ui.Context) {
 			})
 			ui.Text(c, "登录 "+au.name).FontSize(mobS(15)).FontWeight(600).
 				TextColor(white).Grow(1)
+			if code && au.web {
+				label := "网页登录"
+				if page {
+					label = "扫码登录"
+				}
+				ui.Row(c.Key("mob-login-switch")).Height(mobS(30)).Padding(0, mobS(12)).
+					Radius(mobS(15)).Background(ui.RGBA(255, 255, 255, 0.08)).
+					AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+					a.login.webAsl = !a.login.webAsl
+					a.redraw()
+				}).Children(func() {
+					ui.Text(c, label).FontSize(mobS(12.5)).TextColor(mobRail)
+				})
+			}
 		})
-		if au.web {
+		if page {
 			au.webView(c)
 			return
 		}
@@ -290,6 +311,18 @@ func (a *app) mobileLoginSheet(c *ui.Context) {
 				TextAlign(ui.Center).MaxLines(3)
 		})
 	})
+}
+
+// mobileLoginPage says whether the login sheet shows the source's page rather
+// than a code it draws. For the sources that log in by code, web says the page
+// is there at all; Douyin's is kept for the cases the code cannot serve --
+// Douyin asking to verify more than the scan, the code not coming, or the user
+// picking 短信、密码 -- so a tablet shows its code first, as the desktop does.
+func (a *app) mobileLoginPage(web bool) bool {
+	if a.mode != modeDouyin || !web {
+		return web
+	}
+	return a.login.verify || a.login.webAsl || a.login.qr == nil && a.login.qrSlow
 }
 
 // mobileFirst is mobile's own first-non-empty: bili's helper returns a default,

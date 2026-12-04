@@ -34,7 +34,8 @@ type web struct {
 	layout   bool // laid out under the app, for a script that finds things by their place
 	idle     *time.Timer
 	idleGen  int
-	busy     int // scripts or navigation still using the page
+	busy     int    // scripts or navigation still using the page
+	ua       string // the page's own user agent, while a login overrides it
 	closed   bool
 }
 
@@ -68,8 +69,21 @@ func (a *app) call(fn func()) {
 	<-done
 }
 
+// desktopUA is what the login page is asked for on a phone. Douyin shows a
+// code to scan to a desktop browser and a page with 短信、密码 to a phone's --
+// a phone's own page has none, since the app that would scan it is the one
+// showing it. A tablet can be scanned from a phone as a desktop can, so the
+// login asks for the desktop page and draws the code itself. The rest of the
+// user agent is Chromium's, as the view it loads in is.
+const desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
 // open makes the page at url, unless there is one: there it goes to url.
-func (w *web) open(url string) error {
+func (w *web) open(url string) error { return w.openAs(url, "") }
+
+// openAs is open with a user agent of its own: the pages Douyin lays out for
+// a desktop browser are asked for as one, on a phone whose own page has no
+// code to scan. An empty ua keeps the page's own.
+func (w *web) openAs(url, ua string) error {
 	if w.closed {
 		return errors.New("窗口已关闭")
 	}
@@ -77,6 +91,11 @@ func (w *web) open(url string) error {
 	if w.v != nil {
 		if url != "" {
 			w.signOnly = false
+			if ua != "" {
+				// Before the navigation: the page reads it when it asks for
+				// the new document, not after it arrives.
+				w.v.Page().SetUserAgent(ua)
+			}
 			return w.v.Page().LoadURL(url)
 		}
 		return nil
@@ -84,7 +103,7 @@ func (w *web) open(url string) error {
 	if w.a.win == nil {
 		return errors.New("窗口还没打开")
 	}
-	v, err := w.a.win.NewWebView(mygo.WebViewOptions{URL: url, Page: mygo.PageOptions{UserAgentSuffix: safariUA}})
+	v, err := w.a.win.NewWebView(mygo.WebViewOptions{URL: url, Page: mygo.PageOptions{UserAgentSuffix: safariUA, UserAgent: ua}})
 	if err != nil {
 		return err
 	}
@@ -92,6 +111,25 @@ func (w *web) open(url string) error {
 	w.v = v
 	w.signOnly = false
 	return nil
+}
+
+// keepUA remembers the page's own user agent before a login asks for the
+// desktop one. It is put back when that login is over, so the page is the
+// phone's again for everything else it does.
+func (w *web) keepUA() {
+	if w.v == nil || w.ua != "" {
+		return
+	}
+	w.ua = w.v.Page().UserAgent()
+}
+
+// restoreUA puts that user agent back.
+func (w *web) restoreUA() {
+	if w.v == nil || w.ua == "" {
+		return
+	}
+	w.v.Page().SetUserAgent(w.ua)
+	w.ua = ""
 }
 
 // touch puts off letting the page go.
@@ -470,6 +508,7 @@ type login struct {
 	status string     // what the scan is at, for the panel
 	qrSlow bool
 	verify bool     // Douyin asks more than the scan: its page shows instead
+	webAsl bool     // on a phone: the page instead of the code, for 短信、密码
 	hint   string   // over the page, instead of the usual line: its captcha does not load
 	stop   func()   // ends what waits for the verification (verify), if any
 	retry  []func() // what runs once Douyin's verification is passed
@@ -628,7 +667,8 @@ func (a *app) openLogin() {
 	if a.loginOpen {
 		return
 	}
-	if err := a.web.open(douyinHome); err != nil {
+	a.web.keepUA()
+	if err := a.web.openAs(douyinHome, a.loginUA()); err != nil {
 		a.toast = "登录页打不开：" + err.Error()
 		return
 	}
@@ -638,11 +678,22 @@ func (a *app) openLogin() {
 	a.pollLogin(a.loginGen)
 }
 
+// loginUA is what the login page is asked for: on a phone, a desktop's user
+// agent, since a phone's own page has no code to scan. The panel draws the
+// code itself, so the page only has to be laid out for one.
+func (a *app) loginUA() string {
+	if mobileDevice() {
+		return desktopUA
+	}
+	return ""
+}
+
 func (a *app) reloadLogin() {
 	if !a.loginOpen {
 		return
 	}
-	if err := a.web.open(douyinHome); err != nil {
+	a.web.keepUA()
+	if err := a.web.openAs(douyinHome, a.loginUA()); err != nil {
 		a.toast = "登录页打不开：" + err.Error()
 		return
 	}
@@ -662,6 +713,7 @@ func (a *app) pollLogin(gen int) {
 		defer a.post(func() {
 			if a.loginGen == gen {
 				a.web.layout = false
+				a.web.restoreUA()
 			}
 		})
 		for {
@@ -676,16 +728,16 @@ func (a *app) pollLogin(gen int) {
 				return
 			}
 			if mobileDevice() {
-				// A phone cannot scan the QR on its own screen, and the page
-				// eval answers nothing here. So the embedded page itself is
-				// the way in -- 短信、密码 inside it -- and the cookie store
-				// is the tell, the way the TikTok login already works.
+				// A page login on a phone -- 短信、密码 inside it -- leaves
+				// its tell in the cookie store, and there is no profile page
+				// to ask. The code is read below as on the desktop: the page
+				// here is laid out for a desktop browser, which is the one
+				// Douyin shows a code to.
 				if cs, err := a.web.Cookies(); err == nil && dy.LoggedIn(cs) &&
 					(sessionID(cs) != old || old == "") {
 					a.finishLogin(gen, true)
 					return
 				}
-				continue
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			var st struct {
