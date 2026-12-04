@@ -1809,17 +1809,25 @@ func (a *app) tvStageTop(c *ui.Context, tp *tvPlayer, alpha float32, active bool
 
 func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 	errMsg := tp.errMsg
-	needsCodec := false
+	var codecInfo hg.ErrorInfo
 	if errMsg == "" && tp.pl.vp != nil && tp.pl.vp.Err() != nil && !errors.Is(tp.pl.vp.Err(), io.EOF) {
 		errMsg = "播放失败：" + tp.pl.vp.Err().Error()
-		if needsCodec = codecMissing(tp.pl.vp.Err()); needsCodec {
-			errMsg = a.hevcFixMessage("Windows 缺少这个视频的解码器，多半是 HEVC(H.265)。点「一键安装」装上微软官方免费的 HEVC 视频扩展，装好会自动重新播放",
-				hg.ClassifyError(tp.pl.vp.Err()).Code)
+		if codecInfo = hg.ClassifyError(tp.pl.vp.Err()); codecInfo.CanInstallCodec {
+			msg := "Windows 缺少这个视频的解码器，多半是 HEVC(H.265)。点「一键安装」装上微软官方免费的 HEVC 视频扩展，装好会自动重新播放"
+			if codecInfo.CodecUnlicensed {
+				msg = codecInfo.Message
+			}
+			errMsg = a.hevcFixMessage(msg, codecInfo.Code)
 		}
 	}
 	if errMsg == "" && tp.detailErr != "" {
 		errMsg = tp.detailErr
 	}
+	shown := errMsg
+	if shown != "" && tp.pl.vp != nil && tp.pl.vp.Err() != nil { // the cause, which the HEVC offer's words replace
+		shown = tp.pl.vp.Err().Error()
+	}
+	tp.pl.logShown("tvbox", tp.vod.Title, shown)
 	if errMsg != "" {
 		ui.Column(c.Key("tv-player-err")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(24).Gap(14).
 			Background(ui.RGBA(0, 0, 0, 0.7)).ZIndex(14).Children(func() {
@@ -1864,8 +1872,8 @@ func (a *app) tvStageStatus(c *ui.Context, tp *tvPlayer) {
 						}
 					}
 				}
-				if needsCodec {
-					a.hevcFixButtons(c, "tv", func() { a.tvRetry(tp) })
+				if codecInfo.CanInstallCodec {
+					a.hevcFixButtons(c, "tv", codecInfo, func() { a.tvRetry(tp) })
 				}
 				if tp.streamURL() != "" && tvPrimaryButton(c, "tv-err-ext", a.tvHandoffLabel(), 32) {
 					a.tvHandoff(tp, false)
@@ -2368,6 +2376,10 @@ func (a *app) tvCastMenu(c *ui.Context, tp *tvPlayer) {
 			ui.Text(c, "正在搜索局域网里的电视…").FontSize(12).TextColor(vid.faint).Padding(6, 8)
 		case len(devs) == 0:
 			ui.Text(c, "没有发现可投屏的设备，确认电视和电脑在同一局域网").FontSize(12).TextColor(vid.faint).MaxLines(3).Padding(6, 8)
+		}
+		if srv := a.comp.srv; srv != nil && srv.Online() > 0 && choice(c.Key("tv-handoff"), "发送到客厅 MyDouyin TV", false).Clicked() {
+			tp.castOpen = false
+			a.tvSendToLivingRoom(tp)
 		}
 		if tp.cast != nil && choice(c, "断开投屏", false).Clicked() {
 			tp.castOpen = false

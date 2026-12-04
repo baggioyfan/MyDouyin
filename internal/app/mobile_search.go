@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/dy"
+	"douyin/internal/hg"
 	"douyin/internal/hub"
 	"douyin/internal/tvbox"
 )
@@ -222,7 +223,7 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 			if h == nil || h.svc == nil {
 				return nil, "", false, fmt.Errorf("红果客户端未就绪")
 			}
-			p, err := h.svc.Search(ctx, q, cursor, nil)
+			p, err := h.svc.Search(ctx, q, cursor, hg.SearchAll)
 			if err != nil {
 				return nil, "", false, err
 			}

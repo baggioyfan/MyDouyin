@@ -54,6 +54,7 @@ type settings struct {
 	SubtitleSize   float32  `json:"subtitleSize,omitempty"`   // 字幕大小, a scale of subSizes; 0 for 标准
 	SeeThrough     float64  `json:"seeThrough,omitempty"`     // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
 	CloseToTray    bool     `json:"closeToTray,omitempty"`    // 关闭窗口时缩到托盘 rather than quit
+	Companion      bool     `json:"companion,omitempty"`      // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	UIScale        float32  `json:"uiScale,omitempty"`        // 界面大小, one of uiScales; 0 for 100%
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
@@ -112,6 +113,7 @@ func (s settings) equal(other settings) bool {
 		s.SubtitleSize == other.SubtitleSize &&
 		s.SeeThrough == other.SeeThrough &&
 		s.CloseToTray == other.CloseToTray &&
+		s.Companion == other.Companion &&
 		s.UIScale == other.UIScale &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
@@ -176,6 +178,7 @@ func (a *app) loadSettings(file string) {
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.closeToTray = s.CloseToTray
+	a.comp.on = s.Companion // started once the hub's log is open (Run)
 	if slices.Contains(uiScales, s.UIScale) {
 		a.uiScale = s.UIScale
 	}
@@ -243,6 +246,7 @@ func (a *app) current() settings {
 		SubtitleSize:   a.subSize,
 		SeeThrough:     a.seeThrough,
 		CloseToTray:    a.closeToTray,
+		Companion:      a.comp.on,
 		UIScale:        onOff(a.uiScale == 1, 0, a.uiScale),
 		KeyBindings:    a.keyOverrides,
 	}
@@ -511,6 +515,7 @@ func (a *app) settingsBody(c *ui.Context) {
 				ui.Switch(c.Key("closeToTray"), &a.closeToTray).Label("关闭窗口时缩到托盘")
 			})
 		})
+		group("客厅电视", func() { a.companionRows(c, row) })
 		if a.isTikTok() || a.mode == modeYouTube {
 			subOn := !a.subtitlesOff
 			trOn := !a.subTranslateOff
@@ -835,9 +840,25 @@ func (a *app) settingsBody(c *ui.Context) {
 		if v := mygo.App.Version(); v != "" {
 			version = "版本 " + v
 		}
+		// 诊断信息 is what a report needs, beside the version it starts with.
+		diag := func() {
+			row("诊断信息", "反馈问题时附上：版本、系统、显卡、最近的日志和闪退记录", func() {
+				if ui.Button(c.Key("diag-folder"), "打开文件夹").Clicked() {
+					if err := mygo.Shell.OpenPath(logDir()); err != nil {
+						a.toast = "打不开日志文件夹：" + err.Error()
+					}
+				}
+				if ui.Button(c.Key("diag-copy"), "复制").Clicked() {
+					a.copyDiagnostics()
+				}
+			})
+		}
 		u := &a.upd
 		if u.check == nil {
-			group("", func() { row(version, "这个版本不是正式打包的，不能自动更新", nil) })
+			group("", func() {
+				row(version, "这个版本不是正式打包的，不能自动更新", nil)
+				diag()
+			})
 			return
 		}
 		status := ""
@@ -874,6 +895,7 @@ func (a *app) settingsBody(c *ui.Context) {
 				}
 			})
 			row("自动检查更新", "启动时及每 6 小时", func() { ui.Switch(c.Key("autoUpdate"), &u.auto).Label("自动检查更新") })
+			diag()
 		})
 	}
 }
