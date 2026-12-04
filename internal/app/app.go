@@ -314,6 +314,8 @@ type app struct {
 	emojiList    []dy.Emoji               // Douyin's emojis in official order for the picker
 	emojiLoading bool                     // emoji list request in flight
 	emojiCache   map[emojiKey]emojiCached // parsed emoji spans, bounded and cleared when emoji loads
+	dmShapes     danmakuShapeCache
+	biliLinks    map[string][]bili.CommentSegment
 
 	// 图文 posts (album.go): their pictures' cache of their own, the
 	// slideshows' clock (a test puts its Tester's), and how their music
@@ -479,7 +481,8 @@ type app struct {
 	settingsOpen bool         // the settings dialog (settings.go)
 	settingsPage settingsPage // the page of it shown
 	settingsFile string       // where the settings are kept, "" not to keep them
-	saved        settings     // as last written
+	saved        settings     // latest settings queued for disk
+	settingsSave settingsWriter
 
 	hub    *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
 	hubUI  hubUIState // its 历史 / 全部来源搜索 panel
@@ -1533,7 +1536,7 @@ type sheetFeed struct {
 	// TA的作品's: its author, asked for once and filled in when Douyin
 	// answers (loadAuthorProfile), and where the grid is scrolled to.
 	profile *dy.User
-	scroll  ui.ScrollState
+	list    ui.ListState
 }
 
 // feed is the videos of tab t, made empty the first time.
@@ -1587,10 +1590,8 @@ type thread struct {
 	verified   bool // Douyin's verification passed for it once: not asked again
 }
 
-// comments opens s's comments beside it; the video goes on playing. Their
-// first page is there already if s played a moment (prefetchComments).
-func (a *app) comments(s *slot) {
-	a.notes, a.dms = nil, nil
+// videoSheet reuses the tabs and any prefetched comments for this video.
+func (a *app) videoSheet(s *slot) *sheet {
 	if s.comments == nil {
 		var next dy.Pager[dy.Comment]
 		if a.isTikTok() && a.tt != nil {
@@ -1600,12 +1601,28 @@ func (a *app) comments(s *slot) {
 		}
 		s.comments = &sheet{total: s.v.Comments, next: next, done: next == nil, v: s.v, searchPrompt: s.v.CommentSearch}
 	}
-	a.sheet = s.comments
-	if len(a.sheet.items) == 0 && a.sheet.next != nil { // not fetched ahead, or that failed: again
-		a.moreComments(a.sheet)
+	return s.comments
+}
+
+func (a *app) comments(s *slot) {
+	a.notes, a.dms = nil, nil
+	a.sheet = a.videoSheet(s)
+	a.showSheetTab(a.sheet, sheetTabComments)
+}
+
+func (a *app) toggleVideoSheet(s *slot, tab sheetTab) {
+	if s.v.Live != nil || !a.tabShows(tab, s.v) {
+		return
 	}
-	if a.signedIn && !a.isTikTok() {
-		a.web.warm() // for the replies, which Douyin gives only the page, and the likes
+	switch {
+	case a.sheet == nil:
+		a.notes, a.dms = nil, nil
+		a.sheet = a.videoSheet(s)
+		a.showSheetTab(a.sheet, tab)
+	case a.sheet.tab == tab:
+		a.sheet = nil
+	default:
+		a.pickSheetTab(a.sheet, tab)
 	}
 }
 
@@ -1617,9 +1634,14 @@ func (a *app) followSheet(s *slot, prev *sheet) {
 		a.sheet = nil
 		return
 	}
-	a.comments(s)
-	sh := a.sheet
-	if prev == nil || prev == sh {
+	if prev == nil {
+		a.comments(s)
+		return
+	}
+	a.notes, a.dms = nil, nil
+	sh := a.videoSheet(s)
+	a.sheet = sh
+	if prev == sh {
 		return
 	}
 	if prev.mix != nil && prev.v.Mix.ID != "" && prev.v.Mix.ID == sh.v.Mix.ID {
@@ -1638,7 +1660,14 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 		t = sheetTabComments
 	}
 	sh.tab, sh.fading, sh.draft.emojiOpen = t, false, false
-	if f := sh.feed(t); f != nil && len(f.items) == 0 && f.page == nil {
+	if t == sheetTabComments {
+		if len(sh.items) == 0 && sh.next != nil {
+			a.moreComments(sh)
+		}
+		if a.signedIn && !a.isTikTok() {
+			a.web.warm()
+		}
+	} else if f := sh.feed(t); len(f.items) == 0 && f.page == nil {
 		a.moreFeed(sh, t)
 	}
 }
@@ -2483,6 +2512,8 @@ func (a *app) root(r *page) {
 	delete(a.stacks, r)
 	a.pages, a.sheet, a.paused = pages, nil, pages[len(pages)-1].paused
 	a.emojiCache = nil
+	a.dmShapes = danmakuShapeCache{}
+	a.clearDanmakuCanvases()
 	a.fill()
 }
 
@@ -3759,6 +3790,9 @@ func Run() error {
 				}
 			}
 			a.setPip(false)
+			if err := a.flushSettings(); err != nil {
+				log.Printf("settings: %v", err)
+			}
 		})
 		a.win.OnLeaveFullScreen(func() {
 			a.syncAlwaysOnTop()

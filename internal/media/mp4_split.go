@@ -16,10 +16,11 @@ import (
 )
 
 const (
-	mp4SplitVideo = "video-only.mp4"
-	mp4SplitAudio = "audio-source.mp4"
-	mp4SplitBlock = 2 << 20
-	mp4SplitKeep  = 8 // blocks held, 16 MiB, so a file of any size splits (#78)
+	mp4SplitVideo   = "video-only.mp4"
+	mp4SplitAudio   = "audio-source.mp4"
+	mp4SplitBlock   = 2 << 20
+	mp4SplitKeep    = 8 // blocks held, 16 MiB, so a file of any size splits (#78)
+	mp4SplitMaxHead = 2 << 20
 )
 
 // mp4Split holds one copy of the compressed bytes for both Media Foundation
@@ -60,7 +61,7 @@ func newMP4Split(r *proxyRoute) *mp4Split {
 // Only fast-start, non-fragmented files with one video and one AAC track
 // are split. The original head and the offsets of all MP4 samples stay valid.
 func mp4AudioTrackPatch(head []byte, total uint64) (bytePatch, bool) {
-	moov := mp4ProgressiveMoov(head, total)
+	moov, _ := mp4ProgressiveMoov(head, total, nil)
 	children, err := parseBoxes(moov.payload(head, 0), moov.payloadOffset())
 	if err != nil {
 		return bytePatch{}, false
@@ -106,28 +107,46 @@ func mp4AudioTrackPatch(head []byte, total uint64) (bytePatch, bool) {
 	return bytePatch{offset: sound.offset + 4, data: []byte("free")}, true
 }
 
-func mp4ProgressiveMoov(head []byte, total uint64) mp4Box {
+// mp4ProgressiveMoov finds a moov before mdat. During preflight rest starts
+// just after head, allowing a larger index to be read on the same response.
+func mp4ProgressiveMoov(head []byte, total uint64, rest io.Reader) (mp4Box, []byte) {
+	ensure := func(end uint64) bool {
+		if end <= uint64(len(head)) {
+			return true
+		}
+		if rest == nil || end > min(total, mp4SplitMaxHead) {
+			return false
+		}
+		start := len(head)
+		head = append(head, make([]byte, int(end)-start)...)
+		n, err := io.ReadFull(rest, head[start:])
+		head = head[:start+n]
+		return err == nil
+	}
 	var moov mp4Box
-	for at := uint64(0); at+8 <= uint64(len(head)); {
+	for at := uint64(0); ensure(at + 8); {
 		box, err := parseBoxHeader(head[at:], at, total)
-		if err != nil || at == 0 && box.typ != fourCC("ftyp") {
+		if err == io.ErrUnexpectedEOF && ensure(min(at+32, total)) {
+			box, err = parseBoxHeader(head[at:], at, total)
+		}
+		if err != nil || at == 0 && box.typ != fourCC("ftyp") || box.typ == fourCC("moof") {
 			break
 		}
-		if box.typ == fourCC("mdat") {
-			return moov
-		}
-		if box.end() > uint64(len(head)) || box.typ == fourCC("moof") {
-			break
-		}
-		if box.typ == fourCC("moov") {
+		switch box.typ {
+		case fourCC("mdat"):
+			return moov, head
+		case fourCC("moov"):
 			if moov.size != 0 {
-				break
+				return mp4Box{}, head
 			}
 			moov = box
 		}
+		if moov.size == 0 && box.end() > uint64(len(head)) {
+			break
+		}
 		at = box.end()
 	}
-	return mp4Box{}
+	return mp4Box{}, head
 }
 
 func mp4Child(head []byte, parent mp4Box, typ [4]byte) mp4Box {

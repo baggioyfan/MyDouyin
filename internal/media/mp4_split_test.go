@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net/http"
@@ -50,6 +51,32 @@ func TestMP4SplitSharesRanges(t *testing.T) {
 			t.Errorf("overlapping seek made %d upstream requests, want one", n)
 		}
 	})
+}
+
+func TestMP4SplitWithMovieIndexBeyondPreflight(t *testing.T) {
+	data, soundType := mp4SplitFixture("mp4a", false, 2*vodHeadCacheSize)
+	padding := buildMP4Box("free", make([]byte, vodHeadCacheSize+4096))
+	data = bytes.Join([][]byte{data[:soundType-4], padding, data[soundType-4:]}, nil)
+	moov := data[binary.BigEndian.Uint32(data):]
+	binary.BigEndian.PutUint32(moov, binary.BigEndian.Uint32(moov)+uint32(len(padding)))
+	soundType += len(padding)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "stream.mp4", time.Time{}, bytes.NewReader(data))
+	}))
+	t.Cleanup(cdn.Close)
+	proxyURL, route := openMP4SplitTestRoute(t, cdn)
+	route.dropHeadRest()
+	route.mp4.active.Store(true)
+	base := strings.TrimSuffix(proxyURL, "stream.mp4")
+	video := get(t, base+mp4SplitVideo)
+	wantVideo := bytes.Clone(data)
+	copy(wantVideo[soundType:], "free")
+	if !bytes.Equal(video, wantVideo) {
+		t.Fatal("video response did not remove only the audio track from the extended moov")
+	}
+	if audio := get(t, base+mp4SplitAudio); !bytes.Equal(audio, data) {
+		t.Fatal("audio response changed the original MP4")
+	}
 }
 
 func TestMP4SplitRevertsToOriginalCDNResponse(t *testing.T) {

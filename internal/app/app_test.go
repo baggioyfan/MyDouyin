@@ -239,7 +239,7 @@ func TestUIScale(t *testing.T) {
 	step(ui.Cmd, ui.KeyMinus, 1.1)
 	step(ui.Cmd, ui.Key0, 1)
 	step(ui.Cmd, ui.KeyMinus, 0.9)
-	a.saveSettings()
+	flushTestSettings(t, a)
 	again := withRoots(&app{pages: []*page{stub("推荐", 3)}})
 	again.loadSettings(file)
 	if got := again.zoomScale(); got != 0.9 {
@@ -415,6 +415,7 @@ func TestComments(t *testing.T) {
 	open := func() {
 		a.sheet = &sheet{total: 2, done: true, items: []dy.Comment{{Author: "甲", Text: "第一条", Replies: 3}, {Author: "乙", Text: "第二条"}}}
 		tt.Frame()
+		tt.Advance(videoSheetMotion.Duration)
 		if !tt.HasText("第一条") || !tt.HasText("评论 2") || !tt.HasText("展开 3 条回复") || tt.HasText("展开 0 条回复") {
 			t.Fatalf("panel shows %q", tt.Texts())
 		}
