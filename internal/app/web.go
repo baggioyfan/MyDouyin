@@ -621,13 +621,37 @@ if (!img && !expired && !verify && !scanned && !signedIn && !window.__mdNoTabCli
 }
 return { src: img ? img.src : "", scanned, expired, verify, signedIn, captchaHidden };`
 
-// loginWebFitJS zooms Douyin's desktop page down for the phone that shows it.
-// The page lays its login card out for a window wider than this view -- about
-// 1600 where the view has 1440 -- so the card's right edge, and the
-// 验证码登录 on it, went past the screen (2026-12-04). A sixth off the page's
-// scale gives its layout that width back; the card then sits inside the view.
-// The card is the page's own, so this is a style and not a layout of ours.
-const loginWebFitJS = `document.documentElement.style.zoom = "0.83";`
+// loginWebFitJS brings Douyin's login card into view on the phone that shows
+// it. The page lays the card out past the right edge of this view -- about
+// 1600 wide where the view has 1440 -- so 验证码登录, which is on the card,
+// could not be reached (2026-12-04). The card is the page's own, so it is put
+// where the view can show it rather than rebuilt: the card's box, fixed in the
+// corner, is the page's own markup moved. The search runs again after a while,
+// since the page may draw the card anew.
+const loginWebFitJS = `
+try {
+if (!window.__mdCardAt || Date.now() - window.__mdCardAt > 1500) {
+  window.__mdCardAt = Date.now();
+  const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const leaf = [...document.querySelectorAll("div,span,p,b")].find(e =>
+    e.children.length === 0 && (e.textContent || "").trim() === "扫码登录" && seen(e));
+  let box = leaf;
+  for (let i = 0; i < 12 && box && box !== document.body; i++) {
+    if (box.getBoundingClientRect().width > 240) break;
+    box = box.parentElement;
+  }
+  if (box && box !== document.body) {
+    box.style.position = "fixed";
+    box.style.left = "auto";
+    box.style.bottom = "auto";
+    box.style.right = "12px";
+    box.style.top = "12px";
+    box.style.transform = "none";
+    box.style.maxHeight = "calc(100vh - 24px)";
+    box.style.overflow = "auto";
+  }
+}
+} catch (e) {}`
 
 // sessionID is the session cookie of cs, or "".
 func sessionID(cs []dy.Cookie) string {
