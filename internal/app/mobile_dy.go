@@ -25,10 +25,14 @@ var mobDY struct {
 	feed  mobList
 	pager mobPager
 
-	// 精选, 短剧, 关注 and 朋友 are one list page over four feeds: Douyin's own
+	// 精选, 短剧, 关注 are one list page over four feeds: Douyin's own
 	// lists, drawn as the feed is. Each keeps its own state, so going from one
 	// to another and back lands where it was.
 	picks map[string]*mobPickFeed
+
+	// tab is 精选's tab in hand, a dy.Tabs ID: the desktop's, so both read the
+	// same list.
+	tab int
 
 	// 直播 is a wall of rooms rather than a list of videos: two covers a row,
 	// with the room's own pager kept so leaving and coming back does not
@@ -44,6 +48,7 @@ type mobPickFeed struct {
 	list  mobList
 	pager mobPager           // where the feed's pages rest
 	walk  dy.Pager[dy.Video] // the list's own walk, which counts its pages
+	grid  ui.ScrollState     // where the list was left, in the grid
 }
 
 // mobileDYPickFeed is the held state of one list, made on first use.
@@ -65,11 +70,9 @@ func (a *app) mobileDYRoot(c *ui.Context, key string) {
 	case "feed":
 		a.mobileDYFeed(c)
 	case "picks":
-		a.mobileDYList(c, "picks", "精选", func() dy.Pager[dy.Video] { return a.c.Picks(0) })
+		a.mobileDYPicks(c)
 	case "follow":
-		a.mobileDYList(c, "follow", "关注", func() dy.Pager[dy.Video] { return a.c.FollowFeed() })
-	case "friends":
-		a.mobileDYList(c, "friends", "朋友", func() dy.Pager[dy.Video] { return a.c.FriendFeed() })
+		a.mobileDYGrid(c, "follow", "关注", func() dy.Pager[dy.Video] { return a.c.FollowFeed() })
 	case "drama":
 		a.mobileDYList(c, "drama", "短剧", func() dy.Pager[dy.Video] { return a.c.Picks(mobileDYDramaTab) })
 	case "live":
@@ -148,6 +151,64 @@ func (a *app) mobileDYList(c *ui.Context, key, what string, mk func() dy.Pager[d
 	}); more && !loading && cursor != "" && idx >= len(items)-3 {
 		mobileFetch(a, &pl.list, cursor, a.mobileDYListPage(pl, mk))
 	}
+}
+
+// mobileDYPicks is 精选 as the desktop draws it: Douyin's tabs across the top,
+// the tab's videos under them as a grid. The tab in hand is the desktop's own
+// (mobDY.tab), so the two show the same list, and each tab keeps its page.
+func (a *app) mobileDYPicks(c *ui.Context) {
+	labels, active := mobileDYTabs()
+	a.mobilePillRow(c, "dy-picks", labels, active, func(i int) {
+		if dy.Tabs[i].ID == mobDY.tab {
+			return
+		}
+		mobDY.tab = dy.Tabs[i].ID
+		a.redraw()
+	})
+	a.mobileDYGrid(c, "picks:"+strconv.Itoa(mobDY.tab), "精选", func() dy.Pager[dy.Video] {
+		return a.c.Picks(mobDY.tab)
+	})
+}
+
+// mobileDYTabs is 精选's row: the desktop's tabs (dy.Tabs) and the one in
+// hand. Empty when Douyin's table is.
+func mobileDYTabs() (labels []string, active int) {
+	labels = make([]string, len(dy.Tabs))
+	for i, t := range dy.Tabs {
+		labels[i] = t.Name
+		if t.ID == mobDY.tab {
+			active = i
+		}
+	}
+	return labels, active
+}
+
+// mobileDYGrid is one of Douyin's lists the way the desktop draws it: covers
+// in rows, a tap to play. 精选 and 关注 are lists of what is there, not a feed
+// of what is next, so a phone keeps their shape too -- the full-screen stream
+// read as 推荐 whatever the list held.
+func (a *app) mobileDYGrid(c *ui.Context, key, what string, mk func() dy.Pager[dy.Video]) {
+	im := a.mobileImages()
+	pl := mobileDYPickFeed(key)
+	loading, errMsg, items, loaded, more, cursor := pl.list.snapshot()
+	if !loaded && !loading && errMsg == "" {
+		mobileFetch(a, &pl.list, "", a.mobileDYListPage(pl, mk))
+	}
+	switch {
+	case errMsg != "":
+		a.mobileError(c, errMsg, func() {
+			pl.list.reset()
+			a.redraw()
+		})
+		return
+	case len(items) == 0:
+		a.mobileLoading(c, "正在加载"+what+"…")
+		return
+	}
+	if more && !loading && cursor != "" && pl.grid.MaxY > 0 && pl.grid.Y >= pl.grid.MaxY-mob.h {
+		mobileFetch(a, &pl.list, cursor, a.mobileDYListPage(pl, mk))
+	}
+	mobileGrid(c, items, im, &pl.grid, mobCovers43)
 }
 
 // mobileDYListPage takes one page of a list. The pager counts its own pages, so

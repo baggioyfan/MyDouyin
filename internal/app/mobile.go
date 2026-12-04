@@ -73,7 +73,6 @@ var mobileSources = []struct {
 		{"feed", iconSpark, "推荐"},
 		{"picks", iconCompass, "精选"},
 		{"follow", iconFollow, "关注"},
-		{"friends", iconFriends, "朋友"},
 		{"live", iconLive, "直播"},
 		{"drama", iconDrama, "短剧"},
 		{"me", iconUser, "我的"},
