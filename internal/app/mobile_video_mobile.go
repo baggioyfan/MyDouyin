@@ -41,6 +41,7 @@ func mobileMakeSurface(a *app, url string, opts media.StreamOptions, gen int) {
 	// 所以每次状态变化都补一次：连播的下一集、续播、开局就带着设置里的
 	// 1.5x 时，都要等它就绪才真正生效。
 	p.OnState(func(videoplayer.State) {
+		surf.syncSeek()
 		surf.syncRate()
 		a.redraw()
 	})
@@ -54,6 +55,12 @@ type mobilePhoneSurface struct {
 	// one only once ready, so it waits here until then.
 	rate    float64
 	applied float64
+	// want is a position asked for before the platform had prepared: 继续播放
+	// opens a stream at the second the last watch stopped, and that ask lands
+	// while the playlist is still being read -- handed to the platform that
+	// early it is dropped, and the episode starts over. It waits here and goes
+	// in on the first report that says ready.
+	want time.Duration
 }
 
 func (s *mobilePhoneSurface) view(c *ui.Context) ui.Element {
@@ -98,8 +105,30 @@ func (s *mobilePhoneSurface) position() (time.Duration, time.Duration) {
 }
 
 // seek goes to a position: the proxy serves a VOD playlist, so the platform
-// player can jump anywhere in it.
-func (s *mobilePhoneSurface) seek(to time.Duration) { s.p.Seek(to) }
+// player can jump anywhere in it. Before it is ready the ask is kept, not
+// dropped -- see want.
+func (s *mobilePhoneSurface) seek(to time.Duration) {
+	if to <= 0 {
+		return
+	}
+	if !s.p.State().Ready {
+		s.want = to
+		return
+	}
+	s.p.Seek(to)
+}
+
+// syncSeek hands the platform the position asked for while it was loading, once
+// it can take one.
+func (s *mobilePhoneSurface) syncSeek() {
+	if s.want <= 0 || !s.p.State().Ready {
+		return
+	}
+	to := s.want
+	s.want = 0
+	s.p.Seek(to)
+	log.Printf("mobPlay seek applied: %v", to)
+}
 
 // setRate plays it faster or slower, as the source's own app lets it.
 func (s *mobilePhoneSurface) setRate(r float64) {

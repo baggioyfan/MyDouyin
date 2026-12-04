@@ -4,6 +4,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -606,6 +607,12 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 			if s.Abstract != "" {
 				ui.Text(c, s.Abstract).FontSize(mobS(13)).TextColor(pal.muted).MaxLines(8)
 			}
+			// 继续播放 stands above 选集: the one thing a viewer coming back
+			// to a title wants is the episode they were on, and picking another
+			// one is what they do only when that is not it.
+			if idx, at, ok := a.mobileDetailResume(s, eps); ok {
+				a.mobileDetailResumeKey(c, s, eps, idx, at)
+			}
 			switch {
 			case loading:
 				ui.Text(c, "正在读取选集…").FontSize(mobS(12)).TextColor(pal.faint)
@@ -616,6 +623,95 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 			}
 		})
 		a.mobileBack(c)
+	})
+}
+
+// mobileDetailResume is where this title left off, and which of the page's
+// episodes that is. The reading is 追剧's: the progress this device keeps,
+// merged with the signed-in account's, so a title started on another machine
+// resumes here too. ok is false when there is nothing to resume, or when the
+// page has not read the episodes yet -- a key with no entry to land on is a key
+// that would open the first episode and call it a resume.
+func (a *app) mobileDetailResume(s *hg.Series, eps []hg.Episode) (idx int, at time.Duration, ok bool) {
+	// a.hg and not ensureHG: this runs every frame the page is drawn, and a
+	// page reached without 红果 ever having been opened has no history to read
+	// -- building the client here would be a network start for nothing.
+	h := a.hg
+	if h == nil || h.hist == nil || s == nil || s.ID == "" || len(eps) == 0 {
+		return 0, 0, false
+	}
+	e, has := hgMergedProgress(h, s.ID)
+	if !has {
+		return 0, 0, false
+	}
+	idx = -1
+	if e.EpisodeID != "" {
+		for i := range eps {
+			if eps[i].ID == e.EpisodeID {
+				idx = i
+				break
+			}
+		}
+	}
+	// An entry written before the id was kept has the number alone, and a
+	// season switched under the page has none of this season's ids.
+	if idx < 0 && e.EpisodeIndex > 0 {
+		for i := range eps {
+			if eps[i].Index == e.EpisodeIndex {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		return 0, 0, false
+	}
+	at = e.Position
+	if p, seen := e.Positions[e.EpisodeID]; seen && p > 0 {
+		at = p
+	}
+	// Watched through is not a point to resume at: the next episode is where
+	// the viewer actually is. The last one played out starts over, since there
+	// is nothing after it.
+	dur := eps[idx].Duration
+	if dur <= 0 {
+		dur = e.Duration
+	}
+	if at > 0 && dur > 0 && at >= dur-mobResumeMargin {
+		if idx+1 < len(eps) {
+			return idx + 1, 0, true
+		}
+		return idx, 0, true
+	}
+	if at < 0 {
+		at = 0
+	}
+	return idx, at, true
+}
+
+// mobResumeMargin is how close to the end counts as watched through, the same
+// margin the timeline's Finished reads with.
+const mobResumeMargin = 3 * time.Second
+
+// mobileDetailResumeKey is 继续播放: the episode number and the second it stopped
+// at, on a key the width of the page. It reads as one line -- "继续播放 · 第 12 集
+// · 03:41" -- because on a phone the whole row is one target.
+func (a *app) mobileDetailResumeKey(c *ui.Context, s *hg.Series, eps []hg.Episode, idx int, at time.Duration) {
+	ep := eps[idx]
+	n := idx + 1
+	if ep.Index > 0 {
+		n = ep.Index
+	}
+	line := "继续播放 · 第 " + strconv.Itoa(n) + " 集"
+	if at > 0 {
+		line += " · " + mobileClock(at)
+	}
+	ui.Row(c.Key("mob-detail-resume")).Height(mobS(44)).Radius(mobS(10)).
+		AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(7)).
+		Background(pal.accent).
+		OnClick(func() { a.mobileHGPlayAt(*s, eps, idx, at) }).Children(func() {
+		ui.Icon(c, iconPlay).Size(mobS(13), mobS(13)).TextColor(white)
+		ui.Text(c, line).FontSize(mobS(14)).FontWeight(600).TextColor(white).SingleLine()
 	})
 }
 

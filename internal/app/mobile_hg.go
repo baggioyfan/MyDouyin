@@ -104,6 +104,15 @@ func (a *app) mobileHGDetailLoad(s hg.Series) {
 				mobHG.detailErr = err.Error()
 			} else {
 				mobHG.detailEps = eps
+				// The page opens its 选集 where the watching was: a title half
+				// watched says 继续播放 第 34 集 at the top, and a grid sitting
+				// on 1-30 under it would be a contradiction. Only the first
+				// read does this -- a range picked by hand is kept.
+				if mobHG.detailGroup == 0 {
+					if i, _, ok := a.mobileDetailResume(&s, eps); ok {
+						mobHG.detailGroup = i / hgEpisodeGroupSize
+					}
+				}
 			}
 			a.redraw()
 		})

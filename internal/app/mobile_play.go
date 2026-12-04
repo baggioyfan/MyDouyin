@@ -399,8 +399,13 @@ func (a *app) mobilePlayNeighbour(delta int) (mobileItem, bool) {
 // change of definition comes through here too: same page, same second, new
 // gear, which is what a phone's player does instead of starting over.
 func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, after time.Duration) {
-	switching := after > 0
+	// A second to land on is not by itself a switch: 继续播放 opens a title the
+	// player does not have and lands it where the last watch stopped, so it is
+	// a title opening -- its page shows the resolve, its drawer starts empty.
+	// Only what comes in over a player already open (another definition,
+	// another route) keeps the page it is on.
 	mobPlay.mu.Lock()
+	switching := after > 0 && mobPlay.open
 	if mobPlay.keepPanel {
 		// A line switch asked for the panel to stay: it is not a new title.
 		switching, mobPlay.keepPanel = true, false
@@ -685,6 +690,23 @@ func (a *app) mobileHGPlay(series hg.Series, episodes []hg.Episode, idx int) {
 	a.mobilePlayStart(
 		a.mobileHGPlayable(series, episodes, idx),
 		series.Title, mobileEpisodeLine(episodes[idx], idx),
+	)
+}
+
+// mobileHGPlayAt starts an episode at a point inside it: 继续播放 opens the
+// episode the title stopped on and lands it at the second it stopped at, rather
+// than at the first frame. It is mobileHGPlay with the position kept, which is
+// the whole difference between resuming and starting over.
+func (a *app) mobileHGPlayAt(series hg.Series, episodes []hg.Episode, idx int, at time.Duration) {
+	if idx < 0 || idx >= len(episodes) {
+		return
+	}
+	mobPlay.mu.Lock()
+	mobPlay.queue, mobPlay.qidx = nil, 0
+	mobPlay.mu.Unlock()
+	a.mobilePlayResolve(
+		a.mobileHGPlayable(series, episodes, idx),
+		series.Title, mobileEpisodeLine(episodes[idx], idx), at,
 	)
 }
 

@@ -148,6 +148,21 @@ func TestMobilePlayerShot(t *testing.T) {
 		{SeriesID: "s1", Label: "第1季"},
 		{SeriesID: "s2", Label: "第2季", ReleaseStatus: hg.ReleaseUpcoming},
 	}
+	// Half way into episode 34, so the page has a 继续播放 to draw: the reading
+	// is the history store's, and a test wants the store, not a client.
+	store, err := hg.NewHistoryStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordProgress(series, episodes[33], 12*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	savedHG := a.hg
+	t.Cleanup(func() { a.hg = savedHG })
+	a.hg = &hgApp{hist: store}
+	// The range the resume lands in, as the page's first read of the episodes
+	// sets it: 继续播放 第 34 集 over a grid sitting on 31-60.
+	mobHG.detailGroup = 33 / hgEpisodeGroupSize
 	mob.w, mob.h = 414, 896
 	dt := ui.NewTester(func(c *ui.Context) {
 		a.mobileTheme(c)

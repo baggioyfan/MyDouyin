@@ -78,4 +78,14 @@ func (s *mobileDeskSurface) position() (time.Duration, time.Duration) {
 	return s.p.live.Position(), s.p.live.Duration()
 }
 
+// seek goes to a position, as the desktop's stage does: 继续播放 lands on the
+// second the last watch stopped at, and a changed definition lands where the
+// one before it had got to. The preview plays through the native player, which
+// seeks by itself.
+func (s *mobileDeskSurface) seek(to time.Duration) {
+	if s.p.live != nil && to > 0 {
+		s.p.live.Seek(to)
+	}
+}
+
 func (s *mobileDeskSurface) close() { s.p.Close() }
