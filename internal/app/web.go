@@ -621,6 +621,14 @@ if (!img && !expired && !verify && !scanned && !signedIn && !window.__mdNoTabCli
 }
 return { src: img ? img.src : "", scanned, expired, verify, signedIn, captchaHidden };`
 
+// loginWebFitJS zooms Douyin's desktop page down for the phone that shows it.
+// The page lays its login card out for a window wider than this view -- about
+// 1600 where the view has 1440 -- so the card's right edge, and the
+// 验证码登录 on it, went past the screen (2026-12-04). A sixth off the page's
+// scale gives its layout that width back; the card then sits inside the view.
+// The card is the page's own, so this is a style and not a layout of ours.
+const loginWebFitJS = `document.documentElement.style.zoom = "0.83";`
+
 // sessionID is the session cookie of cs, or "".
 func sessionID(cs []dy.Cookie) string {
 	for _, c := range cs {
@@ -718,11 +726,12 @@ func (a *app) pollLogin(gen int) {
 		})
 		for {
 			time.Sleep(400 * time.Millisecond)
-			var open, hasQR, inVerify bool
+			var open, hasQR, inVerify, onPage bool
 			a.call(func() {
 				open = a.loginOpen && a.loginGen == gen
 				hasQR = a.login.qr != nil
 				inVerify = a.login.verify
+				onPage = a.mobileLoginPage(a.web.v != nil)
 			})
 			if !open {
 				return
@@ -747,6 +756,13 @@ func (a *app) pollLogin(gen int) {
 			js := loginJS
 			if inVerify {
 				js = "window.__mdNoTabClick = true;\n" + loginJS
+			}
+			if mobileDevice() && onPage {
+				// Douyin's desktop page lays its login card out for a window
+				// wider than this view, so the card's right edge -- and the
+				// 验证码登录 on it -- went past the screen. A sixth off the
+				// page's scale gives the layout that width back.
+				js = loginWebFitJS + "\n" + js
 			}
 			if b, err := a.web.evalFullPageNow(ctx, js); err == nil {
 				json.Unmarshal(b, &st)
