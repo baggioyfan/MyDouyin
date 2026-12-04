@@ -88,7 +88,7 @@ func (a *app) mobileHGDetailLoad(s hg.Series) {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		eps, err := a.mobileHGEpisodes(ctx, s)
-		seasons := a.mobileHGSeasons(ctx, s)
+		seasons, _ := a.mobileHGSeasons(ctx, s)
 		a.post(func() {
 			if mobHG.detailFor != s.ID {
 				return
@@ -111,17 +111,15 @@ func (a *app) mobileHGDetailLoad(s hg.Series) {
 }
 
 // mobileHGSeasons is the seasons a title comes in, or nothing when the service
-// keeps no such list.
-func (a *app) mobileHGSeasons(ctx context.Context, s hg.Series) []hg.Season {
+// keeps no such list. The error is for the caller that shows a row of them: one
+// that failed to read is asked again later rather than looking like a title of
+// a single season.
+func (a *app) mobileHGSeasons(ctx context.Context, s hg.Series) ([]hg.Season, error) {
 	h := a.ensureHG()
 	if h == nil || h.svc == nil {
-		return nil
+		return nil, mobileHGNotReady(h)
 	}
-	seasons, err := h.svc.Seasons(ctx, s.ID)
-	if err != nil {
-		return nil
-	}
-	return seasons
+	return h.svc.Seasons(ctx, s.ID)
 }
 
 // mobileHGSeasonSwitch moves the page to another season of the same title: a

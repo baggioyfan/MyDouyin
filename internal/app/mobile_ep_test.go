@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/hg"
 )
 
 // TestMobileEpisodeCellsFollowTheirWord pins what 选集 is a run of: keys cut to
@@ -130,5 +132,152 @@ func TestMobileCellWidthGrowsWithTheWord(t *testing.T) {
 	if got["第1024季第100集特别篇加长标题第二十三季第一百零一集完结合集"] != hi {
 		t.Fatalf("a word longer than the row is %v wide, want it held at %v",
 			got["第1024季第100集特别篇加长标题第二十三季第一百零一集完结合集"], hi)
+	}
+}
+
+// TestMobileSheetSplitsLongListsIntoRanges pins the sheet's 分页: a serial of
+// seventy-eight episodes is a row of ranges over thirty cells, not a column of
+// seventy-eight to scroll through. The range holding the playing episode is the
+// one in view, tapping another swaps the cells, and a cell still plays the entry
+// it holds in the whole list rather than the one it holds in the range.
+func TestMobileSheetSplitsLongListsIntoRanges(t *testing.T) {
+	savedMob, savedPal := mob, pal
+	t.Cleanup(func() {
+		mob, pal = savedMob, savedPal
+		mobPlay.mu.Lock()
+		mobPlay.eps, mobPlay.ep, mobPlay.epGroup, mobPlay.drawer = nil, 0, 0, false
+		mobPlay.mu.Unlock()
+	})
+	mob.w, mob.h = 412, 892
+	a := &app{}
+	var played []int
+	eps := mobileSeriesRefs(78, func(i int) { played = append(played, i) })
+	mobPlay.mu.Lock()
+	mobPlay.eps, mobPlay.ep, mobPlay.epGroup, mobPlay.drawer = eps, 0, 0, true
+	mobPlay.mu.Unlock()
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.mobileTheme(c)
+		ui.Column(c).Fill().Background(mobInk).Children(func() {
+			a.mobileEpisodeSheet(c, eps, 0, nil, nil)
+		})
+	}, 412, 892)
+	tt.Frame()
+
+	for _, label := range []string{"1-30", "31-60", "61-78"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("the sheet has no range %q", label)
+		}
+	}
+	if _, ok := tt.Find("30"); !ok {
+		t.Fatal("the last episode of the first range is missing")
+	}
+	if _, ok := tt.Find("31"); ok {
+		t.Fatal("the sheet drew an episode from a range that is not in view")
+	}
+
+	if err := tt.Click("61-78"); err != nil {
+		t.Fatalf("the last range cannot be tapped: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("1"); ok {
+		t.Fatal("the first range stayed in view after the last one was picked")
+	}
+	if _, ok := tt.Find("61"); !ok {
+		t.Fatal("the last range was picked and its first episode is not there")
+	}
+	if err := tt.Click("78"); err != nil {
+		t.Fatalf("an episode of the last range cannot be tapped: %v", err)
+	}
+	if len(played) != 1 || played[0] != 77 {
+		t.Fatalf("tapping cell 78 played %v, want the entry at 77", played)
+	}
+}
+
+// TestMobileSheetOffersTheSeasonsOfASeries pins 第几季 in the 选集 panel: the
+// seasons the title comes in are listed over the episodes, the one playing is
+// drawn as the one in hand, and a season that has not started says so instead of
+// looking like one that would play.
+func TestMobileSheetOffersTheSeasonsOfASeries(t *testing.T) {
+	savedMob, savedPal := mob, pal
+	t.Cleanup(func() {
+		mob, pal = savedMob, savedPal
+		mobPlay.mu.Lock()
+		mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
+		mobPlay.series, mobPlay.seasons, mobPlay.seasonFor = nil, nil, ""
+		mobPlay.mu.Unlock()
+	})
+	mob.w, mob.h = 412, 892
+	a := &app{}
+	eps := mobileSeriesRefs(12, func(int) {})
+	mobPlay.mu.Lock()
+	mobPlay.eps, mobPlay.ep, mobPlay.drawer = eps, 0, true
+	mobPlay.series = &hg.Series{ID: "s1", Title: "某剧"}
+	mobPlay.seasons = []hg.Season{
+		{SeriesID: "s1", Label: "第1季"},
+		{SeriesID: "s2", Label: "第2季"},
+		{SeriesID: "s3", Label: "第3季", ReleaseStatus: hg.ReleaseUpcoming},
+	}
+	// Already read: the sheet must draw it rather than ask for it again.
+	mobPlay.seasonFor = "s1"
+	mobPlay.mu.Unlock()
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.mobileTheme(c)
+		ui.Column(c).Fill().Background(mobInk).Children(func() {
+			a.mobileEpisodeSheet(c, eps, 0, nil, nil)
+		})
+	}, 412, 892)
+	tt.Frame()
+
+	if _, ok := tt.Find("第几季"); !ok {
+		t.Fatal("the sheet has no 第几季 row")
+	}
+	for _, label := range []string{"第1季", "第2季", "第3季 · 待上线"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("the sheet has no season %q", label)
+		}
+	}
+}
+
+// TestMobileEpisodeRowsShareOneLeftEdge pins how the grid sits in its panel: the
+// block is centred, and the lines inside it all start at the same edge. Centring
+// each line instead stepped the short last one in under the full ones -- thirty
+// episodes came out as four rows of seven and two keys sitting in the middle --
+// which reads as a pyramid rather than as a keypad.
+func TestMobileEpisodeRowsShareOneLeftEdge(t *testing.T) {
+	saved := mob
+	t.Cleanup(func() { mob = saved })
+	mob.w, mob.h = 412, 892
+	inner := mob.w - 2*mobS(16)
+	eps := mobileSeriesRefs(30, func(int) {})
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(inner).Children(func() {
+			mobileEpGrid(c, "ep", eps, -1, inner, func(int) {})
+		})
+	}, int(mob.w), int(mob.h))
+	tt.Frame()
+
+	// The tester finds a label's ink, not the box around it, and a single
+	// digit sits mid-box: the box's centre is what two lines share when they
+	// start at the same edge.
+	center := func(label string) float32 {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("cell %q is missing", label)
+		}
+		return r.X + r.W/2
+	}
+	first := center("1")
+	if last := center("29"); last != first {
+		t.Fatalf("the last line starts at %v where the first starts at %v: the rows are not one column", last, first)
+	}
+	if second := center("8"); second != first {
+		t.Fatalf("the second line starts at %v where the first starts at %v", second, first)
+	}
+	// Centred, not flush: the block is narrower than the panel's measure, and
+	// the slack left over sits on both sides of it.
+	if half := mobS(mobCellMinW) / 2; first <= half {
+		t.Fatalf("the block is flush against the panel at %v: it is not centred", first)
 	}
 }

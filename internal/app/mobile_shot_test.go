@@ -86,6 +86,27 @@ func TestMobilePlayerShot(t *testing.T) {
 	mobPlay.mu.Unlock()
 	shot("mob-player-sheet.png", 414, 896)
 
+	// The same sheet on a serial of seventy-eight episodes that comes in three
+	// seasons: the ranges and 第几季 the series page has, in the player's panel.
+	long := mobileSeriesRefs(78, func(int) {})
+	mobPlay.mu.Lock()
+	mobPlay.eps, mobPlay.ep = long, 34
+	mobPlay.epGroup = 34 / hgEpisodeGroupSize
+	mobPlay.series = &hg.Series{ID: "s1", Title: "总裁的替嫁新娘"}
+	mobPlay.seasons = []hg.Season{
+		{SeriesID: "s1", Label: "第1季"},
+		{SeriesID: "s2", Label: "第2季"},
+		{SeriesID: "s3", Label: "第3季", ReleaseStatus: hg.ReleaseUpcoming},
+	}
+	mobPlay.seasonFor = "s1"
+	mobPlay.mu.Unlock()
+	shot("mob-player-sheet-long.png", 414, 896)
+	shot("mob-player-sheet-long-landscape.png", 1440, 900)
+	mobPlay.mu.Lock()
+	mobPlay.eps, mobPlay.ep = eps, 11
+	mobPlay.series, mobPlay.seasons, mobPlay.seasonFor = nil, nil, ""
+	mobPlay.mu.Unlock()
+
 	// 倍速 open, for the sheet above it to be compared with: the two are one
 	// menu family.
 	mobPlay.mu.Lock()

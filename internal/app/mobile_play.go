@@ -47,9 +47,15 @@ type mobilePlayable struct {
 	// hist is who this playback is, as the cross-mode timeline names it: the
 	// source and id the source's builder knows when it resolves. An empty id
 	// records nothing.
-	hist hub.Item
-	eps        []mobEpRef
-	index      int
+	hist  hub.Item
+	eps   []mobEpRef
+	index int
+
+	// series is the 红果 title this is, when it is one: the sheet reads its
+	// 第几季 from it the first time it opens, as the series page lists them.
+	// A source that keeps no seasons leaves it nil, and the sheet draws no
+	// season row rather than an empty one.
+	series *hg.Series
 
 	// lines are the routes the same title is offered on -- 量子m3u8, 光速, the
 	// site's own -- when there is more than one, and line is the one playing.
@@ -140,6 +146,21 @@ var mobPlay struct {
 	line   int
 	sites  []mobLineRef // 片源: the title's other copies on other sites
 	drawer bool         // the 选集 sheet is up
+
+	// 第几季: the series playing, when it is one that may come in several,
+	// the seasons read for it, and the id the read was for. They are read
+	// when the sheet first opens rather than with the stream, so a play that
+	// never opens 选集 asks for nothing.
+	series     *hg.Series
+	seasons    []hg.Season
+	seasonFor  string
+	seasonBusy bool
+
+	// epGroup is the range of the list the sheet shows: the one the playing
+	// episode is in when it opens, and whichever range was tapped after, so a
+	// hundred-episode serial is a keypad of ranges rather than a column to
+	// scroll through.
+	epGroup int
 
 	// altNext is the next copy to try when this one will not play, kept so a
 	// failed stream hands itself to the next site rather than dead-ending.
@@ -414,6 +435,9 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	if !switching {
 		mobPlay.cover = ""
 		mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
+		mobPlay.epGroup = 0
+		mobPlay.series, mobPlay.seasons = nil, nil
+		mobPlay.seasonFor, mobPlay.seasonBusy = "", false
 		mobPlay.lines, mobPlay.line = nil, 0
 	}
 	// The next copy, if any, rides with the resolve that answers: an older
@@ -481,6 +505,13 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 			mobPlay.sub, mobPlay.cover = pl.sub, pl.cover
 			if pl.eps != nil {
 				mobPlay.eps, mobPlay.ep = pl.eps, pl.index
+				mobPlay.epGroup = pl.index / hgEpisodeGroupSize
+			}
+			mobPlay.series = pl.series
+			if pl.series == nil {
+				// Nothing to list 第几季 from: a read still in flight for the
+				// last title is dropped by its own id check.
+				mobPlay.seasons, mobPlay.seasonFor, mobPlay.seasonBusy = nil, "", false
 			}
 			if pl.lines != nil {
 				mobPlay.lines, mobPlay.line = pl.lines, pl.line
@@ -1056,6 +1087,11 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 					mobileKeyWord(c, "mob-play-list", word, func() {
 						mobPlay.mu.Lock()
 						mobPlay.drawer = !mobPlay.drawer
+						if mobPlay.drawer {
+							// The panel opens on the episode playing, not on
+							// whichever range was left open last time.
+							mobPlay.epGroup = mobPlay.ep / hgEpisodeGroupSize
+						}
 						mobPlay.mu.Unlock()
 						c.Invalidate()
 					})
@@ -1245,31 +1281,83 @@ func mobileMenuRow(c *ui.Context, key, label string, on bool) ui.Element {
 	})
 }
 
+// mobileMenuChip is a row of a panel's chip line -- 第几季, a range of episodes
+// -- at the measure of the menu's own rows: same plate, same height, same
+// radius, same type. dim is one that is drawn and cannot be picked, which a
+// season that has not started needs to say rather than looking dead by accident.
+func mobileMenuChip(c *ui.Context, key, label string, on, dim bool, tap func()) {
+	bg, fg := mobileMenuPlate, white
+	if dim {
+		bg, fg = ui.Transparent, mobDim
+	}
+	row := ui.Row(c.Key(key)).Height(mobileMenuH).Padding(0, mobS(10)).Radius(mobS(7)).
+		AlignItems(ui.Center).Justify(ui.Center).Background(bg)
+	if row.Pressed() {
+		row.Background(ui.RGBA(255, 255, 255, 0.08))
+	}
+	row.OnClick(tap).Children(func() {
+		ui.Text(c, label).FontSize(mobS(13)).FontWeight(onOff(on && !dim, 700, 500)).
+			TextColor(onOff(on && !dim, pal.accent, fg)).SingleLine()
+	})
+}
+
 // mobileEpGrid is 选集 as a grid of cells. A cell is as wide as its own word
 // between the bounds of mobCellBounds, so a three-digit episode gets the room it
 // needs while one-digit ones stay keys rather than being padded out to a share
 // of the row -- which on a tablet meant three enormous boxes across the panel.
 // Each cell is a row of the 倍速 menu -- same plate, same height, same radius,
 // same centred type -- since both are lists the player's own bar opens. inner is
-// the measure the run wraps inside; how many fit a line follows from the words.
+// the measure the lines wrap inside.
+//
+// The block is centred in that measure and the lines inside it start at the same
+// left edge. Centring each line instead would step a short last line in under
+// the full ones -- thirty episodes came out as five rows of five and a sixth of
+// two, centred, which reads as a pyramid rather than as a keypad. The slack
+// belongs on both sides of the block, not inside it.
 func mobileEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, inner float32, tap func(int)) {
 	gap := mobS(8)
 	lo, hi := mobCellBounds(inner)
-	// Centred: the run wraps on its own words, so a line rarely fills the
-	// measure exactly, and the slack left over belongs on both sides rather
-	// than all of it against the panel's right edge.
-	ui.Row(c.Key(key)).Wrap().Gap(gap).Justify(ui.Center).Children(func() {
-		for i := range eps {
-			idx := i
-			on := idx == cur
-			label := eps[i].label
-			if label == "" {
-				label = strconv.Itoa(i + 1)
-			}
-			cell := mobileMenuRow(c, key+"-"+strconv.Itoa(i), label, on).
-				Width(mobCellWidth(c, label, lo, hi))
-			cell.OnClick(func() { tap(idx) })
+	labels := make([]string, len(eps))
+	widths := make([]float32, len(eps))
+	for i := range eps {
+		label := eps[i].label
+		if label == "" {
+			label = strconv.Itoa(i + 1)
 		}
+		labels[i] = label
+		widths[i] = mobCellWidth(c, label, lo, hi)
+	}
+	// The lines are cut by what fits rather than by a count: a cell is as wide
+	// as its word, so a line of one-digit keys holds more than one of 第12集 上.
+	var lines [][]int
+	block := float32(0)
+	for i := 0; i < len(eps); {
+		line, w := []int{i}, widths[i]
+		j := i + 1
+		for j < len(eps) && w+gap+widths[j] <= inner {
+			w += gap + widths[j]
+			line = append(line, j)
+			j++
+		}
+		lines = append(lines, line)
+		block = max(block, w)
+		i = j
+	}
+	ui.Row(c.Key(key)).Width(inner).Justify(ui.Center).Children(func() {
+		ui.Column(c.Key(key + "-block")).Width(block).Gap(gap).Children(func() {
+			for li := range lines {
+				li := li
+				ui.Row(c.Key(key + "-line-" + strconv.Itoa(li))).Gap(gap).Children(func() {
+					for _, idx := range lines[li] {
+						idx := idx
+						on := idx == cur
+						cell := mobileMenuRow(c, key+"-"+strconv.Itoa(idx), labels[idx], on).
+							Width(widths[idx])
+						cell.OnClick(func() { tap(idx) })
+					}
+				})
+			}
+		})
 	})
 }
 
@@ -1363,6 +1451,15 @@ func (a *app) mobilePlayRetry() {
 // episode names, a line's own name -- and the player only draws them and hands
 // a tap back, so a source gains both by filling a list.
 func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, lines, sites []mobLineRef) {
+	// 第几季 and the range in view are the sheet's own, so they are read here
+	// rather than handed in with the list: a season is asked for the first
+	// time the sheet opens, and the range follows the episode playing until
+	// another one is tapped.
+	a.mobilePlaySeasons()
+	mobPlay.mu.Lock()
+	seasons, series, epGroup := mobPlay.seasons, mobPlay.series, mobPlay.epGroup
+	mobPlay.mu.Unlock()
+
 	ui.Box(c.Key("mob-ep-veil")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		Background(ui.RGBA(0, 0, 0, 0.45)).OnClick(func() {
 		mobPlay.mu.Lock()
@@ -1406,6 +1503,13 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 					ui.Text(c, strconv.Itoa(len(episodes))+" 集").FontSize(mobS(12)).TextColor(mobDim)
 				}
 			})
+			// 第几季 above the episodes, as the series page lists them: the
+			// season playing marked, and a tap on another one takes the player
+			// there with the same episode number. One season is no choice, so
+			// the row is left out rather than drawn as a single dead chip.
+			if series != nil && len(seasons) > 1 {
+				a.mobilePlaySeasonRow(c, series, seasons)
+			}
 			// 片源: the same title's other copies on other TVBox sites, the
 			// desktop player's row of them. A copy that answers badly is one
 			// tap away, not a trip back to the poster that started this.
@@ -1482,6 +1586,43 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 			if len(episodes) == 0 {
 				return
 			}
+			// 第几到第几: a serial of a hundred episodes is a row of ranges
+			// above a keypad of thirty, the series page's 分页 in the same
+			// panel. A list that fits one range draws no row and is the list
+			// it always was.
+			groups := (len(episodes) + hgEpisodeGroupSize - 1) / hgEpisodeGroupSize
+			g := epGroup
+			if g < 0 || g >= groups {
+				g = 0
+			}
+			if groups > 1 {
+				ui.ScrollHorizontal(c.Key("mob-ep-ranges")).Height(mobileMenuH + 6).Gap(mobS(8)).
+					AlignItems(ui.Center).Children(func() {
+					for i := 0; i < groups; i++ {
+						i := i
+						lo := i*hgEpisodeGroupSize + 1
+						hi := min(len(episodes), (i+1)*hgEpisodeGroupSize)
+						mobileMenuChip(c, "mob-ep-range-"+strconv.Itoa(i),
+							strconv.Itoa(lo)+"-"+strconv.Itoa(hi), i == g, false, func() {
+								mobPlay.mu.Lock()
+								mobPlay.epGroup = i
+								mobPlay.mu.Unlock()
+								c.Invalidate()
+							})
+					}
+				})
+			}
+			view, base := episodes, 0
+			if groups > 1 {
+				base = g * hgEpisodeGroupSize
+				view = episodes[base:min(len(episodes), base+hgEpisodeGroupSize)]
+			}
+			// The episode playing is marked in the range it belongs to, and
+			// tapping a cell plays the entry it holds in the whole list.
+			mark := -1
+			if cur >= base && cur < base+len(view) {
+				mark = cur - base
+			}
 			list := ui.Scroll(c.Key("mob-ep-list"))
 			if side {
 				list = list.Grow(1)
@@ -1489,9 +1630,109 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 				list = list.MaxHeight(mob.h * 0.44)
 			}
 			list.Children(func() {
-				mobileEpGrid(c, "mob-ep", episodes, cur, inner, a.mobilePlayEpisode)
+				mobileEpGrid(c, "mob-ep", view, mark, inner, func(i int) {
+					a.mobilePlayEpisode(base + i)
+				})
 			})
 		})
+}
+
+// mobilePlaySeasonRow is 第几季 over the episodes, the series page's own row in
+// the sheet: the season playing marked, the ones that have not started drawn
+// dim and dead, and a tap on another one taking the player there.
+func (a *app) mobilePlaySeasonRow(c *ui.Context, series *hg.Series, seasons []hg.Season) {
+	ui.Row(c).Height(mobS(18)).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "第几季").FontSize(mobS(12)).TextColor(mobDim)
+	})
+	ui.ScrollHorizontal(c.Key("mob-ep-seasons")).Height(mobileMenuH + 6).Gap(mobS(8)).
+		AlignItems(ui.Center).Children(func() {
+		for i := range seasons {
+			i := i
+			sn := seasons[i]
+			on := sn.SeriesID == series.ID
+			label := hgSeasonBaseLabel(sn, i)
+			if sn.IsUpcoming() {
+				label += " · 待上线"
+			}
+			mobileMenuChip(c, "mob-ep-season-"+strconv.Itoa(i), label, on, sn.IsUpcoming(), func() {
+				if on || sn.IsUpcoming() || sn.SeriesID == "" {
+					return
+				}
+				a.mobilePlaySeason(*series, sn)
+			})
+		}
+	})
+}
+
+// mobilePlaySeasons reads the seasons of the series playing, once per series
+// and only when the sheet opens: a play that never opens 选集 asks for nothing.
+// The list arrives on a later frame, which redraws the sheet over the picture.
+func (a *app) mobilePlaySeasons() {
+	mobPlay.mu.Lock()
+	src := mobPlay.series
+	if src == nil || mobPlay.seasonBusy || mobPlay.seasonFor == src.ID {
+		mobPlay.mu.Unlock()
+		return
+	}
+	series := *src
+	mobPlay.seasonBusy, mobPlay.seasonFor = true, series.ID
+	mobPlay.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		seasons, err := a.mobileHGSeasons(ctx, series)
+		a.post(func() {
+			mobPlay.mu.Lock()
+			if mobPlay.series == nil || mobPlay.series.ID != series.ID {
+				// Another title is up: this list is not its, and the read
+				// that took its place owns the flag now.
+				mobPlay.mu.Unlock()
+				return
+			}
+			mobPlay.seasonBusy = false
+			if err != nil {
+				// Nothing read: the next open asks again rather than the row
+				// staying away for the rest of the play.
+				mobPlay.seasonFor = ""
+				mobPlay.mu.Unlock()
+				return
+			}
+			mobPlay.seasons = seasons
+			mobPlay.mu.Unlock()
+			a.redraw()
+		})
+	}()
+}
+
+// mobilePlaySeason takes the player to another season of the title in hand, at
+// the episode it had reached where that season runs that long. The sheet stays
+// open across it, as it does across a change of line: another season is the
+// same title, and the list it comes with is what the panel is for.
+func (a *app) mobilePlaySeason(series hg.Series, sn hg.Season) {
+	next := hg.Series{
+		ID:            sn.SeriesID,
+		Title:         hgFirstNonEmpty(sn.Title, series.Title),
+		CoverURL:      hgFirstNonEmpty(sn.CoverURL, series.CoverURL),
+		EpisodeCount:  sn.EpisodeCount,
+		ReleaseStatus: sn.ReleaseStatus,
+		StatusText:    sn.StatusText,
+	}
+	mobPlay.mu.Lock()
+	at := mobPlay.ep
+	mobPlay.mu.Unlock()
+	a.mobilePlayLineSwitch(func(ctx context.Context) (*mobilePlayable, error) {
+		eps, err := a.mobileHGEpisodes(ctx, next)
+		if err != nil {
+			return nil, err
+		}
+		if at < 0 {
+			at = 0
+		}
+		if at >= len(eps) {
+			at = len(eps) - 1
+		}
+		return a.mobileHGPlayable(next, eps, at)(ctx)
+	}, next.Title, "")
 }
 
 // mobileHGPlayable resolves one episode of a series. The client hands back the
@@ -1551,7 +1792,8 @@ func (a *app) mobileHGPlayable(series hg.Series, episodes []hg.Episode, idx int)
 			eps: mobileSeriesRefs(len(episodes), func(i int) {
 				a.mobileHGPlay(series, episodes, i)
 			}),
-			index: idx,
+			index:  idx,
+			series: &series,
 		}, nil
 	}
 	return func(ctx context.Context) (*mobilePlayable, error) { return at(ctx, "") }
