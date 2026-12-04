@@ -773,17 +773,20 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 				// to the video either side. It comes after the surface so it
 				// takes the presses, and before the chrome so that keeps its
 				// own.
-				a.mobileSwipeStage(c, func() {
-					// A tap on a hidden page only brings the chrome back: the
-					// press that finds the bar is not the press that holds the
-					// video.
-					if a.mobileRaiseChrome() {
-						c.Invalidate()
-						return
-					}
-					surf.toggle()
+			a.mobileSwipeStage(c, func() {
+				// A tap on a hidden page only brings the chrome back: the
+				// press that finds the bar is not the press that holds the
+				// video. While paused the chrome is up whatever the flag
+				// says -- the bar never hides on a held video -- so such a
+				// tap can only mean resume; raising chrome then would eat
+				// it and leave the mark on the video dead.
+				if playing && a.mobileRaiseChrome() {
 					c.Invalidate()
-				})
+					return
+				}
+				surf.toggle()
+				c.Invalidate()
+			})
 			}
 			switch {
 			case surf != nil:
@@ -1062,7 +1065,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 						mobPlay.rateOpen = false
 						now := mobPlay.qualOpen
 						mobPlay.mu.Unlock()
-						log.Printf("mobPlay quality tap: open=%v", now)
+						log.Printf("mobPlay quality tap: open=%v quals=%v", now, quals)
 						c.Invalidate()
 					})
 				}
@@ -1837,11 +1840,15 @@ func mobileHGQualities(pb hg.Playback) []string {
 	if len(all) < 2 {
 		return nil
 	}
+	for _, s := range pb.Streams {
+		log.Printf("mobHG stream: def=%q quality=%q %dx%d codec=%s", s.Definition, s.Quality, s.Width, s.Height, s.Codec)
+	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].rank > all[j].rank })
 	labels := make([]string, len(all))
 	for i, d := range all {
 		labels[i] = d.label
 	}
+	log.Printf("mobHG quals sorted: %v", labels)
 	return labels
 }
 
