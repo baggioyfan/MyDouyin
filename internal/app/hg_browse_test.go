@@ -32,7 +32,6 @@ type stubHGService struct {
 	seasonsFn     func(ctx context.Context, seriesID string) ([]hg.Season, error)
 	recommendFn   func(ctx context.Context, seriesID string) ([]hg.Series, error)
 
-
 	personFn         func(ctx context.Context, userID string) (hg.Person, error)
 	personWorksFn    func(ctx context.Context, userID, cursor string) (hg.Page[hg.Series], error)
 	epCommentsFn     func(ctx context.Context, seriesID, episodeID, cursor string) (hg.CommentPage, error)
