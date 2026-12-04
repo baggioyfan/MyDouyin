@@ -101,7 +101,7 @@ jobs:
         run: |
           set -euo pipefail
           go mod download
-          f=$(ls -dt "$(go env GOMODCACHE)"/github.com/margbug01/mygo@*/cmd/mygo/android.go | head -1)
+          f="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)/cmd/mygo/android.go"
           chmod u+w "$f"
           python3 - "$f" <<'PY'
           import sys
@@ -129,7 +129,7 @@ jobs:
       - name: 打补丁：媒体视图不吞触摸（验证用）
         run: |
           set -euo pipefail
-          k=$(ls -dt "$(go env GOMODCACHE)"/github.com/margbug01/mygo@*/internal/mobile/android/mygo/src/main/java/dev/mygo/SurfaceWindow.kt | head -1)
+          k="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)/internal/mobile/android/mygo/src/main/java/dev/mygo/SurfaceWindow.kt"
           echo "SURFACE=$k"
           grep -n 'fun takes' "$k" || echo "（文件里没有 fun takes）"
           chmod u+w "$k"
