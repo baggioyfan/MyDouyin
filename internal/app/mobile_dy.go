@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/dy"
+	"douyin/internal/hub"
 )
 
 // The phone's 抖音 roots. 推荐 is the one that matters: Douyin's own feed, one
@@ -257,6 +258,7 @@ func (a *app) mobileDYPlayable(key string, v dy.Video) mobilePlayableFrom {
 			qualities: quals,
 			quality:   label,
 			requal:    func(ctx context.Context, q string) (*mobilePlayable, error) { return at(q) },
+			hist:      hub.Item{Source: hub.Douyin, ID: v.ID, Title: v.Desc, Cover: cover},
 		}, nil
 	}
 	return func(ctx context.Context) (*mobilePlayable, error) {
@@ -395,6 +397,7 @@ func (a *app) mobileDYLivePlay(v dy.Video) func() {
 				title:  fresh.Desc,
 				sub:    "直播",
 				cover:  mobileFirst(fresh.Poster, fresh.Cover),
+				hist:   hub.Item{Source: hub.Douyin, ID: fresh.ID, Title: fresh.Desc, Cover: mobileFirst(fresh.Poster, fresh.Cover), Live: true},
 			}, nil
 		}, v.Desc, "直播")
 	}

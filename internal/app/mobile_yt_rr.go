@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/rr"
 	"douyin/internal/yt"
@@ -535,5 +536,6 @@ func (a *app) mobileRRPlayableFrom(r *rrApp, d rr.Drama, pb rr.Playback, sub str
 		title:  d.Title,
 		sub:    sub,
 		cover:  d.CoverURL,
+		hist:   hub.Item{Source: hub.Renren, ID: d.ID, Title: d.Title, Cover: d.CoverURL},
 	}, nil
 }

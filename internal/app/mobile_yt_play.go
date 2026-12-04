@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/yt"
 )
@@ -56,6 +57,7 @@ func (a *app) mobileYTPlayable(v yt.Video) mobilePlayableFrom {
 				title:  title,
 				sub:    sub,
 				cover:  cover,
+				hist:   hub.Item{Source: hub.YouTube, ID: v.ID, Title: title, Author: v.Author, Cover: cover, Live: true},
 			}, nil
 		}
 		if ws.ServerABRURL == "" || len(ws.UstreamerConfig) == 0 {
@@ -129,6 +131,7 @@ func (a *app) mobileYTPlayable(v yt.Video) mobilePlayableFrom {
 			title: title,
 			sub:   sub,
 			cover: cover,
+			hist:  hub.Item{Source: hub.YouTube, ID: v.ID, Title: title, Author: v.Author, Cover: cover},
 		}, nil
 	}
 }

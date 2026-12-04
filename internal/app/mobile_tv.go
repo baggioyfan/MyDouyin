@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/tvbox"
 
@@ -871,6 +872,10 @@ func (a *app) mobileTVResolveEp(ctx context.Context, t *tvApp, site tvbox.Site, 
 		title:  tvFirst(d.Vod.Title, orig.Title),
 		sub:    mobileTVEpLine(route.Episodes, epIdx, route.Flag),
 		cover:  tvFirst(d.Vod.CoverURL, orig.CoverURL),
+		hist: hub.Item{
+			Source: hub.TVBox, ID: tvHubEncodeID(site.Key, d.Vod.ID), Episode: epIdx + 1,
+			Title: tvFirst(d.Vod.Title, orig.Title), Cover: tvFirst(d.Vod.CoverURL, orig.CoverURL),
+		},
 	}
 	if len(route.Episodes) > 1 {
 		pl.eps = a.mobileTVEpRefs(t, site, d, orig, routeIdx)

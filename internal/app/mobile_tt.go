@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/dy"
+	"douyin/internal/hub"
 	"douyin/internal/tiktok"
 )
 
@@ -363,6 +364,7 @@ func (a *app) mobileTTPlayable(key string, v dy.Video) mobilePlayableFrom {
 			cover:     mobileTTCover(v),
 			qualities: mobileTTQualities(v),
 			quality:   label,
+			hist:      hub.Item{Source: hub.TikTok, ID: v.ID, Title: v.Desc, Cover: mobileTTCover(v)},
 			requal:    func(ctx context.Context, q string) (*mobilePlayable, error) { return at(q) },
 		}, nil
 	}
@@ -433,6 +435,7 @@ func (a *app) mobileTTLivePlay(v dy.Video) func() {
 				title:  fresh.Desc,
 				sub:    "直播",
 				cover:  mobileTTCover(fresh),
+				hist:   hub.Item{Source: hub.TikTok, ID: fresh.ID, Title: fresh.Desc, Cover: mobileTTCover(fresh), Live: true},
 			}, nil
 		}, v.Desc, "直播")
 	}

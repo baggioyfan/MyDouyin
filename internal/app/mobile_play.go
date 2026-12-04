@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/hg"
+	"douyin/internal/hub"
 	"douyin/internal/media"
 )
 
@@ -42,6 +43,11 @@ type mobilePlayable struct {
 
 	title, sub string
 	cover      string
+
+	// hist is who this playback is, as the cross-mode timeline names it: the
+	// source and id the source's builder knows when it resolves. An empty id
+	// records nothing.
+	hist hub.Item
 	eps        []mobEpRef
 	index      int
 
@@ -138,6 +144,11 @@ var mobPlay struct {
 	// altNext is the next copy to try when this one will not play, kept so a
 	// failed stream hands itself to the next site rather than dead-ending.
 	altNext func()
+
+	// hist is what the playback records to the watch history: set from the
+	// playable once it resolves, recorded when playback lands and again when
+	// it leaves, with where it stopped.
+	hist hub.Item
 
 	// queue is the feed the video was opened from, when one was: a swipe on
 	// the video walks it. A single video played from a page of its own leaves
@@ -379,8 +390,9 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	mobPlay.release, mobPlay.surface = nil, nil
 	mobPlay.open, mobPlay.err = true, ""
 	// 屏幕常亮：视频开着就别让屏幕自己黑（mygo.Power 在安卓上是
-	// FLAG_KEEP_SCREEN_ON，翻回桌面或锁屏仍然照常生效）。
-	if mobPlay.awake == nil {
+	// FLAG_KEEP_SCREEN_ON，翻回桌面或锁屏仍然照常生效）。真 app 才申请：
+	// 测试与桌面预览没有主循环，onMain 会等不到人。
+	if mobPlay.awake == nil && a.win != nil {
 		mobPlay.awake = mygo.Power.KeepAwake("播放视频", true)
 	}
 	// 倍速是存进设置的一份偏好（桌面端一直照它播），手机端开局跟上：
@@ -476,6 +488,7 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 			mobPlay.sites, mobPlay.altNext = pl.sites, pl.altNext
 			mobPlay.qualities, mobPlay.quality = pl.qualities, pl.quality
 			mobPlay.requal = pl.requal
+			mobPlay.hist = pl.hist
 			mobPlay.mu.Unlock()
 			mobileMakeSurface(a, url, media.StreamOptions{}, gen)
 		})
@@ -499,6 +512,7 @@ func (a *app) mobilePlayAdopt(gen int, surf mobileSurface, err error) {
 	} else {
 		mobPlay.surface = surf
 		if surf != nil {
+			after := mobPlay.after
 			// 倍速跟着走：连播的下一集、续播、换集、换清晰度都新建一个
 			// surface，平台的 player 一律从 1x 起，不补一次就退回原速 ——
 			// 选了 1.5x 看完一集，下一集自己开播却慢回去了。
@@ -506,11 +520,18 @@ func (a *app) mobilePlayAdopt(gen int, surf mobileSurface, err error) {
 				r.setRate(mobPlay.rate)
 			}
 			// A changed definition lands where the old one had got to.
-			if after := mobPlay.after; after > 0 {
+			if after > 0 {
 				mobPlay.after = 0
 				if s, ok := surf.(interface{ seek(time.Duration) }); ok {
 					s.seek(after)
 				}
+			}
+			// 观看历史落地：与桌面同一条跨模式时间线，续播从停下的位置起。
+			if it := mobPlay.hist; it.ID != "" {
+				it.Title = mobileFirst(mobPlay.title, it.Title)
+				it.Cover = mobileFirst(mobPlay.cover, it.Cover)
+				it.Progress = after
+				a.recordItem(it)
 			}
 		}
 	}
@@ -557,17 +578,25 @@ func (a *app) mobilePlayClose() {
 	}
 	mobPlay.mu.Lock()
 	release, surf := mobPlay.release, mobPlay.surface
+	hist := mobPlay.hist
 	mobPlay.gen++
 	mobPlay.open, mobPlay.loading, mobPlay.err = false, false, ""
 	mobPlay.url, mobPlay.release, mobPlay.surface = "", nil, nil
 	mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
 	mobPlay.lines, mobPlay.line = nil, 0
 	mobPlay.queue, mobPlay.qidx = nil, 0
+	mobPlay.hist = hub.Item{}
 	awake := mobPlay.awake
 	mobPlay.awake = nil
 	mobPlay.mu.Unlock()
 	if awake != nil {
 		awake() // the video is over: let the screen sleep again
+	}
+	// 离开播放器时把停下的位置记进历史，覆盖开播时记的那次。
+	if surf != nil && hist.ID != "" && !hist.Live {
+		at, dur := surf.position()
+		hist.Progress, hist.Duration = at, dur
+		a.recordItem(hist)
 	}
 	if release != nil {
 		release()
@@ -1493,6 +1522,11 @@ func (a *app) mobileHGPlayable(series hg.Series, episodes []hg.Episode, idx int)
 			qualities: quals,
 			quality:   label,
 			requal:    at,
+			hist: hub.Item{
+				Source: hub.Hongguo, ID: series.ID, Episode: ep.Index,
+				Title: series.Title, Cover: series.CoverURL,
+				Duration: ep.Duration,
+			},
 			eps: mobileSeriesRefs(len(episodes), func(i int) {
 				a.mobileHGPlay(series, episodes, i)
 			}),

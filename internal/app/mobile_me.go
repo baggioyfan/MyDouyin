@@ -76,7 +76,11 @@ func (a *app) mobileAuthOf(mode appMode) mobileAuth {
 			}
 		} else {
 			au.qr, au.status = a.login.qr, a.login.status
-			if a.web.v != nil && a.login.verify {
+			// On a phone the scraped QR is of no use -- the Douyin app that
+			// scans it sits on this very screen -- so the page itself is the
+			// way in: 短信、密码 inside the embedded page, and the login
+			// poller picks the session up from the cookie store.
+			if a.web.v != nil {
 				au.web = true
 				au.webView = func(c *ui.Context) ui.Element {
 					return ui.WebView(c.Key("mob-dy-web"), a.web.v).Grow(1)

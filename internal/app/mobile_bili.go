@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/bili"
+	"douyin/internal/hub"
 	"douyin/internal/media"
 )
 
@@ -202,7 +203,10 @@ func (a *app) mobileBiliPGCPlayable(s bili.PGCSeason, ep bili.PGCEpisode) mobile
 		if title == "" {
 			title = s.Title
 		}
-		return a.mobileBiliStream(b.svc, pb, title, s.Title, ep.Cover)
+		return a.mobileBiliStream(b.svc, pb, title, s.Title, ep.Cover, hub.Item{
+			Source: hub.Bili, ID: ep.BVID, Episode: int(ep.EPID),
+			Title: title, Cover: ep.Cover, Duration: ep.Duration,
+		})
 	}
 }
 
@@ -277,6 +281,10 @@ func (a *app) mobileBiliLivePlay(r bili.LiveRoom) func() {
 				title:  mobileFirst(pb.Title, r.Title),
 				sub:    "直播 · " + mobileFirst(pb.UName, r.UName),
 				cover:  mobileFirst(pb.Face, r.Cover),
+				hist: hub.Item{
+					Source: hub.Bili, ID: strconv.FormatInt(r.RoomID, 10),
+					Title: mobileFirst(pb.Title, r.Title), Cover: mobileFirst(pb.Face, r.Cover), Live: true,
+				},
 			}, nil
 		}, r.Title, "直播")
 	}
@@ -417,15 +425,17 @@ func (a *app) mobileBiliPlayable(v bili.Video) mobilePlayableFrom {
 		if err != nil {
 			return nil, err
 		}
-		return a.mobileBiliStream(b.svc, pb, v.Title, mobileBiliDesc(v), v.Cover)
+		return a.mobileBiliStream(b.svc, pb, v.Title, mobileBiliDesc(v), v.Cover, hub.Item{
+			Source: hub.Bili, ID: v.BVID, Title: v.Title, Cover: v.Cover,
+		})
 	}
 }
 
 // mobileBiliStream turns what playurl answers into the page's stream: a split
 // DASH pair goes through the proxy's track bridge, a durl as it is. Both a
 // video and a PGC episode come back in this shape, so they share the path.
-func (a *app) mobileBiliStream(svc bili.Service, pb bili.Playback, title, sub, cover string) (*mobilePlayable, error) {
-	pl := &mobilePlayable{vod: true, title: title, sub: sub, cover: cover}
+func (a *app) mobileBiliStream(svc bili.Service, pb bili.Playback, title, sub, cover string, hist hub.Item) (*mobilePlayable, error) {
+	pl := &mobilePlayable{vod: true, title: title, sub: sub, cover: cover, hist: hist}
 	if cand := mobileBiliDASH(pb); cand != nil {
 		ds := toMediaDASH(cand)
 		ds.Duration = pb.Duration

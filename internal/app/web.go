@@ -675,6 +675,18 @@ func (a *app) pollLogin(gen int) {
 			if !open {
 				return
 			}
+			if mobileDevice() {
+				// A phone cannot scan the QR on its own screen, and the page
+				// eval answers nothing here. So the embedded page itself is
+				// the way in -- 短信、密码 inside it -- and the cookie store
+				// is the tell, the way the TikTok login already works.
+				if cs, err := a.web.Cookies(); err == nil && dy.LoggedIn(cs) &&
+					(sessionID(cs) != old || old == "") {
+					a.finishLogin(gen, true)
+					return
+				}
+				continue
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			var st struct {
 				Src                                               string
