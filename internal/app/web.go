@@ -306,7 +306,7 @@ func (w *web) Eval(ctx context.Context, js string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := p.EvalContext(ctx, "return JSON.stringify(await (async () => {\n"+js+"\n})())")
+	v, err := p.EvalContext(ctx, "JSON.stringify(await (async () => {\n"+js+"\n})())")
 	s, _ := v.(string)
 	return []byte(s), err
 }
@@ -329,7 +329,7 @@ func (w *web) evalFullPageNow(ctx context.Context, js string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := p.EvalContext(ctx, "return JSON.stringify(await (async () => {\n"+js+"\n})())")
+	v, err := p.EvalContext(ctx, "JSON.stringify(await (async () => {\n"+js+"\n})())")
 	s, _ := v.(string)
 	return []byte(s), err
 }
@@ -394,6 +394,9 @@ func siteCookies(site string) ([]mygo.Cookie, error) {
 }
 
 func (w *web) Cookies() ([]dy.Cookie, error) {
+	if runtime.GOOS == "android" {
+		return w.pageCookies()
+	}
 	list, err := siteCookies("douyin.com")
 	if err != nil {
 		return nil, err
@@ -407,6 +410,44 @@ func (w *web) Cookies() ([]dy.Cookie, error) {
 		}
 	}
 	return cs, nil
+}
+
+// pageCookies reads Douyin's cookies off the page itself. Android's WebView
+// keeps them in the system's cookie store, which it lists only for a URL --
+// mygo.Cookies has no listing on a phone -- so the page's own bridge answers
+// with the header a request to the site would send, HttpOnly cookies
+// included. Without it a login the page keeps was never the app's: every
+// launch showed 未登录, and finishing a login saved nothing (2026-12-04).
+func (w *web) pageCookies() ([]dy.Cookie, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	b, err := w.Eval(ctx, `mygoAndroid.cookies("https://www.douyin.com")`)
+	if err != nil {
+		return nil, err
+	}
+	var header string
+	if err := json.Unmarshal(b, &header); err != nil {
+		return nil, err
+	}
+	cs := cookieHeaderList(header)
+	if !dy.LoggedIn(cs) {
+		return nil, errors.New("抖音页面还没有登录 cookie")
+	}
+	return cs, nil
+}
+
+// cookieHeaderList turns the Cookie header Android answers with -- "name=value;
+// name=value", no domain, path or expiry -- into cookies of the site asked for.
+func cookieHeaderList(header string) []dy.Cookie {
+	var cs []dy.Cookie
+	for _, part := range strings.Split(header, ";") {
+		name, value, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok || name == "" {
+			continue
+		}
+		cs = append(cs, dy.Cookie{Name: name, Value: value, Domain: "www.douyin.com", Path: "/"})
+	}
+	return cs
 }
 
 type loginCheck uint8

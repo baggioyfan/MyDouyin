@@ -409,3 +409,29 @@ func TestPageDoesNotReopenAfterCancel(t *testing.T) {
 		t.Fatalf("cancelled page() = %v, want context.Canceled (must not reopen webview)", err)
 	}
 }
+
+// TestCookieHeaderList pins what Android's store answers with: one header,
+// "name=value; name=value", HttpOnly cookies among them and no domain, path
+// or expiry. A login is read from it, so the session cookie must survive.
+func TestCookieHeaderList(t *testing.T) {
+	cs := cookieHeaderList("ttwid=abc; sessionid=xyz; sid_tt=xyz; odd; =empty; UIFID_TEMP=a=b")
+	got := map[string]string{}
+	for _, c := range cs {
+		got[c.Name] = c.Value
+	}
+	if got["sessionid"] != "xyz" || got["ttwid"] != "abc" {
+		t.Fatalf("cookies = %+v, want the header's pairs", got)
+	}
+	if got["UIFID_TEMP"] != "a=b" {
+		t.Fatalf("a value holding '=' was cut: %q", got["UIFID_TEMP"])
+	}
+	if _, ok := got["odd"]; ok {
+		t.Fatal("a pair without '=' was taken for a cookie")
+	}
+	if !dy.LoggedIn(cs) {
+		t.Fatal("a header with sessionid is not a login")
+	}
+	if dy.LoggedIn(cookieHeaderList("ttwid=abc")) {
+		t.Fatal("a header without sessionid is a login")
+	}
+}

@@ -9,3 +9,6 @@ build.noindex/
 
 # 签名证书绝不进 git：本地留副本（MyDouyin/signing/），CI 走 Secrets
 signing/
+
+# local scratch: release APKs and upstream clones
+.tmp/
