@@ -1,4 +1,4 @@
-//go:build !darwin && !windows
+//go:build android || (!darwin && !windows && !linux)
 
 package media
 
@@ -23,38 +23,25 @@ import (
 // or Media Foundation in. Every entry point says so rather than pretending:
 // a caller that reaches one has asked the wrong layer for a picture.
 //
-// The two constants are the ones that carry meaning:
+// The constants that carry meaning:
 //
 //	NativeAvailable  false -- never ask for a layer or a pixel stream; the
 //	                 phone's player owns the screen, not this package.
 //	PreferH264       true  -- phone hardware decodes H.264 everywhere; the
 //	                 stream pickers upstream read this and comply.
-
 const (
 	// NativeAvailable is false: no native layer exists to draw into.
 	NativeAvailable = false
 	// PreferH264 asks the stream pickers for H.264, which every phone decodes.
 	PreferH264 = true
-
-	// How a live FLV's first HLS playlist starts (flv_fmp4.go, #41). The two
-	// desktop players need different answers -- AVPlayer wants 2 s held after
-	// the start point, Media Foundation wants 3 s of segments behind it -- and
-	// a phone is not one of them: Android's HLS reader wants a few segments to
-	// fill its buffer and can start at the edge, so it takes Media
-	// Foundation's numbers, which is also the lower latency of the two.
-	fragStartBack = 3000 // ms: start 3 s behind the newest keyframe
-	fragStartHold = 0    // ms: publish as soon as there is a fragment
 )
 
 // ErrNoSystemPlayer is what every decoder here answers with.
 var ErrNoSystemPlayer = errors.New("media: this platform plays video through its own player, not through internal/media")
 
-// SupportsHEVCHardware and SupportsAV1Hardware are what the stream pickers ask
-// before offering a codec at all. This package cannot probe a phone's decoders
-// -- it does not own the player -- and PreferH264 above already asks for H.264,
-// which every phone decodes: answer no rather than guess yes.
-func SupportsHEVCHardware() bool { return false }
-func SupportsAV1Hardware() bool  { return false }
+// The live-FLV fragStart numbers, SupportsHEVCHardware and SupportsAV1Hardware
+// live in platform_other.go: one stub per concern, so a fork tweak touches
+// exactly one file.
 
 // Live is the desktop player's handle. On a phone nothing opens one.
 type Live struct{}
