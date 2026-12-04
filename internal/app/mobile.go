@@ -693,9 +693,9 @@ func (a *app) mobileBack(c *ui.Context) {
 		Radius(mobS(17)).Background(ui.RGBA(0, 0, 0, 0.42)).
 		AlignItems(ui.Center).Justify(ui.Center).
 		OnClick(func() {
-			mob.detail = nil
-			a.mobilePickClose()
-			c.Invalidate()
+			// The mark sits on whichever page is on top (detail, pick,
+			// history), so it pops exactly what the back key pops.
+			a.mobilePop(c)
 		}).Children(func() {
 		ui.Icon(c, iconBack).Size(mobS(18), mobS(18)).TextColor(white)
 	})

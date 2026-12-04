@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/hg"
@@ -125,6 +126,7 @@ var mobPlay struct {
 	url        string // the loopback URL the surface reads
 	release    func() // ends the proxy route
 	surface    mobileSurface
+	awake      func() // keeps the screen on while the video plays; nil when not playing
 
 	eps    []mobEpRef
 	ep     int
@@ -376,6 +378,11 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	oldRelease, oldSurface := mobPlay.release, mobPlay.surface
 	mobPlay.release, mobPlay.surface = nil, nil
 	mobPlay.open, mobPlay.err = true, ""
+	// 屏幕常亮：视频开着就别让屏幕自己黑（mygo.Power 在安卓上是
+	// FLAG_KEEP_SCREEN_ON，翻回桌面或锁屏仍然照常生效）。
+	if mobPlay.awake == nil {
+		mobPlay.awake = mygo.Power.KeepAwake("播放视频", true)
+	}
 	// 倍速是存进设置的一份偏好（桌面端一直照它播），手机端开局跟上：
 	// 重开 App 还接着上次的 1.5x，而不是又回到 1x。
 	if mobPlay.rate <= 0 {
@@ -556,7 +563,12 @@ func (a *app) mobilePlayClose() {
 	mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
 	mobPlay.lines, mobPlay.line = nil, 0
 	mobPlay.queue, mobPlay.qidx = nil, 0
+	awake := mobPlay.awake
+	mobPlay.awake = nil
 	mobPlay.mu.Unlock()
+	if awake != nil {
+		awake() // the video is over: let the screen sleep again
+	}
 	if release != nil {
 		release()
 	}
