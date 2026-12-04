@@ -173,6 +173,12 @@ class PlaybackController(
         p.seekTo((p.currentPosition + seconds * 1000L).coerceIn(0, dur))
     }
 
+    fun seekTo(positionMs: Long) {
+        if (session?.isLive != false) return
+        val duration = durationMs()
+        if (duration > 0) player?.seekTo(positionMs.coerceIn(0, duration))
+    }
+
     fun setPlaybackSpeed(value: Float) {
         speed = value
         player?.setPlaybackSpeed(value)

@@ -71,6 +71,8 @@ type StreamOptions struct {
 	// SplitMP4Audio opts Windows Douyin VOD into separate audio playback
 	// for small, recognized progressive AAC MP4s (#33).
 	SplitMP4Audio bool
+	// SourceReader uses the Windows file decoder for a VOD that Media Engine rejects.
+	SourceReader bool
 
 	// Loudness is what the service says of the stream's loudness; with
 	// LoudnessNorm the player levels the stream toward LoudnessTargetLUFS.
@@ -757,7 +759,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 			if urlExt(source, "") == "" && (strings.Contains(strings.ToLower(ct), "audio/mpeg") || queryNamesMP3(source)) {
 				ext = ".mp3"
 			}
-			noHeadCache := os.Getenv("MYDOUYIN_NO_HEAD_CACHE") == "1"
+			noHeadCache := opts.SourceReader || os.Getenv("MYDOUYIN_NO_HEAD_CACHE") == "1"
 			tryMP4Split := opts.SplitMP4Audio && splitAudioSupported && ext == ".mp4" && !route.passthrough && !noHeadCache &&
 				resp.StatusCode == http.StatusPartialContent && wholeResponse(resp) && resp.Header.Get("Content-Encoding") == ""
 			if resp.StatusCode == http.StatusPartialContent {
@@ -826,9 +828,8 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				patchHEV1InPlace(route.headData)
 			}
 			if noHeadCache {
-				// An A/B of the head cache (#40): the player reads the
-				// upstream as it asks, the preflight having only checked
-				// what the stream is.
+				// The compatibility download needs one fresh, complete body.
+				// The diagnostic switch also compares playback without the cache (#40).
 				route.dropHeadRest()
 				route.headData, route.headTotal = nil, 0
 			}

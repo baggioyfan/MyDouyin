@@ -21,7 +21,7 @@ type mp4Sound struct {
 	failed   atomic.Bool
 	ended    atomic.Bool
 	original string
-	proxy    *mp4Split
+	proxy    *mp4Split // nil for a file decoded entirely by Source Reader
 }
 
 func (d *mp4Sound) Read(samples []float32) (int, error) {
@@ -138,7 +138,7 @@ func openMP4Sound(original, source string, s *mp4Split) *mp4Sound {
 
 func (l *Live) restoreMP4AudioLocked() {
 	s := l.split
-	if s == nil || s.mp4 == nil {
+	if s == nil || s.mp4 == nil || s.mp4.proxy == nil {
 		return
 	}
 	if !s.mp4.failed.Load() && !s.mp4.proxy.failed.Load() && audio.Err() == nil && l.vp.Err() == nil {

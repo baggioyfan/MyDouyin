@@ -442,11 +442,12 @@ type app struct {
 	// setLiked, setSaved, and setFollowed write to Douyin; a test puts its own.
 	// setSaved takes the whole item: Douyin wants its AwemeType (68 for a 图文
 	// post), TikTok its author's secUid.
-	setLiked    func(id string, on bool) error
-	setSaved    func(v dy.Video, on bool) error
-	setFollowed func(uid, secUID string, on bool) (int, error)
-	followState map[string]int  // latest follow_status by sec_uid (0, 1, 2)
-	followBusy  map[string]bool // follow/unfollow request in flight by sec_uid
+	setLiked           func(id string, on bool) error
+	setSaved           func(v dy.Video, on bool) error
+	setFollowed        func(uid, secUID string, on bool) (int, error)
+	followState        map[string]int  // latest follow_status by sec_uid (0, 1, 2)
+	followBusy         map[string]bool // follow/unfollow request in flight by sec_uid
+	followConfirmation followConfirmation
 	// likeComment likes a comment or a reply of a video, or takes it back; a test puts its own.
 	likeComment func(videoID, cid string, reply, on bool) error
 	// publishComment posts a comment or reply; a test puts its own.
@@ -785,6 +786,13 @@ func (a *app) followStatus(secUID string, fallback int) int {
 	return fallback
 }
 
+const followConfirmationTime = 800 * time.Millisecond
+
+type followConfirmation struct {
+	slot  *slot
+	until time.Time
+}
+
 // toggleFollow follows or unfollows a user from a video or their profile page,
 // syncing the result across all views referencing the same secUID.
 func (a *app) toggleFollow(secUID, uid, name string, fallback int) {
@@ -825,6 +833,11 @@ func (a *app) toggleFollow(secUID, uid, name string, fallback int) {
 
 	isTT := a.isTikTok()
 	ttClient := a.tt
+	var video *slot
+	nav := a.lastNav
+	if want && a.mode == modeDouyin {
+		video = a.shownVideo()
+	}
 	go func() {
 		targetUID := uid
 		if targetUID == "" {
@@ -863,6 +876,9 @@ func (a *app) toggleFollow(secUID, uid, name string, fallback int) {
 				a.me.Following += step
 			}
 			if want {
+				if video != nil && video.v.AuthorID == secUID && a.mode == modeDouyin && a.shownVideo() == video && a.lastNav == nav {
+					a.followConfirmation = followConfirmation{video, a.clockNow().Add(followConfirmationTime)}
+				}
 				if name != "" {
 					a.toast = "已关注 " + name
 				} else {
@@ -3173,6 +3189,7 @@ func (a *app) sync() {
 		}
 	}
 	a.syncClip()
+	a.syncPhotos(p)
 }
 
 // syncAwake keeps the computer from sleeping while the video shown plays,
