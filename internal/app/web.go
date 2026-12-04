@@ -466,16 +466,17 @@ func (a *app) startLogin() {
 			err = a.c.Logout() // cookies.json from elsewhere: no login of this device
 		}
 		a.post(func() {
+			// A source in use keeps its account in the app's own state:
+			// dySnap holds Douyin's while TikTok is the one in use, so
+			// writing it here left the live TikTok login in a snapshot
+			// (2026-12-04).
 			if a.isTikTok() {
-				if a.dySnap == nil {
-					a.dySnap = &platformSnapshot{}
-				}
 				switch action {
 				case startupLoginSignedIn:
-					a.dySnap.signedIn = true
+					a.signedIn = true
 					a.loadAccount()
 				case startupLoginLoggedOut:
-					a.dySnap.signedIn = false
+					a.signedIn = false
 				}
 				return
 			}
@@ -904,6 +905,7 @@ func (a *app) finishLogin(gen int, confirmed bool) {
 		}
 		a.signedIn = true
 		a.toast = "已登录"
+		a.redraw() // 我的 reads the account: draw it signed in now, not next frame
 		a.loadAccount()
 		go a.c.RefreshGuard()
 	})

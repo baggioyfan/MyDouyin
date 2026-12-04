@@ -40,6 +40,10 @@ type mobileAuth struct {
 func (a *app) mobileAuthOf(mode appMode) mobileAuth {
 	switch mode {
 	case modeDouyin, modeTikTok:
+		name := "抖音"
+		if mode == modeTikTok {
+			name = "TikTok"
+		}
 		au := mobileAuth{
 			open: func() {
 				if mode == modeTikTok {
@@ -56,18 +60,19 @@ func (a *app) mobileAuthOf(mode appMode) mobileAuth {
 				a.loginOpen = false
 				a.login.verify = false
 			},
-			name: "抖音",
+			name: name,
 		}
-		if a.dySnap != nil {
-			au.signedIn = a.dySnap.signedIn
-			if au.signedIn {
-				au.name = mobileFirst(a.dySnap.me.Name, "抖音用户")
-				au.avatar = a.dySnap.me.Avatar
-				au.detail = mobileJoin(a.dySnap.me.Handle, a.dySnap.me.Place)
-			}
+		// The source in use keeps its account in the app's own state. dySnap
+		// holds Douyin's only while TikTok is the one in use (ttSnap the
+		// other way), so reading it here made a Douyin login show as signed
+		// out on a phone (2026-12-04).
+		au.signedIn = a.signedIn
+		if au.signedIn {
+			au.name = mobileFirst(a.me.Name, name)
+			au.avatar = a.me.Avatar
+			au.detail = mobileJoin(a.me.Handle, a.me.Place)
 		}
 		if mode == modeTikTok {
-			au.name = "TikTok"
 			if a.ttWeb.v != nil && a.ttWeb.layout {
 				au.web = true
 				au.webView = func(c *ui.Context) ui.Element {

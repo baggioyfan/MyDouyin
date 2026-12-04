@@ -136,6 +136,37 @@ func TestMobileAuthOf(t *testing.T) {
 	}
 }
 
+// TestMobileAuthOfReadsTheLiveAccount pins where 我的 takes the account from:
+// the app's own state, which is the source in use's. dySnap holds Douyin's
+// only while TikTok is in use, so a phone that logged in to Douyin and never
+// switched read the empty snapshot and said 未登录 (2026-12-04).
+func TestMobileAuthOfReadsTheLiveAccount(t *testing.T) {
+	a := &app{
+		mode:     modeDouyin,
+		signedIn: true,
+		me:       dy.User{Name: "老张", Handle: "dz", Place: "温州"},
+	}
+	au := a.mobileAuthOf(modeDouyin)
+	if !au.signedIn {
+		t.Fatal("a signed-in Douyin shows as signed out")
+	}
+	if au.name != "老张" || au.detail != "dz · 温州" {
+		t.Fatalf("name = %q, detail = %q, want the live account", au.name, au.detail)
+	}
+
+	// The snapshot is Douyin put aside for TikTok: it alone is no login.
+	a = &app{mode: modeDouyin, dySnap: &platformSnapshot{signedIn: true}}
+	if au := a.mobileAuthOf(modeDouyin); au.signedIn {
+		t.Fatal("the snapshot was taken for the live login")
+	}
+
+	// TikTok in use reads its own live state the same way.
+	a = &app{mode: modeTikTok, signedIn: true, me: dy.User{Name: "tt"}}
+	if au := a.mobileAuthOf(modeTikTok); !au.signedIn || au.name != "tt" {
+		t.Fatalf("TikTok shows %+v, want its live account", au)
+	}
+}
+
 // TestMobilePlayableEmptyURL pins that a resolver which answers nothing is an
 // error the player shows, not a blank page.
 func TestMobilePlayableEmptyURL(t *testing.T) {
