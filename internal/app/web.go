@@ -419,21 +419,59 @@ func (w *web) Cookies() ([]dy.Cookie, error) {
 // included. Without it a login the page keeps was never the app's: every
 // launch showed 未登录, and finishing a login saved nothing (2026-12-04).
 func (w *web) pageCookies() ([]dy.Cookie, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	b, err := w.Eval(ctx, `mygoAndroid.cookies("https://www.douyin.com")`)
+	// The store answers any page: it is the system's, not the page's. The
+	// page is taken as it is, or made empty, rather than page()'s signing
+	// one -- this runs at launch, before there is a login page, and waiting
+	// for Douyin's SDKs there would turn a cookie read into a page load.
+	var p *mygo.Page
+	var err error
+	w.a.call(func() {
+		if err != nil {
+			return
+		}
+		if w.v == nil {
+			err = w.open("")
+		}
+		if err == nil {
+			w.touch()
+			p = w.v.Page()
+		}
+	})
 	if err != nil {
 		return nil, err
 	}
-	var header string
-	if err := json.Unmarshal(b, &header); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	v, err := p.EvalContext(ctx, `JSON.stringify(await (async () => mygoAndroid.cookies("https://www.douyin.com"))())`)
+	if err != nil {
+		log.Printf("douyin: 页面 cookie 读不到：%v", err)
 		return nil, err
+	}
+	raw, ok := v.(string) // the JSON of the header, as the script asked
+	if !ok {
+		return nil, errors.New("抖音页面没有回答 cookie")
+	}
+	var header string
+	if json.Unmarshal([]byte(raw), &header) != nil {
+		return nil, errors.New("抖音页面没有回答 cookie")
 	}
 	cs := cookieHeaderList(header)
 	if !dy.LoggedIn(cs) {
+		log.Printf("douyin: 页面 cookie 里没有登录（%d 个：%s）", len(cs), cookieNames(cs))
 		return nil, errors.New("抖音页面还没有登录 cookie")
 	}
+	log.Printf("douyin: 从页面读到登录 cookie（%d 个）", len(cs))
 	return cs, nil
+}
+
+// cookieNames is the names of cs, for a log line: no values, which are the
+// login itself.
+func cookieNames(cs []dy.Cookie) string {
+	names := make([]string, len(cs))
+	for i, c := range cs {
+		names[i] = c.Name
+	}
+	return strings.Join(names, ",")
 }
 
 // cookieHeaderList turns the Cookie header Android answers with -- "name=value;
@@ -500,6 +538,7 @@ func (a *app) startLogin() {
 			defer cancel()
 			return a.web.checkSignedIn(ctx)
 		})
+		log.Printf("douyin: 启动登录：%d 个 cookie，读出错 %v，动作 %d", len(cs), err, action)
 		switch action {
 		case startupLoginSignedIn:
 			err = a.c.SaveCookies(cs)
