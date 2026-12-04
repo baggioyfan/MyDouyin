@@ -1773,9 +1773,12 @@ func (a *app) mobileHGPlayable(series hg.Series, episodes []hg.Episode, idx int)
 			return nil, errors.New("没有可用的播放地址")
 		}
 		quals := mobileHGQualities(pb)
+		// 智能 is the desktop's own first gear: hg.SelectStream reads it, ""
+		// and 智能 alike, as its best pick, so the label is what the menu
+		// marks rather than a resolution of its own.
 		label := quality
-		if label == "" && len(quals) > 0 {
-			label = quals[0]
+		if label == "" {
+			label = "智能"
 		}
 		return &mobilePlayable{
 			source:    candidates[0],
@@ -1803,8 +1806,10 @@ func (a *app) mobileHGPlayable(series hg.Series, episodes []hg.Episode, idx int)
 }
 
 // mobileHGQualities is the definitions a service offers a stream in, finest
-// first, named the way it names them. A service with one definition returns
-// nothing, so the player shows no switch.
+// first, named the way it names them, with 智能 leading them as the desktop's
+// menu does: hg.SelectStream reads it, as it reads "", as its own best pick.
+// A source with nothing to choose returns nothing, so the player shows no
+// switch.
 func mobileHGQualities(pb hg.Playback) []string {
 	type def struct {
 		label string
@@ -1837,16 +1842,17 @@ func mobileHGQualities(pb hg.Playback) []string {
 		}
 		all = append(all, def{label: label, rank: rank})
 	}
-	if len(all) < 2 {
+	if len(all) == 0 {
 		return nil
 	}
 	for _, s := range pb.Streams {
 		log.Printf("mobHG stream: def=%q quality=%q %dx%d codec=%s", s.Definition, s.Quality, s.Width, s.Height, s.Codec)
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].rank > all[j].rank })
-	labels := make([]string, len(all))
-	for i, d := range all {
-		labels[i] = d.label
+	labels := make([]string, 0, len(all)+1)
+	labels = append(labels, "智能")
+	for _, d := range all {
+		labels = append(labels, d.label)
 	}
 	log.Printf("mobHG quals sorted: %v", labels)
 	return labels
