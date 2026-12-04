@@ -1089,7 +1089,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 	rateRight := landW + listW
 	qualRight := rateRight + rateW
 	if qualOpen && len(quals) > 0 {
-		mobileFootMenu(c, "mob-play-quals", top, qualRight, func() {
+		mobileFootMenu(c, "mob-play-quals", top, qualRight, mobileMenuWidth(c, quals), func() {
 			for _, q := range quals {
 				q := q
 				mobileFootChoice(c, "mob-qual-"+q, q, q == quality, func() {
@@ -1104,7 +1104,11 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 		})
 	}
 	if rateOpen && canRate {
-		mobileFootMenu(c, "mob-play-rates", top, rateRight, func() {
+		rates := make([]string, len(mobileRates))
+		for i, r := range mobileRates {
+			rates[i] = mobileRateLabel(r)
+		}
+		mobileFootMenu(c, "mob-play-rates", top, rateRight, mobileMenuWidth(c, rates), func() {
 			for _, r := range mobileRates {
 				r := r
 				mobileFootChoice(c, "mob-rate-"+mobileRateLabel(r), mobileRateLabel(r),
@@ -1180,10 +1184,10 @@ func (a *app) mobilePlayEpStep(delta int) {
 // The foot's menus are the desktop player's bar menus, as they look there: a
 // fixed-width column, its rows all the same height and its labels centred, so
 // 清晰度 and 倍速 read the same on a phone as on the desktop. Sizes come from
-// that menu (width 84, rows 30, radius 10 and 7, type 13) rather than being
-// chosen again here.
+// that menu (width 84 at the least, rows 30, radius 10 and 7, type 13) rather
+// than being chosen again here.
 const (
-	mobileMenuW = 84 // the panel's width, whatever its rows say
+	mobileMenuW = 84 // the panel's narrowest, for rows that fit it
 	mobileMenuH = 30 // a row's height
 	mobileMenuP = 5  // the panel's padding, and so the gap to its edge
 )
@@ -1192,11 +1196,27 @@ const (
 // the player's bar is drawn on: 选集 is the same menu as 倍速, with more rows.
 var mobileMenuPlate = ui.Hex("#2b2b2e")
 
+// mobileMenuWidth is how wide a panel has to be to hold its rows whole: the
+// widest word plus the row's own padding and the panel's. A source names its
+// definitions things like 1080p 高码率, which a fixed 84 cut down to "108…" --
+// the row is the word, so the panel is measured from the rows rather than from
+// the menu's old width, and only falls back to it when every row is short. It
+// never takes more than half the screen, and a word still too long for that is
+// left to the row's own ellipsis rather than pushing the panel off the edge.
+func mobileMenuWidth(c *ui.Context, labels []string) float32 {
+	w := mobS(mobileMenuW)
+	for _, l := range labels {
+		tw, _ := c.MeasureText(0, ui.Span{Text: l, Size: mobS(13), Weight: 500})
+		w = max(w, tw+2*mobS(10)+2*mobS(mobileMenuP))
+	}
+	return min(w, mob.w/2)
+}
+
 // mobileFootMenu is the panel: a dark plate that rises over the picture.
-func mobileFootMenu(c *ui.Context, key string, bottom, right float32, items func()) {
+func mobileFootMenu(c *ui.Context, key string, bottom, right, width float32, items func()) {
 	ui.Column(c.Key(key)).Absolute().Right(mobS(14)+right).
 		Bottom(bottom).
-		Width(mobileMenuW).
+		Width(max(width, mobS(mobileMenuW))).
 		Padding(mobileMenuP).Gap(1).Radius(mobS(10)).
 		Background(mobileMenuPlate).
 		Border(0.5, ui.RGBA(255, 255, 255, 0.14)).
@@ -1235,7 +1255,10 @@ func mobileMenuRow(c *ui.Context, key, label string, on bool) ui.Element {
 func mobileEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, inner float32, tap func(int)) {
 	gap := mobS(8)
 	lo, hi := mobCellBounds(inner)
-	ui.Row(c.Key(key)).Wrap().Gap(gap).Children(func() {
+	// Centred: the run wraps on its own words, so a line rarely fills the
+	// measure exactly, and the slack left over belongs on both sides rather
+	// than all of it against the panel's right edge.
+	ui.Row(c.Key(key)).Wrap().Gap(gap).Justify(ui.Center).Children(func() {
 		for i := range eps {
 			idx := i
 			on := idx == cur
