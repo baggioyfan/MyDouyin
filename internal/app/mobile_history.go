@@ -1,0 +1,255 @@
+package app
+
+import (
+	"context"
+	"log"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"douyin/internal/bili"
+	"douyin/internal/dy"
+	"douyin/internal/hg"
+	"douyin/internal/hub"
+	"douyin/internal/rr"
+	"douyin/internal/tvbox"
+	"douyin/internal/yt"
+	"github.com/egoist/mygo/ui"
+)
+
+// The phone's 观看历史: the cross-mode timeline the desktop's 历史 panel draws,
+// over the frame from 我的. One page serves every source, as the account page
+// does: what a phone watched -- a short video played through, a series'
+// episode, a TVBox film -- lands on the same timeline the desktop records
+// (markWatched, the players' recordItem), and what the signed-in sources
+// report on top joins it, merged newest first.
+//
+// A tap resumes in its own source, the way the desktop's panel does: the
+// phone's players are the ones the sources already own, so each case hands
+// the item to the open the source's pages use.
+
+type mobHistPage struct {
+	mu      sync.Mutex
+	items   []mobileItem
+	loading bool
+}
+
+// mobHist is the page on screen, or nil. Like mob and mobPick, it is a package
+// variable: app's own fields are the ones upstream edits, and this is the
+// phone's.
+var mobHist *mobHistPage
+
+func (p *mobHistPage) snapshot() (loading bool, items []mobileItem) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.loading, p.items
+}
+
+// mobileHistoryOpen puts 观看历史 over the frame and reads the timeline off
+// the frame: the local log answers at once, the sources' server histories get
+// the desktop panel's twelve seconds to join.
+func (a *app) mobileHistoryOpen() {
+	p := &mobHistPage{loading: true}
+	mobHist = p
+	a.redraw()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		items := a.mobileHistoryItems(a.mobileHistoryNow(ctx))
+		a.post(func() {
+			if mobHist != p { // the page was left while this was in flight
+				return
+			}
+			p.mu.Lock()
+			p.items, p.loading = items, false
+			p.mu.Unlock()
+			a.redraw()
+		})
+	}()
+}
+
+// mobileHistoryNow is the desktop's hubHistoryNow, with the sources whose
+// history the timeline mentions brought up first, as the panel does: a log
+// that mentions 红果 reads 红果's own history file too, so a watch on the
+// desktop shows on the phone.
+func (a *app) mobileHistoryNow(ctx context.Context) []hub.Item {
+	if a.hub == nil {
+		a.openHubLog()
+	}
+	a.hubEnsureWatched()
+	return a.hubHistoryNow(ctx)
+}
+
+// mobileHistoryItems maps timeline entries to what a grid draws.
+func (a *app) mobileHistoryItems(items []hub.Item) []mobileItem {
+	out := make([]mobileItem, 0, len(items))
+	for i := range items {
+		it := items[i]
+		title := it.Title
+		if title == "" {
+			title = it.Author
+		}
+		if title == "" {
+			title = mobileHistorySource(it.Source)
+		}
+		out = append(out, mobileItem{
+			key:   it.Key() + "-" + strconv.Itoa(i),
+			cover: it.Cover,
+			title: title,
+			desc:  mobileHistoryMeta(it),
+			badge: mobileHistoryBadge(it),
+			open:  a.mobileHistoryTap(it),
+		})
+	}
+	return out
+}
+
+// mobileHistorySource is a source's own word, as the source pills spell it.
+func mobileHistorySource(src hub.Source) string {
+	switch src {
+	case hub.Hongguo:
+		return "红果"
+	case hub.TikTok:
+		return "TikTok"
+	case hub.Bili:
+		return "B站"
+	case hub.YouTube:
+		return "YouTube"
+	case hub.Renren:
+		return "人人"
+	case hub.TVBox:
+		return "TVBox"
+	}
+	return "抖音"
+}
+
+// mobileHistoryMeta is the line under a title: whose it is, where it came
+// from, and when it was watched.
+func mobileHistoryMeta(it hub.Item) string {
+	parts := []string{mobileHistorySource(it.Source)}
+	if it.Author != "" {
+		parts = append(parts, it.Author)
+	}
+	if !it.WatchedAt.IsZero() {
+		parts = append(parts, it.WatchedAt.Format("01-02 15:04"))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// mobileHistoryBadge is how far a series got, or where a video stopped: the
+// words the 追剧 page and the player's own bar use.
+func mobileHistoryBadge(it hub.Item) string {
+	if it.Episode > 0 {
+		return "看到第 " + strconv.Itoa(it.Episode) + " 集"
+	}
+	if it.Progress > 0 && it.Duration > 0 && !it.Finished() {
+		return "看到 " + mobileClock(it.Progress)
+	}
+	return ""
+}
+
+// mobileHistoryTap is what a tap on an entry does, per source: the open that
+// source's own pages hand out. nil for an entry the phone cannot open -- it
+// stays a cell that reads, as the desktop's do.
+func (a *app) mobileHistoryTap(it hub.Item) func() {
+	if it.ID == "" {
+		return nil
+	}
+	switch it.Source {
+	case hub.TikTok, hub.Douyin:
+		if it.Live { // a live room has no history to resume
+			return nil
+		}
+		return a.mobileHistoryPlayShort(it.Source, it.ID)
+	case hub.Hongguo:
+		return a.mobileSeriesOpener(hg.Series{ID: it.ID, Title: it.Title, CoverURL: it.Cover})
+	case hub.Bili:
+		if biliSeasonOf(it.ID) > 0 {
+			// A 番剧/影视 season: the phone's PGC page wants the season's own
+			// object, which an ID alone does not carry -- land in B站, where a
+			// search finds it, until an open by ID exists.
+			return func() {
+				a.switchMode(modeBili)
+				a.redraw()
+			}
+		}
+		return a.mobileBiliOpen(bili.Video{BVID: it.ID, Title: it.Title, Cover: it.Cover, Duration: it.Duration})
+	case hub.YouTube:
+		return a.mobileYTOpen(yt.Video{ID: it.ID, Title: it.Title, Author: it.Author, Cover: it.Cover})
+	case hub.Renren:
+		return a.mobileRROpen(rr.Drama{ID: it.ID, Title: it.Title, CoverURL: it.Cover})
+	case hub.TVBox:
+		return func() {
+			t := a.ensureTV()
+			siteKey, vodID, ok := tvHubDecodeID(it.ID)
+			if t == nil || !ok {
+				return
+			}
+			site, ok := t.site(siteKey)
+			if !ok {
+				return
+			}
+			a.mobileTVOpenVod(t, site, tvbox.Vod{SiteKey: siteKey, ID: vodID, Title: it.Title, CoverURL: it.Cover})()
+		}
+	}
+	return nil
+}
+
+// mobileHistoryPlayShort plays a short video the timeline knows only by ID:
+// ask the source for the video, then hand it to the source's own play. The
+// key is empty -- a history play pays the cold start a search's does.
+func (a *app) mobileHistoryPlayShort(src hub.Source, id string) func() {
+	return func() {
+		go func() {
+			var fetch func(string) (dy.Video, error)
+			switch src {
+			case hub.TikTok:
+				if tt := a.ensureTikTokClient(); tt != nil {
+					fetch = tt.Video
+				}
+			default:
+				if a.c != nil {
+					fetch = a.c.Video
+				}
+			}
+			if fetch == nil {
+				return
+			}
+			v, err := fetch(id)
+			a.post(func() {
+				if err != nil {
+					log.Printf("douyin: mobile history %s %s: %v", src, id, err)
+					return
+				}
+				if src == hub.TikTok {
+					a.mobilePlayStart(a.mobileTTPlayable("", v), v.Desc, mobileClock(v.Duration))
+					return
+				}
+				a.mobilePlayStart(a.mobileDYPlayable("", v), v.Desc, mobileClock(v.Duration))
+			})
+		}()
+	}
+}
+
+// mobileHistoryView is the page itself: the grid over the frame, the back mark
+// floating over it, as a detail page is.
+func (a *app) mobileHistoryView(c *ui.Context) {
+	im := a.mobileImages()
+	loading, items := mobHist.snapshot()
+	ui.Box(c.Key("mob-hist")).Width(mob.w).Grow(1).Children(func() {
+		ui.Scroll(c.Key("mob-hist-scroll")).Grow(1).
+			Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
+			ui.Text(c, "观看历史").FontSize(mobS(19)).FontWeight(600).TextColor(pal.strong)
+			switch {
+			case loading && len(items) == 0:
+				a.mobileLoading(c, "正在读取观看历史…")
+			case len(items) == 0:
+				a.mobilePlaceholder(c, "还没有观看记录", "看过的视频和剧集会出现在这里")
+			default:
+				mobileGrid(c, items, im, nil, mobCovers34)
+			}
+		})
+		a.mobileBack(c)
+	})
+}

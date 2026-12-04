@@ -174,6 +174,9 @@ func (a *app) mobileAccountPage(c *ui.Context) {
 				ui.Text(c, line).FontSize(mobS(12)).TextColor(pal.muted).MaxLines(1)
 			})
 		})
+		// 观看历史 sits above the account: it is every source's own page, and
+		// it reads whether the account is signed in or not.
+		mobileAction(c, "观看历史", false, func() { a.mobileHistoryOpen() })
 		if au.open == nil {
 			ui.Text(c, au.note).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(4)
 			return

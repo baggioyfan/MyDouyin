@@ -1274,7 +1274,11 @@ func (c *Client) CommentSearchPrompt(videoID string) (SearchPrompt, error) {
 func (c *Client) Feed() ([]Video, error) {
 	n := c.refresh.Add(1)
 	var r awemeList
-	if err := c.getJSON("/aweme/v1/web/tab/feed/", fmt.Sprintf("count=10&refresh_index=%d&video_type_select=1&aweme_pc_rec_raw_data=%%7B%%7D&globalwid=&pull_type=0", n), &r); err != nil {
+	// pull_type 0 is the session's first pull, whose batch the tab answers
+	// again on every repeat; from the second pull on it is 2, a refresh pull,
+	// and that is what brings new videos. Picks' module feed runs the same
+	// switch (min(n-1,1)*2), which is where the pattern is from.
+	if err := c.getJSON("/aweme/v1/web/tab/feed/", fmt.Sprintf("count=10&refresh_index=%d&video_type_select=1&aweme_pc_rec_raw_data=%%7B%%7D&globalwid=&pull_type=%d", n, min(n-1, 1)*2), &r); err != nil {
 		return nil, err
 	}
 	return videos(r.List), nil
