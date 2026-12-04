@@ -551,6 +551,16 @@ const (
 	mobCellH    = 38
 	mobCellR    = 10
 	mobCellFont = 13
+	// The two bounds of such a box's width: a cell is as wide as its own word
+	// between them. Below the floor a two-digit number would not sit in its
+	// padding; past the ceiling the box is no longer a key but a bar, so a
+	// longer label wraps onto its own line instead.
+	mobCellMinW = 46
+	mobCellMaxW = 112
+	// A comfortable key, which is what a panel is measured in: four lanes of
+	// this hold a row of episodes at a size that still reads at arm's length,
+	// where a share of a tablet's width holds three that do not.
+	mobCellLaneW = 64
 )
 
 // mobCellInk is how such a box is painted: the raised plate with a hairline when
@@ -637,13 +647,25 @@ func (a *app) mobileFilterRow(c *ui.Context, key, name string, labels []string, 
 	})
 }
 
+// mobCellBounds is the range a box's width may take on a row this wide. The
+// floor keeps a one- or two-digit number from being squeezed into its own
+// padding, the ceiling keeps a key from growing into a bar, and the row itself
+// is the last word: on a page narrower than the floor's own two bounds both
+// collapse onto the row, so a label is never clipped by the box that holds it.
+func mobCellBounds(inner float32) (lo, hi float32) {
+	lo, hi = min(mobS(mobCellMinW), inner), min(mobS(mobCellMaxW), inner)
+	if hi < lo {
+		hi = lo
+	}
+	return lo, hi
+}
+
 // mobCellWidth is how wide a box of a page is: as wide as the word it holds
 // plus the padding a chip keeps, so a three-digit episode or 第12集 上 gets the
-// room it needs instead of being clipped. It is held between two bounds -- lo,
-// which is the width the row was cut into, and hi, the whole row -- so a page
-// of one-digit episodes still reads as a keypad of equal keys rather than a
-// ragged run of boxes, and a word too long for a share of the row takes the row
-// to itself.
+// room it needs instead of being clipped. It is held between lo and hi -- see
+// mobCellBounds -- so a run of one-digit episodes still reads as a row of keys
+// rather than a ragged line, and a word too long for a key wraps onto a line of
+// its own instead of running past the page.
 //
 // The word is measured at weight 700 whatever the cell's own weight: a picked
 // cell is drawn heavier, and measuring at the weight it is drawn would make it a
@@ -656,14 +678,14 @@ func mobCellWidth(c *ui.Context, label string, lo, hi float32) float32 {
 // mobilePageEpGrid is 选集 on a page of its own: a series' page, or a poster's
 // list of parts. It is the desktop's series page, cell for cell -- 38 high with
 // radius 10, on the raised plate with a hairline border, and the episode in
-// hand marked in the accent -- laid out as a grid whose cells are as wide as
-// their own word within the measure of the row (mobCellWidth), so the desktop's
-// ragged run is a keypad on a phone without clipping a long label.
-func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur, cols int, tap func(int)) {
-	cols = max(2, cols)
+// hand marked in the accent -- laid out as a run that wraps, each cell as wide
+// as its own word between the bounds of mobCellBounds: the equal share of the
+// row is not a floor, so a tablet's wide page does not stretch a two-digit
+// episode across half of it, and a long label still gets its room.
+func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, tap func(int)) {
 	gap := mobS(8)
 	inner := mob.w - 2*mobS(18)
-	cellW := (inner - gap*float32(cols-1)) / float32(cols)
+	lo, hi := mobCellBounds(inner)
 	ui.Row(c.Key(key)).Wrap().Gap(gap).Children(func() {
 		for i := range eps {
 			idx := i
@@ -673,7 +695,7 @@ func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur, cols int, 
 				label = strconv.Itoa(i + 1)
 			}
 			cell := ui.Row(c.Key(key + "-" + strconv.Itoa(i))).
-				Width(mobCellWidth(c, label, cellW, inner)).Height(mobS(mobCellH)).
+				Width(mobCellWidth(c, label, lo, hi)).Height(mobS(mobCellH)).
 				Radius(mobS(mobCellR)).AlignItems(ui.Center).Justify(ui.Center)
 			bg, edge, fg := mobCellInk(on, false, pal.raised)
 			cell.Background(bg).Border(1, edge)

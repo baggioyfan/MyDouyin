@@ -108,7 +108,7 @@ func (a *app) mobilePickView(c *ui.Context, p *mobPickPage) {
 				ui.Text(c, errMsg).FontSize(mobS(12)).TextColor(pal.accent).MaxLines(4)
 			case len(eps) > 1:
 				ui.Text(c, "选集").FontSize(mobS(14)).FontWeight(600).TextColor(pal.strong)
-				mobilePageEpGrid(c, "mob-pick-ep", eps, -1, 5, func(idx int) {
+				mobilePageEpGrid(c, "mob-pick-ep", eps, -1, func(idx int) {
 					if eps[idx].play != nil {
 						eps[idx].play()
 					}

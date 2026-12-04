@@ -681,7 +681,7 @@ func (a *app) mobileHGDetailEps(c *ui.Context, s *hg.Series, eps []hg.Episode) {
 		}
 		refs = append(refs, mobEpRef{label: label, play: func() { a.mobileHGPlay(*s, eps, idx) }})
 	}
-	mobilePageEpGrid(c, "mob-detail-ep", refs, -1, 5, func(i int) { refs[i].play() })
+	mobilePageEpGrid(c, "mob-detail-ep", refs, -1, func(i int) { refs[i].play() })
 }
 
 // mobileBack floats the back mark over a full-bleed page, as the native apps

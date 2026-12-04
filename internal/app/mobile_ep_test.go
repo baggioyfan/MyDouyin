@@ -1,62 +1,111 @@
 package app
 
 import (
-	"math"
 	"strconv"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// TestMobileEpisodeCellsKeepOneWidth pins what 选集 is a grid of: every cell
-// the same box whatever its label says, four to a row upright, and -- held
-// sideways -- three of exactly the same width in the panel at the side, since
-// that panel is sized from the cell rather than from the screen.
-func TestMobileEpisodeCellsKeepOneWidth(t *testing.T) {
+// TestMobileEpisodeCellsFollowTheirWord pins what 选集 is a run of: keys cut to
+// their own label between the floor and the ceiling of mobCellBounds, never to an
+// equal share of the row. The share is what put three enormous boxes across a
+// tablet's landscape panel, each the width of a quarter of its long side, so the
+// check is that a one- or two-digit key keeps the floor, a long label takes more
+// room, and neither passes the ceiling.
+func TestMobileEpisodeCellsFollowTheirWord(t *testing.T) {
 	saved := mob
 	t.Cleanup(func() { mob = saved })
-	eps := mobileSeriesRefs(12, func(int) {})
+	eps := []mobEpRef{{label: "1"}, {label: "12"}, {label: "第12集 上"}}
 
-	pitch := func(w, h float32, cols int, inner float32) float32 {
-		mob.w, mob.h = w, h
+	for _, scr := range []struct {
+		name string
+		w, h float32
+	}{
+		{"phone upright", 412, 892},
+		{"tablet landscape", 1440, 900},
+	} {
+		mob.w, mob.h = scr.w, scr.h
+		inner := mob.w - 2*mobS(16)
 		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Children(func() {
-				mobileEpGrid(c, "ep", eps, 0, inner, cols, func(int) {})
+			ui.Column(c).Width(inner).Children(func() {
+				mobileEpGrid(c, "ep", eps, 0, inner, func(int) {})
 			})
-		}, int(w), int(h))
+		}, int(scr.w), int(scr.h))
 		tt.Frame()
-		// Single-digit labels are one width, so the boxes' own x is the
-		// cell's: the step between two neighbours is the cell and its gap.
-		var xs []float32
-		for i := 1; i <= 4; i++ {
-			r, ok := tt.Find(strconv.Itoa(i))
-			if !ok {
-				t.Fatalf("%vx%v: cell %d is missing", w, h, i)
-			}
-			xs = append(xs, r.X+r.W/2)
-		}
-		for i := 1; i < len(xs); i++ {
-			if step := xs[i] - xs[i-1]; math.Abs(float64(step-(xs[1]-xs[0]))) > 0.5 {
-				t.Fatalf("%vx%v: cells are not one width: steps %v", w, h, xs)
-			}
-		}
-		return xs[1] - xs[0]
-	}
 
-	const pad, gap = float32(16), float32(8)
-	upright := pitch(360, 800, 4, 360-2*pad)
-	// The panel: three cells at the upright width, then the padding around them.
-	cell := mobileEpCellW(360)
-	land := pitch(800, 360, 3, cell*3+2*gap)
-	if math.Abs(float64(upright-land)) > 0.5 {
-		t.Fatalf("an episode is %v across upright and %v in the landscape panel", upright, land)
+		gap := mobS(8)
+		// The tester finds a label, not the box around it, so a cell's width
+		// is read off the pitch of the run: two cells of a width w sit w+gap
+		// apart centre to centre, and the third is as far again plus whatever
+		// half of the two widths differs.
+		center := func(label string) float32 {
+			r, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("%s: cell %q is missing", scr.name, label)
+			}
+			return r.X + r.W/2
+		}
+		floor, ceil := mobCellBounds(inner)
+		short := center("12") - center("1") - gap
+		if short != floor {
+			t.Fatalf("%s: a one- or two-digit key is %v wide, want the floor %v",
+				scr.name, short, floor)
+		}
+		long := 2*(center("第12集 上")-center("12")-gap) - short
+		if long <= floor || long > ceil {
+			t.Fatalf("%s: a long label is %v wide, want between %v and %v",
+				scr.name, long, floor, ceil)
+		}
+	}
+}
+
+// TestMobileEpisodeCellsStayKeysOnATablet pins the number that was wrong: on a
+// tablet held sideways the panel is cut into lanes of a key, not into shares of
+// the long side, so a row holds four or more one-digit episodes and the panel
+// stays clear of half the screen. This is the case that read as three boxes.
+func TestMobileEpisodeCellsStayKeysOnATablet(t *testing.T) {
+	saved := mob
+	t.Cleanup(func() { mob = saved })
+	mob.w, mob.h = 1440, 900
+
+	gap := mobS(8)
+	inner, panelW := mobileEpPanel(gap)
+	if panelW >= mob.w/2 {
+		t.Fatalf("the landscape panel is %v of %v wide, want under half", panelW, mob.w)
+	}
+	eps := mobileSeriesRefs(24, func(int) {})
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(inner).Children(func() {
+			mobileEpGrid(c, "ep", eps, 0, inner, func(int) {})
+		})
+	}, int(mob.w), int(mob.h))
+	tt.Frame()
+
+	// The keys of the first line: everything at the top row's y.
+	top := map[float32]int{}
+	for i := 1; i <= 8; i++ {
+		r, ok := tt.Find(strconv.Itoa(i))
+		if !ok {
+			t.Fatalf("cell %d is missing", i)
+		}
+		top[r.Y]++
+	}
+	firstLine := 0
+	for _, n := range top {
+		firstLine = max(firstLine, n)
+	}
+	if firstLine < 4 {
+		t.Fatalf("only %d episodes on the first line of %v, want at least 4", firstLine, inner)
+	}
+	if firstLine > 8 {
+		t.Fatalf("%d episodes on the first line of %v, want the panel to hold them", firstLine, inner)
 	}
 }
 
 // TestMobileCellWidthGrowsWithTheWord pins the two bounds of a cell's width: a
-// short label keeps the width the row was cut into -- so a hundred one-digit
-// episodes stay a keypad of equal keys -- a long one takes the room it needs,
-// and one longer than the row stops at the row instead of running past it.
+// short label keeps the floor, a long one takes the room it needs, and one longer
+// than the row stops at the row instead of running past it.
 func TestMobileCellWidthGrowsWithTheWord(t *testing.T) {
 	saved := mob
 	t.Cleanup(func() { mob = saved })

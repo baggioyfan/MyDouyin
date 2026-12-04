@@ -1225,25 +1225,16 @@ func mobileMenuRow(c *ui.Context, key, label string, on bool) ui.Element {
 	})
 }
 
-// mobileEpCellW is how wide one 选集 cell is: four of them, with the sheet's
-// padding and gaps, across the phone's upright width. A landscape panel is
-// sized from it, which is what keeps an episode the same box either way round.
-func mobileEpCellW(upright float32) float32 {
-	return (upright - 2*mobS(16) - 3*mobS(8)) / 4
-}
-
 // mobileEpGrid is 选集 as a grid of cells. A cell is as wide as its own word
-// within the measure of the row (mobCellWidth), so a three-digit episode gets
-// the room it needs while one-digit ones keep the equal width the row was cut
-// into and the list still reads as a keypad rather than a ragged run of boxes.
+// between the bounds of mobCellBounds, so a three-digit episode gets the room it
+// needs while one-digit ones stay keys rather than being padded out to a share
+// of the row -- which on a tablet meant three enormous boxes across the panel.
 // Each cell is a row of the 倍速 menu -- same plate, same height, same radius,
-// same centred type -- since both are lists the player's own bar opens. cols of
-// them across inner, which the caller sizes so that a cell is the same box on a
-// landscape screen as on an upright one.
-func mobileEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, inner float32, cols int, tap func(int)) {
+// same centred type -- since both are lists the player's own bar opens. inner is
+// the measure the run wraps inside; how many fit a line follows from the words.
+func mobileEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, inner float32, tap func(int)) {
 	gap := mobS(8)
-	cols = max(1, cols)
-	cellW := (inner - gap*float32(cols-1)) / float32(cols)
+	lo, hi := mobCellBounds(inner)
 	ui.Row(c.Key(key)).Wrap().Gap(gap).Children(func() {
 		for i := range eps {
 			idx := i
@@ -1253,10 +1244,23 @@ func mobileEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, inner floa
 				label = strconv.Itoa(i + 1)
 			}
 			cell := mobileMenuRow(c, key+"-"+strconv.Itoa(i), label, on).
-				Width(mobCellWidth(c, label, cellW, inner))
+				Width(mobCellWidth(c, label, lo, hi))
 			cell.OnClick(func() { tap(idx) })
 		}
 	})
+}
+
+// mobileEpPanel is the measure of the 选集 panel a landscape player opens: four
+// lanes as wide as a comfortable key, and the panel that holds them and its
+// padding. Four lanes rather than four shares of the screen, because a share of
+// a tablet's long side is a couple of hundred points -- that is what put three
+// oversized boxes on a line -- while a lane of a key is the same box whether the
+// screen is a phone or a tablet. The row of cells inside still wraps on its own
+// words, so a row of one-digit episodes comes out wider than four.
+func mobileEpPanel(gap float32) (inner, panelW float32) {
+	const lanes = 4
+	inner = mobS(mobCellLaneW)*lanes + gap*(lanes-1)
+	return inner, inner + 2*mobS(16)
 }
 
 // mobileSeekLanded reports the second a drag on the bar ended at, when the
@@ -1349,26 +1353,20 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 	// Held sideways, it is a panel down the right edge instead: a sheet that
 	// rises from the foot would take the whole height of a landscape picture,
 	// where a column at the side leaves the video in view while an episode is
-	// picked. Its width follows from the cells rather than from the screen --
-	// three of them, at the size they have upright -- so an episode is the same
-	// box whichever way the phone is held, and the panel is no wider than that.
+	// picked. Its width is cut into four lanes as wide as a comfortable key,
+	// not into four shares of the screen: a share of a tablet's width is a
+	// couple of hundred points, which is what put three oversized boxes on a
+	// line. The cells themselves are as wide as their own word, so the lanes
+	// are a measure to wrap inside rather than a fixed count.
 	side := mob.w > mob.h
 	pad := mobS(16)
 	gap := mobS(8)
-	upright := mob.w
-	if side {
-		upright = mob.h // the width the phone has when it stands up
-	}
-	cellW := mobileEpCellW(upright)
-	cols := 4
 	inner := mob.w - 2*pad
 	panelW := float32(0)
 	panel := ui.Column(c.Key("mob-ep-sheet"))
 	switch {
 	case side:
-		cols = 3
-		inner = cellW*float32(cols) + gap*float32(cols-1)
-		panelW = inner + 2*pad
+		inner, panelW = mobileEpPanel(gap)
 		panel.Absolute().Top(mobS(10)).Right(mobS(10)).Bottom(mobS(10)).Width(panelW)
 	default:
 		panel.Absolute().Left(0).Right(0).Bottom(0).MaxHeight(mob.h * 0.62)
@@ -1468,7 +1466,7 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 				list = list.MaxHeight(mob.h * 0.44)
 			}
 			list.Children(func() {
-				mobileEpGrid(c, "mob-ep", episodes, cur, inner, cols, a.mobilePlayEpisode)
+				mobileEpGrid(c, "mob-ep", episodes, cur, inner, a.mobilePlayEpisode)
 			})
 		})
 }
