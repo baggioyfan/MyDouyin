@@ -46,8 +46,12 @@ class CoreClient(
 ) {
     private val api: HttpUrl = endpoint.apiBaseUrl.trimEnd('/').toHttpUrl()
 
-    /** OkHttp client that signs every request to the core's own host:port. */
+    /**
+     * OkHttp client that signs every request to the core's own host:port. It only talks to the core on
+     * loopback, so it skips the system proxy (a Wi-Fi or VPN proxy cannot reach this device's 127.0.0.1).
+     */
     val http: OkHttpClient = http.newBuilder()
+        .proxy(Proxy.NO_PROXY)
         .addInterceptor { chain ->
             val req = chain.request()
             if (isCoreUrl(req.url) && req.header("Authorization") == null) {
@@ -59,7 +63,7 @@ class CoreClient(
         .build()
 
     private val authImportHttp by lazy {
-        this.http.newBuilder().proxy(Proxy.NO_PROXY).followRedirects(false).build()
+        this.http.newBuilder().followRedirects(false).build()
     }
 
     fun isCoreUrl(url: HttpUrl): Boolean = url.host == api.host && url.port == api.port

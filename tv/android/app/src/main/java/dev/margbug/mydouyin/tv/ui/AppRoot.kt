@@ -3,6 +3,7 @@ package dev.margbug.mydouyin.tv.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -231,7 +233,7 @@ private fun ModePickerOverlay(vm: AppViewModel) {
                             shape = RoundedCornerShape(16.dp),
                         ) {
                             Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                                Box(Modifier.size(28.dp).background(accent, RoundedCornerShape(8.dp)))
+                                Image(painterResource(m.icon), null, Modifier.size(40.dp))
                                 Column {
                                     Text(info.label, style = MaterialTheme.typography.titleSmall, color = TvColors.text)
                                     Text(info.name, style = MaterialTheme.typography.labelSmall, color = TvColors.textDim)

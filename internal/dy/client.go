@@ -36,6 +36,7 @@ const baseQuery = "device_platform=webapp&aid=6383&channel=channel_pc_web&pc_cli
 type Client struct {
 	http         *http.Client
 	signer       *sign.Signer
+	configDir    string
 	login        atomic.Pointer[login] // the cookies, which the app's page renews as it writes
 	cookieSaveMu sync.Mutex
 	savedCookies []byte       // last JSON written to cookies.json, to skip unchanged writes
@@ -198,7 +199,8 @@ type SubtitleTrack struct {
 
 // Quality is a definition a video comes in: 4K, 2K, 1080P, 720P or 540P
 // with its sound. 1080P and below prefer H.264; 4K and 2K allow HEVC MP4
-// because Douyin only serves UHD gears in H.265.
+// because Douyin only serves UHD gears in H.265, and only on a machine that
+// decodes HEVC (#127).
 type Quality struct {
 	Name string
 	URL  string
@@ -635,13 +637,21 @@ type Mix struct {
 
 // New loads the cookies the login step saved; without them the client is anonymous.
 func New() (*Client, error) {
+	dir, err := defaultConfigDir()
+	if err != nil {
+		return nil, err
+	}
 	tr := &http.Transport{}
 	if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
 		tr = dt.Clone()
 	}
+	return NewAt(dir, tr)
+}
+
+func NewAt(configDir string, tr *http.Transport) (*Client, error) {
 	tr.MaxIdleConns = 32
 	tr.MaxIdleConnsPerHost = 16
-	c := &Client{http: &http.Client{Timeout: 60 * time.Second, Transport: tr}, signer: sign.New(ua)}
+	c := &Client{http: &http.Client{Timeout: 60 * time.Second, Transport: tr}, signer: sign.New(ua), configDir: configDir}
 	err := c.ReloadCookies()
 	if errors.Is(err, os.ErrNotExist) {
 		return c, c.anonymous()
@@ -649,18 +659,33 @@ func New() (*Client, error) {
 	return c, err
 }
 
-// cookieFile is where the login's cookies are kept, as the app's page has them.
-func cookieFile() (string, error) {
+func defaultConfigDir() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "Douyin", "cookies.json"), nil
+	return filepath.Join(dir, "Douyin"), nil
+}
+
+// cookieFile is where the login's cookies are kept, as the app's page has them.
+func cookieFile() (string, error) {
+	dir, err := defaultConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "cookies.json"), nil
+}
+
+func (c *Client) cookieFilePath() (string, error) {
+	if c.configDir != "" {
+		return filepath.Join(c.configDir, "cookies.json"), nil
+	}
+	return cookieFile()
 }
 
 // ReloadCookies reads the login's cookies again, as SaveCookies leaves them.
 func (c *Client) ReloadCookies() error {
-	path, err := cookieFile()
+	path, err := c.cookieFilePath()
 	if err != nil {
 		return err
 	}
@@ -854,13 +879,14 @@ func matchQualityClass(w, h int) (qualityClass, bool) {
 // selectable definitions (4K, 2K, 1080P, 720P, 540P). The top play_addr can
 // be 1080p and 100 MB+ for a long video, so 智能 picks the smallest H.264 mp4
 // of at least 540p; dash gears have no audio. 4K and 2K accept muxed H.265 mp4
-// when no H.264 gear exists for that resolution.
+// when no H.264 gear exists for that resolution and hevc says this machine
+// decodes it: without a decoder Windows fails it with 0xc00d5212 (#127).
 func playURL(top addr, gears []struct {
 	Name   string `json:"gear_name"`
 	H265   int    `json:"is_h265"`
 	Format string // "dash" for a picture without its sound
 	Addr   addr   `json:"play_addr"`
-}) (u string, best addr, qs []Quality) {
+}, hevc bool) (u string, best addr, qs []Quality) {
 	find := func(a addr) string {
 		for _, u := range a.URLs {
 			if strings.Contains(u, "aweme/v1/play") {
@@ -897,7 +923,7 @@ func playURL(top addr, gears []struct {
 			if have, exists := h264ByClass[cl.name]; !exists || smaller(g.Addr, have) {
 				h264ByClass[cl.name] = g.Addr
 			}
-		} else if cl.allowH265 && g.Format == "mp4" {
+		} else if hevc && cl.allowH265 && g.Format == "mp4" {
 			if have, exists := h265ByClass[cl.name]; !exists || smaller(g.Addr, have) {
 				h265ByClass[cl.name] = g.Addr
 			}
@@ -1054,7 +1080,7 @@ func videos(list []aweme) []Video {
 			out = append(out, v)
 			continue
 		}
-		play, pa, qs := playURL(a.Video.PlayAddr, a.Video.Gears)
+		play, pa, qs := playURL(a.Video.PlayAddr, a.Video.Gears, media.SupportsHEVCHardware())
 		if play == "" {
 			continue
 		}
@@ -1804,7 +1830,7 @@ func (c *Client) Replies(videoID, commentID string) Pager[Comment] {
 				}
 				break
 			}
-			h, err := guardHeaders(path, c.now())
+			h, err := c.guardHeaders(path, c.now())
 			if err == nil {
 				if b, err = c.call("GET", path, q, "", h); err != nil {
 					return nil, false, err

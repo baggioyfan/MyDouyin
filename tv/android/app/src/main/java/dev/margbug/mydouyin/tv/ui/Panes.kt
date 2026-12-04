@@ -308,7 +308,7 @@ fun SettingsPane(vm: AppViewModel) {
             item { SettingRow("TikTok 地区", s.tiktokRegion) { set { it.copy(tiktokRegion = cycle(listOf("US", "JP", "GB", "SG", "TW", "KR", "DE"), it.tiktokRegion)) } } }
             item { SettingRow("启动时进入", vm.modeInfo(s.defaultMode).label) { set { it.copy(defaultMode = cycle(Mode.entries, it.defaultMode)) } } }
             item { SettingsHeader("账号") }
-            items(Mode.entries, key = { "acct-${it.id}" }) { m ->
+            items(Mode.entries.filter { it != Mode.TVBOX }, key = { "acct-${it.id}" }) { m -> // MyTV has no account
                 val st = vm.auth.modes[m.id]
                 val info = vm.modeInfo(m)
                 val signedIn = st?.signedIn ?: info.signedIn

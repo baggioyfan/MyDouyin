@@ -31,8 +31,9 @@ type adapter interface {
 	Report(ctx context.Context, r ProgressReport) error
 	Interact(ctx context.Context, in Interaction) (PlayActions, error)
 	Danmaku(ctx context.Context, id string, ep, seg int) ([]DanmakuItem, error)
-	// LiveDanmaku sends roomID's bullet comments to send until ctx ends.
-	LiveDanmaku(ctx context.Context, roomID string, send func(DanmakuItem)) error
+	// LiveDanmaku calls connected when profile setup is done, then streams
+	// roomID's bullet comments until ctx ends.
+	LiveDanmaku(ctx context.Context, roomID string, connected func(), send func(DanmakuItem)) error
 	// Image fetches a cover the site guards (Referer, signed HEIC, proxy);
 	// ok false leaves it to the plain fetch.
 	Image(ctx context.Context, rawURL string) (data []byte, contentType string, ok bool, err error)
@@ -97,7 +98,7 @@ func (base) Interact(context.Context, Interaction) (PlayActions, error) {
 func (base) Danmaku(context.Context, string, int, int) ([]DanmakuItem, error) {
 	return nil, ErrUnsupported("该模式没有弹幕")
 }
-func (base) LiveDanmaku(context.Context, string, func(DanmakuItem)) error {
+func (base) LiveDanmaku(context.Context, string, func(), func(DanmakuItem)) error {
 	return ErrUnsupported("该模式没有直播弹幕")
 }
 func (base) Image(context.Context, string) ([]byte, string, bool, error) {
@@ -128,6 +129,18 @@ var modeMeta = map[Mode]ModeInfo{
 	ModeYouTube: {ID: ModeYouTube, Name: "MyYouTube", Label: "YouTube", AccentColor: "#FF0033"},
 	ModeDouyin:  {ID: ModeDouyin, Name: "MyDouyin", Label: "抖音", AccentColor: "#FE2C55", IsVertical: true},
 	ModeTikTok:  {ID: ModeTikTok, Name: "MyTikTok", Label: "TikTok", AccentColor: "#25F4EE", IsVertical: true},
+}
+
+// sessionFiles is where each mode that signs in keeps its login, relative to
+// the config dir (os.UserConfigDir()), as on the desktop. A login listing
+// builds a mode not yet entered only when its file is there.
+var sessionFiles = map[Mode]string{
+	ModeBili:    "Douyin/bilibili-session.json",
+	ModeHongguo: "Douyin/hongguo-session.json",
+	ModeRenren:  "Douyin/renren-session.json",
+	ModeYouTube: "Douyin/youtube-session.json",
+	ModeDouyin:  "Douyin/cookies.json",
+	ModeTikTok:  "TikTok/cookies.json",
 }
 
 // hubSource maps a mode to the hub's source; they share their ids.
@@ -167,15 +180,13 @@ func (l *lazyMode) get(e *env) (adapter, error) {
 	return a, nil
 }
 
-// reset closes the adapter so the next use builds it again, as after a
-// companion import replaced its session files.
+// reset finishes closing the adapter before the next use can rebuild it.
 func (l *lazyMode) reset() {
 	l.mu.Lock()
-	a := l.a
-	l.a = nil
-	l.mu.Unlock()
-	if a != nil {
-		a.Close()
+	defer l.mu.Unlock()
+	if l.a != nil {
+		l.a.Close()
+		l.a = nil
 	}
 }
 

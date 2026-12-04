@@ -90,7 +90,6 @@ func openProxiedVideo(ctx context.Context, original string, release func(), vod 
 }
 
 func openMP4Split(original, base string, release func(), opts StreamOptions, s *mp4Split) *Live {
-	s.route.dropHeadRest()
 	s.active.Store(true)
 	// Let D3D and the sound decoder open together. Both readers share the
 	// proxy cache and we publish the player only after audio has decoded.

@@ -1476,10 +1476,6 @@ func (a *app) tvHandoff(tp *tvPlayer, auto bool) {
 	if auto {
 		tp.releasePlayer()
 		tp.loading, tp.errMsg, tp.status = true, "", "正在交给 "+player.Name+"…"
-	} else if tp.pl.vp != nil && !tp.paused {
-		tp.paused = true
-		a.tvCheckpoint(true)
-		tp.pauseMedia()
 	}
 	gen, res := tp.loadGen, tp.res
 	headers := tp.headers()
@@ -1524,6 +1520,11 @@ func (a *app) tvHandoff(tp *tvPlayer, auto bool) {
 			}
 			t.releaseExtProxy()
 			t.extProxyRelease = release
+			if !auto && current && tp.pl.vp != nil && !tp.paused {
+				tp.paused = true
+				a.tvCheckpoint(true)
+				tp.pauseMedia()
+			}
 			a.toast = "已用 " + player.Name + " 打开"
 			// Leaving MyTV mid-launch bumps loadGen, but the player did open this
 			// address, so the episode is still marked handed and not relaunched.
@@ -2060,6 +2061,7 @@ func (a *app) tvProgress(c *ui.Context, tp *tvPlayer, at, dur time.Duration) {
 	px, _, over := bar.PointerPosition()
 	hot := over || tp.dragging
 	pointer := onOff(tp.dragging, tp.dragAt, frac(px))
+	accent := pal.accent
 	bar.Draw(func(p *ui.Painter, rect ui.Rect) {
 		f := float32(0)
 		switch {
@@ -2078,7 +2080,7 @@ func (a *app) tvProgress(c *ui.Context, tp *tvPlayer, at, dur time.Duration) {
 		if hot && !tp.dragging && pointer > f {
 			p.Fill(ui.Rect{X: rect.X, Y: y, W: rect.W * pointer, H: h}, ui.RGBA(255, 255, 255, 0.5), h/2)
 		}
-		p.Fill(ui.Rect{X: rect.X, Y: y, W: rect.W * f, H: h}, pal.accent, h/2)
+		p.Fill(ui.Rect{X: rect.X, Y: y, W: rect.W * f, H: h}, accent, h/2)
 		if hot {
 			const k = 13
 			p.Fill(ui.Rect{X: rect.X + rect.W*f - k/2, Y: y + h/2 - k/2, W: k, H: k}, white, k/2)
@@ -2513,12 +2515,13 @@ func (a *app) tvVolumeButton(c *ui.Context, tp *tvPlayer) {
 		if sl.Changed() {
 			a.setVolume(v, false)
 		}
+		accent := pal.accent
 		sl.Draw(func(p *ui.Painter, rect ui.Rect) {
 			top, foot := rect.Y+knob/2, rect.Y+rect.H-knob/2
 			x := rect.X + (rect.W-track)/2
 			y := foot - (foot-top)*float32(v)
 			p.Fill(ui.Rect{X: x, Y: top - track/2, W: track, H: foot - top + track}, ui.RGBA(255, 255, 255, 0.2), track/2)
-			p.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, pal.accent, track/2)
+			p.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, accent, track/2)
 			p.Fill(ui.Rect{X: rect.X + (rect.W-knob)/2, Y: y - knob/2, W: knob, H: knob}, white, knob/2)
 		})
 		m := iconButton(c.Key("tv-mute"), onOff(a.muted, iconMuted, iconVolume), 15, vid.text, onOff(a.muted, "取消静音", "静音")).AlignSelf(ui.Center)

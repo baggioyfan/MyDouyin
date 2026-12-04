@@ -3,6 +3,7 @@ package dev.margbug.mydouyin.tv.ui
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -60,6 +61,9 @@ fun WebLoginDialog(vm: AppViewModel) {
                             null
                         }
                         view?.apply {
+                            // AndroidView's default WRAP_CONTENT height makes WebView lay pages out at a 0px
+                            // viewport height (100vh = 0), which pushed Douyin's centered login panel off the top.
+                            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.userAgentString = DESKTOP_CHROME_USER_AGENT
