@@ -1325,8 +1325,8 @@ func (a *app) orbitPopover(c *ui.Context, hw float32, q string, focused bool) {
 	ui.Column(c.Key("orbit-popover")).Width(min(hw, 400)).Margin(12, 0, 0, 0).Padding(8, 6).Radius(14).
 		Background(pal.popover).Border(1, pal.popoverBd).Label("搜索建议").
 		Shadow(0, 20, 48, -8, pal.searchShadow).Children(func() {
-		if showHub {
-			a.hubSearchRows(c, q, func(w string) {
+		if showHub && q == "" {
+			a.hubRecentRows(c, func(w string) {
 				a.query = w
 				a.orbit.hotOpen = false
 				a.search(w)
@@ -1377,6 +1377,9 @@ func (a *app) orbitPopover(c *ui.Context, hw float32, q string, focused bool) {
 					ui.Text(c, count(v)).FontSize(11).TextColor(pal.faint)
 				}
 			})
+		}
+		if showHub {
+			a.hubEverywhereRow(c, q)
 		}
 	})
 }

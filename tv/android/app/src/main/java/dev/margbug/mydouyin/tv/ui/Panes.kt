@@ -124,14 +124,18 @@ fun SearchPane(vm: AppViewModel) {
             }
             if (s.suggest.recent.isNotEmpty()) item { PillButton("清空最近搜索", { vm.deleteRecent("") }) }
         }
-        Box(Modifier.weight(1f).fillMaxHeight()) {
-            when (val r = s.results) {
-                null -> StatusMessage("挑一个词，或者用手机扫码输入")
-                Load.Loading -> StatusMessage("正在搜索「${s.submitted}」…")
-                is Load.Failed -> ErrorPane(vm, r.error) { vm.submitSearch(s.submitted) }
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val submission = s.submission
+            val query = submission?.query ?: s.text.trim()
+            SearchScopeButton(query, submission, vm::submitSearch)
+            if (submission == null) {
+                StatusMessage("挑一个词，或者用手机扫码输入")
+            } else when (val r = submission.load) {
+                Load.Loading -> StatusMessage("正在搜索「${submission.query}」…")
+                is Load.Failed -> ErrorPane(vm, r.error, retry = vm::retrySearch)
                 is Load.Ready -> CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
                     LazyColumn(Modifier.fillMaxSize().focusRestorer(), verticalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(bottom = 120.dp)) {
-                        searchResultItems(vm, s.submitted, r.value)
+                        searchResultItems(vm, submission, r.value)
                     }
                 }
             }
@@ -139,8 +143,16 @@ fun SearchPane(vm: AppViewModel) {
     }
 }
 
-private fun LazyListScope.searchResultItems(vm: AppViewModel, query: String, result: SearchResponse) {
-    item { Text("「$query」的结果", style = MaterialTheme.typography.titleLarge, color = TvColors.text) }
+@Composable
+private fun SearchScopeButton(query: String, submission: SearchSubmission?, submit: (String, Boolean) -> Unit) {
+    if (query.isEmpty()) return
+    val all = submission != null && submission.query == query && submission.mode == null
+    PillButton(if (all) "仅搜索当前模式" else "在所有来源中搜索", { submit(query, !all) })
+}
+
+private fun LazyListScope.searchResultItems(vm: AppViewModel, submission: SearchSubmission, result: SearchResponse) {
+    val scope = submission.mode?.let { vm.modeInfo(it).label } ?: "所有来源"
+    item { Text("「${submission.query}」的结果 · $scope", style = MaterialTheme.typography.titleLarge, color = TvColors.text) }
     items(result.sections, key = { it.source.id }) { section ->
         Column {
             SectionTitle("${section.label} · ${section.items.size}")
@@ -164,10 +176,10 @@ private fun TouchSearchPane(vm: AppViewModel) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val accent = LocalAccent.current
-    fun submit(word: String) {
+    fun submit(word: String, allSources: Boolean = false) {
         if (word.isBlank()) return
         if (word != state.text) vm.setSearchText(word)
-        vm.submitSearch(word)
+        vm.submitSearch(word, allSources)
         keyboard?.hide()
         focus.clearFocus()
     }
@@ -205,11 +217,13 @@ private fun TouchSearchPane(vm: AppViewModel) {
             } else if (state.suggest.suggestions.isNotEmpty()) {
                 item { SearchWords("猜你想搜", state.suggest.suggestions, ::submit) }
             }
-            when (val result = state.results) {
-                null -> Unit
-                Load.Loading -> item { StatusMessage("正在搜索「${state.submitted}」…") }
-                is Load.Failed -> item { ErrorPane(vm, result.error) { vm.submitSearch(state.submitted) } }
-                is Load.Ready -> searchResultItems(vm, state.submitted, result.value)
+            val submission = state.submission
+            val query = state.text.trim().ifEmpty { submission?.query.orEmpty() }
+            if (query.isNotEmpty()) item { SearchScopeButton(query, submission, ::submit) }
+            if (submission != null) when (val result = submission.load) {
+                Load.Loading -> item { StatusMessage("正在搜索「${submission.query}」…") }
+                is Load.Failed -> item { ErrorPane(vm, result.error, retry = vm::retrySearch) }
+                is Load.Ready -> searchResultItems(vm, submission, result.value)
             }
         }
     }

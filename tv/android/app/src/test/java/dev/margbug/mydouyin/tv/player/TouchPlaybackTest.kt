@@ -1,6 +1,8 @@
 package dev.margbug.mydouyin.tv.player
 
 import android.content.ContextWrapper
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayActions
@@ -16,6 +18,17 @@ import org.junit.Test
 class TouchPlaybackTest {
     private fun session(actions: PlayActions = PlayActions(), qualities: List<QualityOption> = emptyList(), live: Boolean = false) =
         PlaySession(sessionId = "s", source = Mode.DOUYIN, id = "1", streamUrl = "", isLive = live, qualities = qualities, actions = actions)
+
+    @Test
+    fun videoFitsBothScreenOrientationsWithoutCropping() {
+        val wide = 16f / 9f
+        val tall = 9f / 16f
+        assertEquals(DpSize(360.dp, 202.5.dp), fittedVideoSize(360.dp, 700.dp, wide))
+        assertEquals(DpSize(360.dp, 640.dp), fittedVideoSize(360.dp, 700.dp, tall))
+        assertEquals(DpSize(640.dp, 360.dp), fittedVideoSize(700.dp, 360.dp, wide))
+        assertEquals(DpSize(202.5.dp, 360.dp), fittedVideoSize(700.dp, 360.dp, tall))
+        assertEquals(DpSize(1920.dp, 1080.dp), fittedVideoSize(1920.dp, 1080.dp, wide))
+    }
 
     @Test
     fun swipeUpAdvancesAndSwipeDownGoesBack() {

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/ui"
 )
 
 // mp4Sound tracks this decoder's errors. The audio mixer's Err is for the
@@ -116,7 +117,7 @@ func openMP4Split(original, base string, release func(), opts StreamOptions, s *
 	l := newLive(vp, release, true, opts)
 	l.split = &splitAudio{mp4: d, p: audio.NewPlayer(d)}
 	l.split.p.SetPreservesPitch(true)
-	l.applyVolumeLocked()
+	vp.SetVolume(l.volumeLocked()) // l is not shared yet
 	return l
 }
 
@@ -137,39 +138,56 @@ func openMP4Sound(original, source string, s *mp4Split) *mp4Sound {
 	return &mp4Sound{AudioDecoder: dec, first: first[:n], original: original, proxy: s}
 }
 
-func (l *Live) restoreMP4AudioLocked() {
+// restoreMP4Audio, from Sync, has Media Foundation play the stream's own
+// sound and picture again once the split ones failed, and reports whether
+// it took old, l's player whose error is oldErr, off l.
+func (l *Live) restoreMP4Audio(old *ui.VideoPlayer, oldErr error) bool {
+	l.mu.Lock()
 	s := l.split
-	if s == nil || s.mp4 == nil || s.mp4.proxy == nil {
-		return
+	if l.vp != old || s == nil || s.mp4 == nil || s.mp4.proxy == nil ||
+		!s.mp4.failed.Load() && !s.mp4.proxy.failed.Load() && audio.Err() == nil && oldErr == nil {
+		l.mu.Unlock()
+		return false
 	}
-	if !s.mp4.failed.Load() && !s.mp4.proxy.failed.Load() && audio.Err() == nil && l.vp.Err() == nil {
-		return
-	}
+	l.mu.Unlock()
 	VideoDiagf("split MP4 restoring native playback")
+	oldPos := old.Position()
 	vp, err := openVideoURL(s.mp4.original)
 	if err != nil {
 		VideoDiagf("split MP4 native playback: %v", err)
-		return
+		return false
+	}
+
+	l.mu.Lock()
+	if l.closed || l.split != s { // closed, or restored by a frame meanwhile
+		l.mu.Unlock()
+		vp.Close()
+		return true
 	}
 	s.mp4.proxy.stopSplit()
-	old := l.vp
 	if !l.hasPending {
-		l.pendingSeek = old.Position()
+		l.pendingSeek = oldPos
 		if l.seeking {
 			l.pendingSeek = l.seekTarget
 		}
 	}
 	l.hasPending = l.pendingSeek > 0
 	l.seeking = l.hasPending
-	l.vp = vp
-	l.split = nil
-	old.Close()
-	s.close()
-	vp.SetLoop(l.loop)
-	vp.SetMuted(l.muted)
-	l.applyVolumeLocked()
-	if !l.paused {
-		vp.SetRate(l.speed)
+	l.vp, l.split = vp, nil
+	l.afterPins = append(l.afterPins, func() {
+		old.Close()
+		s.close()
+	})
+	loop, muted, paused, speed := l.loop, l.muted, l.paused, l.speed
+	vol := l.volumeLocked()
+	l.unlockPinned()
+	defer l.unpin()
+	vp.SetLoop(loop)
+	vp.SetMuted(muted)
+	vp.SetVolume(vol)
+	if !paused {
+		vp.SetRate(speed)
 		vp.Play()
 	}
+	return true
 }

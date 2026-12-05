@@ -104,6 +104,30 @@ class RemoteMachineTest {
     }
 
     @Test
+    fun clickingVideoTogglesPlaybackAndClickingOutsideControlsDismissesThem() {
+        val long = Driver(RemoteState.LongPlayer(false, RemoteState.DetailSheet))
+        long.intent(UiIntent.PlayerSurfaceClick).tap(MENU).intent(UiIntent.PlayerSurfaceClick)
+        assertEquals(LongPhase.Playing, (long.state as RemoteState.LongPlayer).phase)
+        assertEquals(listOf(Effect.TogglePlayPause), long.effects)
+
+        val shorts = Driver(RemoteState.ShortFeed(RemoteState.BrowseContent))
+        shorts.intent(UiIntent.PlayerSurfaceClick).tap(MENU).intent(UiIntent.OpenPlaybackOptions)
+        shorts.intent(UiIntent.PlayerSurfaceClick)
+        assertEquals(ShortPhase.FEED_PLAYING, (shorts.state as RemoteState.ShortFeed).phase)
+        assertEquals(listOf(Effect.TogglePlayPause), shorts.effects)
+    }
+
+    @Test
+    fun clickingLiveVideoOpensChannelListAndClickingOutsideDismissesIt() {
+        val live = Driver(RemoteState.LongPlayer(true, RemoteState.BrowseContent))
+        live.intent(UiIntent.PlayerSurfaceClick)
+        assertEquals(LongPhase.ChannelList, (live.state as RemoteState.LongPlayer).phase)
+        live.intent(UiIntent.PlayerSurfaceClick)
+        assertEquals(LongPhase.Playing, (live.state as RemoteState.LongPlayer).phase)
+        assertTrue(live.effects.isEmpty())
+    }
+
+    @Test
     fun heldOkOpensDrawerAndDrawerKeysStayWithCompose() {
         val d = Driver(RemoteState.LongPlayer(false, RemoteState.BrowseContent)).down(OK).down(OK, repeat = 1).up(OK)
         assertEquals(LongPhase.BottomDrawer, (d.state as RemoteState.LongPlayer).phase)

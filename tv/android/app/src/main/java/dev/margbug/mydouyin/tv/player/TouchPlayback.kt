@@ -1,5 +1,8 @@
 package dev.margbug.mydouyin.tv.player
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -45,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -66,24 +71,33 @@ import kotlin.math.roundToLong
 
 @OptIn(UnstableApi::class)
 @Composable
-internal fun TouchPlayerSurface(pb: PlaybackController, modifier: Modifier, crop: Boolean = false) {
+internal fun TouchPlayerSurface(pb: PlaybackController, modifier: Modifier) {
     AndroidView(
         factory = { context -> PlayerView(context).apply {
             useController = false
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
             setEnableComposeSurfaceSyncWorkaround(true)
         } },
         modifier = modifier,
         onRelease = { it.player = null },
-        update = { view ->
-            view.resizeMode = if (crop) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-            view.player = pb.player
-        },
+        update = { it.player = pb.player },
     )
 }
 
 @Composable
-internal fun TouchPlayerHeader(title: String, modifier: Modifier, onBack: () -> Unit) {
+internal fun TouchPlayerHeader(title: String, visible: Boolean, modifier: Modifier, onBack: () -> Unit) {
+    val activity = LocalActivity.current
+    DisposableEffect(activity) {
+        val previous = activity?.requestedOrientation
+        onDispose {
+            if (activity != null && previous != null && activity.requestedOrientation != previous) {
+                activity.requestedOrientation = previous
+            }
+        }
+    }
+    if (!visible) return
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Row(
         modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
@@ -93,8 +107,16 @@ internal fun TouchPlayerHeader(title: String, modifier: Modifier, onBack: () -> 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PillButton("‹ 返回", onBack)
-        if (title.isNotEmpty()) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.weight(1f)) {
+            if (title.isNotEmpty()) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (activity != null) {
+            PillButton(if (landscape) "竖屏" else "横屏", {
+                activity.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            })
         }
     }
 }

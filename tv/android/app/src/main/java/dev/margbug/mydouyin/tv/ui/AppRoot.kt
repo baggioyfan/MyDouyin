@@ -211,7 +211,7 @@ private fun ModePickerOverlay(vm: AppViewModel) {
     val isTv = LocalIsTv.current
     OverlayFrame(Color(0xE6000000), { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }) {
         Column(
-            modifier = if (isTv) Modifier else Modifier.pointerInput(Unit) { detectTapGestures {} },
+            modifier = Modifier.pointerInput(Unit) { detectTapGestures {} },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("切换模式", style = MaterialTheme.typography.headlineSmall, color = TvColors.text)
@@ -267,9 +267,9 @@ private fun ModePickerOverlay(vm: AppViewModel) {
 private fun OverlayFrame(color: Color, onClose: () -> Unit, content: @Composable () -> Unit) {
     val isTv = LocalIsTv.current
     Box(Modifier.fillMaxSize().background(color), contentAlignment = Alignment.Center) {
-        if (!isTv) {
-            Box(Modifier.matchParentSize().pointerInput(onClose) { detectTapGestures { onClose() } })
-        }
+        val backdrop = Modifier.matchParentSize()
+        if (isTv) Box(backdrop.tvPointerClick(onClick = onClose))
+        else Box(backdrop.pointerInput(onClose) { detectTapGestures { onClose() } })
         Box(if (isTv) Modifier else Modifier.safeDrawingPadding().padding(16.dp), contentAlignment = Alignment.Center) {
             content()
         }
@@ -283,7 +283,8 @@ private fun ModalFrame(title: String, onClose: () -> Unit, content: @Composable 
     OverlayFrame(Color(0xEB000000), onClose) {
         Column(
             Modifier.width(620.dp).background(TvColors.surface, RoundedCornerShape(20.dp))
-                .then(if (isTv) Modifier else Modifier.pointerInput(Unit) { detectTapGestures {} }.verticalScroll(rememberScrollState()))
+                .pointerInput(Unit) { detectTapGestures {} }
+                .then(if (isTv) Modifier else Modifier.verticalScroll(rememberScrollState()))
                 .padding(if (isTv) 28.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),

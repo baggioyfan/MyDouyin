@@ -183,7 +183,7 @@ var speeds = []float64{3, 2.5, 2, 1.75, 1.5, 1.25, 1, 0.75}
 
 const (
 	ahead               = 2 // fetch another page before reaching the end of the list
-	maxEmptySkipBatches = 4 // consecutive all-live batches before auto-refetch pauses
+	maxEmptySkipBatches = 4 // consecutive batches all skipped (live rooms, ads) before auto-refetch pauses
 )
 
 // page is a list of videos: the picks (精选) or the recommend feed at the
@@ -201,7 +201,7 @@ type page struct {
 	gridList     ui.ListState
 	idx          int
 	fetching     bool
-	emptyBatches int  // consecutive upstream batches emptied by skipLive
+	emptyBatches int  // consecutive upstream batches emptied by what the page skips
 	gen          int  // counts refreshes: a page fetched before one is dropped
 	done         bool // next returned its last page
 	msg          string
@@ -352,6 +352,8 @@ type app struct {
 	sugSeq int  // the search box's changes, the last of which a suggestion waits for
 	dms    *dms // the direct messages open beside the page, or nil
 
+	mentionSeq int // invalidates a pending mention lookup on another click or navigation
+
 	speed          float64     // 1 as recorded
 	speedStep      float64     // 调速步进, one of speedSteps; 0 for the default
 	keys           keyBindings // every action's keys (shortcuts.go); zero for the defaults
@@ -362,6 +364,7 @@ type app struct {
 	fwd            forward       // → held down (shortcuts.go)
 	autoNext       bool          // 连播: the next video once one ends, rather than again
 	skipLive       bool          // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
+	skipAds        bool          // 跳过广告带货: skip Douyin's ads in 推荐 (#183)
 	loudnessNorm   bool          // 音量均衡: level every stream's loudness
 	comp           companionSvc  // 客厅伴侣服务 (companion.go)
 	dmOff          bool          // bullet comments hidden
@@ -577,6 +580,8 @@ type app struct {
 	acctBack *string // the account to go back to if the login shown to add or switch closes without one
 	acctBusy bool    // the client's login is being read or changed
 	acctGen  int     // counts the accounts used: what one before asked for lands nowhere
+
+	feedSeen map[string][]string // per account session, the IDs 推荐 showed (feed_seen.go); nil until read
 }
 
 // notes is the notifications, loaded a page at a time.
@@ -1313,7 +1318,8 @@ func (a *app) sendBullet(s *slot) {
 }
 
 // setPip opens 小窗, which plays the current video over other windows, or
-// closes it; the main window shows the video's cover meanwhile.
+// closes it; the main window shows the video's cover meanwhile, minimized
+// out of the way as 小窗 opens (#177): leavePip brings it back.
 func (a *app) setPip(on bool) {
 	if on == a.pipOn {
 		return
@@ -1350,9 +1356,26 @@ func (a *app) setPip(on bool) {
 		if a.pip == w { // closed from its own window
 			a.pipVideo.hide()
 			a.pip, a.pipOn = nil, false
+			a.showMain()
 			a.redraw()
 		}
 	})
+	a.win.Minimize()
+}
+
+// leavePip, from 小窗's 回到主窗口 and Escape, plays the video in the main
+// window again, brought back from where setPip minimized it.
+func (a *app) leavePip() {
+	a.setPip(false)
+	a.showMain()
+}
+
+// showMain brings the main window back up, minimized or not.
+func (a *app) showMain() {
+	if a.win != nil {
+		a.win.Restore()
+		a.win.Focus()
+	}
 }
 
 // syncAlwaysOnTop applies the main window's always-on-top state without
@@ -2242,13 +2265,43 @@ func (a *app) skipsLive(p *page) bool {
 	return a.skipLive && p != nil && !p.isLiveOnly()
 }
 
+// skipsAds reports whether Douyin's ads should be filtered out of p: 推荐's
+// list, and a page playing over it. An author's videos, a search's and a
+// video opened by itself show what they are.
+func (a *app) skipsAds(p *page) bool {
+	return a.skipAds && p != nil && a.feed != nil && (p == a.feed || p.from == a.feed)
+}
+
+// skips reports whether p leaves v out of its list.
+func (a *app) skips(p *page, v dy.Video) bool {
+	return (v.Live != nil && a.skipsLive(p)) || (v.Ad && a.skipsAds(p))
+}
+
+// filters reports whether p leaves anything out, which can empty a batch:
+// 推荐 always leaves out what it showed before (feed_seen.go).
+func (a *app) filters(p *page) bool {
+	return a.skipsLive(p) || a.skipsAds(p) || (p != nil && p == a.feed)
+}
+
 // setSkipLive enables or disables automatic skipping of live rooms across mixed
 // video feeds while leaving dedicated live tabs untouched.
 func (a *app) setSkipLive(on bool) {
 	a.skipLive = on
-	if !on {
-		return
+	if on {
+		a.pruneSkipped()
 	}
+}
+
+// setSkipAds enables or disables skipping the ads in 推荐.
+func (a *app) setSkipAds(on bool) {
+	a.skipAds = on
+	if on {
+		a.pruneSkipped()
+	}
+}
+
+// pruneSkipped takes what the pages now skip out of the lists already loaded.
+func (a *app) pruneSkipped() {
 	var cur *page
 	if len(a.pages) > 0 {
 		cur = a.cur()
@@ -2266,15 +2319,15 @@ func (a *app) setSkipLive(on bool) {
 		if p.from != nil {
 			prune(p.from)
 		}
-		if !a.skipsLive(p) {
+		if !a.filters(p) {
 			return
 		}
-		oldCurWasLive := p.idx >= 0 && p.idx < len(p.list) && p.list[p.idx].v.Live != nil
+		oldCurSkipped := p.idx >= 0 && p.idx < len(p.list) && a.skips(p, p.list[p.idx].v)
 		removedBefore := 0
 		pruned := 0
 		kept := p.list[:0]
 		for i, s := range p.list {
-			if s.v.Live != nil {
+			if a.skips(p, s.v) {
 				a.release(s)
 				if i < p.idx {
 					removedBefore++
@@ -2313,7 +2366,7 @@ func (a *app) setSkipLive(on bool) {
 			orbitTouched = true
 		}
 		if p == cur {
-			if oldCurWasLive {
+			if oldCurSkipped {
 				a.sheet = nil
 				a.paused = false
 				a.slide = nil
@@ -2386,7 +2439,7 @@ func (a *app) more(p *page) {
 	if p.from != nil {
 		p = p.from
 	}
-	if p.fetching || p.done || (a.skipsLive(p) && p.emptyBatches >= maxEmptySkipBatches) {
+	if p.fetching || p.done || (a.filters(p) && p.emptyBatches >= maxEmptySkipBatches) {
 		return
 	}
 	p.fetching = true
@@ -2424,9 +2477,17 @@ func (a *app) more(p *page) {
 					existing[s.v.ID] = true
 				}
 			}
-			added := 0
+			isFeed := p == a.feed
+			if isFeed {
+				for _, id := range a.shownInFeed() {
+					existing[id] = true
+				}
+			}
+			added, skipped := 0, 0
+			var shown []string
 			for _, v := range vs {
-				if a.skipsLive(p) && v.Live != nil {
+				if a.skips(p, v) {
+					skipped++
 					continue
 				}
 				if v.ID != "" && existing[v.ID] {
@@ -2437,9 +2498,15 @@ func (a *app) more(p *page) {
 					if p == a.picks {
 						a.picksIDs.Store(v.ID, struct{}{})
 					}
+					if isFeed && v.Live == nil { // a live room goes on, and may well be worth showing again
+						shown = append(shown, v.ID)
+					}
 				}
 				p.list = append(p.list, &slot{v: v})
 				added++
+			}
+			if len(shown) > 0 {
+				a.keepShownInFeed(shown)
 			}
 			if added > 0 {
 				p.emptyBatches = 0
@@ -2449,10 +2516,18 @@ func (a *app) more(p *page) {
 			if len(a.pages) > 0 {
 				c = a.cur()
 			}
-			if added == 0 && !p.done && a.skipsLive(p) && p.emptyBatches < maxEmptySkipBatches {
+			if added == 0 && !p.done && a.filters(p) && p.emptyBatches < maxEmptySkipBatches {
 				p.emptyBatches++
 				if p.emptyBatches == maxEmptySkipBatches {
-					p.msg = "接连几批都是直播，已先停下。再点一次左侧栏可刷新"
+					what := "看过的视频"
+					switch {
+					case skipped == 0 && isFeed:
+					case a.skipsAds(p):
+						what = onOff(a.skipsLive(p), "直播和广告", "广告")
+					default:
+						what = "直播"
+					}
+					p.msg = "接连几批都是" + what + "，已先停下。再点一次左侧栏可刷新"
 				}
 				if p.emptyBatches < maxEmptySkipBatches && (c == p || (c != nil && c.from == p) || (c != nil && a.isHome(c) && p == a.orbitSourcePage(a.orbit.source))) {
 					a.more(p)
@@ -2535,6 +2610,7 @@ func (a *app) hold(s *slot) {
 
 // open preserves the current video while browsing a child page.
 func (a *app) open(p *page) {
+	a.mentionSeq++
 	old := a.cur()
 	old.paused = a.paused
 	if old.plays() && old.idx < len(old.list) {
@@ -2560,6 +2636,7 @@ func picksPage(c *dy.Client, title string, id int) *page {
 // shown; pressed with pages over it, r alone; r shown already, it is
 // refreshed, as Douyin's sidebar does pressed again; the dock does the same.
 func (a *app) root(r *page) {
+	a.mentionSeq++
 	a.mineFrom = nil
 	if r == a.follow || r == a.ttFollow { // who is followed may have changed elsewhere
 		a.refreshMe()
@@ -2704,6 +2781,7 @@ func (a *app) loadAccount() {
 // back closes the page on top and goes on with the one under it.
 // A grid page playing goes back to its covers first.
 func (a *app) back() {
+	a.mentionSeq++
 	if p := a.cur(); p.grid && p.playing {
 		p.paused = a.paused
 		if p.idx < len(p.list) {
@@ -3473,8 +3551,8 @@ func (a *app) followWhileMinimized(w *mygo.Window) {
 }
 
 // followVideo does for the video showing what its stage does each frame:
-// where it plays, which keeps a stream's sound with its picture, and in the
-// feed 连播 once it looped. Hongguo's Source Reader and TVBox play their
+// where it plays, which keeps a stream's sound with its picture, in the
+// feed 连播 once it looped, and in 红果 the next episode once one ended. Hongguo's Source Reader and TVBox play their
 // sound apart too.
 func (a *app) followVideo() {
 	follow := func(vp videoPlayer) {
@@ -3486,6 +3564,7 @@ func (a *app) followVideo() {
 	case a.hgPlaying():
 		if hp := a.hg.player; hp != nil {
 			follow(hp.pl.vp)
+			a.hgTick(hp, hp.at(), hp.duration()) // 下一集 as one ends, with 小窗 playing it (#177)
 		}
 	case a.tvPlaying():
 		if tp := a.tv.player; tp != nil {

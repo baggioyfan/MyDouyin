@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +29,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -63,6 +63,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -71,6 +73,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -98,12 +102,19 @@ import dev.margbug.mydouyin.tv.ui.LocalIsTv
 import dev.margbug.mydouyin.tv.ui.PillButton
 import dev.margbug.mydouyin.tv.ui.StatusMessage
 import dev.margbug.mydouyin.tv.ui.formatTime
+import dev.margbug.mydouyin.tv.ui.tvPointerClick
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import kotlinx.coroutines.delay
 
 private val SIDE_PANEL = 320.dp
+
+internal fun fittedVideoSize(maxWidth: Dp, maxHeight: Dp, videoAspect: Float): DpSize {
+    val aspect = videoAspect.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
+    val width = minOf(maxWidth, maxHeight * aspect)
+    return DpSize(width, minOf(maxHeight, width / aspect))
+}
 
 /** Hardware-decoded video on a SurfaceView; Compose overlays draw above its hole. */
 @Composable
@@ -183,11 +194,11 @@ fun SubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifi
     }
 }
 
-/** Chrome is shown on any key and hides 4 s later while playing. */
+/** Chrome is shown on key or pointer input and hides 4 s later while playing. */
 @Composable
 private fun rememberChromeVisible(vm: AppViewModel, pinned: Boolean): Boolean {
     var visible by remember { mutableStateOf(true) }
-    LaunchedEffect(vm.playerKeyTick, pinned, vm.playback.isPlaying) {
+    LaunchedEffect(vm.playerInputTick, pinned, vm.playback.isPlaying) {
         visible = true
         if (!pinned && vm.playback.isPlaying) {
             delay(4_000)
@@ -196,6 +207,24 @@ private fun rememberChromeVisible(vm: AppViewModel, pinned: Boolean): Boolean {
     }
     return visible
 }
+
+@Composable
+private fun Modifier.playerPointerInput(vm: AppViewModel): Modifier = pointerInput(vm) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent()
+            if ((event.type == PointerEventType.Enter || event.type == PointerEventType.Move) &&
+                event.changes.any { it.type == PointerType.Mouse }
+            ) vm.showPlayerChrome()
+        }
+    }
+}.tvPointerClick(
+    onClick = {
+        vm.showPlayerChrome()
+        vm.intent(UiIntent.PlayerSurfaceClick)
+    },
+    onLongClick = { vm.onKey(KeyInput(RemoteKey.MENU)) },
+)
 
 // ------------------------------------------------------------------ long video
 
@@ -209,8 +238,8 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     val session = pb.session
     val root = remember { FocusRequester() }
     val phase = state.phase
-    Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable()) {
-        PlayerSurface(pb, Modifier.align(Alignment.Center).fillMaxHeight().aspectRatio(pb.videoAspect.coerceIn(0.3f, 3f), matchHeightConstraintsFirst = true))
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable().playerPointerInput(vm)) {
+        PlayerSurface(pb, Modifier.align(Alignment.Center).size(fittedVideoSize(maxWidth, maxHeight, pb.videoAspect)))
         DanmakuLayer(pb, vm.settings, state.live, Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV))
         SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).padding(bottom = if (phase == LongPhase.BottomDrawer) 230.dp else 64.dp, start = 96.dp, end = 96.dp))
         if (session == null) {
@@ -259,7 +288,7 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
     var activeTab by rememberSaveable { mutableStateOf<DrawerTab?>(null) }
     var lock by rememberSaveable { mutableStateOf(TouchLock.OPEN) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        TouchPlayerSurface(pb, Modifier.matchParentSize())
+        TouchPlayerSurface(pb, Modifier.matchParentSize().safeDrawingPadding())
         DanmakuLayer(pb, vm.settings, state.live, Modifier.align(Alignment.TopCenter))
         SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()
             .padding(bottom = if (showPanel) 180.dp else if (chrome) 132.dp else 16.dp, start = 16.dp, end = 16.dp))
@@ -282,9 +311,8 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 }
             }
         }
-        if ((chrome || showPanel || session == null) && !lock.locked) {
-            TouchPlayerHeader(session?.title.orEmpty(), Modifier.align(Alignment.TopCenter)) { vm.onKey(KeyInput(RemoteKey.BACK)) }
-        }
+        TouchPlayerHeader(session?.title.orEmpty(), (chrome || showPanel || session == null) && !lock.locked,
+            Modifier.align(Alignment.TopCenter)) { vm.onKey(KeyInput(RemoteKey.BACK)) }
         TouchLockLayer(lock, controlsShown = chrome && !showPanel && session != null) { next ->
             if (next.locked != lock.locked) chrome = !next.locked
             lock = next
@@ -364,15 +392,15 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
             }
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 if (s.isLive) {
-                    KeyHint("OK / ↑", "频道列表")
+                    KeyHint("OK / ↑", "频道列表") { vm.onKey(KeyInput(RemoteKey.UP)) }
                     KeyHint("CH±", "换台")
-                    KeyHint("↓ / 菜单", "播放设置")
+                    KeyHint("↓ / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
                 } else {
                     KeyHint("← →", "快退快进 · 按住加速")
-                    KeyHint("OK", if (pb.isPlaying) "暂停" else "继续播放")
+                    KeyHint("OK", if (pb.isPlaying) "暂停" else "继续播放") { vm.onKey(KeyInput(RemoteKey.PLAY_PAUSE)) }
                     if (s.episodes.size > 1) KeyHint("↑ ↓", "上下集")
                     else if ((vm.playbackQueue?.cards?.size ?: 0) > 1) KeyHint("↑ ↓", "切换视频")
-                    KeyHint("长按 OK / 菜单", "播放设置")
+                    KeyHint("长按 OK / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
                 }
             }
         }
@@ -527,7 +555,7 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
     val root = remember { FocusRequester() }
     var cleanScreen by remember { mutableStateOf(false) }
     val coverUrl = card?.let { LocalCoverUrl.current(it) } ?: session?.cover.orEmpty()
-    Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable()) {
+    Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(root).focusable().playerPointerInput(vm)) {
         if (!vm.settings.oledPureBlack && coverUrl.isNotEmpty()) {
             Cover(coverUrl, Modifier.fillMaxSize().blur(48.dp), alpha = 0.32f)
             Box(Modifier.fillMaxSize().background(Color(0x66000000)))
@@ -611,10 +639,11 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             Cover(coverUrl, Modifier.matchParentSize().blur(48.dp), alpha = 0.32f)
             Box(Modifier.matchParentSize().background(Color(0x66000000)))
         }
-        val aspect = pb.videoAspect.coerceIn(0.4f, 2.4f)
-        val width = minOf(maxWidth, maxHeight * aspect)
-        val stage = if (portrait) Modifier.matchParentSize() else Modifier.align(Alignment.Center).width(width).height(width / aspect)
-        ShortVideoStage(vm, coverUrl, stage, crop = portrait, raisedSubtitles = showControls)
+        BoxWithConstraints(Modifier.matchParentSize().safeDrawingPadding()) {
+            val stage = if (portrait) Modifier.matchParentSize()
+            else Modifier.align(Alignment.Center).size(fittedVideoSize(maxWidth, maxHeight, pb.videoAspect))
+            ShortVideoStage(vm, coverUrl, stage, raisedSubtitles = showControls)
+        }
         if (state.phase == ShortPhase.FEED_PLAYING && vm.remote is RemoteState.ShortFeed && !lock.locked) {
             Box(Modifier.matchParentSize().shortFeedTouchGestures(
                 pb, session?.sessionId,
@@ -672,9 +701,8 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 }
             }
         }
-        if ((showControls || drawer || options || session == null) && !lock.locked) {
-            TouchPlayerHeader("", Modifier.align(Alignment.TopCenter)) { vm.onKey(KeyInput(RemoteKey.BACK)) }
-        }
+        TouchPlayerHeader("", (showControls || drawer || options || session == null) && !lock.locked,
+            Modifier.align(Alignment.TopCenter)) { vm.onKey(KeyInput(RemoteKey.BACK)) }
         TouchLockLayer(lock, controlsShown = showControls && session != null) { next ->
             if (next.locked != lock.locked) chrome = !next.locked
             lock = next
@@ -687,7 +715,6 @@ private fun ShortVideoStage(
     vm: AppViewModel,
     coverUrl: String,
     modifier: Modifier,
-    crop: Boolean = false,
     raisedSubtitles: Boolean = false,
 ) {
     val isTv = LocalIsTv.current
@@ -695,7 +722,7 @@ private fun ShortVideoStage(
     val session = pb.session
     val card = vm.playbackQueue?.current
     Box(modifier) {
-        if (isTv) PlayerSurface(pb, Modifier.fillMaxSize()) else TouchPlayerSurface(pb, Modifier.matchParentSize(), crop)
+        if (isTv) PlayerSurface(pb, Modifier.fillMaxSize()) else TouchPlayerSurface(pb, Modifier.matchParentSize())
         val danmakuInset = if (isTv) TvDims.overscanV else 0.dp
         DanmakuLayer(pb, vm.settings, session?.isLive == true, Modifier.align(Alignment.TopCenter).padding(top = danmakuInset))
         val subtitleInset = if (isTv) 56.dp else if (raisedSubtitles) 144.dp else 24.dp
@@ -737,8 +764,8 @@ private fun InfoPanel(vm: AppViewModel, s: PlaySession?, buttons: List<DockButto
                 s != null && s.episodes.size > 1 -> "选集"
                 s?.source == Mode.TIKTOK -> "双语文案"
                 else -> "评论"
-            })
-            KeyHint("← / 菜单", buttons.joinToString(" ") { it.label })
+            }) { vm.onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP)) }
+            KeyHint("← / 菜单", buttons.joinToString(" ") { it.label }) { vm.onKey(KeyInput(RemoteKey.MENU)) }
         }
     }
 }

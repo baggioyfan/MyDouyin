@@ -125,8 +125,13 @@ data class SearchUi(
     val t9Digits: String = "",
     val layout: KeyboardLayout = KeyboardLayout.T9,
     val suggest: SuggestResponse = SuggestResponse(),
-    val results: Load<SearchResponse>? = null,
-    val submitted: String = "",
+    val submission: SearchSubmission? = null,
+)
+
+data class SearchSubmission(
+    val query: String,
+    val mode: Mode?,
+    val load: Load<SearchResponse> = Load.Loading,
 )
 
 data class LoginUi(val mode: Mode, val start: Load<QrStart> = Load.Loading, val message: String = "", val retry: Boolean = false)
@@ -280,15 +285,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- remote control
 
-    /** Bumped by every key while a player is up, so its chrome can show and auto-hide. */
-    var playerKeyTick by mutableIntStateOf(0)
+    var playerInputTick by mutableIntStateOf(0)
         private set
+
+    fun showPlayerChrome() {
+        playerInputTick++
+    }
 
     /** Feeds one key into the state machine; false hands it to Compose focus. */
     fun onKey(input: KeyInput): Boolean {
         if (restoreFocusKey == FOCUS_FIRST) restoreFocusKey = null
         if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && remote == RemoteState.BrowseContent && backInsidePage()) return true
-        if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) playerKeyTick++
+        if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) showPlayerChrome()
         return apply(RemoteMachine.onKey(remote, input))
     }
 
@@ -352,6 +360,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (event) {
             is CoreEvent.RemoteSearch -> {
                 leaveOverlays()
+                setSearchText(event.query.trim())
                 showPage(Page.SEARCH)
                 submitSearch(event.query)
                 _focus.tryEmit(Effect.FocusContent)
@@ -451,6 +460,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectMode(m: Mode) {
+        if (m != mode) {
+            searchJob?.cancel()
+            suggestJob?.cancel()
+            search = search.copy(suggest = SuggestResponse(), submission = null)
+        }
         if (m != mode || channels !is Load.Ready) {
             mode = m
             hero = null
@@ -879,14 +893,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var suggestJob: Job? = null
+    private var searchJob: Job? = null
 
     private fun loadSuggest() {
         val c = client ?: return
         val q = search.text
+        val currentMode = mode
         suggestJob?.cancel()
         suggestJob = viewModelScope.launch {
             delay(250)
-            runCatching { c.suggest(q) }.onSuccess { search = search.copy(suggest = it) }
+            runCatching { c.suggest(q, currentMode) }.onSuccess {
+                ensureActive()
+                search = search.copy(suggest = it)
+            }
         }
     }
 
@@ -897,14 +916,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return if (s.layout == KeyboardLayout.T9 && s.t9Digits.isNotEmpty()) pool.filter { T9.matches(s.t9Digits, it) } else pool
     }
 
-    fun submitSearch(query: String) {
+    fun submitSearch(query: String, allSources: Boolean = false) {
         val q = query.trim()
         if (q.isEmpty()) return
+        runSearch(SearchSubmission(q, if (allSources) null else mode))
+    }
+
+    fun retrySearch() {
+        search.submission?.let { runSearch(it.copy(load = Load.Loading)) }
+    }
+
+    private fun runSearch(submission: SearchSubmission) {
         val c = client ?: return
-        search = search.copy(submitted = q, results = Load.Loading)
-        viewModelScope.launch {
-            val r = runCatching { c.search(q) }
-            if (search.submitted == q) search = search.copy(results = r.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) }))
+        searchJob?.cancel()
+        search = search.copy(submission = submission)
+        searchJob = viewModelScope.launch {
+            val result = runCatching { c.search(submission.query, submission.mode) }
+            ensureActive()
+            val load = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
+            search = search.copy(submission = submission.copy(load = load))
             loadSuggest()
         }
     }

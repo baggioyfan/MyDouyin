@@ -25,7 +25,13 @@ import (
 )
 
 const (
+	// ytWebOriginURL is where the hidden page is, for BotGuard: a page of
+	// another origin gets YouTube's GenerateIT answering an empty
+	// integrityToken (#191). The page is ytWebPageHTML served there by the
+	// WebView itself, never fetched, as the WebView only takes the system's
+	// proxy and not the one set in the app.
 	ytWebOriginURL    = "https://www.youtube.com/robots.txt"
+	ytWebPageHTML     = "<!doctype html><title>YouTube</title>"
 	ytWebIdleInYT     = 15 * time.Minute
 	ytWebIdleAway     = 15 * time.Second
 	ytJSCacheMaxFiles = 4
@@ -229,14 +235,12 @@ func (w *ytWeb) open() error {
 	if runtime.GOOS == "darwin" {
 		pageOpts.UserAgentSuffix = safariUA
 	}
-	v, err := w.a.win.NewWebView(mygo.WebViewOptions{
-		URL:  ytWebOriginURL,
-		Page: pageOpts,
-	})
+	v, err := w.a.win.NewWebView(mygo.WebViewOptions{Page: pageOpts})
 	if err != nil {
 		return err
 	}
 	v.Page().SetAudioMuted(true)
+	v.Page().LoadHTML(ytWebPageHTML, ytWebOriginURL)
 	w.v = v
 	return nil
 }
@@ -324,8 +328,9 @@ func (w *ytWeb) ensurePage(ctx context.Context) (*mygo.Page, error) {
 
 	start := time.Now()
 	for {
-		// A new WebView's about:blank is already complete: wait for robots.txt
-		// to commit, or the signer and BotGuard land in a window it replaces.
+		// A new WebView's about:blank is already complete: wait for
+		// ytWebPageHTML to commit, or the signer and BotGuard land in a
+		// window it replaces.
 		w.opMu.Lock()
 		if w.lastPage == p && w.pageReady {
 			w.opMu.Unlock()
@@ -340,14 +345,8 @@ func (w *ytWeb) ensurePage(ctx context.Context) (*mygo.Page, error) {
 			return p, nil
 		}
 		if time.Since(start) > 4*time.Second {
-			// Even if robots.txt is blocked without system proxy, a loaded JS context can still execute.
-			if _, e2 := p.EvalContext(ctx, `return "ok"`); e2 == nil {
-				if w.lastPage == p {
-					w.pageReady = true
-				}
-				w.opMu.Unlock()
-				return p, nil
-			}
+			// Signing on a page of another origin would only end in an
+			// empty integrityToken.
 			w.opMu.Unlock()
 			return nil, errors.New("YouTube 后台签名环境初始化超时")
 		}

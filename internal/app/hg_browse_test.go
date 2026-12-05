@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/hg"
+	"douyin/internal/hub"
 )
 
 type stubHGService struct {
@@ -635,6 +636,44 @@ func TestHGFilterPanelReloadAndDropStaleGen(t *testing.T) {
 	}
 	if len(a.hg.filterResult.items) != 1 || a.hg.filterResult.items[0].ID != "new" || tt.HasText("过期古装剧") {
 		t.Fatalf("stale filter response overwrote newer results: %+v", a.hg.filterResult.items)
+	}
+}
+
+// A press near the top of the dropdown searches this mode: the row that
+// searches every source comes after the suggestions (#172).
+func TestHGSearchDropdownPutsEverySourceBelowSuggestions(t *testing.T) {
+	t.Parallel()
+	svc := &stubHGService{
+		suggestFn: func(_ context.Context, prefix string) ([]string, error) {
+			return []string{prefix + "第二季", prefix + "第三季"}, nil
+		},
+	}
+	a, tt := newHGTestApp(t, svc)
+	a.hub, _ = hub.OpenLog("")
+	a.switchMode(modeHongguo)
+	a.hg.suggestDelay = 10 * time.Millisecond
+	tt.Frame()
+	// 引力场 has a popover of its own; the shared dropdown is on the other pages.
+	if err := tt.Click("发现"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	if err := tt.Click("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("聚宝仙盆")
+	tt.Frame()
+	waitUntil(t, a, tt, "suggest loaded", func() bool { return tt.HasText("聚宝仙盆第三季") })
+
+	first, ok1 := tt.Find("聚宝仙盆第二季")
+	last, ok2 := tt.Find("聚宝仙盆第三季")
+	everywhere, ok3 := tt.Find("在所有来源中搜索")
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("dropdown rows missing: %q", tt.Texts())
+	}
+	if !(first.Y < last.Y && last.Y < everywhere.Y) {
+		t.Fatalf("row order: suggestions at y=%v,%v, every source at y=%v", first.Y, last.Y, everywhere.Y)
 	}
 }
 

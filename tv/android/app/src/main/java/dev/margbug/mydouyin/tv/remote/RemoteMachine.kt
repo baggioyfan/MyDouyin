@@ -50,6 +50,7 @@ sealed interface UiIntent {
     data object OpenDetail : UiIntent
     data class PlayLong(val live: Boolean) : UiIntent
     data object PlayShort : UiIntent
+    data object PlayerSurfaceClick : UiIntent
     /** An item in the bottom drawer or channel list was chosen. */
     data object PickedFromList : UiIntent
     /** The vertical feed's 「画质 · 倍速」 button. */
@@ -108,6 +109,7 @@ object RemoteMachine {
         UiIntent.OpenDetail -> Transition(RemoteState.DetailSheet)
         is UiIntent.PlayLong -> Transition(RemoteState.LongPlayer(intent.live, returnTarget(state)))
         UiIntent.PlayShort -> Transition(RemoteState.ShortFeed(returnTarget(state)))
+        UiIntent.PlayerSurfaceClick -> playerSurfaceClick(state)
         UiIntent.PickedFromList -> when (state) {
             is RemoteState.LongPlayer -> Transition(state.copy(phase = LongPhase.Playing))
             is RemoteState.ShortFeed -> Transition(state.copy(phase = ShortPhase.FEED_PLAYING))
@@ -122,6 +124,22 @@ object RemoteMachine {
             is RemoteState.ShortFeed -> Transition(state.returnTo, listOf(Effect.ClosePlayer))
             else -> Transition(state)
         }
+    }
+
+    private fun playerSurfaceClick(state: RemoteState): Transition = when (state) {
+        is RemoteState.LongPlayer -> when (state.phase) {
+            LongPhase.Playing -> if (state.live) Transition(state.copy(phase = LongPhase.ChannelList))
+                else Transition(state.copy(pendingOk = false), listOf(Effect.TogglePlayPause))
+            LongPhase.BottomDrawer, LongPhase.ChannelList -> Transition(state.copy(phase = LongPhase.Playing))
+            is LongPhase.SeekPreview -> Transition(state)
+        }
+        is RemoteState.ShortFeed -> when (state.phase) {
+            ShortPhase.FEED_PLAYING -> Transition(state, listOf(Effect.TogglePlayPause))
+            ShortPhase.SIDE_DRAWER, ShortPhase.ACTION_DOCK, ShortPhase.OPTIONS ->
+                Transition(state.copy(phase = ShortPhase.FEED_PLAYING))
+            ShortPhase.SPEED_2X -> Transition(state)
+        }
+        else -> Transition(state)
     }
 
     /** Where a player returns on Back: the detail page it came from, else the content area. */
