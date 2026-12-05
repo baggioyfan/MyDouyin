@@ -248,8 +248,18 @@ func mobileGridCell(c *ui.Context, it mobileItem, im *images, colW float32, shap
 			}
 		})
 		ui.Text(c, it.title).FontSize(mobS(14)).TextColor(pal.text).MaxLines(2)
-		if it.desc != "" {
-			ui.Text(c, it.desc).FontSize(mobS(12)).TextColor(pal.faint).MaxLines(1)
+		// The line under the words is what the source said about it, and who
+		// posted it when the source said nothing else: 抖音's lists give a
+		// poster a caption and an owner and no second line of their own, so
+		// the grid read as anonymous -- 关注's videos with no one to credit
+		// (2026-12-05). A room's own line (who, how many watching) stays as
+		// it is; only the empty one falls back.
+		below := it.desc
+		if below == "" {
+			below = it.author
+		}
+		if below != "" {
+			ui.Text(c, below).FontSize(mobS(12)).TextColor(pal.faint).MaxLines(1)
 		}
 	})
 }
