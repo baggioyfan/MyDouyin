@@ -1006,7 +1006,8 @@ func (a *app) tvOpenStream(tp *tvPlayer, resume time.Duration) {
 	native := a.win != nil && media.NativeAvailable
 	// SplitAudio: a change of speed would stall a video Media Foundation
 	// plays with its sound (#26).
-	opts := media.StreamOptions{Headers: tp.headers(), Client: t.svc.MediaClient(), FilterAds: !tp.live && t.state.AdsFiltered(), SplitAudio: !tp.live}
+	client := onOff(tp.live, t.svc.LiveMediaClient(), t.svc.MediaClient())
+	opts := media.StreamOptions{Headers: tp.headers(), Client: client, FilterAds: !tp.live && t.state.AdsFiltered(), SplitAudio: !tp.live}
 	vod := !tp.live
 	go func() {
 		pl, err := openFn(ctx, url, opts, native, vod)
@@ -1486,7 +1487,7 @@ func (a *app) tvHandoff(tp *tvPlayer, auto bool) {
 	}
 	vod := !tp.live
 	filterAds := vod && t.state.AdsFiltered()
-	var client = t.svc.MediaClient()
+	client := onOff(tp.live, t.svc.LiveMediaClient(), t.svc.MediaClient())
 	launch := a.launchExternalPlayer
 	if launch == nil {
 		launch = tvbox.LaunchExternalPlayer
@@ -1684,7 +1685,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 		})
 		bounds := box.Bounds()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && py >= bounds.H-72
+		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, onOff(tp.live, rotationLiveBottom, rotationVODBottom)))
 		pinned := tp.paused || tp.dragging || tp.loading || tp.errMsg != "" || tp.detailErr != "" ||
 			tp.menuOpen() || overBar || tp.hud.overlayHovered
 		wantControls, hideIn := tp.hud.want(tp.stageKey(), c.Now(), px, py, over, pinned)
@@ -2034,6 +2035,7 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 				tp.drawerOpen = !tp.drawerOpen
 			}
 		})
+		a.rotateVideoButton(c, onOff(tp.live, rotationLiveBottom, rotationVODBottom))
 	})
 }
 
@@ -2289,7 +2291,7 @@ func (a *app) tvCastTo(tp *tvPlayer, dev tvbox.CastDevice) {
 	vod := !tp.live
 	opts := media.StreamOptions{Headers: tp.headers(), FilterAds: vod && t.state.AdsFiltered()}
 	if t.svc != nil {
-		opts.Client = t.svc.MediaClient()
+		opts.Client = onOff(tp.live, t.svc.LiveMediaClient(), t.svc.MediaClient())
 	}
 	be := t.castBackend
 	a.toast = "正在投屏到 " + dev.Name + "…"

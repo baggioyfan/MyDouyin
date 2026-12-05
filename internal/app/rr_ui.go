@@ -96,25 +96,15 @@ func (a *app) rrDock(c *ui.Context, r *rrApp, winH float32) {
 		{key: "mine", icon: iconUser, label: "我的", root: rrRootMine},
 	}
 
-	const dockItemH = float32(42)
-	estH := float32(16) + float32(len(items))*(dockItemH+5) + dockItemH + 5 + 9 // 历史 and its divider
-	dock := ui.Column(c.Key("rr-dock")).Absolute().Left(dockLeft).Top(max(66, (winH-estH)/2)).
-		Padding(8, 7).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
-		Background(pal.dockTint).Border(1, pal.dockBorder).
-		InsetShadow(0, 1, 0, 0, pal.dockInset).Shadow(0, 16, 38, -8, pal.dockShadow).ZIndex(35)
-	progress := dock.AnimateTo("expand", onOff(dock.Hovered(), float32(1), 0), ui.Snappy)
-	progress = min(max(progress, 0), 1)
-	labelAlpha := min(max((progress-0.2)/0.8, 0), 1)
-	dock.Width(dockCollapsedW + (dockExpandedW-dockCollapsedW)*progress)
-
+	dock, look := a.dockFrame(c, "rr-dock", winH, len(items)+1, 1) // 历史 and its divider
 	dock.Children(func() {
-		if dockRow(c, "rr-dock:hist", iconHistory, "历史", a.hubUI.open, pal.accent, labelAlpha) {
+		if dockRow(c, "rr-dock:hist", iconHistory, "历史", a.hubUI.open, pal.accent, look, "") {
 			a.openHubHistory()
 		}
 		ui.Box(c.Key("rr-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
 			on := len(r.stack) == 0 && r.root == it.root
-			if dockRow(c, "rr-dock:"+it.key, it.icon, it.label, on, pal.accent, labelAlpha) {
+			if dockRow(c, "rr-dock:"+it.key, it.icon, it.label, on, pal.accent, look, "") {
 				a.rrSelectRoot(it.root)
 			}
 		}
@@ -343,7 +333,7 @@ func (a *app) rrRefreshBtn(c *ui.Context, key string, loading bool, onClick func
 		AlignItems(ui.Center).FocusRing(false).Label("刷新")
 	rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
 	rb.Children(func() {
-		ui.Icon(c, iconRefresh).Size(13, 13).TextColor(onOff(rb.Hovered(), pal.accent, pal.text))
+		spinningRefresh(c, rb, iconRefresh, 13).TextColor(onOff(rb.Hovered(), pal.accent, pal.text))
 		ui.Text(c, onOff(loading, "刷新中", "刷新")).FontSize(12.5).FontWeight(500).
 			TextColor(onOff(rb.Hovered(), pal.accent, pal.text)).SingleLine()
 	})

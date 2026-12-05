@@ -255,28 +255,20 @@ func (a *app) tvDock(c *ui.Context, t *tvApp, winH float32) {
 		{"live", iconLive, "直播", tvRootLive},
 		{"mine", iconUser, "我的", tvRootMine},
 	}
-	const dockItemH = float32(42)
-	estH := float32(16) + float32(len(items)+2)*(dockItemH+5) + 18
-	dock := ui.Column(c.Key("tv-dock")).Absolute().Left(dockLeft).Top(max(66, (winH-estH)/2)).
-		Padding(8, 7).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
-		Background(pal.dockTint).Border(1, pal.dockBorder).
-		InsetShadow(0, 1, 0, 0, pal.dockInset).Shadow(0, 16, 38, -8, pal.dockShadow).ZIndex(35)
-	progress := min(max(dock.AnimateTo("expand", onOff(dock.Hovered(), float32(1), 0), ui.Snappy), 0), 1)
-	labelAlpha := min(max((progress-0.2)/0.8, 0), 1)
-	dock.Width(dockCollapsedW + (dockExpandedW-dockCollapsedW)*progress)
+	dock, look := a.dockFrame(c, "tv-dock", winH, len(items)+2, 2) // 历史, 片源 and their dividers
 	dock.Children(func() {
-		if dockRow(c, "tv-dock:hist", iconHistory, "历史", a.hubUI.open, pal.accent, labelAlpha) {
+		if dockRow(c, "tv-dock:hist", iconHistory, "历史", a.hubUI.open, pal.accent, look, "") {
 			a.openHubHistory()
 		}
 		ui.Box(c.Key("tv-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
 			on := len(t.stack) == 0 && t.root == it.root
-			if dockRow(c, "tv-dock:"+it.key, it.icon, it.label, on, pal.accent, labelAlpha) {
+			if dockRow(c, "tv-dock:"+it.key, it.icon, it.label, on, pal.accent, look, "") {
 				a.tvSelectRoot(it.root)
 			}
 		}
 		ui.Box(c.Key("tv-div-subs")).Height(1).Margin(2, 10).Background(pal.hairline)
-		if dockRow(c, "tv-dock:subs", iconLayers, "片源", t.subDialogOpen, pal.accent, labelAlpha) {
+		if dockRow(c, "tv-dock:subs", iconLayers, "片源", t.subDialogOpen, pal.accent, look, "") {
 			a.tvOpenSubDialog()
 		}
 	})
@@ -2124,7 +2116,7 @@ func (a *app) tvSubRow(c *ui.Context, t *tvApp, s tvbox.Subscription) {
 			if ui.Button(c.Key("tv-sub-use:"+s.ID), "使用").Clicked() {
 				a.tvActivateSub(s)
 			}
-		} else if iconButton(c.Key("tv-sub-refresh:"+s.ID), iconRefresh, 14, pal.muted, "刷新订阅").Clicked() {
+		} else if refreshIconButton(c.Key("tv-sub-refresh:"+s.ID), 14, pal.muted, "刷新订阅").Clicked() {
 			a.tvRefreshConfig()
 		}
 		if iconButton(c.Key("tv-sub-del:"+s.ID), iconClose, 13, pal.muted, "删除订阅").Clicked() {

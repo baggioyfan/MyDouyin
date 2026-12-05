@@ -378,6 +378,7 @@ func (a *app) ensureYT() *ytApp {
 	a.ytWeb.a = a
 	a.ytWeb.seedSigning(y.svc)
 	y.initImages(a)
+	y.loadDownloads()
 	a.yt = y
 	return y
 }
@@ -390,6 +391,8 @@ func (a *app) ytSuspend() {
 		a.ytCloseLogin()
 		a.ytCloseVerify()
 		a.yt.accountOpen = false
+		a.yt.downloadsOpen, a.yt.downloadOptionsOpen = false, false
+		a.yt.downloadOptions = nil
 		a.ytCheckpoint()
 		if a.yt.player != nil {
 			yp := a.yt.player
@@ -407,6 +410,13 @@ func (a *app) ytSuspend() {
 // ytClose cleans up YouTube resources on window close.
 func (a *app) ytClose() {
 	a.ytSuspend()
+	if a.yt != nil {
+		for _, job := range a.yt.downloads {
+			if job.cancel != nil {
+				job.cancel()
+			}
+		}
+	}
 	a.yt = nil
 }
 
@@ -589,6 +599,7 @@ func (a *app) switchMode(next appMode) {
 		a.mainVideo.hide()
 		a.mainVideo.player = nil
 	case a.mode == modeHongguo:
+		a.setPip(false)
 		a.hgSuspend()
 	case a.mode == modeBili:
 		a.biliSuspend()

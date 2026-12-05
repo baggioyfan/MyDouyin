@@ -80,7 +80,8 @@ class MainActivity : ComponentActivity() {
         val key = remoteKeyOf(code) ?: return super.dispatchKeyEvent(event)
         when (event.action) {
             KeyEvent.ACTION_DOWN -> {
-                if (vm.onKey(KeyInput(key, KeyPhase.DOWN, event.repeatCount))) {
+                val heldByStateMachine = event.repeatCount > 0 && code in swallowed
+                if (vm.onKey(KeyInput(key, KeyPhase.DOWN, event.repeatCount)) || heldByStateMachine) {
                     swallowed += code
                     return true
                 }

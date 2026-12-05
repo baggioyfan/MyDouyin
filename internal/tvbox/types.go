@@ -476,6 +476,7 @@ type Service interface {
 	FetchImage(ctx context.Context, rawURL string, headers map[string]string) ([]byte, error)
 	FetchSubtitle(ctx context.Context, track SubtitleTrack, headers map[string]string) ([]SubtitleCue, error)
 	MediaClient() *http.Client
+	LiveMediaClient() *http.Client
 }
 
 // CineService extends Service with metadata discovery (Douban/TMDB), native

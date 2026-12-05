@@ -9,6 +9,7 @@ import android.net.ProxyInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
@@ -230,6 +231,14 @@ class NativeReverseBridge(
                 WebSettings.getDefaultUserAgent(context)
             }
             if (view.settings.userAgentString != userAgent) view.settings.userAgentString = userAgent
+            if (!blank && WebLoginSite.DOUYIN.allowsNavigation(url)) {
+                // A detached WebView otherwise has a 0px viewport, hiding the centered login prompt.
+                view.measure(
+                    View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                )
+                view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+            }
             pageUrl = key
             pageReady = CompletableDeferred()
             if (blank) {

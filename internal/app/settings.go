@@ -60,6 +60,7 @@ type settings struct {
 	SeeThrough     float64       `json:"seeThrough,omitempty"`     // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
 	CloseToTray    bool          `json:"closeToTray,omitempty"`    // 关闭窗口时缩到托盘 rather than quit
 	KeepOverlays   bool          `json:"keepOverlays,omitempty"`   // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
+	DockLabels     bool          `json:"dockLabels,omitempty"`     // 侧栏显示文字: each dock entry's name under its icon (#151)
 	Companion      bool          `json:"companion,omitempty"`      // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	UIScale        float32       `json:"uiScale,omitempty"`        // 界面大小, one of uiScales; 0 for 100%
 	YTQuality      int           `json:"ytQuality,omitempty"`      // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
@@ -135,6 +136,7 @@ func (s settings) equal(other settings) bool {
 		s.SeeThrough == other.SeeThrough &&
 		s.CloseToTray == other.CloseToTray &&
 		s.KeepOverlays == other.KeepOverlays &&
+		s.DockLabels == other.DockLabels &&
 		s.Companion == other.Companion &&
 		s.UIScale == other.UIScale &&
 		s.YTQuality == other.YTQuality &&
@@ -206,6 +208,7 @@ func (a *app) loadSettings(file string) {
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.closeToTray = s.CloseToTray
 	a.keepOverlay = s.KeepOverlays
+	a.dockLabels = s.DockLabels
 	a.comp.on = s.Companion // started once the hub's log is open (Run)
 	if slices.Contains(uiScales, s.UIScale) {
 		a.uiScale = s.UIScale
@@ -290,6 +293,7 @@ func (a *app) current() settings {
 		SeeThrough:     a.seeThrough,
 		CloseToTray:    a.closeToTray,
 		KeepOverlays:   a.keepOverlay,
+		DockLabels:     a.dockLabels,
 		Companion:      a.comp.on,
 		UIScale:        onOff(a.uiScale == 1, 0, a.uiScale),
 		YTQuality:      a.ytQuality,
@@ -617,6 +621,9 @@ func (a *app) settingsBody(c *ui.Context) {
 				if ui.Select(c.Key("uiScale"), &label, labels).Width(120).Label("界面大小选择").Changed() {
 					a.uiScale = uiScales[slices.Index(labels, label)]
 				}
+			})
+			row("侧栏显示文字", "左侧栏每个图标下面一直显示名称，侧栏宽度不变", func() {
+				ui.Switch(c.Key("dockLabels"), &a.dockLabels).Label("侧栏显示文字开关")
 			})
 			row("透明度", "窗口置顶和小窗时生效，也可按 "+seeThroughKeyName+" 或右键置顶按钮", func() {
 				tenths := math.Round(a.seeThrough * 10) // whole steps: a step of 0.1 snaps 0.7 down to 0.6

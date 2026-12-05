@@ -702,19 +702,60 @@ func (c *Client) ReloadCookies() error {
 	return nil
 }
 
-// anonymous registers a device cookie (ttwid), which is all a logged-out feed needs.
+// ttwidRegister is where a logged-out client gets its device cookie.
+var ttwidRegister = "https://ttwid.bytedance.com/ttwid/union/register/"
+
+// device is the device cookie a logged-out client keeps from run to run. The
+// recommend feed leaves out what it already served a device: on a new device
+// each run, 35 of 45 videos were ones the run before had, on the same one
+// none (#147, 2026-12-05, 8 pages each).
+type device struct {
+	TTWID   string    `json:"ttwid"`
+	Expires time.Time `json:"expires"`
+}
+
+func (c *Client) deviceFilePath() (string, error) {
+	dir := c.configDir
+	if dir == "" {
+		var err error
+		if dir, err = defaultConfigDir(); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(dir, "device.json"), nil
+}
+
+// anonymous takes the device cookie (ttwid) an earlier run kept, which is all
+// a logged-out feed needs, or registers one and keeps it.
 func (c *Client) anonymous() error {
+	file, fileErr := c.deviceFilePath()
+	if fileErr == nil {
+		var d device
+		if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &d) == nil && d.TTWID != "" && time.Until(d.Expires) > 24*time.Hour {
+			c.login.Store(&login{cookie: "ttwid=" + d.TTWID})
+			return nil
+		}
+	}
 	body := `{"region":"cn","aid":1768,"needFid":false,"service":"www.ixigua.com","migrate_info":{"ticket":"","source":"node"},"cbUrlProtocol":"https","union":true}`
-	resp, err := c.http.Post("https://ttwid.bytedance.com/ttwid/union/register/", "application/json", strings.NewReader(body))
+	resp, err := c.http.Post(ttwidRegister, "application/json", strings.NewReader(body))
 	if err != nil {
 		return err
 	}
 	resp.Body.Close()
 	for _, ck := range resp.Cookies() {
-		if ck.Name == "ttwid" {
-			c.login.Store(&login{cookie: "ttwid=" + ck.Value})
-			return nil
+		if ck.Name != "ttwid" {
+			continue
 		}
+		c.login.Store(&login{cookie: "ttwid=" + ck.Value})
+		expires := ck.Expires
+		if ck.MaxAge > 0 {
+			expires = time.Now().Add(time.Duration(ck.MaxAge) * time.Second)
+		}
+		if fileErr == nil && !expires.IsZero() {
+			b, _ := json.Marshal(device{TTWID: ck.Value, Expires: expires})
+			writePrivate(file, b) // not kept, the next run registers anew
+		}
+		return nil
 	}
 	return errors.New("dy: no ttwid in response")
 }

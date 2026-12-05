@@ -1470,6 +1470,84 @@ func ytOpenAndWait(t *testing.T, a *app, tt *ui.Tester, id string) *ytPlayer {
 	return a.yt.player
 }
 
+type downloadYTService struct {
+	*stubYTService
+	ws *yt.WatchSession
+}
+
+func (s downloadYTService) Watch(context.Context, string) (*yt.WatchSession, error) { return s.ws, nil }
+func (s downloadYTService) Image(context.Context, string) ([]byte, error) {
+	return []byte{0xff, 0xd8, 0xff, 0xe0}, nil
+}
+func (s downloadYTService) FetchSubtitles(context.Context, yt.SubtitleTrack) ([]yt.SubtitleCue, error) {
+	return []yt.SubtitleCue{{Start: time.Second + 234*time.Millisecond, End: 3 * time.Second, Text: "字幕内容"}}, nil
+}
+
+func TestYTDownloadOptionsAndResumeFromList(t *testing.T) {
+	dir := t.TempDir()
+	old := downloadsDir
+	downloadsDir = func() (string, error) { return dir, nil }
+	t.Cleanup(func() { downloadsDir = old })
+	path := filepath.Join(dir, "settings.json")
+	a, tt, _ := ytPlayerHarness(t, path, nil, nil)
+	const videoID = "dQw4w9WgXcQ"
+	stub := a.yt.svc.(*stubYTService)
+	ws, _ := stub.Watch(t.Context(), videoID)
+	ws.Detail.Video = yt.Video{ID: videoID, Title: "下载测试", Cover: "https://example.test/cover", Author: "频道"}
+	ws.Subtitles = []yt.SubtitleTrack{{Name: "中文", Lang: "zh", BaseURL: "https://example.test/subtitle"}}
+	svc := downloadYTService{stub, ws}
+	a.yt.svc = svc
+	a.subtitlesOff = true
+	a.saveYTSABR = func(ctx context.Context, _ *http.Client, _ map[string]string, src media.SABRSource, dst string, progress func(time.Duration, time.Duration)) error {
+		if src.Video.Height != 720 {
+			t.Errorf("download height = %d", src.Video.Height)
+		}
+		if err := os.WriteFile(dst+".part", []byte("checkpoint"), 0o600); err != nil {
+			return err
+		}
+		progress(time.Second, 2*time.Second)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	ytOpenAndWait(t, a, tt, videoID)
+	click := func(tt *ui.Tester, name string) {
+		t.Helper()
+		if err := tt.Click(name); err != nil {
+			t.Fatalf("click %q: %v (texts %q)", name, err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	click(tt, "下载")
+	click(tt, "画质")
+	click(tt, "720p")
+	click(tt, "同时下载封面")
+	click(tt, "字幕")
+	click(tt, "1. 中文")
+	click(tt, "开始下载")
+	waitYTPost(t, a, tt, func() bool { return tt.HasText("下载中 50%") })
+	click(tt, "暂停")
+	waitYTPost(t, a, tt, func() bool { return tt.HasText("待续传") })
+
+	a2, tt2, _ := ytPlayerHarness(t, path, nil, nil)
+	a2.yt.svc = svc
+	a2.saveYTSABR = func(_ context.Context, _ *http.Client, _ map[string]string, src media.SABRSource, dst string, _ func(time.Duration, time.Duration)) error {
+		if data, err := os.ReadFile(dst + ".part"); string(data) != "checkpoint" || err != nil || src.Video.Height != 720 {
+			t.Errorf("resume lost selection or checkpoint: %d, %q, %v", src.Video.Height, data, err)
+		}
+		return os.Rename(dst+".part", dst)
+	}
+	tt2.Frame()
+	click(tt2, "下载列表")
+	click(tt2, "继续下载")
+	waitYTPost(t, a2, tt2, func() bool { return tt2.HasText("已完成") })
+	if _, err := os.Stat(filepath.Join(dir, "YouTube-频道-"+videoID+"-720p.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := os.ReadFile(filepath.Join(dir, "YouTube-频道-"+videoID+"-720p.srt")); err != nil || !strings.Contains(string(body), "00:00:01,234 --> 00:00:03,000\n字幕内容") {
+		t.Fatalf("subtitle: %s, %v", body, err)
+	}
+}
+
 // A height picked in the quality menu is where every later video starts,
 // the next launch too, falling back to the best below it where a video has
 // none (#128).

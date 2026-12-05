@@ -311,7 +311,8 @@ func (f *fakeTVService) TestTMDBKey(_ context.Context, key string) (string, erro
 	}
 	return "", errors.New("TMDB 返回 401：Key 无效")
 }
-func (f *fakeTVService) MediaClient() *http.Client { return http.DefaultClient }
+func (f *fakeTVService) MediaClient() *http.Client     { return http.DefaultClient }
+func (f *fakeTVService) LiveMediaClient() *http.Client { return http.DefaultClient }
 
 func (f *fakeTVService) snapshot() (loaded, cats, plays, subs []string) {
 	f.mu.Lock()

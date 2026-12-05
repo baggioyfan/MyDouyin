@@ -384,6 +384,8 @@ const (
 	dockLeft       = float32(16)
 	dockCollapsedW = float32(58)
 	dockExpandedW  = float32(124)
+	dockRowH       = float32(42) // a dock entry, its name beside the icon
+	dockStackedH   = float32(52) // a dock entry with its name under the icon (#151)
 	// contentLeft is where a page's content starts, right of the dock at rest;
 	// the dock, opened, goes over it.
 	contentLeft = dockLeft + dockCollapsedW + 14
@@ -535,6 +537,7 @@ func (a *app) accountCard(c *ui.Context, anchor ui.Element) {
 	hover = hover && !a.accountMute
 	if hover {
 		a.refreshMe() // its counts as they are now, at most once in accountCooldown
+		a.warmLikes()
 	}
 
 	// Leaving it is not closing it at once: a pointer on its way somewhere
@@ -611,6 +614,7 @@ func (a *app) accountCardBody(c *ui.Context) {
 	a.accountRow(c, "观看历史", "观看历史", iconHistory, "30天内")
 	a.accountRow(c, "稍后再看", "稍后再看", iconLater, "")
 	a.accountRow(c, "作品", "我的作品", iconGrid, count(a.me.Works))
+	a.accountSwitcher(c)
 
 	ui.Box(c).Height(1).Background(pal.hairline).Margin(2, 0, 2, 0)
 	lb := ui.ButtonBase(c.Key("acc:out")).Row().Height(32).PaddingX(8).Gap(8).Radius(8).
@@ -794,8 +798,22 @@ func (a *app) relationsFoot(c *ui.Context, l *relationList) {
 	})
 }
 
+// warmLikes asks for 我的喜欢's first page as the account card opens, so its
+// three covers are there before 主页-喜欢 has been entered. It asks only for a
+// page that has nothing yet, nothing in flight and no error: a failed fetch
+// would otherwise be retried every frame the card is open.
+func (a *app) warmLikes() {
+	p := a.mine["喜欢"]
+	if p == nil || p.next == nil || len(p.list) > 0 || p.fetching || p.done || p.msg != "" {
+		return
+	}
+	a.more(p)
+}
+
 // accountLikeBlock is 我的喜欢 in the card: its first covers, a press away
-// from the list itself.
+// from the list itself. The covers come from the page's first fetch, which
+// accountCard asks for as the card opens (warmLikes), not only once 主页-喜欢
+// has been entered.
 func (a *app) accountLikeBlock(c *ui.Context, p *page) {
 	b := ui.ButtonBase(c.Key("acc:喜欢")).Column().Gap(8).Padding(8).Radius(10).
 		AlignItems(ui.Stretch).FocusRing(false).Label("我的喜欢").Cursor(ui.CursorPointer)
@@ -1043,12 +1061,40 @@ func (a *app) topRight(c *ui.Context) {
 	})
 }
 
-// dockRow draws one entry of a mode's left dock, its label sliding in as the
-// dock opens, and reports whether it was clicked. Every mode's dock uses it for
-// the 历史 entry the hub adds; the rest of each dock keeps its own loop.
-func dockRow(c *ui.Context, key string, icon *ui.SVG, label string, on bool, activeText ui.Color, labelAlpha float32) bool {
-	b := ui.ButtonBase(c.Key(key)).Row().Height(42).PaddingX(11).
-		Gap(10).Radius(14).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(label)
+// dockLook is how a dock's entries show their names: beside the icons as the
+// pointer opens the dock, or always under them (设置 › 侧栏显示文字, #151),
+// the dock then as narrow as at rest.
+type dockLook struct {
+	stacked    bool
+	labelAlpha float32
+}
+
+// dockFrame starts a mode's left dock of rows entries and divs dividers,
+// centred down a window winH high, and tells its entries how to look.
+func (a *app) dockFrame(c *ui.Context, key string, winH float32, rows, divs int) (ui.Element, dockLook) {
+	look := dockLook{stacked: a.dockLabels}
+	estH := 16 + float32(rows)*(onOff(look.stacked, dockStackedH, dockRowH)+5) + float32(divs)*9
+	dock := ui.Column(c.Key(key)).Absolute().Left(dockLeft).Top(max(66, (winH-estH)/2)).
+		Padding(8, 7).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
+		Background(pal.dockTint).Border(1, pal.dockBorder).
+		InsetShadow(0, 1, 0, 0, pal.dockInset).Shadow(0, 16, 38, -8, pal.dockShadow).ZIndex(35)
+	if look.stacked {
+		return dock.Width(dockCollapsedW), look
+	}
+	progress := min(max(dock.AnimateTo("expand", onOff(dock.Hovered(), float32(1), 0), ui.Snappy), 0), 1)
+	look.labelAlpha = min(max((progress-0.2)/0.8, 0), 1)
+	return dock.Width(dockCollapsedW + (dockExpandedW-dockCollapsedW)*progress), look
+}
+
+// dockRow draws one entry of a mode's left dock and reports whether it was
+// clicked. A dot, when named, marks something new behind the entry.
+func dockRow(c *ui.Context, key string, icon *ui.SVG, label string, on bool, activeText ui.Color, look dockLook, dot string) bool {
+	b := ui.ButtonBase(c.Key(key)).Radius(14).AlignItems(ui.Center).FocusRing(false).Label(label)
+	if look.stacked {
+		b.Column().Height(dockStackedH).Gap(3).Justify(ui.Center)
+	} else {
+		b.Row().Height(dockRowH).PaddingX(11).Gap(10).Justify(ui.Start)
+	}
 	bg, color := ui.Transparent, pal.muted
 	switch {
 	case on:
@@ -1066,18 +1112,26 @@ func dockRow(c *ui.Context, key string, icon *ui.SVG, label string, on bool, act
 	}
 	b.Children(func() {
 		ui.Icon(c, icon).Size(22, 22).TextColor(color).AnimatePose(ui.Pose{Scale: iconScale}, ui.Snappy)
-		if labelAlpha > 0.01 {
+		if dot != "" {
+			ui.Box(c.Key(key+"-dot")).Absolute().Top(onOff(look.stacked, float32(6), 8)).Left(27).Size(8, 8).Radius(4).
+				Background(pal.accent).Label(dot)
+		}
+		switch {
+		case look.stacked:
+			ui.Text(c, label).FontSize(11).FontWeight(onOff(on, 600, 500)).TextColor(color).SingleLine()
+		case look.labelAlpha > 0.01:
 			ui.Text(c, label).FontSize(13.5).FontWeight(onOff(on, 600, 500)).
-				TextColor(color).SingleLine().Opacity(labelAlpha).
-				AnimatePose(ui.Pose{X: (1 - labelAlpha) * -6}, ui.Snappy)
+				TextColor(color).SingleLine().Opacity(look.labelAlpha).
+				AnimatePose(ui.Pose{X: (1 - look.labelAlpha) * -6}, ui.Snappy)
 		}
 	})
 	return b.Clicked()
 }
 
 // dock is the navigation down the left of every page: icons at rest, their
-// names as the pointer comes over it. The root shown is marked; pressed
-// again it is refreshed, 引力场 bringing the next ring of covers.
+// names as the pointer comes over it, or always under them (#151). The root
+// shown is marked; pressed again it is refreshed, 引力场 bringing the next
+// ring of covers.
 func (a *app) dock(c *ui.Context, h float32) {
 	type dockItem struct {
 		key   string
@@ -1125,23 +1179,18 @@ func (a *app) dock(c *ui.Context, h float32) {
 		}
 	}
 
-	const dockItemH = float32(42)
-	estH := float32(16) + dockItemH + 5 + 9 // 历史 and its divider
+	rows, divs := 1, 1 // 历史 and its divider
 	for _, it := range items {
-		estH += onOff(it.div, float32(9), dockItemH+5)
+		if it.div {
+			divs++
+		} else {
+			rows++
+		}
 	}
 	root := a.pages[0]
-	dock := ui.Column(c.Key("dock")).Absolute().Left(dockLeft).Top(max(66, (h-estH)/2)).
-		Padding(8, 7).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
-		Background(pal.dockTint).Border(1, pal.dockBorder).
-		InsetShadow(0, 1, 0, 0, pal.dockInset).Shadow(0, 16, 38, -8, pal.dockShadow).ZIndex(35)
-	progress := dock.AnimateTo("expand", onOff(dock.Hovered(), float32(1), 0), ui.Snappy)
-	progress = min(max(progress, 0), 1)
-	labelAlpha := min(max((progress-0.2)/0.8, 0), 1)
-	dock.Width(dockCollapsedW + (dockExpandedW-dockCollapsedW)*progress)
-
+	dock, look := a.dockFrame(c, "dock", h, rows, divs)
 	dock.Children(func() {
-		if dockRow(c, "dock:hist", iconHistory, "历史", a.hubUI.open, pal.strong, labelAlpha) {
+		if dockRow(c, "dock:hist", iconHistory, "历史", a.hubUI.open, pal.strong, look, "") {
 			a.openHubHistory()
 		}
 		ui.Box(c.Key("div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
@@ -1150,33 +1199,7 @@ func (a *app) dock(c *ui.Context, h float32) {
 				ui.Box(c.Key(it.key)).Height(1).Margin(2, 10).Background(pal.hairline)
 				continue
 			}
-			on := it.page == root
-			b := ui.ButtonBase(c.Key("dock:" + it.key)).Row().Height(dockItemH).PaddingX(11).
-				Gap(10).Radius(14).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(it.label)
-			bg, color := ui.Transparent, pal.muted
-			switch {
-			case on:
-				bg, color = pal.dockActiveBg, pal.strong
-			case b.Hovered():
-				bg, color = pal.dockHoverBg, pal.text
-			}
-			b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 140 * time.Millisecond, Oklab: true}))
-			iconScale := float32(1)
-			switch {
-			case b.Pressed():
-				iconScale = 0.9
-			case b.Hovered():
-				iconScale = 1.1
-			}
-			b.Children(func() {
-				ui.Icon(c, it.icon).Size(22, 22).TextColor(color).AnimatePose(ui.Pose{Scale: iconScale}, ui.Snappy)
-				if labelAlpha > 0.01 {
-					ui.Text(c, it.label).FontSize(13.5).FontWeight(onOff(on, 600, 500)).
-						TextColor(color).SingleLine().Opacity(labelAlpha).
-						AnimatePose(ui.Pose{X: (1 - labelAlpha) * -6}, ui.Snappy)
-				}
-			})
-			if b.Clicked() && it.page != nil {
+			if dockRow(c, "dock:"+it.key, it.icon, it.label, it.page == root, pal.strong, look, "") && it.page != nil {
 				if it.page == a.home && a.isHome(a.cur()) {
 					a.cycleOrbit()
 				} else {
@@ -1222,7 +1245,7 @@ func (a *app) orbitCenterHub(c *ui.Context, w, h float32) {
 				return
 			}
 			if srcPage != nil && len(srcPage.list) > 0 && !a.orbit.hidden {
-				btn := iconButton(c.Key("orbit-cycle"), iconRefresh, 14, onOff(a.orbit.pendingAdvance, pal.accent, pal.faint), "换一批")
+				btn := refreshIconButton(c.Key("orbit-cycle"), 14, onOff(a.orbit.pendingAdvance, pal.accent, pal.faint), "换一批")
 				if a.orbit.pendingAdvance {
 					btn.Opacity(0.6)
 				} else if btn.Clicked() {

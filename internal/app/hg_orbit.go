@@ -493,7 +493,7 @@ func (a *app) hgOrbitCenterHub(c *ui.Context, h *hgApp, w, hWin float32) {
 				return
 			}
 			if hasCards && !h.orbit.hidden {
-				btn := iconButton(c.Key("hg-orbit-cycle"), iconRefresh, 14, onOff(h.orbit.pendingAdvance, pal.accent, pal.faint), "换一批")
+				btn := refreshIconButton(c.Key("hg-orbit-cycle"), 14, onOff(h.orbit.pendingAdvance, pal.accent, pal.faint), "换一批")
 				if h.orbit.pendingAdvance {
 					btn.Opacity(0.6)
 				} else if btn.Clicked() {

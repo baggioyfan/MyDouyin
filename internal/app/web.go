@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -37,10 +38,13 @@ type web struct {
 	busy     int    // scripts or navigation still using the page
 	ua       string // the page's own user agent, while a login overrides it
 	closed   bool
+	// session holds the data of the account in use (dy_accounts.go), which
+	// the page opens in and Cookies reads; nil is the default session.
+	session atomic.Pointer[mygo.Session]
 }
 
 const (
-	douyinHome = "https://www.douyin.com/user/self" // no video plays there; logged out, it shows the login
+	douyinHome = dy.LoginURL // no video plays there; logged out, it shows the login
 	webIdle    = 10 * time.Second
 )
 
@@ -103,7 +107,7 @@ func (w *web) openAs(url, ua string) error {
 	if w.a.win == nil {
 		return errors.New("窗口还没打开")
 	}
-	v, err := w.a.win.NewWebView(mygo.WebViewOptions{URL: url, Page: mygo.PageOptions{UserAgentSuffix: safariUA, UserAgent: ua}})
+	v, err := w.a.win.NewWebView(mygo.WebViewOptions{URL: url, Page: mygo.PageOptions{UserAgentSuffix: safariUA, UserAgent: ua, Session: w.session.Load()}})
 	if err != nil {
 		return err
 	}
@@ -337,11 +341,20 @@ func (w *web) evalFullPageNow(ctx context.Context, js string) ([]byte, error) {
 func (w *web) Load(ctx context.Context, url string, layout bool) error {
 	defer w.use()()
 	var err error
+	var there bool
 	w.a.call(func() {
 		w.layout = layout
-		err = w.open(url)
+		// There already, as a video's page is once its share panel opened or
+		// after one friend it went to (#134): Eval waits for it, not a reload.
+		if url != "" && w.v != nil && !w.signOnly {
+			at, _, _ := strings.Cut(w.v.Page().URL(), "?") // the page may add a query of its own
+			there = at == url
+		}
+		if !there {
+			err = w.open(url)
+		}
 	})
-	if err != nil || url == "" {
+	if err != nil || url == "" || there {
 		return err
 	}
 	time.Sleep(500 * time.Millisecond) // past the page before, still complete
@@ -376,14 +389,22 @@ func wholeRead(list func() ([]mygo.Cookie, error), mark func() error) ([]mygo.Co
 	return cs, err
 }
 
-// siteCookies are the store's cookies of site and its subdomains, from a
-// whole read.
+// siteCookies are the default store's cookies of site and its subdomains,
+// from a whole read.
 func siteCookies(site string) ([]mygo.Cookie, error) {
+	return sessionCookies(mygo.DefaultSession(), site)
+}
+
+// sessionCookies are siteCookies of the store of s, nil the default one.
+func sessionCookies(s *mygo.Session, site string) ([]mygo.Cookie, error) {
+	if s == nil {
+		s = mygo.DefaultSession()
+	}
 	var mark func() error
 	if runtime.GOOS == "darwin" {
-		mark = func() error { return mygo.Cookies.Set(readMark) }
+		mark = func() error { return s.Cookies.Set(readMark) }
 	}
-	all, err := wholeRead(func() ([]mygo.Cookie, error) { return mygo.Cookies.List(mygo.CookieFilter{}) }, mark)
+	all, err := wholeRead(func() ([]mygo.Cookie, error) { return s.Cookies.List(mygo.CookieFilter{}) }, mark)
 	if err != nil {
 		return nil, err
 	}
@@ -397,10 +418,14 @@ func (w *web) Cookies() ([]dy.Cookie, error) {
 	if runtime.GOOS == "android" {
 		return w.pageCookies()
 	}
-	list, err := siteCookies("douyin.com")
+	list, err := sessionCookies(w.session.Load(), "douyin.com")
 	if err != nil {
 		return nil, err
 	}
+	return dyCookies(list), nil
+}
+
+func dyCookies(list []mygo.Cookie) []dy.Cookie {
 	cs := make([]dy.Cookie, len(list))
 	for i, k := range list {
 		cs[i] = dy.Cookie{Name: k.Name, Value: k.Value, Domain: k.Domain, Path: k.Path, Expires: k.Expires.Unix(),
@@ -409,7 +434,7 @@ func (w *web) Cookies() ([]dy.Cookie, error) {
 			cs[i].Expires = 0
 		}
 	}
-	return cs, nil
+	return cs
 }
 
 // pageCookies reads Douyin's cookies off the page itself. Android's WebView
@@ -531,6 +556,7 @@ func resolveStartupLogin(
 // with its cookies; not, the client goes on anonymous and the login shows,
 // the first time and after a logout.
 func (a *app) startLogin() {
+	a.acctBusy = true // a switch waits for the login read here
 	go func() {
 		cs, err := a.web.Cookies()
 		action := resolveStartupLogin(cs, err, a.c.CheckLogin, func() loginCheck {
@@ -550,6 +576,7 @@ func (a *app) startLogin() {
 			// dySnap holds Douyin's while TikTok is the one in use, so
 			// writing it here left the live TikTok login in a snapshot
 			// (2026-12-04).
+			a.acctBusy = false
 			if a.isTikTok() {
 				switch action {
 				case startupLoginSignedIn:
@@ -634,73 +661,14 @@ const (
 	captchaUnknown captchaState = "" // the page did not answer
 )
 
-const captchaFrameSelector = "iframe[src*='/verifycenter/captcha/']"
-const captchaSelector = captchaFrameSelector + ", #vc_captcha_wrapper, .captcha_verify_container, .vc-captcha-verify-container, #secsdk-captcha-drag-wrapper"
-const secondVerifySelector = "#uc-second-verify *, .second-verify-mask, [class*='second_verify_mask'], [class*='face_auth_mask'], .vc-second-valid-container, .vc-second-valid-mask"
-const visibleJS = `
-const vis = e => {
-  if (!e) return false;
-  const r = e.getBoundingClientRect();
-  return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility === "visible";
-};`
-
-// captchaStateJS counts a captcha the page holds even without a box, as
-// one whose frame has not loaded yet. The second verification has no
-// hidden state of its own, so only a shown one counts.
-const captchaStateJS = visibleJS + `
-const el = document.querySelector("` + captchaSelector + `");
-if (el) return getComputedStyle(el).visibility === "hidden" ? "hidden" : "shown";
-return [...document.querySelectorAll("` + secondVerifySelector + `")].some(vis) ? "shown" : "none";`
-
 func (w *web) captchaState(ctx context.Context) captchaState {
-	b, err := w.Eval(ctx, captchaStateJS)
+	b, err := w.Eval(ctx, dy.CaptchaStateJS)
 	var s captchaState
 	if err != nil || json.Unmarshal(b, &s) != nil {
 		return captchaUnknown
 	}
 	return s
 }
-
-// loginJS reads the login the page shows: its code, the text about it, and
-// whether Douyin asks to verify more than the scan. A code that expired is
-// renewed, as its 刷新 does. It reads DOM state without patching fetch or XHR
-// natives so Douyin's security SDK (uc-secure-tool-detect) does not flag hooks.
-const loginJS = visibleJS + `
-if (window.__mdSignPage) return { src: "", scanned: false, expired: false, verify: false, signedIn: false, captchaHidden: false };
-const captchaHidden = [...document.querySelectorAll("` + captchaFrameSelector + `")].some(e => getComputedStyle(e).visibility === "hidden");
-const hasCaptcha = captchaHidden || [...document.querySelectorAll("` + captchaSelector + `")].some(vis)
-  || [...document.querySelectorAll("#captcha_container > *")].some(e => e.id !== "nocaptcha-container" && !e.classList.contains("nocaptcha-container") && vis(e));
-const hasSecondVerify = [...document.querySelectorAll("` + secondVerifySelector + `")].some(vis);
-const img = (hasCaptcha || hasSecondVerify) ? null : [...document.querySelectorAll("img")].find(e => {
-  if (!vis(e) || e.closest("#uc-second-verify, .vc-second-valid-container")) return false;
-  const r = e.getBoundingClientRect();
-  return r.width >= 100 && Math.abs(r.width - r.height) < 8 && e.src && e.src.startsWith("data:image/");
-});
-let qrPanel = img;
-for (let i = 0; i < 4 && qrPanel && qrPanel.parentElement; i++) qrPanel = qrPanel.parentElement;
-const near = qrPanel ? qrPanel.innerText || "" : "";
-const body = document.body ? document.body.innerText : "";
-const scanAvatar = document.getElementById("douyin_login_comp_scan_code_avatar");
-const scanDesc = document.getElementById("douyin_login_comp_scan_code_avatar_desc_id");
-const scanText = vis(scanDesc) ? scanDesc.innerText : "";
-const expiredEl = document.getElementById("douyin_login_comp_scan_code_qrcode_expired");
-const hasExpiredControl = vis(expiredEl);
-const expired = !hasCaptcha && !hasSecondVerify && (hasExpiredControl || /失效|过期/.test(near));
-if (expired) {
-  const scope = hasExpiredControl ? expiredEl : qrPanel;
-  const r = [...scope.querySelectorAll("*")].find(e => e.children.length === 0 && /刷新/.test(e.textContent || "") && vis(e)) || (hasExpiredControl ? expiredEl : null);
-  if (r) r.click();
-}
-const profile = document.readyState === "complete" && /抖音号/.test(body) && !/未登录|扫码登录/.test(body);
-const verifyText = /身份验证|安全验证|短信验证|二次验证|扫码验证|刷脸验证|验证身份|验证登录密码|接收短信验证码|请使用验证码登录|本次登录需|当前账号未激活/.test(body);
-const verify = hasCaptcha || hasSecondVerify || (!img && !profile && verifyText);
-const scanned = !expired && !verify && (vis(scanAvatar) || /扫码成功|确认登录|手机上确认|上进行确认|正在登录/.test(near + "\n" + scanText));
-const signedIn = !img && !verify && !scanned && !expired && profile;
-if (!img && !expired && !verify && !scanned && !signedIn && !window.__mdNoTabClick && !window.__mdQRTabClicked) {
-  const tab = [...document.querySelectorAll("button, div, span, li, a")].find(e => e.children.length === 0 && (e.textContent || "").trim() === "扫码登录" && vis(e));
-  if (tab) { window.__mdQRTabClicked = true; tab.click(); }
-}
-return { src: img ? img.src : "", scanned, expired, verify, signedIn, captchaHidden };`
 
 // loginWebFitJS brings Douyin's login card into view on the phone that shows
 // it. The page lays the card out past the right edge of this view -- about
@@ -745,16 +713,7 @@ func sessionID(cs []dy.Cookie) string {
 }
 
 func (w *web) checkSignedIn(ctx context.Context) loginCheck {
-	b, err := w.Eval(ctx, `try {
-	const resp = await fetch("/aweme/v1/web/user/profile/self/?device_platform=webapp&aid=6383&channel=channel_pc_web", { credentials: "include" });
-	const r = await resp.json();
-	if (!r || typeof r.status_code !== "number") return "unknown";
-	if (r.status_code === 0 && r.user && r.user.sec_uid) return "valid";
-	if (r.status_code === 8 || (r.status_code === 0 && (!r.user || !r.user.sec_uid))) return "invalid";
-	return "unknown";
-} catch {
-	return "unknown";
-}`)
+	b, err := w.Eval(ctx, dy.LoginCheckJS)
 	// The reply nests other status codes (user_collect_count's is 0 logged out): only its own counts.
 	if err != nil {
 		return loginCheckUnknown
@@ -858,9 +817,9 @@ func (a *app) pollLogin(gen int) {
 				Src                                               string
 				Scanned, Expired, Verify, SignedIn, CaptchaHidden bool
 			}
-			js := loginJS
+			js := dy.LoginStateJS
 			if inVerify {
-				js = "window.__mdNoTabClick = true;\n" + loginJS
+				js = "window.__mdNoTabClick = true;\n" + dy.LoginStateJS
 			}
 			if mobileDevice() && onPage {
 				// Douyin's desktop page lays its login card out for a window
@@ -959,7 +918,7 @@ func (a *app) finishLogin(gen int, confirmed bool) {
 			confirmed = false
 		}
 		stateCtx, cancel := context.WithTimeout(ctx, time.Second)
-		state, _ := a.web.evalFullPageNow(stateCtx, captchaStateJS)
+		state, _ := a.web.evalFullPageNow(stateCtx, dy.CaptchaStateJS)
 		cancel()
 		if string(state) == `"shown"` || string(state) == `"hidden"` {
 			break
@@ -991,35 +950,30 @@ func (a *app) finishLogin(gen int, confirmed bool) {
 	})
 }
 
-// logout forgets the login: WebKit's Douyin cookies, the client's, and
-// what the account showed.
+// logout forgets the login in use: its session's Douyin data, the client's
+// cookies, what the account showed, and the account kept (dy_accounts.go).
+// Another account kept, the first, goes on in its place.
 func (a *app) logout() {
-	a.signedIn = false
-	if a.isMine(a.pages[0]) {
-		a.root(a.picks)
+	if a.accountBusy() {
+		return
 	}
-	a.me, a.follows, a.shareFriends, a.mine, a.later, a.stacks = dy.User{}, nil, nil, nil, nil, nil
-	a.followLive, a.followLiveSync = nil, syncGate{}
-	a.followState, a.followBusy = nil, nil
-	a.videoFeedback, a.feedbackNotice = nil, nil
-	a.watched = nil // the account's, not the next one's
-	if a.watchTimer != nil {
-		a.watchTimer.Stop()
-		a.watchTimer = nil
-	}
-	a.web.destroy()
+	session := a.accounts.Current
+	next, ok := a.accounts.Remove(session)
+	a.saveAccounts()
+	a.acctBusy = true
 	go func() {
 		err := a.c.Logout()
-		if list, lerr := siteCookies("douyin.com"); lerr == nil {
-			for _, k := range list {
-				mygo.Cookies.Delete(k)
-			}
-		}
 		a.post(func() {
+			a.acctBusy = false
+			a.resetAccount()
+			go clearDouyinSession(session) // the page went with resetAccount
 			if err != nil {
 				a.toast = "退出登录时出错：" + err.Error()
 			} else {
 				a.toast = "已退出登录"
+			}
+			if ok {
+				a.switchAccount(next)
 			}
 		})
 	}()
@@ -1099,6 +1053,7 @@ func (a *app) loginPanel(c *ui.Context) {
 			a.web.touch()
 		}
 	}
+	a.settleAccountLogin()
 }
 
 // verify shows Douyin's verification (dy.ErrVerify) over the window for the
