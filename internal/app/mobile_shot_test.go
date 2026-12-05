@@ -216,7 +216,13 @@ func TestMobileFollowShot(t *testing.T) {
 		{ID: "u5", Name: "一只柚子"}, {ID: "u6", Name: "海边的人"},
 		{ID: "u7", Name: "深夜食堂"}, {ID: "u8", Name: "北方以南"},
 	}
-	a := &app{signedIn: true, follows: us}
+	// Two of them are on air: the row stands them first and marks them, as
+	// the desktop's row does.
+	rooms := []dy.Video{
+		{ID: "live:1", Author: "阿哲", AuthorID: "u2", Live: &dy.Live{WebRID: "7001", RoomID: "7001"}},
+		{ID: "live:2", Author: "北方以南", AuthorID: "u8", Live: &dy.Live{WebRID: "7002", RoomID: "7002"}},
+	}
+	a := &app{signedIn: true, follows: us, followLive: rooms}
 	pl := mobileDYPickFeed("follow")
 	pl.list.mu.Lock()
 	for i := 0; i < 12; i++ {

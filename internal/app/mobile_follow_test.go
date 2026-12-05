@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -126,5 +127,89 @@ func TestMobileRatesLeaveOutTheOddSteps(t *testing.T) {
 	}
 	if got := mobileRatePick(2); got != 2 {
 		t.Fatalf("a stored 2x plays at %vx", got)
+	}
+}
+
+// TestMobileFollowRowMarksWhoIsBroadcasting pins 关注's row against what a
+// follower looks for there: who is on air now stands first with 直播中 on the
+// picture, and an account on air that the row's own list has not caught up
+// with is still there -- the row reads the rooms as well as the follows
+// (2026-12-05).
+func TestMobileFollowRowMarksWhoIsBroadcasting(t *testing.T) {
+	savedMob, savedPal := mob, pal
+	t.Cleanup(func() { mob, pal = savedMob, savedPal })
+	mob.w, mob.h = 412, 892
+
+	room := dy.Video{ID: "live:1", Author: "丙主播", AuthorID: "u3", Avatar: "x",
+		Live: &dy.Live{WebRID: "7001", RoomID: "7001"}}
+	a := &app{signedIn: true, follows: []dy.User{
+		{ID: "u1", Name: "甲作者"},
+		{ID: "u2", Name: "乙作者"},
+	}, followLive: []dy.Video{room}}
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.mobileTheme(c)
+		ui.Column(c).Fill().Background(mobInk).Children(func() {
+			a.mobileFollowRow(c)
+		})
+	}, 412, 892)
+	tt.Frame()
+
+	if n := strings.Count(strings.Join(tt.Texts(), "|"), "直播中"); n != 1 {
+		t.Fatalf("直播中 drawn %d times, want the one room: %q", n, tt.Texts())
+	}
+	if !tt.HasText("丙主播") {
+		t.Fatalf("the account on air is not on the row: %q", tt.Texts())
+	}
+	// The room stands first: 直播中 is drawn before the other names.
+	var liveAt, plainAt int
+	for i, s := range tt.Texts() {
+		switch {
+		case s == "直播中":
+			liveAt = i
+		case s == "甲作者":
+			plainAt = i
+		}
+	}
+	if liveAt > plainAt {
+		t.Fatalf("the account on air is not first: %q", tt.Texts())
+	}
+
+	// A room that ended is a profile again, and an account on air once is not
+	// drawn twice.
+	ended := room
+	ended.Live = &dy.Live{WebRID: "7001", RoomID: "7001", Ended: true}
+	a.followLive = []dy.Video{ended}
+	tt.Frame()
+	if tt.HasText("直播中") {
+		t.Fatalf("an ended room is marked 直播中: %q", tt.Texts())
+	}
+	if strings.Count(strings.Join(tt.Texts(), "|"), "丙主播") != 0 {
+		t.Fatalf("a room that ended is on the row as an account: %q", tt.Texts())
+	}
+}
+
+// TestMobileDYItemsOpensARoomAsARoom pins the feed's live tile: it says 直播
+// and opens the room, rather than being played as a video with no stream
+// (2026-12-05).
+func TestMobileDYItemsOpensARoomAsARoom(t *testing.T) {
+	savedMob := mob
+	t.Cleanup(func() { mob = savedMob })
+	a := &app{}
+	items := a.mobileDYItems([]dy.Video{
+		{ID: "1", Author: "丙主播", Desc: "在播", Cover: "c",
+			Live: &dy.Live{WebRID: "7001", RoomID: "7001"}},
+		{ID: "2", Author: "甲作者", Desc: "一条视频", PlayURL: "http://x/v.mp4", Duration: 30},
+	})
+	if len(items) != 2 {
+		t.Fatalf("items = %d, want both", len(items))
+	}
+	if items[0].badge != "直播" || items[0].open == nil {
+		t.Fatalf("the room's tile = %+v, want 直播 that opens the room", items[0])
+	}
+	if items[0].play != nil {
+		t.Fatal("the room's tile carries a video resolver")
+	}
+	if items[1].badge == "直播" {
+		t.Fatal("a video is marked 直播")
 	}
 }

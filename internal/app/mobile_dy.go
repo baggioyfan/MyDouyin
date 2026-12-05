@@ -221,6 +221,14 @@ func (a *app) mobileDYFollow(c *ui.Context) {
 		// -- a page redrawn every frame asks the client no more than once in
 		// its cooldown.
 		a.refreshFollows()
+		// Who is broadcasting now changes by the minute, and the row marks
+		// it; the same gate keeps that one request, not one a frame.
+		if a.c != nil {
+			a.refreshFollowLive()
+			if !a.followLiveSync.busy {
+				c.After(max(time.Second, time.Until(a.followLiveSync.at.Add(accountCooldown))))
+			}
+		}
 	}
 	a.mobileFollowRow(c)
 	a.mobileDYGrid(c, "follow", "关注", func() dy.Pager[dy.Video] { return a.c.FollowFeed() })
@@ -229,6 +237,9 @@ func (a *app) mobileDYFollow(c *ui.Context) {
 // mobileFollowRow is 关注's row of accounts: an avatar over its name, scrolling
 // sideways. It is the desktop's usersRow at a thumb's size, and it reads the
 // same list (a.follows), so an unfollow made on either end leaves the row.
+// Accounts broadcasting now stand first and carry 直播中, and their tap opens
+// the room rather than the profile -- the desktop's avatar does the same, and
+// a follower looking at the row is looking for what is on now.
 func (a *app) mobileFollowRow(c *ui.Context) {
 	if !a.signedIn {
 		return
@@ -238,28 +249,64 @@ func (a *app) mobileFollowRow(c *ui.Context) {
 		st, changed := a.followState[id]
 		return !changed || st > 0 || a.followBusy[id]
 	}
-	var us []dy.User
-	for _, u := range a.follows {
-		if u.ID != "" && visible(u.ID) {
-			us = append(us, u)
-		}
+	type entry struct {
+		user dy.User
+		live *dy.Video
 	}
-	if len(us) == 0 {
+	var row []entry
+	onRow := make(map[string]bool, len(a.follows))
+	for i := range a.followLive {
+		v := a.followLive[i]
+		if v.Live == nil || v.Live.Ended || v.AuthorID == "" || !visible(v.AuthorID) {
+			continue
+		}
+		row = append(row, entry{user: dy.User{ID: v.AuthorID, Name: v.Author, Avatar: v.Avatar}, live: &a.followLive[i]})
+		onRow[v.AuthorID] = true
+	}
+	for _, u := range a.follows {
+		if u.ID == "" || onRow[u.ID] || !visible(u.ID) {
+			continue
+		}
+		row = append(row, entry{user: u})
+	}
+	if len(row) == 0 {
 		return
 	}
 	ui.ScrollHorizontal(c.Key("mob-follow-users")).Height(mobS(94)).
 		Padding(mobS(10), mobS(16), mobS(6), mobS(16)).Gap(mobS(6)).
 		AlignItems(ui.Center).Children(func() {
-		for _, u := range us {
-			u := u
+		for _, e := range row {
+			e := e
+			u, live := e.user, e.live
 			ui.Column(c.Key("mob-fu-" + u.ID)).Width(mobS(64)).Gap(mobS(6)).
-				AlignItems(ui.Center).OnClick(func() { a.mobileUserOpen(u) }).
+				AlignItems(ui.Center).OnClick(func() {
+				if live != nil {
+					a.mobileDYLivePlay(*live)()
+					return
+				}
+				a.mobileUserOpen(u)
+			}).
 				Children(func() {
 					// A ring says the account is there to be opened, and
-					// the picture sits inside it as the desktop's does.
-					ui.Box(c).Size(mobS(54), mobS(54)).Radius(mobS(27)).
-						Clip().Background(pal.well).Center().Children(func() {
-						mobileCover(c, u.Avatar, im)
+					// the picture sits inside it as the desktop's does. A
+					// broadcaster's plate sits over the bottom of the
+					// picture, as the desktop's does: clipped to the circle
+					// the words would be cut, since the circle is narrower
+					// than they are at that height.
+					ui.Box(c).Size(mobS(56), mobS(56)).Center().Children(func() {
+						ring := ui.Box(c).Size(mobS(54), mobS(54)).Radius(mobS(27)).
+							Clip().Background(pal.well).Center()
+						if live != nil {
+							ring = ring.Border(2, pal.accent)
+						}
+						ring.Children(func() { mobileCover(c, u.Avatar, im) })
+						if live != nil {
+							ui.Box(c).Absolute().Left(mobS(3)).Right(mobS(3)).Bottom(0).
+								Height(mobS(15)).Radius(mobS(5)).Background(pal.accent).Center().Children(func() {
+								ui.Text(c, "直播中").FontSize(mobS(9)).FontWeight(700).
+									TextColor(white).SingleLine()
+							})
+						}
 					})
 					ui.Text(c, u.Name).FontSize(mobS(11)).TextColor(pal.muted).
 						SingleLine().MaxWidth(mobS(62))
@@ -394,6 +441,21 @@ func (a *app) mobileDYItems(vids []dy.Video) []mobileItem {
 			badge = mobileClock(v.Duration)
 		}
 		key := v.ID + "-" + strconv.Itoa(i)
+		// A follower broadcasting now is on the feed as its room, with no
+		// video stream behind it: the tile says 直播 and opens the room, since
+		// playing it as a video would answer 没有播放地址 (2026-12-05).
+		if v.Live != nil && !v.Live.Ended {
+			items = append(items, mobileItem{
+				key:    key,
+				cover:  cover,
+				title:  v.Desc,
+				desc:   author,
+				badge:  "直播",
+				author: author,
+				open:   a.mobileDYLivePlay(v),
+			})
+			continue
+		}
 		play := a.mobileDYPlayable(key, v)
 		items = append(items, mobileItem{
 			key:    key,
