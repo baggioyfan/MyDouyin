@@ -44,6 +44,14 @@ type mobilePlayable struct {
 	title, sub string
 	cover      string
 
+	// Who posted it, when the source names an owner: the player writes the
+	// picture and the name under the title, and a tap on them opens what the
+	// owner posts -- 抖音's own player does the same, and without it a video
+	// playing here had no way to its owner at all (2026-12-05).
+	author       string
+	authorAvatar string
+	owner        func()
+
 	// hist is who this playback is, as the cross-mode timeline names it: the
 	// source and id the source's builder knows when it resolves. An empty id
 	// records nothing.
@@ -139,6 +147,12 @@ var mobPlay struct {
 	release    func() // ends the proxy route
 	surface    mobileSurface
 	awake      func() // keeps the screen on while the video plays; nil when not playing
+
+	// Who posted what is playing, and what a tap on that name does -- the
+	// player's own way to the owner's other videos. Empty for a source that
+	// names nobody: a series has no one poster to credit.
+	author, avatar string
+	owner          func()
 
 	eps    []mobEpRef
 	ep     int
@@ -470,6 +484,9 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	mobPlay.title, mobPlay.sub = title, sub
 	if !switching {
 		mobPlay.cover = ""
+		// The owner rides with the video, not the page: a swipe to the next
+		// one must credit the next one's owner, never the one left behind.
+		mobPlay.author, mobPlay.avatar, mobPlay.owner = "", "", nil
 		mobPlay.eps, mobPlay.ep, mobPlay.drawer = nil, 0, false
 		mobPlay.epGroup = 0
 		mobPlay.series, mobPlay.seasons = nil, nil
@@ -539,6 +556,7 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 				mobPlay.title = pl.title
 			}
 			mobPlay.sub, mobPlay.cover = pl.sub, pl.cover
+			mobPlay.author, mobPlay.avatar, mobPlay.owner = pl.author, pl.authorAvatar, pl.owner
 			if pl.eps != nil {
 				mobPlay.eps, mobPlay.ep = pl.eps, pl.index
 				mobPlay.epGroup = pl.index / hgEpisodeGroupSize
@@ -764,6 +782,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 	mobPlay.mu.Lock()
 	loading, errMsg, url := mobPlay.loading, mobPlay.err, mobPlay.url
 	surf, title, sub := mobPlay.surface, mobPlay.title, mobPlay.sub
+	author, avatar, owner := mobPlay.author, mobPlay.avatar, mobPlay.owner
 	episodes, ep, drawer := mobPlay.eps, mobPlay.ep, mobPlay.drawer
 	lines, sites, altNext := mobPlay.lines, mobPlay.sites, mobPlay.altNext
 	sheet := mobPlay.qualOpen || mobPlay.rateOpen
@@ -854,7 +873,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(mobS(150)).
 					Gradient(ui.RGBA(0, 0, 0, 0.55), ui.RGBA(0, 0, 0, 0), 180)
 				ui.Row(c.Key("mob-play-top")).Absolute().Top(mobS(10)).Left(mobS(10)).Right(mobS(10)).
-					Height(mobS(38)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
+					Height(mobS(48)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
 					ui.Row(c.Key("mob-play-back")).Size(mobS(44), mobS(44)).Radius(mobS(22)).
 						Background(ui.RGBA(0, 0, 0, 0.4)).AlignItems(ui.Center).
 						Justify(ui.Center).OnClick(func() {
@@ -863,13 +882,36 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 					}).Children(func() {
 						ui.Icon(c, iconBack).Size(mobS(19), mobS(19)).TextColor(white)
 					})
-					ui.Column(c).Grow(1).Gap(mobS(2)).Children(func() {
+					ui.Column(c).Grow(1).Gap(mobS(3)).Children(func() {
 						ui.Text(c, title).FontSize(mobS(14.5)).FontWeight(600).
 							TextColor(white).MaxLines(1)
 						// Where it is and how long it is are on the bar at the foot,
 						// so the sub line keeps what the source said about it.
-						if sub != "" {
-							ui.Text(c, sub).FontSize(mobS(11.5)).TextColor(mobDim).MaxLines(1)
+						if author != "" || sub != "" {
+							ui.Row(c).Gap(mobS(7)).AlignItems(ui.Center).Children(func() {
+								// Who posted it, over the video and under its
+								// name: the same byline the native player
+								// writes, and the way from a playing video to
+								// everything its owner posted.
+								if author != "" {
+									who := ui.Row(c.Key("mob-play-who")).Gap(mobS(5)).
+										AlignItems(ui.Center)
+									if owner != nil {
+										who = who.OnClick(owner)
+									}
+									who.Children(func() {
+										ui.Box(c).Size(mobS(19), mobS(19)).Radius(mobS(10)).Clip().
+											Background(ui.RGBA(255, 255, 255, 0.2)).Children(func() {
+											mobileCover(c, avatar, a.mobileImages())
+										})
+										ui.Text(c, "@"+author).FontSize(mobS(11.5)).
+											TextColor(mobRail).SingleLine()
+									})
+								}
+								if sub != "" {
+									ui.Text(c, sub).FontSize(mobS(11.5)).TextColor(mobDim).MaxLines(1)
+								}
+							})
 						}
 					})
 					// The chrome over the video is the title and the way out. The

@@ -235,7 +235,7 @@ func TestMobileTTDescTranslationRendering(t *testing.T) {
 
 	draw := func() []string {
 		tt := ui.NewTester(func(c *ui.Context) {
-			mobileStreamMeta(c, it)
+			mobileStreamMeta(c, it, nil)
 		}, 414, 800)
 		return tt.Texts()
 	}

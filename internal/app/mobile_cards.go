@@ -33,6 +33,13 @@ type mobileItem struct {
 	// Who posted it, when the source says.
 	author string
 
+	// The owner's account, and what a tap on the byline does with it: 抖音's
+	// own feed and player write the owner over the picture, and a tap on that
+	// name is the way from a video to everything its owner posted.
+	authorID     string
+	authorAvatar string
+	owner        func()
+
 	// trans is TikTok's 文案翻译 on the feed: the first tap asks for Chinese
 	// and shows what came back in place of the title, the next trades them
 	// back for the original. nil everywhere but a TikTok feed's foreign
@@ -425,7 +432,7 @@ func mobileStreamPage(c *ui.Context, it mobileItem, w, h float32, im *images) {
 		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(mobS(140)).
 			Gradient(ui.RGBA(0, 0, 0, 0.42), ui.RGBA(0, 0, 0, 0), 180)
 		mobilePlayMark(c)
-		mobileStreamMeta(c, it)
+		mobileStreamMeta(c, it, im)
 	})
 }
 
@@ -479,7 +486,7 @@ func mobDescWordsAt(key string) *mobDescWords {
 	return w
 }
 
-func mobileStreamMeta(c *ui.Context, it mobileItem) {
+func mobileStreamMeta(c *ui.Context, it mobileItem, im *images) {
 	w := mobDescWordsAt(it.key)
 	w.mu.Lock()
 	shown, busy, words := w.show, w.busy, w.words
@@ -491,7 +498,22 @@ func mobileStreamMeta(c *ui.Context, it mobileItem) {
 	ui.Column(c.Key("mob-meta-" + it.key)).Absolute().Left(mobS(16)).Right(mobS(20)).Bottom(mobS(22)).
 		Gap(mobS(8)).Children(func() {
 		if it.author != "" {
-			ui.Text(c, it.author).FontSize(mobS(14)).FontWeight(600).TextColor(mobRail).SingleLine()
+			// The owner, as the native feed writes them: their picture and
+			// their name over the video, and a tap on either opens what they
+			// post -- the way from a video to its owner's other videos.
+			who := ui.Row(c.Key("mob-meta-who-" + it.key)).Gap(mobS(7)).
+				AlignItems(ui.Center).AlignSelf(ui.Start)
+			if it.owner != nil {
+				who = who.OnClick(it.owner)
+			}
+			who.Children(func() {
+				ui.Box(c).Size(mobS(26), mobS(26)).Radius(mobS(13)).Clip().
+					Background(ui.RGBA(255, 255, 255, 0.16)).Children(func() {
+					mobileCover(c, it.authorAvatar, im)
+				})
+				ui.Text(c, it.author).FontSize(mobS(14)).FontWeight(600).
+					TextColor(mobRail).SingleLine()
+			})
 		}
 		ui.Text(c, title).FontSize(mobS(18)).FontWeight(600).TextColor(white).MaxLines(2)
 		// The toggle keeps two letters wide: 中 offers the Chinese, 原 trades

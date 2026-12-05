@@ -249,3 +249,88 @@ func TestMobileGridCreditsThePoster(t *testing.T) {
 		t.Fatalf("the room lost its 直播 badge: %q", texts)
 	}
 }
+
+// TestMobileDYBylineOpensTheOwner pins what the feed's page puts over a video:
+// the owner's picture and name, and a tap on them that goes where the owner's
+// videos are. A playing video had no owner on it and no way to reach one --
+// the gap this fills (2026-12-05).
+func TestMobileDYBylineOpensTheOwner(t *testing.T) {
+	savedMob, savedPal := mob, pal
+	t.Cleanup(func() { mob, pal = savedMob, savedPal })
+	mob.w, mob.h = 412, 892
+
+	a := &app{}
+	items := a.mobileDYItems([]dy.Video{{
+		ID: "1", Author: "甲作者", AuthorID: "sec-1", Avatar: "http://x/a.jpg",
+		Desc: "一条视频", PlayURL: "http://x/1.mp4", Duration: 30,
+	}})
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want one", len(items))
+	}
+	opened := false
+	it := items[0]
+	if it.owner == nil {
+		t.Fatal("the video's owner is not openable")
+	}
+	it.owner = func() { opened = true }
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.mobileTheme(c)
+		ui.Column(c).Fill().Background(mobInk).Children(func() {
+			mobileStreamMeta(c, it, nil)
+		})
+	}, 412, 892)
+	tt.Frame()
+	if !tt.HasText("@甲作者") {
+		t.Fatalf("the video's owner is not written on the page: %q", tt.Texts())
+	}
+	if err := tt.Click("@甲作者"); err != nil {
+		t.Fatalf("the owner's name takes no tap: %v", err)
+	}
+	if !opened {
+		t.Fatal("a tap on the owner's name does not open the owner")
+	}
+}
+
+// TestMobilePlayerCreditsTheOwner pins the player's own byline: what plays
+// says who it is by, and a tap on that name opens the owner's videos -- the
+// thing a playing video could not do at all (2026-12-05).
+func TestMobilePlayerCreditsTheOwner(t *testing.T) {
+	savedMob, savedPal := mob, pal
+	t.Cleanup(func() {
+		mob, pal = savedMob, savedPal
+		mobPlay.mu.Lock()
+		mobPlay.open, mobPlay.loading, mobPlay.err = false, false, ""
+		mobPlay.title, mobPlay.sub, mobPlay.author, mobPlay.avatar = "", "", "", ""
+		mobPlay.owner, mobPlay.surface, mobPlay.queue = nil, nil, nil
+		mobPlay.mu.Unlock()
+	})
+	mob.w, mob.h = 412, 892
+
+	opened := false
+	mobPlay.mu.Lock()
+	mobPlay.open, mobPlay.title, mobPlay.sub = true, "一条视频", "00:30"
+	mobPlay.author, mobPlay.owner = "甲作者", func() { opened = true }
+	mobPlay.mu.Unlock()
+
+	a := &app{}
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.mobileTheme(c)
+		ui.Column(c).Fill().Background(mobInk).Children(func() {
+			a.mobilePlayerPage(c)
+		})
+	}, 412, 892)
+	tt.Frame()
+	if !tt.HasText("@甲作者") {
+		t.Fatalf("the player does not say who posted what it plays: %q", tt.Texts())
+	}
+	if !tt.HasText("00:30") {
+		t.Fatalf("the player lost the video's own line: %q", tt.Texts())
+	}
+	if err := tt.Click("@甲作者"); err != nil {
+		t.Fatalf("the player's byline takes no tap: %v", err)
+	}
+	if !opened {
+		t.Fatal("a tap on the player's byline does not open the owner")
+	}
+}

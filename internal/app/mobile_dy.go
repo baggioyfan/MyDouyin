@@ -446,29 +446,48 @@ func (a *app) mobileDYItems(vids []dy.Video) []mobileItem {
 		// playing it as a video would answer 没有播放地址 (2026-12-05).
 		if v.Live != nil && !v.Live.Ended {
 			items = append(items, mobileItem{
-				key:    key,
-				cover:  cover,
-				title:  v.Desc,
-				desc:   author,
-				badge:  "直播",
-				author: author,
-				open:   a.mobileDYLivePlay(v),
+				key:          key,
+				cover:        cover,
+				title:        v.Desc,
+				desc:         author,
+				badge:        "直播",
+				author:       author,
+				authorID:     v.AuthorID,
+				authorAvatar: v.Avatar,
+				owner:        a.mobileDYOwner(v.AuthorID, v.Author, v.Avatar),
+				open:         a.mobileDYLivePlay(v),
 			})
 			continue
 		}
 		play := a.mobileDYPlayable(key, v)
 		items = append(items, mobileItem{
-			key:    key,
-			cover:  cover,
-			title:  v.Desc,
-			badge:  badge,
-			author: author,
-			open:   a.mobileDYPlayTap(key, v),
-			play:   play,
-			warm:   a.mobileWarmStart(key, play),
+			key:          key,
+			cover:        cover,
+			title:        v.Desc,
+			badge:        badge,
+			author:       author,
+			authorID:     v.AuthorID,
+			authorAvatar: v.Avatar,
+			owner:        a.mobileDYOwner(v.AuthorID, v.Author, v.Avatar),
+			open:         a.mobileDYPlayTap(key, v),
+			play:         play,
+			warm:         a.mobileWarmStart(key, play),
 		})
 	}
 	return items
+}
+
+// mobileDYOwner is a tap on a video's owner: what they post, over the frame.
+// A phone has one screen, so the player is closed on the way -- the owner's
+// page is a page, and a video playing under it would be a second one.
+func (a *app) mobileDYOwner(id, name, avatar string) func() {
+	if id == "" {
+		return nil
+	}
+	return func() {
+		a.mobilePlayClose()
+		a.mobileUserOpen(dy.User{ID: id, Name: name, Avatar: avatar})
+	}
 }
 
 // mobileDYPlayTap plays one video of the feed. Douyin's feed plays on the tap
@@ -512,16 +531,19 @@ func (a *app) mobileDYPlayable(key string, v dy.Video) mobilePlayableFrom {
 		}
 		quals := mobileDYQualities(v)
 		return &mobilePlayable{
-			source:    url,
-			opts:      a.videoOptions(v),
-			vod:       true,
-			title:     v.Desc,
-			sub:       sub,
-			cover:     cover,
-			qualities: quals,
-			quality:   label,
-			requal:    func(ctx context.Context, q string) (*mobilePlayable, error) { return at(q) },
-			hist:      hub.Item{Source: hub.Douyin, ID: v.ID, Title: v.Desc, Cover: cover},
+			source:       url,
+			opts:         a.videoOptions(v),
+			vod:          true,
+			title:        v.Desc,
+			sub:          sub,
+			cover:        cover,
+			author:       v.Author,
+			authorAvatar: v.Avatar,
+			owner:        a.mobileDYOwner(v.AuthorID, v.Author, v.Avatar),
+			qualities:    quals,
+			quality:      label,
+			requal:       func(ctx context.Context, q string) (*mobilePlayable, error) { return at(q) },
+			hist:         hub.Item{Source: hub.Douyin, ID: v.ID, Title: v.Desc, Cover: cover},
 		}, nil
 	}
 	return func(ctx context.Context) (*mobilePlayable, error) {
@@ -657,13 +679,16 @@ func (a *app) mobileDYLivePlay(v dy.Video) func() {
 				return nil, errors.New("这场直播暂时没有可用的流")
 			}
 			return &mobilePlayable{
-				source: url,
-				opts:   a.liveOptions(),
-				vod:    false,
-				title:  fresh.Desc,
-				sub:    "直播",
-				cover:  mobileFirst(fresh.Poster, fresh.Cover),
-				hist:   hub.Item{Source: hub.Douyin, ID: fresh.ID, Title: fresh.Desc, Cover: mobileFirst(fresh.Poster, fresh.Cover), Live: true},
+				source:       url,
+				opts:         a.liveOptions(),
+				vod:          false,
+				title:        fresh.Desc,
+				sub:          "直播",
+				cover:        mobileFirst(fresh.Poster, fresh.Cover),
+				author:       fresh.Author,
+				authorAvatar: fresh.Avatar,
+				owner:        a.mobileDYOwner(fresh.AuthorID, fresh.Author, fresh.Avatar),
+				hist:         hub.Item{Source: hub.Douyin, ID: fresh.ID, Title: fresh.Desc, Cover: mobileFirst(fresh.Poster, fresh.Cover), Live: true},
 			}, nil
 		}, v.Desc, "直播")
 	}
