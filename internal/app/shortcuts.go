@@ -30,11 +30,12 @@ const (
 	scopeDouyin                     // 抖音 and TikTok's short videos
 	scopeDouyinOnly                 // 抖音 only
 	scopeHG                         // 红果短剧's episodes
+	scopeWindow                     // the window, whatever it shows: 循环切换模式
 	scopeGlobal                     // system wide, the app focused or not: 老板键
 )
 
 func (s keyScope) overlaps(o keyScope) bool {
-	return s == o || s == scopePlayer || o == scopePlayer || s == scopeGlobal || o == scopeGlobal ||
+	return s == o || s == scopePlayer || o == scopePlayer || s == scopeGlobal || o == scopeGlobal || s == scopeWindow || o == scopeWindow ||
 		s == scopeDouyin && o == scopeDouyinOnly || s == scopeDouyinOnly && o == scopeDouyin
 }
 
@@ -66,13 +67,18 @@ const (
 	actRecommend
 	actRotateVideo
 	actResetRotation
+	actHGNextDrama
+	actHGFavorite
+	actHGEpisodes
+	actHGSeason
+	actCycleMode
 	actCount
 	actNone keyActionID = -1
 )
 
 // keyAction is what a key does, and the keys that do it by default. run is
-// nil for the keys playerKeys and view handle themselves: play/pause and the
-// seeks; and for 老板键, which the system takes (applyBossKey).
+// nil for the keys playerKeys and view handle themselves: play/pause, the
+// seeks and 循环切换模式; and for 老板键, which the system takes (applyBossKey).
 type keyAction struct {
 	id    string // as settings.KeyBindings saves it
 	scope keyScope
@@ -149,7 +155,17 @@ var keyActions = [actCount]keyAction{
 	actRotateVideo:   {"rotateVideo", scopePlayer, "顺时针旋转画面 90°", key1(ui.KeyR), func(a *app, _ *slot) { a.videoRotation.rotate(false) }},
 	actResetRotation: {"resetRotation", scopePlayer, "画面回正", []keyCombo{{ui.Shift, ui.KeyR}}, func(a *app, _ *slot) { a.videoRotation.rotate(true) }},
 
-	actHGComments: {"hgComments", scopeHG, "打开/关闭评论", key1(ui.KeyX), func(a *app, _ *slot) { a.hgToggleComments(a.hg.player) }},
+	actHGComments:  {"hgComments", scopeHG, "打开/关闭评论", key1(ui.KeyX), func(a *app, _ *slot) { a.hgToggleComments(a.hg.player) }},
+	actHGNextDrama: {"hgNextDrama", scopeHG, "换一部（刷剧里的下一部，别处进入刷剧）", key1(ui.KeyN), func(a *app, _ *slot) { a.hgNextDrama() }},
+	actHGFavorite: {"hgFavorite", scopeHG, "追剧/取消追剧", key1(ui.KeyC), func(a *app, _ *slot) {
+		if s := a.hg.player.series; s.ID != "" {
+			a.hgToggleFavorite(s)
+		}
+	}},
+	actHGEpisodes: {"hgEpisodes", scopeHG, "选集：方向键挑、回车播放、Esc 关闭", key1(ui.KeyE), func(a *app, _ *slot) { a.hg.player.togglePicker() }},
+	actHGSeason:   {"hgSeason", scopeHG, "选季：换到下一季", []keyCombo{{ui.Shift, ui.KeyE}}, func(a *app, _ *slot) { a.hgNextSeason(a.hg.player) }},
+
+	actCycleMode: {"cycleMode", scopeWindow, "循环切换模式", key1(ui.KeyM), nil},
 
 	// None by default: a key taken system wide is taken from every app.
 	actBoss: {"boss", scopeGlobal, "老板键", nil, nil},
@@ -210,13 +226,13 @@ var keyGroups = []struct {
 		{"?", "快捷键列表"},
 	}, []keyActionID{actPlayPause, actSeekBack, actSeekForward, actClear, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset, actRotateVideo, actResetRotation}},
 	{"抖音 / TikTok", nil, []keyActionID{actLike, actComments, actCollect, actAuthor, actFollow, actLater, actAutoNext, actDanmaku, actNotInterested, actRecommend}},
-	{"红果短剧", nil, []keyActionID{actHGComments}},
+	{"红果短剧", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason}},
 	{"窗口", []fixedKey{
 		{onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6 / ⌘7", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6 / 7"), "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩 / YouTube / 人人视频 / MyTV"},
 		{pinKeyName, "窗口置顶"},
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 		{zoomKeyName, "放大 / 缩小 / 还原界面"},
-	}, []keyActionID{actBoss}},
+	}, []keyActionID{actCycleMode, actBoss}},
 }
 
 // globalKeyOK reports whether k can be taken system wide: with Ctrl, Alt
@@ -384,7 +400,7 @@ func resolveKeys(overrides map[string]string) (b keyBindings) {
 		b[id] = bind(combos)
 	}
 	// Existing custom bindings take precedence over defaults added later.
-	for _, id := range []keyActionID{actNotInterested, actRecommend, actRotateVideo, actResetRotation} {
+	for _, id := range []keyActionID{actNotInterested, actRecommend, actRotateVideo, actResetRotation, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actCycleMode} {
 		act := keyActions[id]
 		if _, configured := overrides[act.id]; !configured && len(keyOwners(&b, id, actNone, act.keys[0])) > 0 {
 			b[id] = bind([]keyCombo{})

@@ -440,7 +440,7 @@ func orbitLayout(w, h float32) []orbitCardRect {
 // orbitView renders the full-canvas Orbital Home (引力场). The dock and the
 // buttons at the top right are chrome's, over it as over every page.
 func (a *app) orbitView(c *ui.Context) {
-	w, h := c.Size()
+	w, h := a.roomSize(c)
 	ui.Box(c.Key("orbit-root")).Fill().Children(func() {
 		canvas := ui.Box(c.Key("orbit-canvas")).Fill().DragWindow().HandleInput(a.handleOrbitScroll)
 		switch {
@@ -479,7 +479,7 @@ func (a *app) orbitView(c *ui.Context) {
 // chrome is what every page shares, over it: the dock down the left and the
 // buttons at the top right (including the update pill when a release is found).
 func (a *app) chrome(c *ui.Context, p *page) {
-	_, h := c.Size()
+	_, h := a.roomSize(c)
 	a.dock(c, h)
 	a.topRight(c)
 }
@@ -890,7 +890,7 @@ func (a *app) topRight(c *ui.Context) {
 	if b := row.Bounds(); b.W > 0 {
 		measured(c, &a.topRightX, b.X)
 	}
-	w, _ := c.Size()
+	w, _ := a.roomSize(c)
 	nameW := onOff(w < 1100, float32(56), 100) // the search field's, in a narrow window
 	row.Children(func() {
 		a.updatePill(c)

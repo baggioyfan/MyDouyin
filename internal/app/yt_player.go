@@ -551,8 +551,7 @@ func (a *app) ytStopPlayer() {
 		a.yt.player.releasePlayer()
 		a.yt.player = nil
 	}
-	a.mainVideo.hide()
-	a.mainVideo.player = nil
+	a.dropPicture(modeYouTube)
 }
 
 // ytCheckpoint puts the video playing, at where it is, on the cross-mode
@@ -633,7 +632,7 @@ func (a *app) ytTogglePlay() {
 			yp.jump(0)
 		}
 		yp.paused = false
-		yp.playMedia(a.loudness(), a.muted)
+		yp.playMedia(a.sound(modeYouTube))
 	} else {
 		yp.paused = true
 		yp.pauseMedia()
@@ -956,10 +955,10 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 			volumeNow.Store(a.loudness())
 			yp.paused = keepPaused
 			if keepPaused {
-				yp.applyVolume(a.loudness(), a.muted)
+				yp.applyVolume(a.sound(modeYouTube))
 				yp.pauseMedia()
 			} else {
-				yp.playMedia(a.loudness(), a.muted)
+				yp.playMedia(a.sound(modeYouTube))
 			}
 		})
 	}()
@@ -1405,7 +1404,7 @@ func (a *app) ytPlayerView(c *ui.Context, y *ytApp, p *ytPage) {
 	if yp == nil {
 		return
 	}
-	winW, winH := c.Size()
+	winW, winH := a.roomSize(c)
 	if !yp.drawerInit || yp.drawerFor != a.theater {
 		// 剧场 gives the video the whole width: the side panel waits for 展开栏 (#130).
 		yp.drawerOpen = !a.theater && winW >= biliDrawerDefaultMinW
@@ -1446,19 +1445,7 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 	}
 
 	box.Children(func() {
-		picture := ui.Box(c.Key("yt-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
-			switch {
-			case ev.Kind == ui.InputPointerDown && ev.Button == 0:
-				return true
-			case ev.Kind == ui.InputPointerUp && !ev.Canceled && ev.Button == 0:
-				a.ytTogglePlay()
-				if ev.Clicks == 2 { // the first click's pause undone, as YouTube's own double click
-					a.toggleTheater()
-				}
-				return true
-			}
-			return false
-		})
+		picture := ui.Box(c.Key("yt-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(a.videoInput(a.ytTogglePlay))
 
 		bounds := box.Bounds()
 		now := c.Now()
@@ -1729,6 +1716,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			if a.theater && ytHudPill(c, "yt-drawer-btn", onOff(yp.drawerOpen, "收起栏", "展开栏"), yp.drawerOpen) {
 				yp.drawerOpen = !yp.drawerOpen
 			}
+			a.splitButton(c)
 			if iconButton(c.Key("yt-fs-btn"), onOff(a.fullScreen(), iconShrink, iconExpand), 16, white, "全屏").Clicked() {
 				a.toggleFullScreen()
 			}

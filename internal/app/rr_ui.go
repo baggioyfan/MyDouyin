@@ -44,7 +44,7 @@ func (a *app) rrView(c *ui.Context) {
 	r := a.ensureRR()
 	a.rrEnsureActiveLoaded()
 
-	_, winH := c.Size()
+	_, winH := a.roomSize(c)
 	ui.Box(c.Key("rr-root")).Fill().Children(func() {
 		a.mainVideo.background(c, pal.bg)
 		if a.theater && a.rrPlaying() {
@@ -394,7 +394,7 @@ func (a *app) rrAvatar(c *ui.Context, r *rrApp, url, name string, size float32) 
 // --- Home view: channel tabs + hero banner strip + curated shelves ---
 
 func (a *app) rrHomeView(c *ui.Context, r *rrApp) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 
 	// Channel navigation bar
@@ -600,7 +600,7 @@ func (a *app) rrBannerStrip(c *ui.Context, r *rrApp, feedKey string, banners []r
 // --- Category filter view (分类) ---
 
 func (a *app) rrFilterView(c *ui.Context, r *rrApp) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 
 	if r.filterErr != "" && len(r.filterRows) == 0 {
@@ -665,7 +665,7 @@ func (a *app) rrFilterView(c *ui.Context, r *rrApp) {
 // --- Two-level leaderboard view (榜单) ---
 
 func (a *app) rrRankView(c *ui.Context, r *rrApp) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 
 	if r.rankErr != "" && len(r.rankContainers) == 0 {
@@ -870,7 +870,7 @@ func (a *app) rrRankCard(c *ui.Context, r *rrApp, idx int, d rr.Drama) {
 // --- Search results view ---
 
 func (a *app) rrSearchView(c *ui.Context, r *rrApp, p *rrPage) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	ui.Column(c.Key("rr-search-head-wrap")).FillWidth().Children(func() {
 		ui.Row(c.Key("rr-search-head")).Height(44).Padding(0, inset+barGutter, 0, inset).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -901,7 +901,7 @@ func (a *app) rrMineView(c *ui.Context, r *rrApp) {
 		return
 	}
 
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	tabs := []string{"观看历史", "我的收藏"}
 
@@ -1125,7 +1125,7 @@ func (a *app) rrDramaGrid(c *ui.Context, r *rrApp, key string, l *rrDramaList, e
 	if l == nil {
 		return
 	}
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := rrPageInset(winW)
 	cols := rrPosterCols(winW, inset)
 

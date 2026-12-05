@@ -16,7 +16,7 @@ func (a *app) ytView(c *ui.Context) {
 	y := a.ensureYT()
 	a.ytEnsureActiveLoaded()
 
-	_, winH := c.Size()
+	_, winH := a.roomSize(c)
 	ui.Box(c.Key("yt-root")).Fill().Children(func() {
 		a.mainVideo.background(c, pal.bg)
 		if a.theater && a.ytPlaying() {
@@ -266,7 +266,7 @@ func (a *app) ytNeedLoginCard(c *ui.Context, y *ytApp, title, desc string) {
 }
 
 func (a *app) ytHomeView(c *ui.Context, y *ytApp) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := biliPageInset(winW)
 	ui.Row(c.Key("yt-home-bar")).Height(48).Padding(4, inset+barGutter, 4, inset).Gap(12).AlignItems(ui.Center).Children(func() {
 		title := onOff(y.signedIn, "为你推荐", "精选发现")
@@ -291,7 +291,7 @@ func (a *app) ytHomeView(c *ui.Context, y *ytApp) {
 }
 
 func (a *app) ytExploreView(c *ui.Context, y *ytApp) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := biliPageInset(winW)
 	ui.Row(c.Key("yt-explore-bar")).Height(48).Padding(4, inset+barGutter, 4, inset).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.ScrollHorizontal(c.Key("yt-explore-pills")).Grow(1).Height(38).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -324,7 +324,7 @@ func (a *app) ytSubsView(c *ui.Context, y *ytApp) {
 		a.ytNeedLoginCard(c, y, "登录查看订阅更新", "一键授权或扫码登录 YouTube，即可同步你订阅的全部频道动态")
 		return
 	}
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := biliPageInset(winW)
 	ui.Row(c.Key("yt-subs-bar")).Height(48).Padding(4, inset+barGutter, 4, inset).Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "订阅更新").FontSize(17).FontWeight(700).TextColor(pal.strong)
@@ -341,7 +341,7 @@ func (a *app) ytSubsView(c *ui.Context, y *ytApp) {
 }
 
 func (a *app) ytLiveView(c *ui.Context, y *ytApp) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := biliPageInset(winW)
 	ui.Row(c.Key("yt-live-bar")).Height(48).Padding(4, inset+barGutter, 4, inset).Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "YouTube 直播").FontSize(17).FontWeight(700).TextColor(pal.strong)
@@ -362,7 +362,7 @@ func (a *app) ytMineView(c *ui.Context, y *ytApp) {
 		a.ytNeedLoginCard(c, y, "登录同步个人片库", "查看你在 YouTube 的观看历史、稍后观看列表以及赞过的视频")
 		return
 	}
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := biliPageInset(winW)
 	tabs := []string{"观看历史", "稍后观看", "赞过的视频"}
 	ui.Column(c.Key("yt-mine-head-wrap")).FillWidth().Children(func() {
@@ -394,7 +394,7 @@ func (a *app) ytMineView(c *ui.Context, y *ytApp) {
 }
 
 func (a *app) ytSearchView(c *ui.Context, y *ytApp, p *ytPage) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := biliPageInset(winW)
 	ui.Row(c.Key("yt-search-head")).Height(44).Padding(0, inset+barGutter, 0, inset).Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, fmt.Sprintf("「%s」的搜索结果", p.query)).FontSize(15).FontWeight(600).TextColor(pal.strong).Grow(1).SingleLine()
@@ -420,7 +420,7 @@ func (a *app) ytChannelView(c *ui.Context, y *ytApp, p *ytPage) {
 	if st == nil {
 		return
 	}
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := biliPageInset(winW)
 
 	ui.Column(c.Key("yt-ch-head")).Padding(8, inset+barGutter, 10, inset).Gap(12).Children(func() {
@@ -480,7 +480,7 @@ func (a *app) ytVideoGrid(c *ui.Context, y *ytApp, key string, l *ytVideoList, e
 	if l == nil {
 		return
 	}
-	w, _ := c.Size()
+	w, _ := a.roomSize(c)
 	inset := biliPageInset(w)
 	inner := max(480, w-contentLeft-inset*2-barGutter)
 	cols := max(3, min(5, int((inner+20)/(260+20))))

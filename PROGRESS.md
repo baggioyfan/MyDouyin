@@ -1,5 +1,21 @@
 # PROGRESS
 
+## 4K 超分与插帧的已知局限（2026-12-05，#185）
+
+- **做的是交给外部播放器**：红果播放栏的「外部播放」把这一集经本机代理解密后交给 mpv / PotPlayer / IINA / VLC，从内置播放器停下的地方接着播（`internal/app/ext_player.go`）。设置 → 红果短剧里选播放器、填启动参数，mpv 有三个预设：RTX 超分（`--vf=d3d11vpp=scale=2:scaling-mode=nvidia`，只有 Windows）、Anime4K 着色器、SVP 插帧（`--input-ipc-server`）。Windows 上 SVP 自带的 mpv（`SVP 4\mpv64\mpv.exe`）会单独列出来。
+- **内置播放器做不了的原因**：Windows 上 mygo 的 `ui/video/mf_windows.go` 用 IMFMediaEngine 帧服务模式，每帧用 `TransferVideoFrame` 按片源原尺寸（`GetNativeVideoSize`）转成 BGRA 共享纹理，再由 mygo 的渲染器缩放。整条管线没有 ID3D11VideoProcessor，RTX VSR 要在 `VideoProcessorBlt` 之前对处理器调 `VideoProcessorSetStreamExtension`（NVIDIA 的私有 GUID），只能在 mygo 里新建一个视频处理器替掉这一步，改的是 mygo 模块，不在本仓库。macOS 上 AVPlayerLayer 自己画帧，要做 MetalFX 超分得改用 AVPlayerItemVideoOutput 取帧再送 Metal，也是重写渲染。插帧要拿连续的解码帧做光流并改输出帧率，两边的系统播放器都不交出帧，纯 Go 里也没有能实时跑的光流实现。
+- **验证到哪一步**：参数位置和预设有单测；加密流用 ffmpeg 造了 CENC 加密 MP4，经 `media.ExposeProxy` 解密后用 `BuildExternalPlayerArgs` 起 ffprobe 逐帧解，60/60 帧、无报错（直接读加密文件有 9 行解码错误）。没用真红果流走过，没在 RTX 显卡、装了 SVP 或 Anime4K 的机器上看过画面；MSI（RTX 4070）可以去测 RTX 超分预设。
+- **范围**：只接了红果。MyTV 本来就有外部播放；B站和 YouTube 是音视频分轨（YouTube 还是 SABR），人人、抖音没接。启动参数对 macOS 的 .app（IINA、VLC.app）不生效，它们走 `open -a`。
+- **播放栏变挤**：红果播放栏多了「外部播放」和「分屏」两个图标，按宽度预算排在小窗前后；1100 宽的窗口开着选集时，清晰度那一格会先让出来。
+
+## 分屏的已知局限（2026-12-05，#166）
+
+- **两栏是两个模式**：每个模式只有一份状态（`a.hg`、`a.bili`…），副栏就是把一个模式留着不挂起，只画它的播放器和一条控制栏（`internal/app/split.go`）。所以同一个模式开不了两路（两个红果、两个抖音号都不行），也只有两格，没做 3/4 格和「场景」保存。
+- **抖音、TikTok 只能放主栏**：短视频共用 `a.pages`、`a.paused` 和直播间 WebView，有 24 处 `isShortVideo()` 按 `a.mode` 判断。副栏只放红果、B站（点播和直播）、YouTube、人人、影视。主栏是抖音时点「交换主副栏」，抖音会停掉，副栏变空，在主栏选好后点「固定到分屏」放回去，抖音再从原处打开。
+- **副栏只有播放器**：播放暂停、上一集下一集、静音、时间。没有弹幕、进度条拖动、清晰度和倍速；要这些就交换到主栏。快捷键仍只管主栏。副栏不封顶 1080P，两路 4K 硬解没在弱显卡上试过。
+- **音量一份，静音两份**：音量大小两栏共用；主栏的静音就是原来的静音按钮（`a.muted`），副栏的在副栏标题栏，交换时静音跟着内容走。
+- **主栏变窄时**：各模式按 `a.roomSize` 排版（窗口宽乘主栏比例），侧边抽屉在换栏后按新宽度重新决定开不开。主栏窄于约 600 时，抖音顶栏的搜索框会压住左边的品牌字。只用 headless Tester 和假播放器验证了布局、静音、换集、交换和关闭后释放；没在真窗口里同时放过两路 AVPlayer / Media Foundation，Windows 只做了交叉编译和 vet。
+
 ## 抖音多账号的已知局限（2026-12-05，#167）
 
 - **每个账号一个 WebView Session**：账号列表存在 `Douyin/accounts.json`，各账号的 cookie 和 localStorage（含 ticket guard 签名密钥）放在各自的 mygo Session 里（`internal/app/dy_accounts.go`）。升级前的那个登录还在默认 Session，资料载入后自动记成第一个账号，不用搬数据。`Douyin/cookies.json` 和 `guard.json` 只镜像当前账号，伴侣同步和 TV 端读到的也是当前账号。

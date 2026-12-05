@@ -167,8 +167,7 @@ func (a *app) biliStopLive() {
 		a.bili.live = nil
 	}
 	a.clearDanmakuCanvases()
-	a.mainVideo.hide()
-	a.mainVideo.player = nil
+	a.dropPicture(modeBili)
 	if a.theater || a.fullScreen() {
 		a.setFullScreen(false)
 	}
@@ -420,7 +419,7 @@ func (a *app) biliLoadLiveStream(lp *biliLivePlayer) {
 			lp.paused = false
 			volumeNow.Store(a.loudness())
 			lp.pl.vp.Play()
-			lp.applyVolume(a.loudness(), a.muted)
+			lp.applyVolume(a.sound(modeBili))
 			if lp.pl.live != nil {
 				lp.pl.live.Play()
 			}
@@ -573,7 +572,7 @@ func (a *app) biliToggleLivePlay() {
 	} else {
 		volumeNow.Store(a.loudness())
 		lp.pl.vp.Play()
-		lp.applyVolume(a.loudness(), a.muted)
+		lp.applyVolume(a.sound(modeBili))
 		if lp.pl.live != nil {
 			lp.pl.live.Play()
 		}
@@ -587,7 +586,7 @@ func (a *app) biliLiveLobbyView(c *ui.Context, b *biliApp) {
 		b.liveLobby = newBiliLiveList()
 	}
 	l := b.liveLobby
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	inset := biliPageInset(winW)
 	ui.Row(c.Key("bili-live-bar")).Height(48).Padding(4, inset+barGutter, 4, inset).Gap(12).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "bilibili 直播").FontSize(17).FontWeight(700).TextColor(pal.strong)
@@ -614,7 +613,7 @@ func (a *app) biliLiveRoomGrid(c *ui.Context, b *biliApp, key string, l *biliLiv
 	if l == nil {
 		return
 	}
-	w, _ := c.Size()
+	w, _ := a.roomSize(c)
 	inset := biliPageInset(w)
 	inner := max(480, w-contentLeft-inset*2-barGutter)
 	cols := max(3, min(5, int((inner+18)/(248+18))))
@@ -729,7 +728,7 @@ func (a *app) biliLivePlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 		lp = &biliLivePlayer{room: p.live, startedAt: time.Now()}
 		b.live = lp
 	}
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	if !lp.drawerInit {
 		lp.drawerOpen = winW >= biliDrawerDefaultMinW
 		lp.drawerInit = true
@@ -865,16 +864,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 		box.Background(ui.Color{})
 	}
 	box.Children(func() {
-		picture := ui.Box(c.Key("bili-live-pic")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-				return true
-			}
-			if ev.Kind == ui.InputPointerUp && !ev.Canceled && ev.Button == 0 {
-				a.biliToggleLivePlay()
-				return true
-			}
-			return false
-		})
+		picture := ui.Box(c.Key("bili-live-pic")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(a.videoInput(a.biliToggleLivePlay))
 
 		bounds := box.Bounds()
 		now := c.Now()
@@ -970,7 +960,7 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 			}
 			fit := a.fitFor(c, lp.pl.vp, bounds.W, biliLiveBarBase, sidePanel(&lp.drawerOpen, 332))
 			show := fitBar(bounds.W-fit.width(), biliLiveBarBase, []float32{
-				biliLiveBarDrawer: 63, biliLiveBarDanmaku: 38, biliLiveBarQuality: 82, biliLiveBarSubtitle: 49, biliLiveBarReload: 37, biliLiveBarDanmakuSet: 36, biliLiveBarClear: 75,
+				biliLiveBarDrawer: 63, biliLiveBarSplit: 38, biliLiveBarDanmaku: 38, biliLiveBarQuality: 82, biliLiveBarSubtitle: 49, biliLiveBarReload: 37, biliLiveBarDanmakuSet: 36, biliLiveBarClear: 75,
 			})
 			bar.Children(func() {
 				if iconButton(c.Key("blive-toggle"), onOff(lp.paused, iconPlay, iconPause), 16, white, onOff(lp.paused, "继续", "暂停")).Clicked() {
@@ -1017,6 +1007,9 @@ func (a *app) biliLiveStage(c *ui.Context, b *biliApp, lp *biliLivePlayer, attac
 				// Volume slider popover (consistent with VOD player)
 				a.biliLiveVolumeButton(c, lp)
 				a.fitButton(c, "blive-fit", fit)
+				if show[biliLiveBarSplit] {
+					a.splitButton(c)
+				}
 				if iconButton(c.Key("blive-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, "网页全屏").Clicked() {
 					a.toggleTheater()
 				}
@@ -1090,6 +1083,7 @@ func (a *app) biliLiveSubtitleMenu(c *ui.Context, lp *biliLivePlayer) {
 // 网页全屏 and 全屏 always show.
 const (
 	biliLiveBarDrawer = iota
+	biliLiveBarSplit  // 分屏 (#166)
 	biliLiveBarDanmaku
 	biliLiveBarQuality
 	biliLiveBarSubtitle
@@ -1125,7 +1119,7 @@ func (a *app) biliLiveVolumeButton(c *ui.Context, lp *biliLivePlayer) {
 			AlignSelf(ui.Center).FocusRing(false).Label("音量大小")
 		if sl.Changed() {
 			a.setVolume(v, false)
-			lp.applyVolume(a.loudness(), a.muted)
+			lp.applyVolume(a.sound(modeBili))
 		}
 		accent := pal.accent
 		sl.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -1142,7 +1136,7 @@ func (a *app) biliLiveVolumeButton(c *ui.Context, lp *biliLivePlayer) {
 				a.volume = 0.5
 			}
 			a.setVolume(a.volume, !a.muted)
-			lp.applyVolume(a.loudness(), a.muted)
+			lp.applyVolume(a.sound(modeBili))
 		}
 	})
 }

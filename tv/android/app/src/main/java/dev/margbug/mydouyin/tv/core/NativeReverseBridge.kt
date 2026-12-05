@@ -17,6 +17,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.RequiresApi
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -87,7 +88,7 @@ class NativeReverseBridge(
     private val client: CoreClient,
     private val scope: CoroutineScope,
 ) {
-    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private var lastProxy: String? = null
     private var bridgeJob: Job? = null
     private val proxyCallback = object : ConnectivityManager.NetworkCallback() {
@@ -211,10 +212,19 @@ class NativeReverseBridge(
                 }, JS_CALLBACK)
                 v.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, finished: String?) { pageReady?.complete(Unit) }
+                    @RequiresApi(Build.VERSION_CODES.M)
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (!request.isForMainFrame) return
+                        if (request.isForMainFrame) failPage(error.description.toString())
+                    }
+
+                    @Suppress("OVERRIDE_DEPRECATION")
+                    override fun onReceivedError(view: WebView, code: Int, description: String?, failingUrl: String?) {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) failPage(description.orEmpty())
+                    }
+
+                    private fun failPage(description: String) {
                         pageUrl = null // load it again next time
-                        pageReady?.completeExceptionally(IllegalStateException("页面打不开：${error.description}"))
+                        pageReady?.completeExceptionally(IllegalStateException("页面打不开：$description"))
                     }
                 }
                 webView = v
@@ -252,8 +262,15 @@ class NativeReverseBridge(
     }
 
     companion object {
-        fun currentProxy(context: Context): String =
-            proxyUrl(context.getSystemService(ConnectivityManager::class.java)?.defaultProxy)
+        fun currentProxy(context: Context): String {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                return proxyUrl(connectivity?.defaultProxy)
+            }
+            val host = System.getProperty("http.proxyHost")?.takeIf { it.isNotBlank() } ?: return ""
+            val port = System.getProperty("http.proxyPort")?.toIntOrNull() ?: return ""
+            return if (port > 0) "http://$host:$port" else ""
+        }
 
         fun proxyUrl(info: ProxyInfo?): String {
             val host = info?.host?.takeIf { it.isNotBlank() } ?: return ""

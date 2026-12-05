@@ -70,10 +70,11 @@ type fakeTVService struct {
 	// CompanionService: compSt is what the engine reports now; StartCompanion
 	// and InstallCompanion move it to compNext. installGate, when set, holds
 	// InstallCompanion after its first progress report.
-	compSt      tvbox.CompanionStatus
-	compNext    tvbox.CompanionStatus
-	compLog     []string
-	installGate chan struct{}
+	compSt          tvbox.CompanionStatus
+	compNext        tvbox.CompanionStatus
+	compLog         []string
+	compDownloadURL string
+	installGate     chan struct{}
 }
 
 func (f *fakeTVService) logSite(s string) {
@@ -124,6 +125,9 @@ func (f *fakeTVService) StopCompanion() error {
 func (f *fakeTVService) ResetCompanion(context.Context) error {
 	f.logComp("reset")
 	return nil
+}
+func (f *fakeTVService) CompanionDownloadURL(context.Context) (string, error) {
+	return f.compDownloadURL, nil
 }
 func (f *fakeTVService) InstallCompanion(_ context.Context, src string, onProgress func(done, total int64)) (tvbox.CompanionStatus, error) {
 	f.logComp("install:" + src)
@@ -1610,6 +1614,108 @@ func TestTVRealCineFlowEndToEnd(t *testing.T) {
 	}
 }
 
+func TestTVOpenListDirectoryPlaylist(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Path string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		content := `[{"name":"剧集","is_dir":true}]`
+		switch r.URL.Path {
+		case "/api/fs/list":
+			if req.Path == "/剧集" {
+				content = `[{"name":"第10集.mp4"},{"name":"第2集.srt"},{"name":"第2集.mp4"},{"name":"子文件夹.mp4","is_dir":true},{"name":"第11集.mp4"},{"name":"README.txt"},{"name":"第1集.mp4"}]`
+			}
+			fmt.Fprintf(w, `{"code":200,"data":{"content":%s}}`, content)
+		case "/api/fs/get":
+			fmt.Fprintf(w, `{"code":200,"data":{"raw_url":%q}}`, "/stream"+(&url.URL{Path: req.Path}).EscapedPath())
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	a, tt, opened := newTVTestApp(t, tvbox.New(tvbox.Config{}))
+	a.switchMode(modeTVBox)
+	a.tvOpenRemoteDialog()
+	a.tv.remURL = srv.URL
+	a.tvAddRemoteLib()
+	waitTV(t, a, tt, "OpenList root", func() bool { return a.tv.remoteLoaded && !a.tv.remoteLoading })
+	if err := tt.Click("剧集"); err != nil {
+		t.Fatal(err)
+	}
+	waitTV(t, a, tt, "OpenList folder", func() bool { return a.tv.remotePath == "/剧集" && !a.tv.remoteLoading })
+	lib, _ := a.tv.remoteLib()
+	site := tvRemotePrefix + lib.ID
+	clicked := "/剧集/第2集.mp4"
+	if err := a.tv.store.SaveHistory(tvbox.HistoryEntry{SiteKey: site, VodID: clicked, Position: 5 * time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("第2集.mp4"); err != nil {
+		t.Fatal(err)
+	}
+	waitPlaying := func(name string) *fakeHGVideoPlayer {
+		t.Helper()
+		want := "/剧集/" + name + ".mp4"
+		waitTV(t, a, tt, name, func() bool {
+			raw, _, _, _ := opened.last()
+			u, _ := url.Parse(raw)
+			tp := a.tv.player
+			return tp != nil && tp.pl.vp != nil && tp.vod.ID == want && u != nil && u.Path == "/stream"+want
+		})
+		if page := a.tv.top(); page == nil || page.title != name {
+			t.Fatalf("player page = %+v, want title %s", page, name)
+		}
+		_, _, _, fp := opened.last()
+		return fp
+	}
+	fp := waitPlaying("第2集")
+	tp := a.tv.player
+	if tp.epIdx != 1 || tp.resume != 5*time.Minute {
+		t.Fatalf("start index=%d, resume=%s", tp.epIdx, tp.resume)
+	}
+	checkOrder := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, ep := range tp.episodes() {
+			got = append(got, ep.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("playlist = %v, want %v", got, want)
+		}
+	}
+	checkOrder("第1集.mp4", "第2集.mp4", "第10集.mp4", "第11集.mp4")
+	fp.setPos(40 * time.Minute)
+	fp = waitPlaying("第10集")
+	fp.setPos(6 * time.Minute)
+	if !tp.drawerOpen {
+		if err := tt.Click("展开侧栏"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tt.Click("正序"); err != nil {
+		t.Fatal(err)
+	}
+	checkOrder("第11集.mp4", "第10集.mp4", "第2集.mp4", "第1集.mp4")
+	if tp.epIdx != 1 || tp.pl.vp != fp || tp.currentPos() != 6*time.Minute {
+		t.Fatalf("reversing changed the active file or position: index=%d pos=%s", tp.epIdx, tp.currentPos())
+	}
+	fp.setPos(40 * time.Minute)
+	waitPlaying("第2集")
+	if err := tt.Click("倒序"); err != nil {
+		t.Fatal(err)
+	}
+	checkOrder("第1集.mp4", "第2集.mp4", "第10集.mp4", "第11集.mp4")
+	for _, id := range []string{clicked, "/剧集/第10集.mp4"} {
+		h, ok := a.tv.store.LookupHistory(site, id)
+		if !ok || h.EpisodeIdx != 0 || h.Position != 40*time.Minute {
+			t.Fatalf("history for %s = %+v, found=%t", id, h, ok)
+		}
+	}
+}
+
 // A subscription or netdisk that does not work is never saved: the list and
 // the subscription in use stay as they were, and the error says in Chinese
 // what to fix.
@@ -2609,6 +2715,36 @@ func TestTVCompanionOneClickInstall(t *testing.T) {
 	}
 	if tv.homeErr != "" {
 		t.Fatalf("stale site homeErr not cleared after hot-reload: %q", tv.homeErr)
+	}
+}
+
+func TestTVCompanionDownloadLinks(t *testing.T) {
+	const primary = "https://engine.example/tvbox-engine.zip"
+	const mirror = "https://github.com/margbug01/xiugou-tv/releases"
+	svc := newFakeTVService()
+	svc.compDownloadURL = primary
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	tvOpenSettings(t, a, tt)
+	tvClickScrolled(t, a, tt, "下载链接")
+	waitTV(t, a, tt, "independent download link", func() bool { return tt.HasText(primary) })
+	if !tt.HasText("从文件安装") {
+		t.Fatal("the local import action is missing next to the download actions")
+	}
+	oldCopy := copyText
+	defer func() { copyText = oldCopy }()
+	var copied string
+	copyText = func(s string) error { copied = s; return nil }
+	if err := tt.Click("复制链接"); err != nil {
+		t.Fatal(err)
+	}
+	if copied != primary {
+		t.Fatalf("copied %q, want %q", copied, primary)
+	}
+	tvClickScrolled(t, a, tt, "浏览器下载")
+	tvClickScrolled(t, a, tt, "GitHub 备用下载")
+	if got := tt.OpenedURLs(); !slices.Equal(got, []string{primary, mirror}) {
+		t.Fatalf("opened URLs = %v", got)
 	}
 }
 

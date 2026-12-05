@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -548,6 +549,107 @@ func TestHGPlayerEOFAutoNextAndFinalEpisodeToast(t *testing.T) {
 	if !tt.HasText("全剧播放完毕") && a.toast != "全剧播放完毕" {
 		t.Fatalf("expected toast 全剧播放完毕, toast=%q texts=%q", a.toast, tt.Texts())
 	}
+}
+
+// #189: a season's last episode goes on to the next season's first episode,
+// even where history left that season further on; it stops at a season not
+// yet out, and does not switch in 刷剧 or with the setting off.
+func TestHGPlayerLastEpisodeGoesOnToNextSeason(t *testing.T) {
+	t.Parallel()
+	seasons := []hg.Season{
+		{SeriesID: "ser-s1", Title: "长剧 第一季", Label: "第1季", EpisodeCount: 1, ReleaseStatus: hg.ReleaseFinished, Current: true},
+		{SeriesID: "ser-s2", Title: "长剧 第二季", Label: "第2季", EpisodeCount: 2, ReleaseStatus: hg.ReleaseReleased},
+		{SeriesID: "ser-s3", Title: "长剧 第三季", Label: "第3季", ReleaseStatus: hg.ReleaseUpcoming, StatusText: "待上线"},
+	}
+	open := func(t *testing.T) (*app, *ui.Tester, *playerStubHGService, func()) {
+		svc := &playerStubHGService{
+			resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+				return hg.Playback{
+					EpisodeID: epID,
+					Duration:  60 * time.Second,
+					ExpiresAt: time.Now().Add(10 * time.Minute),
+					Streams:   []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+				}, nil
+			},
+		}
+		svc.seasonsFn = func(context.Context, string) ([]hg.Season, error) { return slices.Clone(seasons), nil }
+		svc.episodesFn = func(_ context.Context, id string) ([]hg.Episode, error) {
+			if id != "ser-s2" {
+				return nil, nil
+			}
+			return []hg.Episode{{ID: "s2-ep-1", Index: 1}, {ID: "s2-ep-2", Index: 2}}, nil
+		}
+		a, tt, opened, mu := newHGPlayerTestEnv(t, svc, 60*time.Second)
+		a.switchMode(modeHongguo)
+		tt.Frame()
+		a.hgOpenPlayer(hg.Series{ID: "ser-s1", Title: "长剧 第一季", EpisodeCount: 1}, []hg.Episode{{ID: "s1-ep-1", Index: 1}}, 0)
+		waitUntil(t, a, tt, "season 1 playing with its seasons", func() bool {
+			return a.hg.player.pl.vp != nil && len(a.hg.player.seasons) == 3
+		})
+		end := func() {
+			mu.Lock()
+			vp := (*opened)[len(*opened)-1].player
+			mu.Unlock()
+			vp.setErr(io.EOF)
+			tt.Frame()
+		}
+		return a, tt, svc, end
+	}
+
+	t.Run("next season", func(t *testing.T) {
+		t.Parallel()
+		a, tt, svc, end := open(t)
+		if err := a.hg.hist.RecordProgress(hg.Series{ID: "ser-s2", Title: "长剧 第二季"}, hg.Episode{ID: "s2-ep-2", Index: 2}, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		end()
+		waitUntil(t, a, tt, "season 2 episode 1 playing", func() bool {
+			hp := a.hg.player
+			return hp.series.ID == "ser-s2" && hp.listLoaded && hp.pl.vp != nil && !hp.loading
+		})
+		if hp := a.hg.player; hp.epIdx != 0 || svc.resolveCount("s2-ep-1") != 1 || svc.resolveCount("s2-ep-2") != 0 {
+			t.Fatalf("season 2 started at episode index %d, resolves ep1=%d ep2=%d", hp.epIdx, svc.resolveCount("s2-ep-1"), svc.resolveCount("s2-ep-2"))
+		}
+		if !toasted(a, tt, "已自动连播下一季：第2季") {
+			t.Fatalf("no toast for season 2: %q", tt.Texts())
+		}
+
+		end() // s2-ep-1 → s2-ep-2
+		waitUntil(t, a, tt, "season 2 episode 2 playing", func() bool {
+			return a.hg.player.epIdx == 1 && a.hg.player.pl.vp != nil && !a.hg.player.loading
+		})
+		end() // the next season is not out yet
+		if hp := a.hg.player; hp.series.ID != "ser-s2" || !hp.paused || !toasted(a, tt, "本季播放完毕，第3季暂未上线") {
+			t.Fatalf("after season 2: series=%s paused=%v texts=%q", hp.series.ID, hp.paused, tt.Texts())
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		set  func(*app)
+	}{
+		{"刷剧", func(a *app) { a.hg.player.feed = true }},
+		{"setting off", func(a *app) { a.hgNextSeasonOff = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, tt, svc, end := open(t)
+			tc.set(a)
+			end()
+			for range 5 {
+				tt.Frame()
+			}
+			if hp := a.hg.player; hp.series.ID != "ser-s1" || !hp.paused || !toasted(a, tt, "全剧播放完毕") || svc.resolveCount("s2-ep-1") != 0 {
+				t.Fatalf("series=%s paused=%v texts=%q", hp.series.ID, hp.paused, tt.Texts())
+			}
+		})
+	}
+}
+
+// toasted is whether msg is the toast to show or one shown.
+func toasted(a *app, tt *ui.Tester, msg string) bool {
+	tt.Frame()
+	return a.toast == msg || tt.HasText(msg)
 }
 
 func TestHGPlayerExpiredPrefetchAndFailedOpenReResolves(t *testing.T) {
@@ -2231,5 +2333,266 @@ func TestMinimizedHGMovesOnAsEpisodeEnds(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatalf("the episode ended while minimized and did not move on: playing episode %d", a.hg.player.epIdx)
 		}
+	}
+}
+
+// A remote's keys work 红果 (#194): 选集 picks an episode with the arrows,
+// which the player's ↑/↓ and ←/→ give way to meanwhile, Enter plays it and
+// Escape closes 选集 only; 追剧 toggles; 选季 goes to the next season out;
+// 换一部 goes on to another drama.
+func TestHGRemoteKeys(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: 90 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	svc.seasonsFn = func(context.Context, string) ([]hg.Season, error) {
+		return []hg.Season{
+			{SeriesID: "ser-1", Label: "第1季", ReleaseStatus: hg.ReleaseFinished, Current: true},
+			{SeriesID: "ser-up", Label: "第2季", ReleaseStatus: hg.ReleaseUpcoming},
+			{SeriesID: "ser-3", Label: "第3季", ReleaseStatus: hg.ReleaseReleased},
+		}, nil
+	}
+	svc.episodesFn = func(_ context.Context, id string) ([]hg.Episode, error) {
+		return []hg.Episode{{ID: id + "-ep-1", Index: 1}, {ID: id + "-ep-2", Index: 2}}, nil
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	eps := make([]hg.Episode, 12)
+	for i := range eps {
+		eps[i] = hg.Episode{ID: fmt.Sprintf("ep-%d", i+1), Index: i + 1, Duration: 90 * time.Second}
+	}
+	a.hgOpenPlayer(hg.Series{ID: "ser-1", Title: "遥控短剧"}, eps, 0)
+	waitUntil(t, a, tt, "episode 1 playing with its seasons", func() bool {
+		hp := a.hg.player
+		return hp.pl.vp != nil && !hp.loading && len(hp.seasons) == 3
+	})
+	press := func(mods ui.Modifiers, k ui.Key) {
+		tt.Key(mods, k)
+		tt.Frame()
+	}
+	hp := a.hg.player
+
+	press(0, ui.KeyE)
+	press(0, ui.KeyRight)
+	press(0, ui.KeyDown)
+	if !hp.drawerOpen || hp.drawerTab != hgDrawerTabEpisodes || hp.epIdx != 0 || hp.at() != 0 {
+		t.Fatalf("选集 then → ↓: drawer %v tab %d, episode index %d at %v; want 选集 open, still episode 1 at 0", hp.drawerOpen, hp.drawerTab, hp.epIdx, hp.at())
+	}
+	press(0, ui.KeyEnter)
+	waitUntil(t, a, tt, "episode 7 playing", func() bool { return hp.epIdx == 6 && svc.resolveCount("ep-7") == 1 })
+
+	press(0, ui.KeyE)
+	press(0, ui.KeyEscape)
+	if a.hg.player != hp || hp.drawerOpen {
+		t.Fatalf("Escape in 选集: player %p (was %p), drawer open %v; want the player kept, 选集 closed", a.hg.player, hp, hp.drawerOpen)
+	}
+	press(0, ui.KeyDown)
+	if hp.epIdx != 7 {
+		t.Fatalf("↓ after 选集 closed went to episode index %d, want 7", hp.epIdx)
+	}
+
+	press(0, ui.KeyC)
+	if !hgIsFavorited(a.hg, "ser-1") {
+		t.Fatal("追剧 key did not add the drama to 追剧")
+	}
+	press(0, ui.KeyC)
+	if hgIsFavorited(a.hg, "ser-1") {
+		t.Fatal("追剧 key again did not take it out")
+	}
+
+	press(ui.Shift, ui.KeyE)
+	waitUntil(t, a, tt, "season 3 playing", func() bool { return hp.series.ID == "ser-3" && hp.listLoaded && hp.pl.vp != nil })
+	press(ui.Shift, ui.KeyE)
+	waitUntil(t, a, tt, "back to season 1", func() bool { return hp.series.ID == "ser-1" && hp.listLoaded })
+
+	press(0, ui.KeyN)
+	if a.hg.root != hgRootFeed || a.hg.player == hp {
+		t.Fatalf("换一部 outside 刷剧: root %v, same player %v; want 刷剧", a.hg.root, a.hg.player == hp)
+	}
+}
+
+// 换一部 in 刷剧 goes to the next drama though its wheel is set to 换一集.
+func TestHGNextDramaKeyInFeed(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{}
+	svc.episodesFn = func(_ context.Context, id string) ([]hg.Episode, error) {
+		return []hg.Episode{{ID: id + "-ep-1", Index: 1}, {ID: id + "-ep-2", Index: 2}}, nil
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	a.hgFeedEpisodes = true
+	h := a.hg
+	h.root, h.feed, h.feedIdx = hgRootFeed, []hg.Series{{ID: "drama-a"}, {ID: "drama-b"}}, 0
+	a.hgFeedOpen(h.feed[0])
+	waitUntil(t, a, tt, "drama A listed", func() bool { return a.hg.player.listLoaded })
+	tt.Key(0, ui.KeyN)
+	tt.Frame()
+	if h.feedIdx != 1 || a.hg.player.series.ID != "drama-b" || !a.hg.player.feed {
+		t.Fatalf("换一部 in 刷剧: feed index %d, playing %q; want drama B", h.feedIdx, a.hg.player.series.ID)
+	}
+}
+
+// Over a drama's picture (#194) the wheel turns the sound and leaves the
+// episode, but goes to the next drama in 刷剧; a double click goes full
+// screen with the first click's pause undone.
+func TestHGPictureWheelAndDoubleClick(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: 90 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	a.hgOpenPlayer(hg.Series{ID: "ser-w", Title: "滚轮短剧"}, []hg.Episode{{ID: "ep-1", Index: 1}, {ID: "ep-2", Index: 2}}, 0)
+	waitUntil(t, a, tt, "episode 1 playing", func() bool { return a.hg.player.pl.vp != nil && !a.hg.player.loading })
+	hp := a.hg.player
+	a.setVolume(0.5, false)
+	const x, y = 300, 300
+
+	tt.Wheel(x, y, 0, -40)
+	tt.Frame()
+	if hp.epIdx != 0 || math.Abs(a.volume-0.6) > 1e-9 {
+		t.Fatalf("wheel up over the picture: episode index %d, volume %v; want episode 1 at 0.6", hp.epIdx, a.volume)
+	}
+
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	tt.Frame()
+	if !a.theater || hp.paused {
+		t.Fatalf("double click: theater %v, paused %v; want full screen, playing", a.theater, hp.paused)
+	}
+
+	hp.feed = true
+	a.hg.feed = []hg.Series{hp.series, {ID: "ser-next"}}
+	tt.Wheel(x, y, 0, 40)
+	tt.Frame()
+	if math.Abs(a.volume-0.6) > 1e-9 || a.hg.player.series.ID != "ser-next" {
+		t.Fatalf("wheel in 刷剧: volume %v, playing %q; want the volume kept and the next drama", a.volume, a.hg.player.series.ID)
+	}
+}
+
+// Over a drama, the pointer resting at the window's left edge brings out a
+// dock of the modes shown (#197); one click there leaves the drama for that
+// mode as the brand menu does, and it goes once the pointer moves away.
+// Dialogs and 边缘浮窗 off keep it in.
+func TestEdgeModeDock(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: 90 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	a, tt, opened, mu := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	a.hgOpenPlayer(hg.Series{ID: "ser-d", Title: "浮窗短剧"}, []hg.Episode{{ID: "ep-1", Index: 1}}, 0)
+	waitUntil(t, a, tt, "episode 1 playing", func() bool { return a.hg.player.pl.vp != nil && !a.hg.player.loading })
+	a.modes.hide(modeTikTok, true)
+	docked := func() bool {
+		_, ok := tt.Find("切换到 MyBili")
+		return ok
+	}
+	rest := func(x float32, d time.Duration) {
+		tt.Move(x, 380)
+		tt.Frame()
+		tt.Advance(d)
+		tt.Frame()
+	}
+
+	rest(2, 50*time.Millisecond)
+	if docked() {
+		t.Fatal("the dock came out before the pointer rested at the edge")
+	}
+	rest(2, 200*time.Millisecond)
+	if !docked() {
+		t.Fatalf("no dock after resting at the edge; texts %q", tt.Texts())
+	}
+	if _, ok := tt.Find("切换到 MyTikTok"); ok {
+		t.Fatal("the dock lists TikTok, which is hidden")
+	}
+	rest(40, time.Second)
+	if !docked() {
+		t.Fatal("the dock went with the pointer over it")
+	}
+	rest(600, time.Second)
+	if docked() {
+		t.Fatal("the dock stayed with the pointer away from it")
+	}
+
+	for name, keep := range map[string]func(bool){
+		"设置":   func(on bool) { a.settingsOpen = on },
+		"浮窗关闭": func(on bool) { a.dockOff = on },
+	} {
+		keep(true)
+		rest(2, 300*time.Millisecond)
+		keep(false)
+		if docked() {
+			t.Fatalf("the dock came out with %s", name)
+		}
+		rest(600, time.Second)
+	}
+
+	rest(2, 300*time.Millisecond)
+	if err := tt.Click("切换到 MyDouyin"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	mu.Lock()
+	ep1 := (*opened)[0].player
+	mu.Unlock()
+	if a.mode != modeDouyin || !ep1.closed || a.edge.open {
+		t.Fatalf("dock 抖音: mode %v, drama's stream closed %v, dock open %v", a.mode, ep1.closed, a.edge.open)
+	}
+}
+
+// With 分屏, the dock names the mode beside the main pane, and its click
+// swaps the panes as the brand menu's does.
+func TestEdgeModeDockInSplit(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: 90 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	a.hgOpenPlayer(hg.Series{ID: "ser-s", Title: "分屏短剧"}, []hg.Episode{{ID: "ep-1", Index: 1}}, 0)
+	waitUntil(t, a, tt, "episode 1 playing", func() bool { return a.hg.player.pl.vp != nil && !a.hg.player.loading })
+	a.splitOpen()
+	tt.Frame()
+	if !a.split.on || a.split.side != modeHongguo || a.mode != modeDouyin {
+		t.Fatalf("分屏: on %v, side %v, main %v", a.split.on, a.split.side, a.mode)
+	}
+	tt.Move(2, 380)
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("红果·副") {
+		t.Fatalf("the dock does not mark 红果 beside: %q", tt.Texts())
+	}
+	if err := tt.Click("切换到 MyHongguo"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.mode != modeHongguo || a.split.side != modeNone || !a.split.on {
+		t.Fatalf("dock 红果: main %v, side %v, split %v", a.mode, a.split.side, a.split.on)
 	}
 }

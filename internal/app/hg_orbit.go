@@ -405,7 +405,7 @@ var (
 
 // hgOrbitView renders MyHongguo's Dual-Wing Orbital Home (红果引力场).
 func (a *app) hgOrbitView(c *ui.Context, h *hgApp) {
-	w, hWin := c.Size()
+	w, hWin := a.roomSize(c)
 	canvas := ui.Box(c.Key("hg-orbit-canvas")).Fill().DragWindow().HandleInput(a.handleHGOrbitScroll)
 	if pal.dark {
 		canvas.Background(pal.bg)

@@ -1113,7 +1113,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c = client ?: return
         peers = Load.Loading
         viewModelScope.launch {
-            val wifi = getApplication<Application>().getSystemService(WifiManager::class.java)
+            val appContext = getApplication<Application>().applicationContext
+            val wifi = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
             val lock = runCatching { wifi?.createMulticastLock("mydouyin-companion")?.apply { setReferenceCounted(false); acquire() } }.getOrNull()
             try {
                 peers = runCatching { c.discoverCompanions() }.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })

@@ -130,7 +130,7 @@ func (a *app) view(c *ui.Context) {
 
 	liveInputFocused := a.isShortVideo() && a.liveChat != nil && c.Focused(a.liveChat.input)
 	commentInputFocused := a.isShortVideo() && a.sheet != nil && a.sheet.tab == sheetTabComments && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
-	settingsInputFocused := c.Focused(a.hgSignerURLBox) || c.Focused(a.hgSignerTokenBox) || c.Focused(a.dmBlockBox)
+	settingsInputFocused := c.Focused(a.hgSignerURLBox) || c.Focused(a.hgSignerTokenBox) || c.Focused(a.dmBlockBox) || c.Focused(a.ext.argsBox)
 	hgSearchFocused := a.mode == modeHongguo && a.hg != nil && c.Focused(a.hg.searchBox)
 	biliSearchFocused := a.mode == modeBili && a.bili != nil && c.Focused(a.bili.searchBox)
 	biliPlayerInputFocused := a.mode == modeBili && a.bili != nil &&
@@ -151,6 +151,16 @@ func (a *app) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.Key5, func() { a.switchMode(modeYouTube) })
 		c.OnShortcut(ui.Cmd, ui.Key6, func() { a.switchMode(modeRenren) })
 		c.OnShortcut(ui.Cmd, ui.Key7, func() { a.switchMode(modeTVBox) })
+		for _, k := range a.bound(actCycleMode).combos {
+			c.OnShortcut(k.mods, k.key, func() {
+				if !c.ShortcutRepeated() {
+					a.cycleMode()
+				}
+			})
+		}
+		if a.hgPlaying() && a.hg.player != nil {
+			a.hgPickerKeys(c) // before ↑/↓, the seek keys and Escape, which it takes while 选集 picks
+		}
 	}
 	if a.isShortVideo() && !modalOpen && !textFocused {
 		onArrow(c, ui.KeyDown, true, func() { a.step(1) })
@@ -198,7 +208,7 @@ func (a *app) view(c *ui.Context) {
 			c.OnShortcut(k.mods, k.key, toggle)
 		}
 	}
-	root.Children(func() {
+	content := func() {
 		if a.mode == modeHongguo {
 			a.hgView(c)
 			return
@@ -299,7 +309,7 @@ func (a *app) view(c *ui.Context) {
 			ui.Row(c.Key("theater-row")).Fill().AlignItems(ui.Stretch).Children(func() {
 				a.stage(c, p)
 				if a.sheet != nil {
-					w, _ := c.Size()
+					w, _ := a.roomSize(c)
 					panel := a.theaterSide(c, "theater-comments", sideW(w), func() { a.commentPanel(c, a.sheet) })
 					if a.mode == modeDouyin {
 						panel.Transition(videoSheetMotion)
@@ -351,7 +361,18 @@ func (a *app) view(c *ui.Context) {
 				})
 			})
 		})
+	}
+	root.Children(func() {
+		if a.split.on {
+			a.splitView(c, content)
+			return
+		}
+		content()
 	})
+	if a.split.search { // 副栏搜索 brought the side's mode here
+		a.split.search = false
+		c.Resolve(a.modeSearchBox()).Focus()
+	}
 	if a.isShortVideo() && c.Focused(a.searchBox) && !a.isHome(p) {
 		a.searchList(c)
 	}
@@ -368,6 +389,8 @@ func (a *app) view(c *ui.Context) {
 		a.rrSearchList(c)
 	}
 	a.brandMenu(c, a.brandMenuLeft())
+	px, _, over := root.PointerPosition()
+	a.edgeDock(c, px, over, a.showsPlayer() && !modalOpen && !a.brandMenuOpen)
 	a.settingsDialog(c)
 	a.updateDialog(c)
 	a.picViewerDialog(c) // comment pictures, of whichever mode
@@ -434,7 +457,7 @@ const (
 // and width, centered over the content where it has the room, else as wide as
 // the room allows, against the buttons at the right.
 func (a *app) searchField(c *ui.Context) (left, width float32) {
-	w, _ := c.Size()
+	w, _ := a.roomSize(c)
 	l, r := a.topLeftEnd, a.topRightX
 	if l <= 0 { // not laid out yet: the brand's width
 		l = brandBarLeft() + 150
@@ -454,7 +477,7 @@ func (a *app) searchField(c *ui.Context) (left, width float32) {
 // topLeftMax is the most the top bar's left group (back and the title) takes,
 // so that the search field keeps searchMinW.
 func (a *app) topLeftMax(c *ui.Context) float32 {
-	w, _ := c.Size()
+	w, _ := a.roomSize(c)
 	r := a.topRightX
 	if r <= 0 {
 		r = w - 330
@@ -972,7 +995,7 @@ func (s coverShape) minWidth() float32 {
 // first video is a big card that plays, silent, as Douyin's does. Virtualized
 // via ui.List so off-screen covers are not built or retained in memory.
 func (a *app) grid(c *ui.Context, p *page) {
-	w, _ := c.Size()
+	w, _ := a.roomSize(c)
 	inner := w - contentLeft - 24 - barGutter - 16 // the grid's padding, the row's
 	if a.notes != nil || a.dms != nil {
 		inner -= 360 + 16
@@ -1861,7 +1884,7 @@ func (a *app) commentsPanel(c *ui.Context) theaterPanel {
 	if a.sheet == nil {
 		return theaterPanel{}
 	}
-	w, _ := c.Size()
+	w, _ := a.roomSize(c)
 	return theaterPanel{w: sideW(w), close: func() { a.sheet = nil }}
 }
 
@@ -2082,7 +2105,7 @@ func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) ui
 	// edges. Where the window's own buttons sit over its top (Windows' on the
 	// right, or macOS's when the window leaves no room left of it), it starts
 	// below them, so its own close button stays in reach.
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	top := float32(16)
 	if bar := c.TitleBar(); bar.Right > 0 || winW-16-w < bar.Left {
 		top = max(top, bar.Bottom+8)
@@ -2320,7 +2343,7 @@ func (a *app) fitSize(c *ui.Context, vw, vh int, sw, base float32, side theaterP
 	if !a.canFit() || sw-base < fitButtonW {
 		return nil
 	}
-	winW, winH := c.Size() // in 网页全屏 the stage is the window's height
+	winW, winH := a.roomSize(c) // in 网页全屏 the stage is the window's height
 	if vw <= 0 || vh <= 0 || winW <= 0 || winH <= 0 {
 		return nil
 	}
@@ -2404,6 +2427,43 @@ func (a *app) toggleFullScreen() {
 		a.win.SetFullScreen(on)
 	}
 	a.theater = on || a.theaterPrev
+}
+
+// wheelVolume is how much a turn of the wheel, or a trackpad's swipe, ev
+// turns the sound up (above 0) or down; false for an event that turns none.
+func wheelVolume(ev ui.InputEvent) (float64, bool) {
+	if ev.Kind != ui.InputScroll || ev.DY == 0 || ev.Momentum {
+		return 0, false
+	}
+	const step = 0.1
+	if ev.Precise {
+		return min(step, max(-step, -float64(ev.DY)*step/40)), true
+	}
+	return math.Copysign(step, -float64(ev.DY)), true
+}
+
+// videoInput is what the pointer does over a long video's picture (#194): a
+// click plays or pauses it; a double click goes full screen or back, the
+// first click's pause undone; the wheel turns the sound up or down rather
+// than going to another episode.
+func (a *app) videoInput(toggle func()) func(ui.InputEvent) bool {
+	return func(ev ui.InputEvent) bool {
+		switch {
+		case ev.Kind == ui.InputPointerDown && ev.Button == 0:
+			return true
+		case ev.Kind == ui.InputPointerUp && !ev.Canceled && ev.Button == 0:
+			toggle()
+			if ev.Clicks == 2 {
+				a.toggleFullScreen()
+			}
+			return true
+		}
+		if d, ok := wheelVolume(ev); ok {
+			a.nudgeVolume(d)
+			return true
+		}
+		return false
+	}
 }
 
 // setFullScreen has the video fill the screen, or not: the window full
@@ -3117,7 +3177,7 @@ var videoSheetMotion = ui.ElementTransition{
 // commentPanel is the panel beside the video: its tabs, and under them the
 // tab on screen, which dissolves into the one pressed next rather than cuts.
 func (a *app) commentPanel(c *ui.Context, sh *sheet) {
-	winW, _ := c.Size()
+	winW, _ := a.roomSize(c)
 	panelW := sideW(winW)
 	panel := ui.Column(c.Key("comments")).Width(panelW).Radius(12).Clip().Background(pal.raised)
 	if a.mode == modeDouyin && !a.theater {

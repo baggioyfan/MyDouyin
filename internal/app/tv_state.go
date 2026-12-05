@@ -307,6 +307,13 @@ type tvApp struct {
 
 	playerPicking bool // the 选择程序 dialog is open
 
+	// Download link and file chooser state on the Android engine settings card.
+	compFilePicking     bool
+	compDownloadOpen    bool
+	compDownloadLoading bool
+	compDownloadURL     string
+	compDownloadErr     string
+
 	// 安卓源引擎（T3 单机）: the cached engine status, the action in flight and
 	// its verdict, and the 配置路径 drafts that mirror the saved paths until edited.
 	compStatus      tvbox.CompanionStatus
@@ -1839,7 +1846,7 @@ func (a *app) tvCompanionDone(t *tvApp, st tvbox.CompanionStatus, ok bool, msg s
 func (a *app) tvRefreshCompanion() {
 	t := a.ensureTV()
 	cs := t.companion()
-	if cs == nil {
+	if cs == nil || t.compInstallBusy {
 		return
 	}
 	st := cs.ConfigureCompanion(t.state.CompanionDir, t.state.CompanionJavaPath, t.state.CompanionURL)
@@ -1852,7 +1859,7 @@ func (a *app) tvRefreshCompanion() {
 func (a *app) tvCompanionRun(run func(cs tvbox.CompanionService) (tvbox.CompanionStatus, error), okMsg, failMsg string, reload bool) {
 	t := a.ensureTV()
 	cs := t.companion()
-	if cs == nil || t.compBusy {
+	if cs == nil || t.compBusy || t.compInstallBusy {
 		return
 	}
 	t.compBusy, t.compMsg = true, ""
@@ -2271,7 +2278,7 @@ func (a *app) tvResetCompanion() {
 func (a *app) tvSaveCompanionConfig(dir, javaPath, extURL string) {
 	t := a.ensureTV()
 	cs := t.companion()
-	if cs == nil || t.store == nil {
+	if cs == nil || t.store == nil || t.compInstallBusy {
 		return
 	}
 	st, err := t.store.SetCompanionConfig(dir, javaPath, extURL)
@@ -2286,6 +2293,55 @@ func (a *app) tvSaveCompanionConfig(dir, javaPath, extURL string) {
 	a.tvCompanionDone(t, cst, cst.Err == "", tvFirst(cst.Err, "已保存引擎配置"), true)
 }
 
+func (a *app) tvLoadCompanionDownload(t *tvApp) {
+	cs := t.companion()
+	if cs == nil || t.compDownloadLoading {
+		return
+	}
+	t.compDownloadLoading, t.compDownloadErr = true, ""
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), tvRequestTimeout)
+		defer cancel()
+		u, err := cs.CompanionDownloadURL(ctx)
+		a.post(func() {
+			if a.tv != t {
+				return
+			}
+			t.compDownloadLoading = false
+			if err != nil {
+				t.compDownloadErr = tvErrorText(err)
+				return
+			}
+			t.compDownloadURL = u
+		})
+	}()
+}
+
+func (a *app) tvPickCompanionPackage() {
+	t := a.ensureTV()
+	if t.compFilePicking || t.compInstallBusy || t.compBusy {
+		return
+	}
+	t.compFilePicking = true
+	opts := mygo.OpenDialogOptions{Parent: a.win, Title: "选择安卓源引擎安装包", Filters: []mygo.FileFilter{{Name: "引擎 ZIP 安装包", Extensions: []string{"zip"}}}}
+	go func() {
+		paths, err := mygo.Dialog.Open(opts)
+		a.post(func() {
+			if a.tv != t {
+				return
+			}
+			t.compFilePicking = false
+			if err != nil {
+				a.toast = "无法选择引擎安装包：" + tvErrorText(err)
+				return
+			}
+			if len(paths) > 0 {
+				a.tvInstallCompanion(paths[0])
+			}
+		})
+	}()
+}
+
 // tvInstallCompanion installs an engine package from a local .zip, an HTTP(S)
 // .zip URL, or, when source is empty, the official package for this platform,
 // showing progress on the install button.
@@ -2293,12 +2349,14 @@ func (a *app) tvInstallCompanion(source string) {
 	t := a.ensureTV()
 	cs := t.companion()
 	source = strings.TrimSpace(source)
-	if cs == nil || t.compInstallBusy {
+	if cs == nil || t.compInstallBusy || t.compFilePicking || t.compBusy {
 		return
 	}
 	wasInstalled := compReady(cs.CompanionStatus())
 	t.compDialogs, t.compHint = nil, ""
-	verb := onOff(source == "" || strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://"), "下载中", "导入中")
+	lower := strings.ToLower(source)
+	online := source == "" || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+	verb := onOff(online, "下载中", "导入中")
 	t.compInstallBusy, t.compInstallProg, t.compMsg = true, verb+"…", ""
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), tvCompanionInstallTimeout)
@@ -2338,7 +2396,11 @@ func (a *app) tvInstallCompanion(source string) {
 			}
 			t.compInstallBusy, t.compInstallProg = false, ""
 			if err != nil {
-				a.tvCompanionDone(t, cs.CompanionStatus(), false, "安装失败："+tvErrorText(err), false)
+				msg := "安装失败：" + tvErrorText(err)
+				if online && errors.Is(err, context.DeadlineExceeded) {
+					msg = "安装超时。可打开「下载链接」，用浏览器下载后再从文件安装"
+				}
+				a.tvCompanionDone(t, cs.CompanionStatus(), false, msg, false)
 				return
 			}
 			t.compPkgDraft = ""
