@@ -101,7 +101,7 @@ func (v *Layer) Place(uintptr, float64, float64, float64, float64, bool) error {
 	return ErrNoSystemPlayer
 }
 
-func (v *Layer) PlaceIn(uintptr, ui.Rect, ui.Rect, bool, float32) error {
+func (v *Layer) PlaceIn(uintptr, ui.Rect, ui.Rect, bool, float32, int) error {
 	return ErrNoSystemPlayer
 }
 
