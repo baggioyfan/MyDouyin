@@ -340,3 +340,92 @@ func TestMobilePageEpGridIsCentred(t *testing.T) {
 		t.Fatalf("the block's margins are %v and %v: it is not centred", l, r)
 	}
 }
+
+// TestMobileDetailGroupsSixtyToARange pins how many episodes a page of 选集
+// holds: sixty on the detail page, where the desktop and the player's 选集
+// sheet group by thirty. A season of sixty is then the whole page, no range row
+// above it; a longer serial keeps ranges, just larger ones (2026-12-06).
+func TestMobileDetailGroupsSixtyToARange(t *testing.T) {
+	savedMob, savedPal := mob, pal
+	savedGroup, savedSeasons := mobHG.detailGroup, mobHG.detailSeasons
+	t.Cleanup(func() {
+		mob, pal = savedMob, savedPal
+		mobHG.detailGroup, mobHG.detailSeasons = savedGroup, savedSeasons
+	})
+	mob.w, mob.h = 412, 892
+	mobHG.detailGroup, mobHG.detailSeasons = 0, nil
+
+	a := &app{}
+	eps := make([]hg.Episode, 130)
+	for i := range eps {
+		eps[i] = hg.Episode{Index: i + 1, ID: "e" + strconv.Itoa(i+1)}
+	}
+	s := &hg.Series{ID: "s1", Title: "总裁的替嫁新娘", EpisodeCount: len(eps)}
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.mobileTheme(c)
+		ui.Column(c).Fill().Background(mobInk).Children(func() {
+			a.mobileHGDetailEps(c, s, eps)
+		})
+	}, int(mob.w), int(mob.h))
+	tt.Frame()
+
+	for _, label := range []string{"1-60", "61-120", "121-130"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("the page has no range %q", label)
+		}
+	}
+	if _, ok := tt.Find("60"); !ok {
+		t.Fatal("the last episode of the first range is missing")
+	}
+	if _, ok := tt.Find("61"); ok {
+		t.Fatal("the page drew an episode from a range that is not in view")
+	}
+
+	if err := tt.Click("61-120"); err != nil {
+		t.Fatalf("the second range cannot be tapped: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("61"); !ok {
+		t.Fatal("the second range was picked and its first episode is not there")
+	}
+	if _, ok := tt.Find("121"); ok {
+		t.Fatal("the page drew an episode from the third range")
+	}
+}
+
+// TestMobileDetailOfOneSeasonNeedsNoRanges pins the point of the sixty: a
+// serial that comes in one season of that length is one range, so the page
+// draws no range row at all and every episode is on it.
+func TestMobileDetailOfOneSeasonNeedsNoRanges(t *testing.T) {
+	savedMob, savedPal := mob, pal
+	savedGroup, savedSeasons := mobHG.detailGroup, mobHG.detailSeasons
+	t.Cleanup(func() {
+		mob, pal = savedMob, savedPal
+		mobHG.detailGroup, mobHG.detailSeasons = savedGroup, savedSeasons
+	})
+	mob.w, mob.h = 412, 892
+	mobHG.detailGroup, mobHG.detailSeasons = 0, nil
+
+	a := &app{}
+	eps := make([]hg.Episode, 60)
+	for i := range eps {
+		eps[i] = hg.Episode{Index: i + 1, ID: "e" + strconv.Itoa(i+1)}
+	}
+	s := &hg.Series{ID: "s1", Title: "全城热恋", EpisodeCount: len(eps)}
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.mobileTheme(c)
+		ui.Column(c).Fill().Background(mobInk).Children(func() {
+			a.mobileHGDetailEps(c, s, eps)
+		})
+	}, int(mob.w), int(mob.h))
+	tt.Frame()
+
+	if _, ok := tt.Find("1-60"); ok {
+		t.Fatal("a single range of sixty still drew a range row")
+	}
+	for _, label := range []string{"1", "60"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("episode %q is missing from a page that holds the whole season", label)
+		}
+	}
+}

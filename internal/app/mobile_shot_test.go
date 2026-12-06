@@ -162,8 +162,8 @@ func TestMobilePlayerShot(t *testing.T) {
 	t.Cleanup(func() { a.hg = savedHG })
 	a.hg = &hgApp{hist: store}
 	// The range the resume lands in, as the page's first read of the episodes
-	// sets it: 继续播放 第 34 集 over a grid sitting on 31-60.
-	mobHG.detailGroup = 33 / hgEpisodeGroupSize
+	// sets it: 继续播放 第 34 集 over a grid sitting on 1-60.
+	mobHG.detailGroup = 33 / mobHGDetailGroupSize
 	mob.w, mob.h = 414, 896
 	dt := ui.NewTester(func(c *ui.Context) {
 		a.mobileTheme(c)

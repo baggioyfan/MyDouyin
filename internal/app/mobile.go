@@ -789,11 +789,20 @@ func (a *app) mobileDetailResumeKey(c *ui.Context, s *hg.Series, eps []hg.Episod
 	})
 }
 
+// mobHGDetailGroupSize is how many episodes a range of 选集 holds on the detail
+// page. Sixty, where the desktop and the player's sheet group by thirty: a page
+// is read with a thumb rather than paged through, and most serials come in one
+// season of that length, so the range row disappears and the whole season is on
+// the page at once instead of half of it and a tap away from the rest. A long
+// serial still gets ranges, just fewer and larger ones.
+const mobHGDetailGroupSize = 60
+
 // mobileHGDetailEps is 选集 on a series' page: the seasons the title comes in,
 // the range of episodes in view, and the episodes themselves. It is the
-// desktop's series page in a phone's measure -- thirty to a range as the
-// desktop groups them, and five to a row, every cell the same width -- so a
-// hundred-episode serial reads as a keypad rather than a column of numbers.
+// desktop's series page in a phone's measure -- sixty to a range
+// (mobHGDetailGroupSize), and as many to a row as the measure holds, every cell
+// as wide as its own word -- so a hundred-episode serial reads as a keypad
+// rather than a column of numbers.
 func (a *app) mobileHGDetailEps(c *ui.Context, s *hg.Series, eps []hg.Episode) {
 	head := func(text string) {
 		ui.Text(c, text).FontSize(mobS(14)).FontWeight(600).TextColor(pal.strong)
@@ -820,7 +829,7 @@ func (a *app) mobileHGDetailEps(c *ui.Context, s *hg.Series, eps []hg.Episode) {
 			}
 		})
 	}
-	groups := (len(eps) + hgEpisodeGroupSize - 1) / hgEpisodeGroupSize
+	groups := (len(eps) + mobHGDetailGroupSize - 1) / mobHGDetailGroupSize
 	g := mobHG.detailGroup
 	if g < 0 || g >= groups {
 		g, mobHG.detailGroup = 0, 0
@@ -831,8 +840,8 @@ func (a *app) mobileHGDetailEps(c *ui.Context, s *hg.Series, eps []hg.Episode) {
 			AlignItems(ui.Center).Children(func() {
 			for i := 0; i < groups; i++ {
 				i := i
-				lo := i*hgEpisodeGroupSize + 1
-				hi := min(len(eps), (i+1)*hgEpisodeGroupSize)
+				lo := i*mobHGDetailGroupSize + 1
+				hi := min(len(eps), (i+1)*mobHGDetailGroupSize)
 				mobilePageChip(c, "mob-detail-range-"+strconv.Itoa(i),
 					strconv.Itoa(lo)+"-"+strconv.Itoa(hi), i == g, false, func() {
 						mobHG.detailGroup = i
@@ -841,7 +850,7 @@ func (a *app) mobileHGDetailEps(c *ui.Context, s *hg.Series, eps []hg.Episode) {
 			}
 		})
 	}
-	start, end := g*hgEpisodeGroupSize, min(len(eps), (g+1)*hgEpisodeGroupSize)
+	start, end := g*mobHGDetailGroupSize, min(len(eps), (g+1)*mobHGDetailGroupSize)
 	refs := make([]mobEpRef, 0, end-start)
 	for i := start; i < end; i++ {
 		idx, ep := i, eps[i]
