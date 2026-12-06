@@ -355,8 +355,11 @@ type mobFeed struct {
 // page a tap plays handed back as the index it rests on -- which is also how far
 // through the list the feed is, so the next page is asked for as the end comes
 // into view. f is the feed behind the pages; nil for a wall that plays nothing
-// in place.
-func (a *app) mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p *mobPager, f *mobFeed) int {
+// in place. refresh, when set, is what a pull on the first page asks for: the
+// wall is a recommendation, so asking again is another run of it. nil for a
+// feed that only ever grows (a timeline, a following list) -- there is nothing
+// above its first page to pull down.
+func (a *app) mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p *mobPager, f *mobFeed, refresh func()) int {
 	w, h := mob.w, mob.h-mobileChromeH()
 	if h < mobS(mobMinBodyH) {
 		h = mobS(mobMinBodyH)
@@ -364,6 +367,13 @@ func (a *app) mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p 
 	n := len(items)
 	if n == 0 {
 		return 0
+	}
+	// How far the finger has pulled the wall past its first page, read before
+	// fit puts the pages back at rest: a positive offset is the rubber band
+	// above the top, which only a feed that takes a refresh has a use for.
+	var pulled float32
+	if refresh != nil && p.at.Y > 0 {
+		pulled = p.at.Y
 	}
 	p.fit(n, h)
 	idx := p.page(h)
@@ -407,6 +417,27 @@ func (a *app) mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p 
 				mobileStreamPage(c, items[i], w, h, im)
 			}
 		})
+		// The pull's own answer: the hint says how far it has to go, and a
+		// finger let go past the mark is the ask. Painted, never taken -- the
+		// press has to keep reaching the pages under it.
+		if pulled > 0.5 {
+			label := "下拉刷新"
+			if pulled >= mobS(mobPullRefresh) {
+				label = "松开刷新"
+			}
+			still := func(x, y float32, r ui.Rect) bool { return false }
+			ui.Row(c.Key("mob-pull-hint")).Absolute().Top(mobS(12)).Left(0).Width(w).Height(mobS(28)).
+				Justify(ui.Center).HitTest(still).Children(func() {
+				ui.Row(c).Height(mobS(28)).Radius(mobS(14)).
+					Padding(0, mobS(13), 0, mobS(13)).AlignItems(ui.Center).
+					Background(ui.RGBA(0, 0, 0, 0.58)).Children(func() {
+					ui.Text(c, label).FontSize(mobS(12.5)).TextColor(white).SingleLine()
+				})
+			})
+		}
+		if _, _, letGo := pages.DragEnded(); letGo && pulled >= mobS(mobPullRefresh) {
+			refresh()
+		}
 	})
 	return idx
 }
@@ -610,6 +641,12 @@ const (
 	// where a share of a tablet's width holds three that do not.
 	mobCellLaneW = 64
 )
+
+// mobPullRefresh is how far a finger drags a feed's first page down before the
+// let-go asks for a fresh run of it: far enough that a swipe back to the page
+// above it never fires it, near enough that the pull is one gesture and not a
+// hunt.
+const mobPullRefresh float32 = 72
 
 // mobCellInk is how such a box is painted: the raised plate with a hairline when
 // it is not in hand, a wash of the accent with a rim of it when it is, and a

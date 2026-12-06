@@ -108,7 +108,7 @@ func (a *app) mobileDYFeed(c *ui.Context) {
 	if idx := a.mobileStreamFeed(c, items, im, &mobDY.pager, &mobFeed{
 		list: &mobDY.feed,
 		grow: a.mobileFeedGrow(&mobDY.feed, a.mobileDYFeedPage),
-	}); more && !loading && cursor != "" && idx >= len(items)-3 {
+	}, nil); more && !loading && cursor != "" && idx >= len(items)-3 {
 		mobileFetch(a, &mobDY.feed, cursor, a.mobileDYFeedPage)
 	}
 }
@@ -148,7 +148,7 @@ func (a *app) mobileDYList(c *ui.Context, key, what string, mk func() dy.Pager[d
 	if idx := a.mobileStreamFeed(c, items, im, &pl.pager, &mobFeed{
 		list: &pl.list,
 		grow: a.mobileFeedGrow(&pl.list, a.mobileDYListPage(pl, mk)),
-	}); more && !loading && cursor != "" && idx >= len(items)-3 {
+	}, nil); more && !loading && cursor != "" && idx >= len(items)-3 {
 		mobileFetch(a, &pl.list, cursor, a.mobileDYListPage(pl, mk))
 	}
 }

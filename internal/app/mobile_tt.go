@@ -87,7 +87,7 @@ func (a *app) mobileTTFeed(c *ui.Context) {
 	if idx := a.mobileStreamFeed(c, items, im, &mobTT.pager, &mobFeed{
 		list: &mobTT.feed,
 		grow: a.mobileFeedGrow(&mobTT.feed, a.mobileTTFeedPage),
-	}); more && !loading && cursor != "" && idx >= len(items)-3 {
+	}, nil); more && !loading && cursor != "" && idx >= len(items)-3 {
 		mobileFetch(a, &mobTT.feed, cursor, a.mobileTTFeedPage)
 	}
 }
@@ -138,7 +138,7 @@ func (a *app) mobileTTFollow(c *ui.Context) {
 	if idx := a.mobileStreamFeed(c, items, im, &mobTT.followPager, &mobFeed{
 		list: &mobTT.follow,
 		grow: a.mobileFeedGrow(&mobTT.follow, a.mobileTTFollowPage),
-	}); more && !loading && cursor != "" && idx >= len(items)-3 {
+	}, nil); more && !loading && cursor != "" && idx >= len(items)-3 {
 		mobileFetch(a, &mobTT.follow, cursor, a.mobileTTFollowPage)
 	}
 }

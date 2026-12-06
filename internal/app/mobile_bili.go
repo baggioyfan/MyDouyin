@@ -306,7 +306,13 @@ func (a *app) mobilePagedGrid(c *ui.Context, l *mobList, st *ui.ScrollState, loa
 	case len(items) == 0:
 		a.mobileLoading(c, loadingMsg)
 	default:
-		if more && !loading && st != nil && st.Y > float32(l.pages)*1400 {
+		// The next page comes as the foot of the grid comes into view, which
+		// is how far the content actually is -- st.MaxY, as the frame laid it
+		// out -- rather than a guess at 1400 a page. The guess sat past the
+		// bottom of a first page on a tablet, so the grid never asked for a
+		// second one: 首页, 热门, 排行榜 and 番剧 all stopped at what they
+		// first loaded (2026-12-06).
+		if more && !loading && cursor != "" && mobileGridFoot(st, mob.h-mobileChromeH()) {
 			mobileFetch(a, l, cursor, fetch)
 		}
 		mobileGrid(c, items, im, st, mobCovers43)

@@ -16,7 +16,7 @@ func pagerView(items []mobileItem, p *mobPager, opened *int) func(c *ui.Context)
 	return func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
 			ui.Box(c).Width(mob.w).Height(mobSourceH)
-			(&app{}).mobileStreamFeed(c, items, nil, p, nil)
+			(&app{}).mobileStreamFeed(c, items, nil, p, nil, nil)
 			ui.Box(c).Width(mob.w).Height(mobTabH)
 		})
 	}
@@ -156,5 +156,72 @@ func TestMobileFeedPagerFit(t *testing.T) {
 	p.fit(3, 0)
 	if p.page(0) != 0 {
 		t.Fatalf("a pageless feed said page %d", p.page(0))
+	}
+}
+
+// TestMobileFeedPagerPullsToRefresh pins what a wall that takes a refresh owes
+// a finger: a pull down on its first page says how far it has to go, and a
+// let-go past the mark asks for another run of it. A pull short of the mark is
+// no ask -- a scroll back up is not a refresh -- and a page further down pulls
+// nothing at all.
+func TestMobileFeedPagerPullsToRefresh(t *testing.T) {
+	defer pagerStart(t)()
+	mob.w, mob.h, mob.root = 393, 852, 0
+
+	var opened, refreshed int
+	items := pagerItems(6, &opened)
+	var p mobPager
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			ui.Box(c).Width(mob.w).Height(mobSourceH)
+			(&app{}).mobileStreamFeed(c, items, nil, &p, nil, func() { refreshed++ })
+			ui.Box(c).Width(mob.w).Height(mobTabH)
+		})
+	}
+	tt := ui.NewTester(view, 393, 852)
+	tt.Frame()
+
+	pull := func(dist float32) {
+		const steps = 8
+		tt.FingerDown(196, 300)
+		for i := 1; i <= steps; i++ {
+			tt.Advance(50 * time.Millisecond)
+			tt.FingerMove(196, 300+dist*float32(i)/steps)
+			tt.Frame()
+		}
+		tt.Advance(400 * time.Millisecond)
+		tt.Frame()
+		if !tt.HasText("松开刷新") && !tt.HasText("下拉刷新") {
+			t.Fatalf("a pull of %v says nothing about refreshing: %q", dist, tt.Texts())
+		}
+		tt.FingerUp(196, 300+dist)
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+
+	// Short of the mark: it says 下拉刷新, and letting go asks for nothing.
+	pull(mobS(mobPullRefresh) * 0.8)
+	if refreshed != 0 {
+		t.Fatalf("a pull short of the mark asked for a refresh")
+	}
+	// Past the mark: it says 松开刷新, and letting go asks once.
+	pull(mobS(mobPullRefresh) * 6)
+	if refreshed != 1 {
+		t.Fatalf("a pull past the mark asked %d times, want once", refreshed)
+	}
+	// Further down the wall there is nothing above to pull: the second page
+	// drags within the pages and asks for nothing.
+	tt.FingerDown(196, 700)
+	for i := 1; i <= 6; i++ {
+		tt.Advance(50 * time.Millisecond)
+		tt.FingerMove(196, 700-float32(i)*90)
+		tt.Frame()
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.FingerUp(196, 100)
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if refreshed != 1 {
+		t.Fatalf("a drag on the wall asked for a refresh: %d", refreshed)
 	}
 }

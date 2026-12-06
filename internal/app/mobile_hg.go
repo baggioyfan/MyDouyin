@@ -286,11 +286,23 @@ func (a *app) mobileHGFeed(c *ui.Context) {
 		return
 	}
 	// 发现 is a wall of dramas, each opening its own page: nothing plays where
-	// it stands, so the pager has no feed to walk (nil).
-	if idx := a.mobileStreamFeed(c, items, im, &mobHG.feed, nil); more && !loading && cursor != "" &&
+	// it stands, so the pager has no feed to walk (nil). A pull on its first
+	// page asks for another run of the wall: a recommendation has no end to
+	// walk to, so without this the same dramas stayed on it for good.
+	if idx := a.mobileStreamFeed(c, items, im, &mobHG.feed, nil, a.mobileHGDiscoverRefresh); more && !loading && cursor != "" &&
 		idx >= len(items)-3 {
 		mobileFetch(a, &mobHG.discover, cursor, a.mobileHGDiscoverPage)
 	}
+}
+
+// mobileHGDiscoverRefresh is what a pull on 发现's first page does: the run it
+// holds is dropped and a fresh one asked for from the top, with the pages back
+// on their first. The wall is a recommendation, so the same call again is a
+// different run of it.
+func (a *app) mobileHGDiscoverRefresh() {
+	mobHG.discover.reset()
+	mobHG.feed.at = ui.Point{}
+	a.redraw()
 }
 
 func (a *app) mobileHGDiscoverPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
