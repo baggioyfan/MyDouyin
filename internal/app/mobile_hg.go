@@ -295,14 +295,43 @@ func (a *app) mobileHGFeed(c *ui.Context) {
 	}
 }
 
-// mobileHGDiscoverRefresh is what a pull on 发现's first page does: the run it
-// holds is dropped and a fresh one asked for from the top, with the pages back
-// on their first. The wall is a recommendation, so the same call again is a
-// different run of it.
+// mobileHGDiscoverRefresh is what a pull on 发现's first page does: another
+// batch, in place of the one it shows.
+//
+// 发现's head is fixed: the first call carries offset 0 and no seed of any
+// kind, so asking for it again answers the same dramas -- a pull that started
+// over looked like it had done nothing at all (2026-12-06, 刷新出一样的视频).
+// Another batch therefore comes from the walk the wall had already got to: the
+// cursor the last page left is the next run of the recommendation, and taking
+// it as the wall's new head is what 换一批 means here.
 func (a *app) mobileHGDiscoverRefresh() {
-	mobHG.discover.reset()
+	if cursor, ok := mobileHGDiscoverNextRun(); ok {
+		mobileFetchReplacing(a, &mobHG.discover, cursor, a.mobileHGDiscoverMore)
+	} else {
+		// The walk ran out: the head is all that is left to show.
+		mobHG.discover.reset()
+	}
 	mobHG.feed.at = ui.Point{}
 	a.redraw()
+}
+
+// mobileHGDiscoverNextRun is the batch a pull takes: the cursor the wall's last
+// page left behind. ok is false when the recommendation has no next page, which
+// leaves the head as the only run to show.
+func mobileHGDiscoverNextRun() (cursor string, ok bool) {
+	_, _, _, _, more, cursor := mobHG.discover.snapshot()
+	return cursor, more && cursor != ""
+}
+
+// mobileHGDiscoverMore takes another batch for the wall, and, at the end of the
+// recommendation, the head again rather than nothing: an empty answer would
+// leave the wall empty with no way back to it.
+func (a *app) mobileHGDiscoverMore(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	items, next, more, err := a.mobileHGDiscoverPage(ctx, cursor)
+	if err == nil && len(items) == 0 && cursor != "" {
+		return a.mobileHGDiscoverPage(ctx, "")
+	}
+	return items, next, more, err
 }
 
 func (a *app) mobileHGDiscoverPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {

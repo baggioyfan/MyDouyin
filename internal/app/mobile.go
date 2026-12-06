@@ -244,6 +244,10 @@ func mobileSourceIndex(m appMode) int {
 // the host keeps the setting, one ask is enough.
 var mobBars bool
 
+// mobSuspend is whether the app has asked to hear its own going away, which it
+// does once: the listener is the process's, not the frame's.
+var mobSuspend bool
+
 func (a *app) mobileView(c *ui.Context) {
 	a.mobileTheme(c)
 	// The phone's back gesture walks the app's own stack before the app is
@@ -265,6 +269,14 @@ func (a *app) mobileView(c *ui.Context) {
 	if !mobBars {
 		mobBars = true
 		mygo.SystemBars.SetHidden(true)
+	}
+	// A phone that goes to the background takes the picture with it, sound and
+	// all: the platform's player keeps decoding in a view nobody sees, so the
+	// sound went on over whatever the user had opened (2026-12-06). Asked
+	// once, on a handset -- the preview's window is not a phone's session.
+	if !mobSuspend && mobileDevice() && a.win != nil {
+		mobSuspend = true
+		mygo.Power.OnSuspend(a.mobilePauseInBackground)
 	}
 	// The frame is drawn upright and stays upright, as a short-video app's is:
 	// the player's 横屏 switch is the one thing that turns it, and that asks

@@ -97,6 +97,18 @@ func (l *mobList) reset() {
 // A later page's failure keeps what is already shown: the feed goes on with
 // what it has rather than emptying itself over one timeout.
 func mobileFetch(a *app, l *mobList, cursor string, fetch func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error)) {
+	mobileFetchMode(a, l, cursor, false, fetch)
+}
+
+// mobileFetchReplacing is mobileFetch for a wall that takes another run as a
+// whole: what lands replaces what is shown, in one step, and a run that fails
+// leaves the wall standing rather than emptying it over one timeout. A pull on
+// a recommendation asks for another batch, not for more of the same one.
+func mobileFetchReplacing(a *app, l *mobList, cursor string, fetch func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error)) {
+	mobileFetchMode(a, l, cursor, true, fetch)
+}
+
+func mobileFetchMode(a *app, l *mobList, cursor string, replace bool, fetch func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error)) {
 	l.mu.Lock()
 	if l.loading {
 		l.mu.Unlock()
@@ -114,11 +126,15 @@ func mobileFetch(a *app, l *mobList, cursor string, fetch func(ctx context.Conte
 		l.loading = false
 		switch {
 		case err != nil:
-			if cursor == "" || len(l.items) == 0 {
+			// A failed run keeps the wall it found: a pull that times out is
+			// no reason to take the shows away, and nothing shows an error
+			// over what is still watchable. With nothing behind it, the error
+			// is the page.
+			if len(l.items) == 0 || (!replace && cursor == "") {
 				l.err = err.Error()
 			}
 		default:
-			if cursor == "" {
+			if replace || cursor == "" {
 				l.items = items
 			} else {
 				l.items = append(l.items, items...)

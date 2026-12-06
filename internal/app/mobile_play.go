@@ -652,6 +652,23 @@ func (a *app) mobilePlayQuality(label string) {
 	}, title, sub, at)
 }
 
+// mobilePauseInBackground holds the picture where it is as the phone leaves the
+// app: the platform's player goes on decoding a view no one sees, and its sound
+// went on over whatever the user opened instead. It pauses, it does not close:
+// coming back finds the same video at the same second, and it stays paused
+// until the user asks for it -- a phone that starts playing by itself on the
+// way back is not what a player does.
+func (a *app) mobilePauseInBackground() {
+	mobPlay.mu.Lock()
+	surf := mobPlay.surface
+	mobPlay.mu.Unlock()
+	if surf == nil || !surf.playing() {
+		return
+	}
+	surf.toggle()
+	a.redraw()
+}
+
 // mobilePlayClose ends playback and takes the page away.
 func (a *app) mobilePlayClose() {
 	// Leaving the player puts the phone back upright: the feed under it is a
