@@ -39,6 +39,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -75,6 +76,7 @@ fun AppRoot(vm: AppViewModel) {
                         vm::startCore,
                     )
                     is CoreUi.Failed -> CoreProblem("内核启动失败", core.message, vm::startCore)
+                    is CoreUi.Crashed -> CoreProblem("内核上次启动时崩溃了", core.report, vm::startCore, log = true)
                     CoreUi.Ready -> ReadyRoot(vm)
                 }
                 ToastHost(vm.toast, Modifier.align(Alignment.BottomCenter).then(if (isTv) Modifier else Modifier.safeDrawingPadding()))
@@ -84,7 +86,7 @@ fun AppRoot(vm: AppViewModel) {
 }
 
 @Composable
-private fun CoreProblem(title: String, detail: String, retry: () -> Unit) {
+private fun CoreProblem(title: String, detail: String, retry: () -> Unit, log: Boolean = false) {
     val focus = remember { FocusRequester() }
     Column(
         Modifier.fillMaxSize().padding(horizontal = if (LocalIsTv.current) 120.dp else 24.dp),
@@ -92,10 +94,17 @@ private fun CoreProblem(title: String, detail: String, retry: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(title, style = MaterialTheme.typography.headlineMedium, color = TvColors.text)
-        Text(detail, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 20.dp))
+        if (log) {
+            Text(detail, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = TvColors.textDim, modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp))
+        } else {
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 20.dp))
+        }
         PillButton("重试", retry, Modifier.focusRequester(focus))
     }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { focus.requestFocus() }
+    }
 }
 
 /** Unwraps modals to the layer underneath them. */

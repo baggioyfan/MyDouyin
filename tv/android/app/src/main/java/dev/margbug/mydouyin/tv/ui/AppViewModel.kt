@@ -85,6 +85,8 @@ sealed interface CoreUi {
     data object Ready : CoreUi
     data class Missing(val reason: String) : CoreUi
     data class Failed(val message: String) : CoreUi
+    /** The last start killed the process (#224); [report] is CoreRuntime.previousCrash's. */
+    data class Crashed(val report: String) : CoreUi
 }
 
 /** Content panes reachable from the rail; a channel's own kind decides how [FEED] renders. */
@@ -248,7 +250,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
-        startCore()
+        val app = getApplication<Application>()
+        // Starting again would only crash again: show why, and start on 重试.
+        val crash = CoreRuntime.previousCrash(CoreRuntime.dataDir(app), CoreRuntime.deviceLine(app))
+        if (crash != null) core = CoreUi.Crashed(crash) else startCore()
     }
 
     fun startCore() {

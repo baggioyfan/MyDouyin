@@ -199,7 +199,6 @@ func newHGPlayerTestEnv(t *testing.T, svc *playerStubHGService, dur time.Duratio
 		settingsFile: filepath.Join(dir, "settings.json"),
 		hgDirect:     true,
 		volume:       0.8,
-		speed:        1,
 		newHGService: func(hg.Config) (hg.Service, error) {
 			return svc, nil
 		},
@@ -217,6 +216,64 @@ func newHGPlayerTestEnv(t *testing.T, svc *playerStubHGService, dur time.Duratio
 		}
 	})
 	return a, newTester(a), &opened, &mu
+}
+
+func TestScreenLockPausesHongguoAndPendingEpisode(t *testing.T) {
+	const duration = 2 * time.Minute
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: duration,
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4"}},
+			}, nil
+		},
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, duration)
+	a.switchMode(modeHongguo)
+	a.hgOpenPlayer(hg.Series{ID: "lock-series", Title: "锁屏短剧", EpisodeCount: 2}, []hg.Episode{
+		{ID: "lock-1", Index: 1, Duration: duration},
+		{ID: "lock-2", Index: 2, Duration: duration},
+	}, 0)
+	hp := a.hg.player
+	opened := func() bool { return hp.pl.vp != nil && !hp.loading }
+	waitUntil(t, a, tt, "episode playing", opened)
+	if !hp.pl.vp.Playing() {
+		t.Fatal("episode did not start before locking")
+	}
+	a.pauseOnScreenLock()
+	if !hp.paused || hp.pl.vp.Playing() {
+		t.Fatal("lock did not pause the main player")
+	}
+	a.pauseOnScreenLock()
+	a.screenLocked = false // The unlock event clears the lock flag only.
+	tt.Frame()
+	if !hp.paused || hp.pl.vp.Playing() {
+		t.Fatal("a second lock or unlocking resumed the player")
+	}
+	a.hgTogglePlay()
+	if !hp.pl.vp.Playing() {
+		t.Fatal("explicit play did not resume the player")
+	}
+
+	a.splitOpen()
+	if a.split.side != modeHongguo {
+		t.Fatal("Hongguo is not in the side pane")
+	}
+	a.pauseOnScreenLock()
+	if !hp.paused || hp.pl.vp.Playing() {
+		t.Fatal("lock did not pause the side player")
+	}
+	a.screenLocked = false
+	a.hgPlayEpisode(1)
+	if !hp.loading {
+		t.Fatal("the second episode did not start loading")
+	}
+	a.pauseOnScreenLock()
+	a.screenLocked = false
+	waitUntil(t, a, tt, "pending episode opened", opened)
+	if !hp.paused || hp.pl.vp.Playing() {
+		t.Fatal("the episode opened during the lock started playing after unlock")
+	}
 }
 
 func TestHGPlayerEncryptedStreamDecryptKeyAndStart(t *testing.T) {
@@ -271,6 +328,9 @@ func TestHGPlayerEncryptedStreamDecryptKeyAndStart(t *testing.T) {
 	}
 	if !bytes.Equal(rec.opts.DecryptKey, wantKey) {
 		t.Fatalf("DecryptKey = %x, want %x", rec.opts.DecryptKey, wantKey)
+	}
+	if rec.opts.SplitMP4Audio || rec.opts.SplitAudio {
+		t.Fatalf("encrypted single file asks for split sound: %+v", rec.opts)
 	}
 	if !rec.player.Playing() {
 		t.Fatal("expected encrypted episode player to be playing")
@@ -889,6 +949,9 @@ func TestHGPlayerDashDualTrackBridgesToMediaDASH(t *testing.T) {
 	if opts.DASH.Duration != 3600*time.Second {
 		t.Fatalf("unexpected DASH duration: %v", opts.DASH.Duration)
 	}
+	if !opts.SplitAudio || opts.SplitMP4Audio {
+		t.Fatalf("DASH SplitAudio = %v, SplitMP4Audio = %v; want the sound split (#223)", opts.SplitAudio, opts.SplitMP4Audio)
+	}
 	// Quality menu must also hide the bytevc2-only 720p option.
 	qOpts := a.hg.player.qualityOptions()
 	if !slices.Equal(qOpts, []string{"智能", "1080p"}) {
@@ -1046,7 +1109,7 @@ func TestHGPlayerVolumeSpeedTheaterAndEscape(t *testing.T) {
 	mu.Unlock()
 
 	a.setVolume(0.35, false)
-	a.setSpeed(1.5)
+	a.setSpeed(a.mode, 1.5)
 	vp.mu.Lock()
 	gotVol, gotMuted, gotSpeed := vp.volume, vp.muted, vp.speed
 	vp.mu.Unlock()
@@ -1650,6 +1713,9 @@ func TestHGPlayerForwardsServiceMediaClientToStreamOptions(t *testing.T) {
 	}
 	if (*opened)[0].opts.Client != wantClient {
 		t.Fatalf("StreamOptions.Client = %p, want service MediaClient %p", (*opened)[0].opts.Client, wantClient)
+	}
+	if o := (*opened)[0].opts; !o.SplitMP4Audio || o.SplitAudio {
+		t.Fatalf("clear single file SplitMP4Audio = %v, SplitAudio = %v; want the MP4 split (#223)", o.SplitMP4Audio, o.SplitAudio)
 	}
 }
 

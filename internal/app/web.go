@@ -989,17 +989,17 @@ func (a *app) loginPanel(c *ui.Context) {
 	ui.DialogBase(c.Key("login"), &a.loginOpen, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.55))
 		panel.Radius(16).Clip().Background(pal.popover).Border(1, pal.popoverBd).
-			Shadow(0, 10, 30, -6, pal.cardShadow).Label("扫码登录抖音")
+			Shadow(0, 10, 30, -6, pal.cardShadow).Label(tl("扫码登录抖音"))
 		if verify {
 			w, h := c.Size()
 			panel.Width(min(960, w-48)).Height(min(660, h-48))
 			ui.Row(c).Height(52).PaddingX(18).Gap(12).AlignItems(ui.Center).Children(func() {
 				if l.hint != "" {
-					ui.Text(c, l.hint).FontSize(13).FontWeight(600).TextColor(pal.accent).Grow(1)
+					ui.Text(c, tl(l.hint)).FontSize(13).FontWeight(600).TextColor(pal.accent).Grow(1)
 				} else {
-					ui.Text(c, "请在下方完成登录或身份验证").FontSize(14).FontWeight(600).TextColor(pal.strong).Grow(1)
+					ui.Text(c, tl("请在下方完成登录或身份验证")).FontSize(14).FontWeight(600).TextColor(pal.strong).Grow(1)
 				}
-				if ui.Button(c.Key("later"), "以后再说").Clicked() {
+				if ui.Button(c.Key("later"), tl("以后再说")).Clicked() {
 					a.loginOpen = false
 				}
 			})
@@ -1012,7 +1012,7 @@ func (a *app) loginPanel(c *ui.Context) {
 		}
 		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(pal.popover).
 			Padding(22, 24, 20, 24).Gap(14).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "扫码登录抖音").FontSize(17).FontWeight(700).TextColor(pal.strong)
+			ui.Text(c, tl("扫码登录抖音")).FontSize(17).FontWeight(700).TextColor(pal.strong)
 			ui.Box(c).Size(220, 220).Radius(12).Background(white).Border(1, pal.hairline).Center().Children(func() {
 				if l.qr != nil {
 					ui.Image(c, l.qr).Size(196, 196).Opacity(onOff(strings.HasPrefix(l.status, "已扫码"), float32(0.25), 1))
@@ -1020,20 +1020,20 @@ func (a *app) loginPanel(c *ui.Context) {
 					ui.Spinner(c).TextColor(ui.Hex("#6b7280"))
 				}
 			})
-			ui.Text(c, l.status).FontSize(13.5).TextColor(pal.text)
-			ui.Text(c, "登录后可以点赞、收藏、发弹幕，看关注和我的").FontSize(11.5).TextColor(pal.faint)
+			ui.Text(c, tl(l.status)).FontSize(13.5).TextColor(pal.text)
+			ui.Text(c, tl("登录后可以点赞、收藏、发弹幕，看关注和我的")).FontSize(11.5).TextColor(pal.faint)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if l.qrSlow && l.qr == nil {
-					if ui.Button(c.Key("retry"), "重试").Clicked() {
+					if ui.Button(c.Key("retry"), tl("重试")).Clicked() {
 						a.reloadLogin()
 					}
 				}
 				if a.web.v != nil && (l.qr != nil || l.qrSlow) {
-					if ui.Button(c.Key("weblogin"), "网页登录").Clicked() {
+					if ui.Button(c.Key("weblogin"), tl("网页登录")).Clicked() {
 						l.verify = true
 					}
 				}
-				if ui.Button(c.Key("later"), "以后再说").Clicked() {
+				if ui.Button(c.Key("later"), tl("以后再说")).Clicked() {
 					a.loginOpen = false
 				}
 			})

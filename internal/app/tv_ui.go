@@ -88,7 +88,7 @@ func (a *app) tvCompanionDialogOverlay(c *ui.Context, t *tvApp) {
 	ui.DialogBase(c.Key("tv-comp-dlg"), &open, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.48))
 		panel.Width(380).MaxHeight(winH-80).Padding(20, 22).Gap(12).Radius(18).AlignItems(ui.Stretch).
-			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 18, 44, -10, pal.cardShadow).Label("网盘扫码登录")
+			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 18, 44, -10, pal.cardShadow).Label(tl("网盘扫码登录"))
 		dlgTheme := *c.Theme()
 		dlgTheme.Background = pal.popover
 		ui.Themed(c, &dlgTheme).FillWidth().Shrink(1).MinHeight(0).AlignItems(ui.Stretch).Gap(12).Background(ui.Transparent).Children(func() {
@@ -97,13 +97,13 @@ func (a *app) tvCompanionDialogOverlay(c *ui.Context, t *tvApp) {
 				title = onOff(top.qr(), "扫码登录网盘", "网盘登录")
 			}
 			ui.Row(c.Key("tv-comp-dlg-hdr")).Justify(ui.SpaceBetween).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(pal.text)
+				ui.Text(c, tl(title)).FontSize(15).FontWeight(600).TextColor(pal.text)
 				if iconButton(c.Key("tv-comp-dlg-x"), iconClose, 14, pal.muted, "关闭").Clicked() {
 					a.tvSendCompanionInput(map[string]any{"dialog": d.ID, "type": "cancel"})
 				}
 			})
 			if msg := strings.TrimSpace(d.Message); msg != "" {
-				ui.Text(c, msg).FontSize(12.5).TextColor(pal.muted).LineHeight(1.4)
+				ui.Text(c, tl(msg)).FontSize(12.5).TextColor(pal.muted).LineHeight(1.4)
 			}
 			if d.List != nil && len(d.List.Items) > 0 {
 				ui.Column(c.Key("tv-comp-dlg-list")).Gap(8).AlignItems(ui.Stretch).Children(func() {
@@ -111,10 +111,10 @@ func (a *app) tvCompanionDialogOverlay(c *ui.Context, t *tvApp) {
 						idx := i
 						row := ui.ButtonBase(c.Key(fmt.Sprintf("tv-comp-item-%d", idx))).Row().
 							Padding(10, 14).Radius(10).Background(pal.well).Border(1, pal.cardBorder).
-							AlignItems(ui.Center).Justify(ui.SpaceBetween).Label(item)
+							AlignItems(ui.Center).Justify(ui.SpaceBetween).Label(tl(item))
 						row.Children(func() {
-							ui.Text(c, item).FontSize(13).FontWeight(500).TextColor(pal.text)
-							ui.Text(c, "选择 →").FontSize(12).TextColor(pal.accent)
+							ui.Text(c, tl(item)).FontSize(13).FontWeight(500).TextColor(pal.text)
+							ui.Text(c, tl("选择 →")).FontSize(12).TextColor(pal.accent)
 						})
 						if row.Clicked() {
 							a.tvSendCompanionInput(map[string]any{"dialog": d.ID, "type": "item", "index": idx})
@@ -127,12 +127,12 @@ func (a *app) tvCompanionDialogOverlay(c *ui.Context, t *tvApp) {
 					a.tvCompanionDialogNode(c, &top, d.Content)
 				})
 				if top.qr() && t.compHint != "" {
-					ui.Text(c, "打开"+tvScanApp(t.compHint)+"，扫一扫上面的二维码，在手机上确认登录").
+					ui.Text(c, tl("打开"+tvScanApp(t.compHint)+"，扫一扫上面的二维码，在手机上确认登录")).
 						FontSize(12.5).TextColor(pal.muted).LineHeight(1.4).TextAlign(ui.Center)
 				}
 				if tvDialogMentionsWebConfig(d.Content) {
 					ui.Column(c.Key("tv-comp-webcfg-tip")).Gap(8).AlignItems(ui.Center).Padding(4, 0, 0, 0).Children(func() {
-						ui.Text(c, "手机扫码无法直连本机 9978 端口，推荐直接使用内置网盘登录（自动同步 Cookie）。").
+						ui.Text(c, tl("手机扫码无法直连本机 9978 端口，推荐直接使用内置网盘登录（自动同步 Cookie）。")).
 							FontSize(12).TextColor(pal.muted).LineHeight(1.4).TextAlign(ui.Center)
 						ui.Row(c.Key("tv-comp-webcfg-acts")).Gap(8).AlignItems(ui.Center).Children(func() {
 							if tvPrimaryButton(c, "tv-comp-inapp-pan", "内置配置中心", 30) {
@@ -233,7 +233,7 @@ func (a *app) tvCompanionDialogNode(c *ui.Context, dlg *tvCompDialog, n *tvbox.C
 					a.tvSendCompanionInput(map[string]any{"dialog": dlgID, "type": "click", "view": n.ID})
 				}
 			} else {
-				ui.Text(c, txt).FontSize(13).TextColor(pal.text).LineHeight(1.4).TextAlign(ui.Center)
+				ui.Text(c, tl(txt)).FontSize(13).TextColor(pal.text).LineHeight(1.4).TextAlign(ui.Center)
 			}
 		}
 	default:
@@ -283,7 +283,7 @@ func (a *app) tvTopBar(c *ui.Context, t *tvApp) {
 					a.tvPop()
 				}
 				if top.title != "" {
-					ui.Text(c, top.title).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(240)
+					ui.Text(c, tl(top.title)).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(240)
 				}
 				return
 			}
@@ -301,7 +301,7 @@ func (a *app) tvTopBar(c *ui.Context, t *tvApp) {
 		t.searchFieldEl = field
 		field.Children(func() {
 			in := ui.TextInputBase(c.Key("tv-search"), &a.query).Bind(&t.searchBox).Grow(1).MinWidth(0).
-				Placeholder("搜索全站影视…").FontSize(13.5).Label("搜索影视")
+				Placeholder(tl("搜索全站影视…")).FontSize(13.5).Label(tl("搜索影视"))
 			if in.Submitted() {
 				a.tvSearch(a.query)
 			}
@@ -310,14 +310,14 @@ func (a *app) tvTopBar(c *ui.Context, t *tvApp) {
 			}
 			ui.Box(c).Width(1).Height(16).Background(pal.hairline)
 			goBtn := ui.ButtonBase(c.Key("tv-go")).Height(30).PaddingX(12).Gap(5).Radius(7).
-				AlignItems(ui.Center).FocusRing(false).Label("搜索按钮")
+				AlignItems(ui.Center).FocusRing(false).Label(tl("搜索按钮"))
 			if goBtn.Hovered() {
 				goBtn.Background(pal.hover)
 			}
 			goBtn.Children(func() {
 				ui.Icon(c, iconSearch).Size(14, 14).TextColor(onOff(goBtn.Hovered(), pal.accent, pal.text))
 				if fieldW >= searchIconW {
-					ui.Text(c, "搜索").FontSize(13).FontWeight(600).TextColor(onOff(goBtn.Hovered(), pal.accent, pal.text)).SingleLine()
+					ui.Text(c, tl("搜索")).FontSize(13).FontWeight(600).TextColor(onOff(goBtn.Hovered(), pal.accent, pal.text)).SingleLine()
 				}
 			})
 			if goBtn.Clicked() {
@@ -339,14 +339,14 @@ func (a *app) tvSitePill(c *ui.Context, t *tvApp) {
 		name, badge = s.Name, s.Type.Label()
 	}
 	b := ui.ButtonBase(c.Key("tv-site-pill")).Row().Height(30).Padding(0, 8, 0, 11).Gap(6).Radius(15).
-		AlignItems(ui.Center).FocusRing(false).Shrink(1).MinWidth(0).Label("切换站点：" + name)
+		AlignItems(ui.Center).FocusRing(false).Shrink(1).MinWidth(0).Label(tl("切换站点：" + name))
 	b.Background(onOff(t.siteMenuOpen || b.Hovered(), pal.pillHoverBg, pal.pillBg)).
 		Border(1, onOff(t.siteMenuOpen, pal.accent.Alpha(0.5), pal.pillBorder))
 	if bd := b.Bounds(); bd.W > 0 {
 		t.siteMenuX = bd.X
 	}
 	b.Children(func() {
-		ui.Text(c, name).FontSize(12.5).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(140)
+		ui.Text(c, tl(name)).FontSize(12.5).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(140)
 		if badge != "" {
 			tvProtoBadge(c, badge)
 		}
@@ -379,13 +379,13 @@ func tvLatencyBadge(c *ui.Context, t *tvApp, siteKey string) {
 	p, ok := t.probes[siteKey]
 	if !ok {
 		if t.probing {
-			ui.Text(c, "测速中").FontSize(10.5).TextColor(pal.faint).SingleLine()
+			ui.Text(c, tl("测速中")).FontSize(10.5).TextColor(pal.faint).SingleLine()
 		}
 		return
 	}
 	label, col := tvLatencyLabel(p)
 	ui.Row(c).Height(16).PaddingX(6).Radius(8).AlignItems(ui.Center).Background(col.Alpha(0.14)).Shrink(0).Children(func() {
-		ui.Text(c, label).FontSize(10).FontWeight(700).TextColor(col).SingleLine()
+		ui.Text(c, tl(label)).FontSize(10).FontWeight(700).TextColor(col).SingleLine()
 	})
 }
 
@@ -395,10 +395,10 @@ func (a *app) tvProbeButton(c *ui.Context, t *tvApp, key string) {
 		return
 	}
 	label := onOff(t.probing, fmt.Sprintf("测速中 %d/%d", len(t.probes), len(t.sites())), "一键测速")
-	b := ui.ButtonBase(c.Key(key)).Row().Height(24).PaddingX(9).Gap(5).Radius(12).AlignItems(ui.Center).FocusRing(false).Label("一键测速")
+	b := ui.ButtonBase(c.Key(key)).Row().Height(24).PaddingX(9).Gap(5).Radius(12).AlignItems(ui.Center).FocusRing(false).Label(tl("一键测速"))
 	b.Background(onOff(b.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder).Children(func() {
 		ui.Icon(c, iconSpark).Size(12, 12).TextColor(pal.accent)
-		ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(pal.text).SingleLine()
+		ui.Text(c, tl(label)).FontSize(11.5).FontWeight(600).TextColor(pal.text).SingleLine()
 	})
 	if b.Clicked() {
 		a.tvProbeSites()
@@ -407,7 +407,7 @@ func (a *app) tvProbeButton(c *ui.Context, t *tvApp, key string) {
 
 func tvProtoBadge(c *ui.Context, label string) {
 	ui.Row(c).Height(16).PaddingX(5).Radius(4).AlignItems(ui.Center).Background(pal.accent.Alpha(0.14)).Shrink(0).Children(func() {
-		ui.Text(c, label).FontSize(9.5).FontWeight(700).TextColor(pal.accent).SingleLine()
+		ui.Text(c, tl(label)).FontSize(9.5).FontWeight(700).TextColor(pal.accent).SingleLine()
 	})
 }
 
@@ -432,7 +432,7 @@ func (a *app) tvSiteMenu(c *ui.Context) {
 		// tvSelectDepot drops t.loaded; the pills after the clicked one still
 		// draw from this snapshot.
 		if cfg := t.loaded; len(cfg.Depots) > 1 {
-			ui.Text(c, "仓库").FontSize(11.5).FontWeight(600).TextColor(pal.faint).Margin(6, 10, 2, 10)
+			ui.Text(c, tl("仓库")).FontSize(11.5).FontWeight(600).TextColor(pal.faint).Margin(6, 10, 2, 10)
 			ui.Row(c).Wrap().Gap(6).Padding(2, 8, 6, 8).Children(func() {
 				for i, d := range cfg.Depots {
 					if a.rrPill(c, fmt.Sprintf("tv-depot-m:%d", i), tvFirst(d.Name, fmt.Sprintf("仓库 %d", i+1)), d.URL == cfg.ActiveDepot) {
@@ -444,14 +444,14 @@ func (a *app) tvSiteMenu(c *ui.Context) {
 			ui.Box(c).Height(1).Margin(0, 8).Background(pal.hairline)
 		}
 		ui.Row(c.Key("tv-site-head")).Margin(4, 6, 0, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("站点 · %d", len(t.sites()))).FontSize(11.5).FontWeight(600).TextColor(pal.faint).Grow(1)
+			ui.Text(c, tl(fmt.Sprintf("站点 · %d", len(t.sites())))).FontSize(11.5).FontWeight(600).TextColor(pal.faint).Grow(1)
 			a.tvProbeButton(c, t, "tv-site-probe")
 		})
 		ui.Scroll(c.Key("tv-site-scroll")).Shrink(1).MinHeight(0).TrackScroll(&t.siteScroll).Gap(2).Children(func() {
 			for _, s := range t.sites() {
 				active := s.Key == t.activeSiteKey
 				b := ui.ButtonBase(c.Key("tv-site:" + s.Key)).Row().Height(36).PaddingX(10).Gap(8).Radius(9).
-					AlignItems(ui.Center).FocusRing(false).Label(s.Name)
+					AlignItems(ui.Center).FocusRing(false).Label(tl(s.Name))
 				switch {
 				case b.Hovered():
 					b.Background(pal.hover)
@@ -459,10 +459,10 @@ func (a *app) tvSiteMenu(c *ui.Context) {
 					b.Background(pal.press)
 				}
 				b.Children(func() {
-					ui.Text(c, s.Name).FontSize(13).FontWeight(onOff(active, 700, 500)).
+					ui.Text(c, tl(s.Name)).FontSize(13).FontWeight(onOff(active, 700, 500)).
 						TextColor(onOff(active, pal.strong, pal.text)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 					if !s.CanSearch() {
-						ui.Text(c, "不可搜").FontSize(10.5).TextColor(pal.faint).SingleLine()
+						ui.Text(c, tl("不可搜")).FontSize(10.5).TextColor(pal.faint).SingleLine()
 					}
 					tvLatencyBadge(c, t, s.Key)
 					tvProtoBadge(c, s.Type.Label())
@@ -486,17 +486,17 @@ func (a *app) tvConfigState(c *ui.Context, t *tvApp) {
 	ui.Column(c.Key("tv-config-state")).Grow(1).Center().Padding(32).Children(func() {
 		switch {
 		case t.configLoading:
-			ui.Text(c, "正在载入订阅「"+tvFirst(t.activeSub.Name, t.activeSub.URL)+"」…").FontSize(13).TextColor(pal.faint)
+			ui.Text(c, tl("正在载入订阅「"+tvFirst(t.activeSub.Name, t.activeSub.URL)+"」…")).FontSize(13).TextColor(pal.faint)
 		case t.configErr != "":
 			ui.Column(c).Width(460).Padding(24, 26).Gap(12).Radius(16).AlignItems(ui.Center).
 				Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
-				ui.Text(c, "订阅载入失败").FontSize(16).FontWeight(700).TextColor(pal.strong)
-				ui.Text(c, t.configErr).FontSize(13).TextColor(pal.muted).TextAlign(ui.Center).MaxLines(4)
+				ui.Text(c, tl("订阅载入失败")).FontSize(16).FontWeight(700).TextColor(pal.strong)
+				ui.Text(c, tl(t.configErr)).FontSize(13).TextColor(pal.muted).TextAlign(ui.Center).MaxLines(4)
 				ui.Row(c).Gap(10).Children(func() {
 					if tvPrimaryButton(c, "tv-cfg-retry", "重试", 34) {
 						a.tvRefreshConfig()
 					}
-					if ui.Button(c.Key("tv-cfg-manage"), "管理片源").Clicked() {
+					if ui.Button(c.Key("tv-cfg-manage"), tl("管理片源")).Clicked() {
 						a.tvOpenSubDialog()
 					}
 				})
@@ -512,9 +512,9 @@ func (a *app) tvConfigState(c *ui.Context, t *tvApp) {
 // address from elsewhere needs it.
 func (a *app) tvFormats(c *ui.Context, t *tvApp, key string) {
 	ui.Column(c.Key(key)).Gap(8).AlignItems(ui.Stretch).Children(func() {
-		b := ui.ButtonBase(c.Key(key + "-toggle")).Row().Gap(4).AlignSelf(ui.Start).AlignItems(ui.Center).FocusRing(false).Label("支持哪些格式？")
+		b := ui.ButtonBase(c.Key(key + "-toggle")).Row().Gap(4).AlignSelf(ui.Start).AlignItems(ui.Center).FocusRing(false).Label(tl("支持哪些格式？"))
 		b.Children(func() {
-			ui.Text(c, "支持哪些格式？").FontSize(12).TextColor(onOff(b.Hovered(), pal.accent, pal.muted))
+			ui.Text(c, tl("支持哪些格式？")).FontSize(12).TextColor(onOff(b.Hovered(), pal.accent, pal.muted))
 			ui.Icon(c, iconChevronDown).Size(11, 11).TextColor(pal.muted).Rotate(onOff(t.formatsOpen, float32(180), 0))
 		})
 		if b.Clicked() {
@@ -532,7 +532,7 @@ func (a *app) tvFormats(c *ui.Context, t *tvApp, key string) {
 			"安卓 JAR / 脚本站点（type 3）要先在「设置 → MyTV」装好安卓源引擎",
 			"PG 订阅（/sub/pg）大多是安卓站点，装好安卓源引擎就能用；alist-tvbox 用户也可以用后台「系统配置 → T4 接口」里的 /t4/{token} 地址，不用装引擎",
 		} {
-			ui.Text(c, "· "+s).FontSize(11.5).LineHeight(1.5).TextColor(pal.faint)
+			ui.Text(c, tl("· "+s)).FontSize(11.5).LineHeight(1.5).TextColor(pal.faint)
 		}
 	})
 }
@@ -541,7 +541,7 @@ func (a *app) tvFormats(c *ui.Context, t *tvApp, key string) {
 func tvOrDivider(c *ui.Context, label string) {
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Height(1).Grow(1).Background(pal.hairline)
-		ui.Text(c, label).FontSize(11.5).TextColor(pal.faint).SingleLine()
+		ui.Text(c, tl(label)).FontSize(11.5).TextColor(pal.faint).SingleLine()
 		ui.Box(c).Height(1).Grow(1).Background(pal.hairline)
 	})
 }
@@ -552,17 +552,17 @@ func (a *app) tvOnboarding(c *ui.Context, t *tvApp) {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Image(c, tvboxLogo).Size(44, 44).Radius(11)
 			ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, "先添加一个片源").FontSize(18).FontWeight(700).TextColor(pal.strong)
-				ui.Text(c, "MyTV 自己不带影片，添加片源后就能看片、搜索和看直播").FontSize(12.5).TextColor(pal.muted)
+				ui.Text(c, tl("先添加一个片源")).FontSize(18).FontWeight(700).TextColor(pal.strong)
+				ui.Text(c, tl("MyTV 自己不带影片，添加片源后就能看片、搜索和看直播")).FontSize(12.5).TextColor(pal.muted)
 			})
 		})
 		ui.Column(c.Key("tv-onboard-builtin")).Gap(10).Padding(16, 18).Radius(14).AlignItems(ui.Stretch).
 			Background(pal.accent.Alpha(0.08)).Border(1, pal.accent.Alpha(0.28)).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "第一次用？一键就好").FontSize(14).FontWeight(700).TextColor(pal.strong)
+				ui.Text(c, tl("第一次用？一键就好")).FontSize(14).FontWeight(700).TextColor(pal.strong)
 				tvProtoBadge(c, "推荐")
 			})
-			ui.Text(c, "内置 11 个影视站（电影天堂、非凡、360、无尽、爱奇艺、猫眼等），不用找订阅地址").FontSize(12).LineHeight(1.45).TextColor(pal.muted)
+			ui.Text(c, tl("内置 11 个影视站（电影天堂、非凡、360、无尽、爱奇艺、猫眼等），不用找订阅地址")).FontSize(12).LineHeight(1.45).TextColor(pal.muted)
 			if tvPrimaryButton(c, "tv-onboard-cineflow", onOff(t.subSubmitting, "接入中…", "一键接入内置片源"), 38) && !t.subSubmitting {
 				a.tvUseBuiltinCineFlow()
 			}
@@ -586,7 +586,7 @@ func (a *app) tvSubForm(c *ui.Context, t *tvApp, key, submit string, boxes *tvSu
 				Border(1, onOff(focused, pal.focusBorder, pal.searchBorder)).Children(func() {
 				const ph = "粘贴订阅链接（http:// 或 https:// 开头），也可以粘贴整段配置"
 				ui.TextAreaBase(c.Key(key+"-url"), &t.subURL).Bind(&boxes.url).Grow(1).MinWidth(0).MaxHeight(110).
-					Placeholder(ph).FontSize(13).Label(ph)
+					Placeholder(tl(ph)).FontSize(13).Label(tl(ph))
 			})
 			label := onOff(t.subSubmitting, "导入中…", submit)
 			if tvPrimaryButton(c, key+"-submit", label, 36) && !t.subSubmitting {
@@ -594,7 +594,7 @@ func (a *app) tvSubForm(c *ui.Context, t *tvApp, key, submit string, boxes *tvSu
 			}
 		})
 		if t.subErr != "" {
-			ui.Text(c, t.subErr).FontSize(12).TextColor(tvErrColor).MaxLines(3)
+			ui.Text(c, tl(t.subErr)).FontSize(12).TextColor(tvErrColor).MaxLines(3)
 		}
 	})
 }
@@ -611,7 +611,7 @@ func tvFieldOpts(c *ui.Context, key string, value *string, h *ui.Handle, placeho
 		Background(onOff(focused, pal.searchFocus, pal.searchTint)).
 		Border(1, onOff(focused, pal.focusBorder, pal.searchBorder))
 	row.Children(func() {
-		in = ui.TextInputBase(c.Key(key), value).Bind(h).Grow(1).MinWidth(0).Placeholder(placeholder).FontSize(13).Label(placeholder)
+		in = ui.TextInputBase(c.Key(key), value).Bind(h).Grow(1).MinWidth(0).Placeholder(tl(placeholder)).FontSize(13).Label(tl(placeholder))
 		if secret {
 			in.Password()
 		}
@@ -635,7 +635,7 @@ func (a *app) tvDiagBanner(c *ui.Context, t *tvApp) {
 	ui.Row(c.Key("tv-diag")).Margin(8, inset+barGutter, 0, inset).Padding(8, 8, 8, 14).Gap(10).Radius(12).AlignItems(ui.Center).
 		Background(pal.accent.Alpha(0.08)).Border(1, pal.accent.Alpha(0.24)).Children(func() {
 		ui.Icon(c, iconInfo).Size(15, 15).TextColor(pal.accent)
-		ui.Text(c, msg).FontSize(12.5).TextColor(pal.text).MaxLines(3).Grow(1).Shrink(1).MinWidth(0)
+		ui.Text(c, tl(msg)).FontSize(12.5).TextColor(pal.text).MaxLines(3).Grow(1).Shrink(1).MinWidth(0)
 		if cs := t.companion(); d.SkippedType3 > 0 && cs != nil && a.rrPill(c, "tv-diag-t3", "安装安卓源引擎", false) {
 			if !compReady(cs.CompanionStatus()) {
 				a.tvInstallCompanion("")
@@ -701,9 +701,9 @@ func (a *app) tvFolderCrumbs(c *ui.Context, t *tvApp, inset float32) {
 		}
 		ui.Box(c).Width(6)
 		crumb := func(key, label string, n int, last bool) {
-			b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(8).Radius(7).Center().FocusRing(false).Label(label)
+			b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(8).Radius(7).Center().FocusRing(false).Label(tl(label))
 			b.Background(onOff(b.Hovered() && !last, pal.hover, ui.Transparent)).Children(func() {
-				ui.Text(c, label).FontSize(12.5).FontWeight(onOff(last, 700, 500)).TextColor(onOff(last, pal.strong, pal.muted)).SingleLine().MaxWidth(220)
+				ui.Text(c, tl(label)).FontSize(12.5).FontWeight(onOff(last, 700, 500)).TextColor(onOff(last, pal.strong, pal.muted)).SingleLine().MaxWidth(220)
 			})
 			if b.Clicked() && !last {
 				a.tvFolderUp(n)
@@ -731,7 +731,7 @@ func (a *app) tvFilterRows(c *ui.Context, t *tvApp, cat tvbox.Category, inset fl
 		for ri, f := range rows {
 			sel, chosen := t.filterSel[f.Key]
 			ui.Row(c.Key(fmt.Sprintf("tv-frow:%d:%s", ri, f.Key))).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, f.Name).FontSize(12).FontWeight(600).TextColor(pal.faint).Width(44).SingleLine()
+				ui.Text(c, tl(f.Name)).FontSize(12).FontWeight(600).TextColor(pal.faint).Width(44).SingleLine()
 				ui.ScrollHorizontal(c.Key("tv-fopts:"+f.Key)).Grow(1).Height(28+barGutter).Padding(0, 0, barGutter, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 					for oi, o := range f.Options {
 						on := (chosen && o.Value == sel) || (!chosen && oi == 0)
@@ -744,9 +744,9 @@ func (a *app) tvFilterRows(c *ui.Context, t *tvApp, cat tvbox.Category, inset fl
 		}
 		if len(cat.Filters) > tvFilterRowsFolded {
 			b := ui.ButtonBase(c.Key("tv-filters-more")).Height(24).PaddingX(8).Gap(4).Radius(6).AlignSelf(ui.Start).
-				AlignItems(ui.Center).FocusRing(false).Label(onOff(t.filtersOpen, "收起筛选", "更多筛选"))
+				AlignItems(ui.Center).FocusRing(false).Label(tl(onOff(t.filtersOpen, "收起筛选", "更多筛选")))
 			b.Background(onOff(b.Hovered(), pal.hover, ui.Transparent)).Children(func() {
-				ui.Text(c, onOff(t.filtersOpen, "收起筛选", fmt.Sprintf("更多筛选 (%d)", len(cat.Filters)-tvFilterRowsFolded))).FontSize(11.5).TextColor(pal.muted)
+				ui.Text(c, tl(onOff(t.filtersOpen, "收起筛选", fmt.Sprintf("更多筛选 (%d)", len(cat.Filters)-tvFilterRowsFolded)))).FontSize(11.5).TextColor(pal.muted)
 				ui.Icon(c, iconChevronDown).Size(11, 11).TextColor(pal.muted).Rotate(onOff(t.filtersOpen, float32(180), 0))
 			})
 			if b.Clicked() {
@@ -757,7 +757,7 @@ func (a *app) tvFilterRows(c *ui.Context, t *tvApp, cat tvbox.Category, inset fl
 }
 
 func tvFilterChip(c *ui.Context, key, label string, on bool) bool {
-	b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(10).Radius(7).Center().FocusRing(false).Label(label)
+	b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(10).Radius(7).Center().FocusRing(false).Label(tl(label))
 	switch {
 	case on:
 		b.Background(pal.accent.Alpha(0.14))
@@ -765,16 +765,16 @@ func tvFilterChip(c *ui.Context, key, label string, on bool) bool {
 		b.Background(pal.hover)
 	}
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(onOff(on, 600, 400)).TextColor(onOff(on, pal.accent, pal.muted)).SingleLine()
+		ui.Text(c, tl(label)).FontSize(12.5).FontWeight(onOff(on, 600, 400)).TextColor(onOff(on, pal.accent, pal.muted)).SingleLine()
 	})
 	return b.Clicked()
 }
 
 func (a *app) tvEmpty(c *ui.Context, title, desc string) {
 	ui.Column(c.Key("tv-empty")).Grow(1).Center().Padding(32).Gap(8).Children(func() {
-		ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(pal.muted).TextAlign(ui.Center)
+		ui.Text(c, tl(title)).FontSize(14).FontWeight(600).TextColor(pal.muted).TextAlign(ui.Center)
 		if desc != "" {
-			ui.Text(c, desc).FontSize(12.5).TextColor(pal.faint).TextAlign(ui.Center)
+			ui.Text(c, tl(desc)).FontSize(12.5).TextColor(pal.faint).TextAlign(ui.Center)
 		}
 	})
 }
@@ -842,7 +842,7 @@ func (a *app) tvVodGrid(c *ui.Context, t *tvApp, key string, l *tvVodList, list 
 					txt = "没有更多了"
 				}
 				if txt != "" {
-					ui.Text(c, txt).FontSize(12.5).TextColor(pal.faint)
+					ui.Text(c, tl(txt)).FontSize(12.5).TextColor(pal.faint)
 				}
 			})
 			return
@@ -892,9 +892,9 @@ func (a *app) tvSearchView(c *ui.Context, t *tvApp, s *tvSearchState) {
 				merged bool
 			}{{"同片归并", true}, {"按站查看", false}} {
 				on := s.mergedMode == m.merged
-				b := ui.ButtonBase(c.Key("tv-smode:" + m.label)).Height(24).PaddingX(11).Radius(12).Center().FocusRing(false).Label(m.label)
+				b := ui.ButtonBase(c.Key("tv-smode:" + m.label)).Height(24).PaddingX(11).Radius(12).Center().FocusRing(false).Label(tl(m.label))
 				b.Background(onOff(on, pal.accent, onOff(b.Hovered(), pal.hover, ui.Transparent))).Children(func() {
-					ui.Text(c, m.label).FontSize(12).FontWeight(onOff(on, 700, 500)).TextColor(onOff(on, white, pal.muted)).SingleLine()
+					ui.Text(c, tl(m.label)).FontSize(12).FontWeight(onOff(on, 700, 500)).TextColor(onOff(on, white, pal.muted)).SingleLine()
 				})
 				if b.Clicked() && !on {
 					s.mergedMode, s.list = m.merged, ui.ListState{}
@@ -902,7 +902,7 @@ func (a *app) tvSearchView(c *ui.Context, t *tvApp, s *tvSearchState) {
 			}
 		})
 		if s.mergedMode {
-			ui.Text(c, fmt.Sprintf("%d 部影片 · %d 个片源结果", len(s.merged()), n)).FontSize(12.5).TextColor(pal.muted).SingleLine().Grow(1)
+			ui.Text(c, tl(fmt.Sprintf("%d 部影片 · %d 个片源结果", len(s.merged()), n))).FontSize(12.5).TextColor(pal.muted).SingleLine().Grow(1)
 		} else {
 			ui.ScrollHorizontal(c.Key("tv-search-sites")).Grow(1).Height(32+barGutter).Padding(0, 0, barGutter, 0).Gap(6).AlignItems(ui.Center).Children(func() {
 				if a.rrPill(c, "tv-ss:", fmt.Sprintf("全部 %d", n), s.site == "") {
@@ -916,7 +916,7 @@ func (a *app) tvSearchView(c *ui.Context, t *tvApp, s *tvSearchState) {
 			})
 		}
 		if s.running {
-			ui.Text(c, fmt.Sprintf("正在搜索 %d 个片源… %d/%d", s.total, s.done, s.total)).FontSize(12).TextColor(pal.faint).SingleLine()
+			ui.Text(c, tl(fmt.Sprintf("正在搜索 %d 个片源… %d/%d", s.total, s.done, s.total))).FontSize(12).TextColor(pal.faint).SingleLine()
 		}
 	})
 	if s.total == 0 {
@@ -935,8 +935,8 @@ func (a *app) tvSearchView(c *ui.Context, t *tvApp, s *tvSearchState) {
 func (a *app) tvNoSources(c *ui.Context, title, desc string) {
 	t := a.ensureTV()
 	ui.Column(c.Key("tv-no-sources")).Grow(1).Center().Padding(32).Gap(10).Children(func() {
-		ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(pal.muted).TextAlign(ui.Center)
-		ui.Text(c, desc).FontSize(12.5).TextColor(pal.faint).TextAlign(ui.Center).MaxWidth(460)
+		ui.Text(c, tl(title)).FontSize(14).FontWeight(600).TextColor(pal.muted).TextAlign(ui.Center)
+		ui.Text(c, tl(desc)).FontSize(12.5).TextColor(pal.faint).TextAlign(ui.Center).MaxWidth(460)
 		ui.Row(c).Gap(10).Margin(4, 0, 0, 0).Children(func() {
 			if tvPrimaryButton(c, "tv-ns-cineflow", onOff(t.subSubmitting, "接入中…", "一键接入内置片源"), 32) && !t.subSubmitting {
 				a.tvUseBuiltinCineFlow()
@@ -964,9 +964,9 @@ func (a *app) tvMergedGrid(c *ui.Context, t *tvApp, s *tvSearchState) {
 			ui.Column(c.Key("tv-merged-foot")).Padding(18, inset, 32, inset).AlignItems(ui.Center).Children(func() {
 				switch {
 				case s.running && len(ms) == 0:
-					ui.Text(c, "搜索中…").FontSize(12.5).TextColor(pal.faint)
+					ui.Text(c, tl("搜索中…")).FontSize(12.5).TextColor(pal.faint)
 				case !s.running && len(ms) == 0:
-					ui.Text(c, "没有找到相关影片").FontSize(12.5).TextColor(pal.faint)
+					ui.Text(c, tl("没有找到相关影片")).FontSize(12.5).TextColor(pal.faint)
 					a.tvSearchHistory(c, t, s.query)
 				}
 			})
@@ -1010,7 +1010,7 @@ type tvPoster struct {
 
 // tvPosterButton is the 2:3 poster card of search, 发现 and merged results.
 func (a *app) tvPosterButton(c *ui.Context, t *tvApp, p tvPoster, onClick func()) {
-	btn := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(p.title)
+	btn := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(tl(p.title))
 	hovered := btn.Hovered()
 	btn.Children(func() {
 		cover := ui.Box(c).AspectRatio(2.0/3.0).Radius(10).Clip().Background(pal.well).
@@ -1032,29 +1032,29 @@ func (a *app) tvPosterButton(c *ui.Context, t *tvApp, p tvPoster, onClick func()
 			if p.badge != "" {
 				bg := onOff(p.multi, tvViolet, pal.accent.Alpha(0.9))
 				ui.Box(c).Absolute().Top(6).Left(6).Padding(2, 7).Radius(5).Background(bg).Children(func() {
-					ui.Text(c, p.badge).FontSize(10).FontWeight(700).TextColor(white).SingleLine().MaxWidth(110)
+					ui.Text(c, tl(p.badge)).FontSize(10).FontWeight(700).TextColor(white).SingleLine().MaxWidth(110)
 				})
 			}
 			if rrHasScore(p.score) && strings.TrimSpace(p.remarks) == "" {
 				ui.Box(c).Absolute().Top(6).Right(6).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.62)).Children(func() {
-					ui.Text(c, "★ "+p.score).FontSize(10.5).FontWeight(700).TextColor(ui.Hex("#ffd166")).SingleLine()
+					ui.Text(c, tl("★ "+p.score)).FontSize(10.5).FontWeight(700).TextColor(ui.Hex("#ffd166")).SingleLine()
 				})
 			}
 			if r := strings.TrimSpace(p.remarks); r != "" {
 				ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(24, 8, 7, 8).
 					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.78), 180).Children(func() {
-					ui.Text(c, r).FontSize(11).FontWeight(600).TextColor(white).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+					ui.Text(c, tl(r)).FontSize(11).FontWeight(600).TextColor(white).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 					if rrHasScore(p.score) {
-						ui.Text(c, p.score).FontSize(12).FontWeight(700).TextColor(ui.Hex("#ffd166")).SingleLine()
+						ui.Text(c, tl(p.score)).FontSize(12).FontWeight(700).TextColor(ui.Hex("#ffd166")).SingleLine()
 					}
 				})
 			}
 		})
 		ui.Box(c).MinHeight(38).Children(func() {
-			ui.Text(c, p.title).FontSize(13.5).FontWeight(600).LineHeight(1.38).TextColor(onOff(hovered, pal.accent, pal.text)).MaxLines(2)
+			ui.Text(c, tl(p.title)).FontSize(13.5).FontWeight(600).LineHeight(1.38).TextColor(onOff(hovered, pal.accent, pal.text)).MaxLines(2)
 		})
 		if p.meta != "" {
-			ui.Text(c, p.meta).FontSize(11.5).TextColor(pal.faint).SingleLine()
+			ui.Text(c, tl(p.meta)).FontSize(11.5).TextColor(pal.faint).SingleLine()
 		}
 	})
 	// A long press or a right click searches every source for the title; the
@@ -1111,9 +1111,9 @@ func (a *app) tvVodGridMixed(c *ui.Context, t *tvApp, l *tvVodList, list *ui.Lis
 			ui.Column(c.Key("tv-search-foot")).Padding(18, inset, 32, inset).AlignItems(ui.Center).Children(func() {
 				switch {
 				case l.loading:
-					ui.Text(c, "搜索中…").FontSize(12.5).TextColor(pal.faint)
+					ui.Text(c, tl("搜索中…")).FontSize(12.5).TextColor(pal.faint)
 				case l.loaded && len(l.items) == 0:
-					ui.Text(c, "没有找到相关影片").FontSize(12.5).TextColor(pal.faint)
+					ui.Text(c, tl("没有找到相关影片")).FontSize(12.5).TextColor(pal.faint)
 				}
 			})
 			return
@@ -1152,7 +1152,7 @@ func (a *app) tvDiscoverView(c *ui.Context, t *tvApp) {
 		ui.Row(c.Key("tv-disc-hint")).Margin(8, inset+barGutter, 0, inset).Padding(7, 8, 7, 14).Gap(10).Radius(12).AlignItems(ui.Center).
 			Background(pal.accent.Alpha(0.08)).Border(1, pal.accent.Alpha(0.24)).Children(func() {
 			ui.Icon(c, iconInfo).Size(15, 15).TextColor(pal.accent)
-			ui.Text(c, "还没有片源，现在只能浏览片单。添加片源后，点海报就能直接播放").FontSize(12.5).TextColor(pal.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+			ui.Text(c, tl("还没有片源，现在只能浏览片单。添加片源后，点海报就能直接播放")).FontSize(12.5).TextColor(pal.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 			if tvPrimaryButton(c, "tv-disc-hint-sub", onOff(t.subSubmitting, "接入中…", "一键接入内置片源"), 28) && !t.subSubmitting {
 				a.tvUseBuiltinCineFlow()
 			}
@@ -1175,7 +1175,7 @@ func (a *app) tvDiscoverView(c *ui.Context, t *tvApp) {
 	}
 	if moods := tvbox.MoodPresets(); len(moods) > 0 {
 		ui.Row(c.Key("tv-disc-moods")).Padding(2, inset+barGutter, 4, inset).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "心情 / 场景").FontSize(12).FontWeight(600).TextColor(pal.faint).SingleLine().Shrink(0)
+			ui.Text(c, tl("心情 / 场景")).FontSize(12).FontWeight(600).TextColor(pal.faint).SingleLine().Shrink(0)
 			ui.ScrollHorizontal(c.Key("tv-disc-mood-row")).Grow(1).Height(28+barGutter).Padding(0, 0, barGutter, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 				for i, m := range moods {
 					if tvFilterChip(c, fmt.Sprintf("tv-mood:%d", i), m.Label, t.discMood == m.Label) {
@@ -1204,11 +1204,11 @@ func (a *app) tvDiscoverView(c *ui.Context, t *tvApp) {
 				case t.discErr != "":
 					a.rrErrorBanner(c, "tv-disc", t.discErr, func() { a.tvLoadDiscover(len(t.discItems) == 0) })
 				case t.discLoading:
-					ui.Text(c, "载入片单中…").FontSize(12.5).TextColor(pal.faint)
+					ui.Text(c, tl("载入片单中…")).FontSize(12.5).TextColor(pal.faint)
 				case t.discLoaded && len(items) == 0:
-					ui.Text(c, "这个片单暂时没有内容").FontSize(12.5).TextColor(pal.faint)
+					ui.Text(c, tl("这个片单暂时没有内容")).FontSize(12.5).TextColor(pal.faint)
 				case t.discLoaded && !t.discHasMore:
-					ui.Text(c, "没有更多了").FontSize(12.5).TextColor(pal.faint)
+					ui.Text(c, tl("没有更多了")).FontSize(12.5).TextColor(pal.faint)
 				}
 			})
 			return
@@ -1248,7 +1248,7 @@ func (a *app) tvSearchHistory(c *ui.Context, t *tvApp, skip string) {
 		return
 	}
 	ui.Row(c.Key("tv-search-history")).Grow(1).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "搜索历史").FontSize(12).FontWeight(600).TextColor(pal.faint).SingleLine().Margin(0, 4, 0, 0)
+		ui.Text(c, tl("搜索历史")).FontSize(12).FontWeight(600).TextColor(pal.faint).SingleLine().Margin(0, 4, 0, 0)
 		for _, q := range qs {
 			tag := ui.Row(c.Key("tv-sh:"+q)).Height(26).Padding(0, 4, 0, 10).Gap(2).Radius(13).AlignItems(ui.Center).
 				Background(pal.pillBg).Border(1, pal.pillBorder)
@@ -1257,9 +1257,9 @@ func (a *app) tvSearchHistory(c *ui.Context, t *tvApp, skip string) {
 				tag.Background(pal.pillHoverBg)
 			}
 			tag.Children(func() {
-				b := ui.ButtonBase(c.Key("tv-sh-go:" + q)).Height(24).Center().FocusRing(false).Label(q)
+				b := ui.ButtonBase(c.Key("tv-sh-go:" + q)).Height(24).Center().FocusRing(false).Label(tl(q))
 				b.Children(func() {
-					ui.Text(c, q).FontSize(12.5).TextColor(pal.text).SingleLine().MaxWidth(180)
+					ui.Text(c, tl(q)).FontSize(12.5).TextColor(pal.text).SingleLine().MaxWidth(180)
 				})
 				if b.Clicked() {
 					a.tvSearch(q)
@@ -1270,12 +1270,12 @@ func (a *app) tvSearchHistory(c *ui.Context, t *tvApp, skip string) {
 				}
 			})
 		}
-		clr := ui.ButtonBase(c.Key("tv-sh-clear")).Height(26).PaddingX(8).Radius(13).Center().FocusRing(false).Label("清空搜索历史")
+		clr := ui.ButtonBase(c.Key("tv-sh-clear")).Height(26).PaddingX(8).Radius(13).Center().FocusRing(false).Label(tl("清空搜索历史"))
 		if clr.Hovered() {
 			clr.Background(pal.hover)
 		}
 		clr.Children(func() {
-			ui.Text(c, "清空").FontSize(12).TextColor(pal.muted).SingleLine()
+			ui.Text(c, tl("清空")).FontSize(12).TextColor(pal.muted).SingleLine()
 		})
 		if clr.Clicked() {
 			a.tvForgetSearch("")
@@ -1298,8 +1298,8 @@ func (a *app) tvRemoteView(c *ui.Context, t *tvApp) {
 						ui.Icon(c, iconFolder).Size(22, 22).TextColor(pal.accent)
 					})
 					ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						ui.Text(c, "连接你的网盘影库").FontSize(18).FontWeight(700).TextColor(pal.strong)
-						ui.Text(c, "直接浏览、搜索并播放网盘里的视频，自动加载同名字幕").FontSize(12.5).TextColor(pal.muted)
+						ui.Text(c, tl("连接你的网盘影库")).FontSize(18).FontWeight(700).TextColor(pal.strong)
+						ui.Text(c, tl("直接浏览、搜索并播放网盘里的视频，自动加载同名字幕")).FontSize(12.5).TextColor(pal.muted)
 					})
 				})
 				ui.Row(c).Wrap().Gap(6).Children(func() {
@@ -1356,16 +1356,16 @@ func (a *app) tvRemoteView(c *ui.Context, t *tvApp) {
 	ui.List(c.Key("tv-remote-list:"+lib.ID+":"+t.remotePath), &t.remoteList, len(entries), func(i int) {
 		e := entries[i]
 		row := ui.ButtonBase(c.Key(fmt.Sprintf("tv-rent:%d:%s", i, e.Path))).Row().Height(50).Margin(0, inset+barGutter, 6, inset).
-			PaddingX(14).Gap(12).Radius(12).AlignItems(ui.Center).FocusRing(false).Label(e.Name)
+			PaddingX(14).Gap(12).Radius(12).AlignItems(ui.Center).FocusRing(false).Label(tl(e.Name))
 		row.Background(onOff(row.Hovered(), pal.pillHoverBg, pal.raised)).Border(1, onOff(row.Hovered(), pal.cardHoverBd, pal.cardBorder))
 		row.Children(func() {
 			ui.Box(c).Size(30, 30).Radius(8).Center().Shrink(0).Background(onOff(e.IsDir, tvAmber.Alpha(0.16), pal.accent.Alpha(0.12))).Children(func() {
 				ui.Icon(c, onOff(e.IsDir, iconFolder, iconFilm)).Size(16, 16).TextColor(onOff(e.IsDir, tvAmber, pal.accent))
 			})
 			ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, e.Name).FontSize(13.5).FontWeight(600).TextColor(onOff(row.Hovered(), pal.accent, pal.text)).SingleLine()
+				ui.Text(c, tl(e.Name)).FontSize(13.5).FontWeight(600).TextColor(onOff(row.Hovered(), pal.accent, pal.text)).SingleLine()
 				if t.remoteSearchActive {
-					ui.Text(c, path.Dir(e.Path)).FontSize(11).TextColor(pal.faint).SingleLine()
+					ui.Text(c, tl(path.Dir(e.Path))).FontSize(11).TextColor(pal.faint).SingleLine()
 				}
 			})
 			if e.IsDir {
@@ -1376,7 +1376,7 @@ func (a *app) tvRemoteView(c *ui.Context, t *tvApp) {
 				tvProtoBadge(c, ext)
 			}
 			if sz := tvHumanSize(e.Size); sz != "" {
-				ui.Text(c, sz).FontSize(12).TextColor(pal.muted).SingleLine().Width(64).TextAlign(ui.End)
+				ui.Text(c, tl(sz)).FontSize(12).TextColor(pal.muted).SingleLine().Width(64).TextAlign(ui.End)
 			}
 		})
 		if row.Clicked() {
@@ -1396,9 +1396,9 @@ func (a *app) tvBreadcrumb(c *ui.Context, t *tvApp, lib tvbox.RemoteLibrary, ins
 	rel := strings.TrimPrefix(t.remotePath, root)
 	ui.ScrollHorizontal(c.Key("tv-crumbs")).Height(30+barGutter).Padding(0, inset+barGutter, barGutter, inset).Gap(2).AlignItems(ui.Center).Children(func() {
 		crumb := func(key, label, dir string, last bool) {
-			b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(8).Radius(7).Center().FocusRing(false).Label(label)
+			b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(8).Radius(7).Center().FocusRing(false).Label(tl(label))
 			b.Background(onOff(b.Hovered() && !last, pal.hover, ui.Transparent)).Children(func() {
-				ui.Text(c, label).FontSize(12.5).FontWeight(onOff(last, 700, 500)).TextColor(onOff(last, pal.strong, pal.muted)).SingleLine()
+				ui.Text(c, tl(label)).FontSize(12.5).FontWeight(onOff(last, 700, 500)).TextColor(onOff(last, pal.strong, pal.muted)).SingleLine()
 			})
 			if b.Clicked() && (!last || t.remoteSearchActive) {
 				t.remoteSearchQuery = ""
@@ -1413,7 +1413,7 @@ func (a *app) tvBreadcrumb(c *ui.Context, t *tvApp, lib tvbox.RemoteLibrary, ins
 		}
 		if t.remoteSearchActive {
 			ui.Text(c, "›").FontSize(13).TextColor(pal.faint)
-			ui.Text(c, "搜索结果").FontSize(12.5).FontWeight(700).TextColor(pal.strong).Margin(0, 8).SingleLine()
+			ui.Text(c, tl("搜索结果")).FontSize(12.5).FontWeight(700).TextColor(pal.strong).Margin(0, 8).SingleLine()
 		}
 	})
 }
@@ -1424,7 +1424,7 @@ func (a *app) tvRemoteDialog(c *ui.Context, t *tvApp) {
 	ui.DialogBase(c.Key("tv-remote-dlg"), &t.remoteDialogOpen, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(480).MaxHeight(winH-80).Padding(20, 22).Gap(12).Radius(18).AlignItems(ui.Stretch).
-			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 18, 44, -10, pal.cardShadow).Label("添加网盘")
+			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 18, 44, -10, pal.cardShadow).Label(tl("添加网盘"))
 		dlgTheme := *c.Theme()
 		dlgTheme.Background = pal.popover
 		ui.Themed(c, &dlgTheme).FillWidth().Shrink(1).MinHeight(0).AlignItems(ui.Stretch).Gap(12).Background(ui.Transparent).Children(func() {
@@ -1432,7 +1432,7 @@ func (a *app) tvRemoteDialog(c *ui.Context, t *tvApp) {
 				ui.Box(c).Size(30, 30).Radius(8).Center().Background(pal.accent.Alpha(0.14)).Children(func() {
 					ui.Icon(c, iconFolder).Size(16, 16).TextColor(pal.accent)
 				})
-				ui.Text(c, "添加网盘").FontSize(16).FontWeight(700).TextColor(pal.strong).Grow(1)
+				ui.Text(c, tl("添加网盘")).FontSize(16).FontWeight(700).TextColor(pal.strong).Grow(1)
 				if iconButton(c.Key("tv-remote-dlg-close"), iconClose, 16, pal.muted, "关闭").Clicked() {
 					t.remoteDialogOpen = false
 				}
@@ -1444,9 +1444,9 @@ func (a *app) tvRemoteDialog(c *ui.Context, t *tvApp) {
 					label string
 				}{{tvbox.RemoteOpenList, "OpenList (AList)"}, {tvbox.RemoteWebDAV, "WebDAV"}} {
 					on := t.remKind == k.kind
-					b := ui.ButtonBase(c.Key("tv-rem-kind:" + string(k.kind))).Height(26).PaddingX(12).Radius(13).Center().FocusRing(false).Label(k.label)
+					b := ui.ButtonBase(c.Key("tv-rem-kind:" + string(k.kind))).Height(26).PaddingX(12).Radius(13).Center().FocusRing(false).Label(tl(k.label))
 					b.Background(onOff(on, pal.accent, onOff(b.Hovered(), pal.hover, ui.Transparent))).Children(func() {
-						ui.Text(c, k.label).FontSize(12.5).FontWeight(onOff(on, 700, 500)).TextColor(onOff(on, white, pal.muted)).SingleLine()
+						ui.Text(c, tl(k.label)).FontSize(12.5).FontWeight(onOff(on, 700, 500)).TextColor(onOff(on, white, pal.muted)).SingleLine()
 					})
 					if b.Clicked() {
 						t.remKind = k.kind
@@ -1454,7 +1454,7 @@ func (a *app) tvRemoteDialog(c *ui.Context, t *tvApp) {
 				}
 			})
 			webdav := t.remKind == tvbox.RemoteWebDAV
-			ui.Text(c, onOff(webdav, "填 WebDAV 地址和账号，群晖、坚果云、AList 等都支持", "填 OpenList（AList）的网址，用账号密码或 Token 登录")).FontSize(12).TextColor(pal.faint)
+			ui.Text(c, tl(onOff(webdav, "填 WebDAV 地址和账号，群晖、坚果云、AList 等都支持", "填 OpenList（AList）的网址，用账号密码或 Token 登录"))).FontSize(12).TextColor(pal.faint)
 			tvField(c, "tv-rem-name", &t.remName, &t.remNameBox, "名称（可选）")
 			tvField(c, "tv-rem-url", &t.remURL, &t.remURLBox, onOff(webdav, "WebDAV 地址，如 https://dav.example.com/dav", "OpenList 地址，如 http://192.168.1.2:5244"))
 			ui.Row(c).Gap(8).Children(func() {
@@ -1467,10 +1467,10 @@ func (a *app) tvRemoteDialog(c *ui.Context, t *tvApp) {
 			}
 			tvField(c, "tv-rem-root", &t.remRoot, &t.remRootBox, "根目录，默认 /")
 			if t.remErr != "" {
-				ui.Text(c, t.remErr).FontSize(12).TextColor(tvErrColor).MaxLines(3)
+				ui.Text(c, tl(t.remErr)).FontSize(12).TextColor(tvErrColor).MaxLines(3)
 			}
 			ui.Row(c).Gap(10).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c.Key("tv-rem-cancel"), "取消").Clicked() {
+				if ui.Button(c.Key("tv-rem-cancel"), tl("取消")).Clicked() {
 					t.remoteDialogOpen = false
 				}
 				if tvPrimaryButton(c, "tv-rem-save", onOff(t.remSubmitting, "连接中…", "保存"), 34) && !t.remSubmitting {
@@ -1491,7 +1491,7 @@ func (a *app) tvSettings(c *ui.Context, group func(string, func()), row func(str
 	t := a.ensureTV()
 	group("", func() {
 		row("片源", fmt.Sprintf("已添加 %d 个订阅 · %d 个网盘", len(t.state.Subscriptions), len(t.state.Libraries)), func() {
-			if ui.Button(c.Key("tv-set-subs"), "管理片源").Clicked() {
+			if ui.Button(c.Key("tv-set-subs"), tl("管理片源")).Clicked() {
 				a.settingsOpen = false
 				a.tvOpenSubDialog()
 			}
@@ -1500,7 +1500,7 @@ func (a *app) tvSettings(c *ui.Context, group func(string, func()), row func(str
 	group("播放", func() {
 		row("去除插播广告", "跳过点播视频里插入的几秒广告，下一集起生效", func() {
 			on := t.state.AdsFiltered()
-			if ui.Switch(c.Key("tv-set-ads"), &on).Label("去除插播广告开关").Changed() {
+			if ui.Switch(c.Key("tv-set-ads"), &on).Label(tl("去除插播广告开关")).Changed() {
 				a.tvToggleFilterAds()
 			}
 		})
@@ -1509,11 +1509,11 @@ func (a *app) tvSettings(c *ui.Context, group func(string, func()), row func(str
 			note = "没找到 IINA、mpv、PotPlayer 或 VLC，「外部播放」会改为复制播放地址。装在别处的播放器点「选择程序」指定"
 		}
 		row("外部播放器", note, func() {
-			if ui.Button(c.Key("tv-set-player-pick"), "选择程序").Clicked() {
+			if ui.Button(c.Key("tv-set-player-pick"), tl("选择程序")).Clicked() {
 				a.tvPickExternalPlayer()
 			}
 			if len(t.extPlayers) == 0 {
-				if ui.Button(c.Key("tv-set-player-scan"), "重新检测").Clicked() {
+				if ui.Button(c.Key("tv-set-player-scan"), tl("重新检测")).Clicked() {
 					t.extPlayers = tvbox.DetectExternalPlayers(t.state.CustomPlayerPath)
 					a.toast = onOff(len(t.extPlayers) > 0, fmt.Sprintf("已识别 %d 个外部播放器", len(t.extPlayers)), "暂未检测到支持的外部播放器")
 				}
@@ -1526,7 +1526,7 @@ func (a *app) tvSettings(c *ui.Context, group func(string, func()), row func(str
 					label = p.Name
 				}
 			}
-			if ui.Select(c.Key("tv-set-player"), &label, labels).Width(120).Label("外部播放器").Changed() {
+			if trSelect(c.Key("tv-set-player"), &label, labels).Width(120).Label(tl("外部播放器")).Changed() {
 				id := ""
 				for _, p := range t.extPlayers {
 					if p.Name == label {
@@ -1538,7 +1538,7 @@ func (a *app) tvSettings(c *ui.Context, group func(string, func()), row func(str
 		})
 		row("默认使用外部播放器打开", "点播影片选集后直接交给外部播放器，不再先在内置播放器里打开；直播频道不受影响", func() {
 			on := t.state.DefaultExternalPlayer
-			if ui.Switch(c.Key("tv-set-ext-default"), &on).Label("默认使用外部播放器打开开关").Changed() {
+			if ui.Switch(c.Key("tv-set-ext-default"), &on).Label(tl("默认使用外部播放器打开开关")).Changed() {
 				a.tvToggleDefaultExternal()
 			}
 		})
@@ -1559,8 +1559,8 @@ func (a *app) tvTMDBSetting(c *ui.Context, t *tvApp) {
 	}
 	ui.Column(c.Key("tv-set-tmdb")).Gap(8).Padding(12, 16, 14, 16).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Gap(3).Children(func() {
-			ui.Text(c, "TMDB 密钥").FontSize(14).TextColor(pal.text)
-			ui.Text(c, "留空时发现页用豆瓣片单；填写后改用 TMDB 片单和高清海报").FontSize(12).TextColor(pal.faint)
+			ui.Text(c, tl("TMDB 密钥")).FontSize(14).TextColor(pal.text)
+			ui.Text(c, tl("留空时发现页用豆瓣片单；填写后改用 TMDB 片单和高清海报")).FontSize(12).TextColor(pal.faint)
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			field, _ := tvFieldOpts(c, "tv-set-tmdb-key", &t.tmdbDraft, &t.tmdbBox, "v3 API Key 或 v4 Token", true)
@@ -1575,14 +1575,14 @@ func (a *app) tvTMDBSetting(c *ui.Context, t *tvApp) {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			switch {
 			case t.tmdbTesting:
-				ui.Text(c, "正在连接 TMDB…").FontSize(12).TextColor(pal.faint)
+				ui.Text(c, tl("正在连接 TMDB…")).FontSize(12).TextColor(pal.faint)
 			case t.tmdbTestMsg != "" && t.tmdbTestKey == strings.TrimSpace(t.tmdbDraft):
-				ui.Text(c, t.tmdbTestMsg).FontSize(12).FontWeight(600).TextColor(onOff(t.tmdbTestOK, tvOKColor, tvErrColor))
+				ui.Text(c, tl(t.tmdbTestMsg)).FontSize(12).FontWeight(600).TextColor(onOff(t.tmdbTestOK, tvOKColor, tvErrColor))
 			default:
-				ui.Text(c, "还没有密钥？").FontSize(12).TextColor(pal.faint)
-				link := ui.ButtonBase(c.Key("tv-set-tmdb-get")).FocusRing(false).Label("免费申请")
+				ui.Text(c, tl("还没有密钥？")).FontSize(12).TextColor(pal.faint)
+				link := ui.ButtonBase(c.Key("tv-set-tmdb-get")).FocusRing(false).Label(tl("免费申请"))
 				link.Children(func() {
-					ui.Text(c, "免费申请").FontSize(12).FontWeight(600).TextColor(onOff(link.Hovered(), pal.strong, pal.accent))
+					ui.Text(c, tl("免费申请")).FontSize(12).FontWeight(600).TextColor(onOff(link.Hovered(), pal.strong, pal.accent))
 				})
 				if link.Clicked() {
 					go func() { _ = openExternalBrowser(tvTMDBKeyURL) }()
@@ -1649,13 +1649,13 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 			ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(7, 7).Radius(4).Background(dot).Shrink(0)
-					ui.Text(c, line).FontSize(14).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0)
+					ui.Text(c, tl(line)).FontSize(14).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0)
 					for _, tag := range tags {
 						tvProtoBadge(c, tag)
 					}
 				})
-				ui.Text(c, onOff(compReady(st), "只有订阅里的安卓 JAR / 脚本站点（type 3）需要它，普通订阅和网盘用不到",
-					"只有订阅里的安卓 JAR / 脚本站点（type 3）需要它，普通订阅和网盘用不到。安装包自带 Java，不用另装")).FontSize(12).TextColor(pal.faint)
+				ui.Text(c, tl(onOff(compReady(st), "只有订阅里的安卓 JAR / 脚本站点（type 3）需要它，普通订阅和网盘用不到",
+					"只有订阅里的安卓 JAR / 脚本站点（type 3）需要它，普通订阅和网盘用不到。安装包自带 Java，不用另装"))).FontSize(12).TextColor(pal.faint)
 			})
 			switch {
 			case st.Running:
@@ -1695,7 +1695,7 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 				}
 			}
 			if t.compBusy && st.Running {
-				ui.Text(c, "处理中…").FontSize(11.5).TextColor(pal.faint)
+				ui.Text(c, tl("处理中…")).FontSize(11.5).TextColor(pal.faint)
 			}
 		})
 		if t.compDownloadOpen {
@@ -1707,7 +1707,7 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 		if t.compConfigOpen {
 			labeled := func(label string, field func()) {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, label).FontSize(12.5).TextColor(pal.muted).Width(56).Shrink(0)
+					ui.Text(c, tl(label)).FontSize(12.5).TextColor(pal.muted).Width(56).Shrink(0)
 					field()
 				})
 			}
@@ -1740,7 +1740,7 @@ func (a *app) tvEngineSetting(c *ui.Context, t *tvApp) {
 			msg, ok = st.Err, false
 		}
 		if msg != "" {
-			ui.Text(c, msg).FontSize(12).FontWeight(600).TextColor(onOff(ok, tvOKColor, tvErrColor)).MaxLines(2)
+			ui.Text(c, tl(msg)).FontSize(12).FontWeight(600).TextColor(onOff(ok, tvOKColor, tvErrColor)).MaxLines(2)
 		}
 	})
 }
@@ -1749,14 +1749,14 @@ func (a *app) tvEngineDownload(c *ui.Context, t *tvApp) ui.Element {
 	const mirrorURL = "https://github.com/margbug01/xiugou-tv/releases"
 	u := t.compDownloadURL
 	return ui.Column(c.Key("tv-engine-download")).Gap(6).Padding(10, 12).Radius(8).Background(pal.well).Children(func() {
-		ui.Text(c, "本机安装包 · "+runtime.GOOS+"-"+runtime.GOARCH).FontSize(12.5).FontWeight(600).TextColor(pal.text)
+		ui.Text(c, tl("本机安装包 · "+runtime.GOOS+"-"+runtime.GOARCH)).FontSize(12.5).FontWeight(600).TextColor(pal.text)
 		switch {
 		case t.compDownloadLoading:
-			ui.Text(c, "正在读取下载链接…").FontSize(12).TextColor(pal.faint)
+			ui.Text(c, tl("正在读取下载链接…")).FontSize(12).TextColor(pal.faint)
 		case t.compDownloadErr != "":
-			ui.Text(c, t.compDownloadErr).FontSize(12).TextColor(tvErrColor).MaxLines(2)
+			ui.Text(c, tl(t.compDownloadErr)).FontSize(12).TextColor(tvErrColor).MaxLines(2)
 		case u != "":
-			ui.Text(c, u).FontSize(12).TextColor(pal.muted).MaxLines(2)
+			ui.Text(c, tl(u)).FontSize(12).TextColor(pal.muted).MaxLines(2)
 		}
 		ui.Row(c).Wrap().Gap(8).Children(func() {
 			if u != "" {
@@ -1836,7 +1836,7 @@ func (a *app) tvLiveView(c *ui.Context, t *tvApp) {
 				}
 				ch := chs[idx]
 				b := ui.ButtonBase(c.Key(fmt.Sprintf("tv-ch:%d:%s", idx, ch.Name))).Row().Height(56).PaddingX(14).Gap(10).Radius(12).
-					Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).FocusRing(false).Label(ch.Name)
+					Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).FocusRing(false).Label(tl(ch.Name))
 				b.Background(onOff(b.Hovered(), pal.pillHoverBg, pal.raised)).Border(1, onOff(b.Hovered(), pal.cardHoverBd, pal.cardBorder))
 				b.Children(func() {
 					ui.Box(c).Size(32, 32).Radius(8).Clip().Background(pal.accent.Alpha(0.12)).Center().Shrink(0).Children(func() {
@@ -1849,14 +1849,14 @@ func (a *app) tvLiveView(c *ui.Context, t *tvApp) {
 						ui.Icon(c, iconLive).Size(15, 15).TextColor(pal.accent)
 					})
 					ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-						ui.Text(c, ch.Name).FontSize(13.5).FontWeight(600).TextColor(onOff(b.Hovered(), pal.accent, pal.text)).SingleLine()
+						ui.Text(c, tl(ch.Name)).FontSize(13.5).FontWeight(600).TextColor(onOff(b.Hovered(), pal.accent, pal.text)).SingleLine()
 						if t.liveFilter != "" && ch.Group != "" {
-							ui.Text(c, ch.Group).FontSize(11).TextColor(pal.faint).SingleLine()
+							ui.Text(c, tl(ch.Group)).FontSize(11).TextColor(pal.faint).SingleLine()
 						}
 					})
 					if len(ch.URLs) > 1 {
 						ui.Row(c).Height(18).PaddingX(6).Radius(9).AlignItems(ui.Center).Background(pal.pillBg).Shrink(0).Children(func() {
-							ui.Text(c, fmt.Sprintf("%d 线", len(ch.URLs))).FontSize(10.5).FontWeight(600).TextColor(pal.muted).SingleLine()
+							ui.Text(c, tl(fmt.Sprintf("%d 线", len(ch.URLs)))).FontSize(10.5).FontWeight(600).TextColor(pal.muted).SingleLine()
 						})
 					}
 				})
@@ -1886,7 +1886,7 @@ func (a *app) tvMineView(c *ui.Context, t *tvApp) {
 			}
 		})
 		if len(hist) == 0 {
-			ui.Text(c, "看过的影片会出现在这里").FontSize(12.5).TextColor(pal.faint)
+			ui.Text(c, tl("看过的影片会出现在这里")).FontSize(12.5).TextColor(pal.faint)
 		} else {
 			a.tvCardRows(c, "hist", len(hist), cols, func(i int) {
 				h := hist[i]
@@ -1895,7 +1895,7 @@ func (a *app) tvMineView(c *ui.Context, t *tvApp) {
 		}
 		a.tvShelfHead(c, "我的收藏", len(favs), nil)
 		if len(favs) == 0 {
-			ui.Text(c, "在播放页点「收藏」，影片会留在这里").FontSize(12.5).TextColor(pal.faint)
+			ui.Text(c, tl("在播放页点「收藏」，影片会留在这里")).FontSize(12.5).TextColor(pal.faint)
 		} else {
 			a.tvCardRows(c, "fav", len(favs), cols, func(i int) {
 				f := favs[i]
@@ -1917,15 +1917,15 @@ func (a *app) tvMineView(c *ui.Context, t *tvApp) {
 
 func (a *app) tvShelfHead(c *ui.Context, title string, n int, onClear func()) {
 	ui.Row(c.Key("tv-shelf:"+title)).Gap(8).AlignItems(ui.Center).Margin(0, 0, -12, 0).Children(func() {
-		ui.Text(c, title).FontSize(16).FontWeight(700).TextColor(pal.strong)
+		ui.Text(c, tl(title)).FontSize(16).FontWeight(700).TextColor(pal.strong)
 		if n > 0 {
-			ui.Text(c, fmt.Sprint(n)).FontSize(12).TextColor(pal.faint)
+			ui.Text(c, tl(fmt.Sprint(n))).FontSize(12).TextColor(pal.faint)
 		}
 		ui.Spacer(c)
 		if onClear != nil && n > 0 {
-			b := ui.ButtonBase(c.Key("tv-clear:" + title)).Height(26).PaddingX(10).Radius(7).Center().FocusRing(false).Label("清空" + title)
+			b := ui.ButtonBase(c.Key("tv-clear:" + title)).Height(26).PaddingX(10).Radius(7).Center().FocusRing(false).Label(tl("清空" + title))
 			b.Background(onOff(b.Hovered(), pal.hover, ui.Transparent)).Border(1, pal.hairline).Children(func() {
-				ui.Text(c, "清空").FontSize(12).TextColor(pal.muted)
+				ui.Text(c, tl("清空")).FontSize(12).TextColor(pal.muted)
 			})
 			if b.Clicked() {
 				onClear()
@@ -1953,7 +1953,7 @@ func (a *app) tvCardRows(c *ui.Context, key string, n, cols int, card func(int))
 func (a *app) tvHistoryCard(c *ui.Context, t *tvApp, h tvbox.HistoryEntry) ui.Element {
 	wrap := ui.Column(c).AlignItems(ui.Stretch).Gap(6)
 	wrap.Children(func() {
-		btn := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Gap(8).FocusRing(false).Label("继续观看 " + h.Title)
+		btn := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Gap(8).FocusRing(false).Label(tl("继续观看 " + h.Title))
 		hovered := btn.Hovered()
 		btn.Children(func() {
 			ui.Box(c).AspectRatio(2.0/3.0).Radius(10).Clip().Background(pal.well).
@@ -1965,7 +1965,7 @@ func (a *app) tvHistoryCard(c *ui.Context, t *tvApp, h tvbox.HistoryEntry) ui.El
 				}
 				ui.Column(c).Absolute().Left(0).Right(0).Bottom(0).Padding(24, 8, 8, 8).Gap(6).
 					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.8), 180).Children(func() {
-					ui.Text(c, tvFirst(h.EpisodeName, fmt.Sprintf("第%d集", h.EpisodeIdx+1))).FontSize(11).FontWeight(600).TextColor(white).SingleLine()
+					ui.Text(c, tl(tvFirst(h.EpisodeName, fmt.Sprintf("第%d集", h.EpisodeIdx+1)))).FontSize(11).FontWeight(600).TextColor(white).SingleLine()
 					if h.Duration > 0 {
 						f := min(1, float32(h.Position)/float32(h.Duration))
 						ui.Box(c).Height(3).Radius(2).Background(ui.RGBA(255, 255, 255, 0.3)).Children(func() {
@@ -1979,17 +1979,17 @@ func (a *app) tvHistoryCard(c *ui.Context, t *tvApp, h tvbox.HistoryEntry) ui.El
 					})
 				}
 			})
-			ui.Text(c, h.Title).FontSize(13.5).FontWeight(600).TextColor(onOff(hovered, pal.accent, pal.text)).MaxLines(2)
-			ui.Text(c, tvJoin(h.SiteName, biliClock(h.Position))).FontSize(11.5).TextColor(pal.faint).SingleLine()
+			ui.Text(c, tl(h.Title)).FontSize(13.5).FontWeight(600).TextColor(onOff(hovered, pal.accent, pal.text)).MaxLines(2)
+			ui.Text(c, tl(tvJoin(h.SiteName, biliClock(h.Position)))).FontSize(11.5).TextColor(pal.faint).SingleLine()
 		})
 		if btn.Clicked() {
 			a.tvOpenVodAt(h.SiteKey, tvbox.Vod{SiteKey: h.SiteKey, SiteName: h.SiteName, ID: h.VodID, Title: h.Title, CoverURL: h.CoverURL}, h.EpisodeIdx, h.RouteFlag, h.Position)
 		}
 		rm := ui.ButtonBase(c.Key("rm")).Row().Height(24).PaddingX(8).Gap(4).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
-			FocusRing(false).Label("移除记录")
+			FocusRing(false).Label(tl("移除记录"))
 		rm.Background(onOff(rm.Hovered(), pal.hover, ui.Transparent)).Border(1, pal.hairline).Children(func() {
 			ui.Icon(c, iconClose).Size(10, 10).TextColor(pal.muted)
-			ui.Text(c, "移除").FontSize(11).TextColor(pal.muted).SingleLine()
+			ui.Text(c, tl("移除")).FontSize(11).TextColor(pal.muted).SingleLine()
 		})
 		if rm.Clicked() && t.store != nil {
 			_ = t.store.RemoveHistory(h.SiteKey, h.VodID)
@@ -2023,13 +2023,13 @@ func (a *app) tvSubsPanel(c *ui.Context, t *tvApp) {
 	ui.DialogBase(c.Key("tv-subs"), &t.subDialogOpen, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.45))
 		panel.Width(560).MaxHeight(winH-80).Padding(20, 22).Gap(14).Radius(18).AlignItems(ui.Stretch).
-			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 18, 44, -10, pal.cardShadow).Label("片源管理")
+			Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 18, 44, -10, pal.cardShadow).Label(tl("片源管理"))
 		dlgTheme := *c.Theme()
 		dlgTheme.Background = pal.popover
 		ui.Themed(c, &dlgTheme).FillWidth().Shrink(1).MinHeight(0).AlignItems(ui.Stretch).Gap(14).Background(ui.Transparent).Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
 				ui.Image(c, tvboxLogo).Size(30, 30).Radius(8)
-				ui.Text(c, "片源管理").FontSize(16).FontWeight(700).TextColor(pal.strong).Grow(1)
+				ui.Text(c, tl("片源管理")).FontSize(16).FontWeight(700).TextColor(pal.strong).Grow(1)
 				if iconButton(c.Key("tv-subs-close"), iconClose, 16, pal.muted, "关闭").Clicked() {
 					t.subDialogOpen = false
 				}
@@ -2053,15 +2053,15 @@ func (a *app) tvSubsPanel(c *ui.Context, t *tvApp) {
 						summary += fmt.Sprintf(" · 已跳过 %d 个 T3 站点", d.SkippedType3)
 					}
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, summary).FontSize(12.5).TextColor(pal.muted).Grow(1).Shrink(1).MinWidth(0)
+						ui.Text(c, tl(summary)).FontSize(12.5).TextColor(pal.muted).Grow(1).Shrink(1).MinWidth(0)
 						a.tvProbeButton(c, t, "tv-subs-probe")
 					})
 					if _, ok := tvConfigCenterSite(t); ok && t.companionUI() != nil {
 						ui.Row(c.Key("tv-subs-netdisk-login")).Gap(10).Padding(10, 12).Radius(12).AlignItems(ui.Center).
 							Background(pal.accent.Alpha(0.08)).Border(1, pal.accent.Alpha(0.28)).Children(func() {
 							ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-								ui.Text(c, "网盘扫码登录").FontSize(13).FontWeight(600).TextColor(pal.strong)
-								ui.Text(c, "这个订阅的网盘片源（夸克、UC、百度、阿里等）要先扫码登录才能播").FontSize(11.5).TextColor(pal.muted)
+								ui.Text(c, tl("网盘扫码登录")).FontSize(13).FontWeight(600).TextColor(pal.strong)
+								ui.Text(c, tl("这个订阅的网盘片源（夸克、UC、百度、阿里等）要先扫码登录才能播")).FontSize(11.5).TextColor(pal.muted)
 							})
 							if tvPrimaryButton(c, "tv-subs-netdisk-go", onOff(t.netdiskBusy, "打开中…", "扫码登录"), 30) && !t.netdiskBusy {
 								a.tvOpenNetdiskLogin("", nil)
@@ -2073,7 +2073,7 @@ func (a *app) tvSubsPanel(c *ui.Context, t *tvApp) {
 							for _, s := range t.sites() {
 								ui.Row(c.Key("tv-probe:"+s.Key)).Height(24).Padding(0, 4, 0, 9).Gap(6).Radius(12).AlignItems(ui.Center).
 									Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
-									ui.Text(c, s.Name).FontSize(11.5).TextColor(pal.text).SingleLine().MaxWidth(120)
+									ui.Text(c, tl(s.Name)).FontSize(11.5).TextColor(pal.text).SingleLine().MaxWidth(120)
 									tvLatencyBadge(c, t, s.Key)
 								})
 							}
@@ -2081,7 +2081,7 @@ func (a *app) tvSubsPanel(c *ui.Context, t *tvApp) {
 					}
 					if cfg := t.loaded; len(cfg.Depots) > 1 { // snapshot: tvSelectDepot drops t.loaded
 						ui.Column(c).Gap(6).Children(func() {
-							ui.Text(c, "多仓库").FontSize(11.5).FontWeight(600).TextColor(pal.faint)
+							ui.Text(c, tl("多仓库")).FontSize(11.5).FontWeight(600).TextColor(pal.faint)
 							ui.Row(c).Wrap().Gap(6).Children(func() {
 								for i, d := range cfg.Depots {
 									if a.rrPill(c, fmt.Sprintf("tv-depot:%d", i), tvFirst(d.Name, fmt.Sprintf("仓库 %d", i+1)), d.URL == cfg.ActiveDepot) {
@@ -2092,7 +2092,7 @@ func (a *app) tvSubsPanel(c *ui.Context, t *tvApp) {
 						})
 					}
 				} else if t.configLoading {
-					ui.Text(c, "正在载入订阅…").FontSize(12.5).TextColor(pal.faint)
+					ui.Text(c, tl("正在载入订阅…")).FontSize(12.5).TextColor(pal.faint)
 				}
 				tvSectionLabel(c, "添加片源")
 				if !t.hasBuiltinCineFlow() {
@@ -2113,7 +2113,7 @@ func (a *app) tvSubsPanel(c *ui.Context, t *tvApp) {
 				}, nil)
 				ui.Row(c.Key("tv-subs-prefs")).Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
 					ui.Icon(c, iconSettings).Size(14, 14).TextColor(pal.faint)
-					ui.Text(c, "去广告、外部播放器、TMDB 和安卓源引擎都在「设置 → MyTV」").FontSize(12).TextColor(pal.faint).Grow(1).Shrink(1).MinWidth(0)
+					ui.Text(c, tl("去广告、外部播放器、TMDB 和安卓源引擎都在「设置 → MyTV」")).FontSize(12).TextColor(pal.faint).Grow(1).Shrink(1).MinWidth(0)
 					if a.rrPill(c, "tv-subs-open-prefs", "打开设置", false) {
 						t.subDialogOpen = false
 						a.openSettings(settingsTV)
@@ -2126,7 +2126,7 @@ func (a *app) tvSubsPanel(c *ui.Context, t *tvApp) {
 
 // tvSectionLabel heads a part of 片源管理.
 func tvSectionLabel(c *ui.Context, s string) {
-	ui.Text(c, s).FontSize(12).FontWeight(600).TextColor(pal.faint).Margin(6, 2, 0, 2)
+	ui.Text(c, tl(s)).FontSize(12).FontWeight(600).TextColor(pal.faint).Margin(6, 2, 0, 2)
 }
 
 // tvAddCard is one way of adding a source in 片源管理: its name and what
@@ -2137,8 +2137,8 @@ func tvAddCard(c *ui.Context, key, title, desc string, action, body func()) {
 		Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, title).FontSize(13.5).FontWeight(700).TextColor(pal.strong)
-				ui.Text(c, desc).FontSize(11.5).LineHeight(1.4).TextColor(pal.muted)
+				ui.Text(c, tl(title)).FontSize(13.5).FontWeight(700).TextColor(pal.strong)
+				ui.Text(c, tl(desc)).FontSize(11.5).LineHeight(1.4).TextColor(pal.muted)
 			})
 			if action != nil {
 				action()
@@ -2161,11 +2161,11 @@ func (a *app) tvSubRow(c *ui.Context, t *tvApp, s tvbox.Subscription) {
 			}
 		})
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Text(c, tvFirst(s.Name, "未命名订阅")).FontSize(13.5).FontWeight(600).TextColor(pal.text).SingleLine()
-			ui.Text(c, s.URL).FontSize(11.5).TextColor(pal.faint).SingleLine()
+			ui.Text(c, tl(tvFirst(s.Name, "未命名订阅"))).FontSize(13.5).FontWeight(600).TextColor(pal.text).SingleLine()
+			ui.Text(c, tl(s.URL)).FontSize(11.5).TextColor(pal.faint).SingleLine()
 		})
 		if !active {
-			if ui.Button(c.Key("tv-sub-use:"+s.ID), "使用").Clicked() {
+			if ui.Button(c.Key("tv-sub-use:"+s.ID), tl("使用")).Clicked() {
 				a.tvActivateSub(s)
 			}
 		} else if refreshIconButton(c.Key("tv-sub-refresh:"+s.ID), 14, pal.muted, "刷新订阅").Clicked() {

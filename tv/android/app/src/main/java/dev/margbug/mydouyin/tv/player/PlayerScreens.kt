@@ -38,8 +38,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -56,9 +58,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,6 +74,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -518,7 +527,9 @@ private fun ChannelList(vm: AppViewModel, modifier: Modifier) {
         }
         val offset = live.groups.take(group).sumOf { it.second.size }
         val channels = live.groups.getOrNull(group)?.second.orEmpty()
-        LazyColumn(Modifier.width(240.dp).then(if (isTv) Modifier.focusRestorer() else Modifier), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Opens at the channel playing, which takes focus: one scrolled out of view could not (#222).
+        val list = rememberLazyListState(initialFirstVisibleItemIndex = (live.index - offset).coerceIn(0, (channels.size - 1).coerceAtLeast(0)))
+        LazyColumn(Modifier.width(240.dp).then(if (isTv) Modifier.focusRestorer() else Modifier), state = list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             itemsIndexed(channels) { i, ch ->
                 val flat = offset + i
                 PillButton(
@@ -789,17 +800,33 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
     val isTv = LocalIsTv.current
     val first = remember { FocusRequester() }
     val listModifier = if (isTv) Modifier.focusRestorer(first) else Modifier
-    Column(Modifier.fillMaxSize().background(Color(0xE6101014), RoundedCornerShape(16.dp)).padding(16.dp)) {
+    val focusManager = LocalFocusManager.current
+    // ← walks left through the episode grid; only with nothing left of the focus does it close the drawer (#222).
+    // A held ← stops at the edge instead of closing.
+    val leftEdgeCloses = if (isTv) {
+        Modifier.onKeyEvent { e ->
+            if (e.key != Key.DirectionLeft || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+            if (!focusManager.moveFocus(FocusDirection.Left) && e.nativeKeyEvent.repeatCount == 0) vm.intent(UiIntent.LeftDrawerEdge)
+            true
+        }
+    } else {
+        Modifier
+    }
+    Column(Modifier.fillMaxSize().background(Color(0xE6101014), RoundedCornerShape(16.dp)).padding(16.dp).then(leftEdgeCloses)) {
         when {
             s.episodes.size > 1 -> {
                 Text("选集 · 共 ${s.episodes.size} 集", style = MaterialTheme.typography.titleMedium, color = TvColors.text, modifier = Modifier.padding(bottom = 10.dp))
+                // The grid opens at the episode playing and focuses it: a cell scrolled out of view has no
+                // node to focus, which left the remote nowhere to go (#222).
+                val focused = s.episodes.firstOrNull { it.index == s.currentEpisodeIndex } ?: s.episodes.first()
+                val grid = rememberLazyGridState(initialFirstVisibleItemIndex = s.episodes.indexOf(focused))
                 // The panel is 250–330dp wide depending on the video's shape: let the cell count follow.
-                LazyVerticalGrid(GridCells.Adaptive(52.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(4.dp), modifier = listModifier) {
+                LazyVerticalGrid(GridCells.Adaptive(52.dp), state = grid, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(4.dp), modifier = listModifier) {
                     items(s.episodes, key = { it.index }) { ep ->
                         EpisodeCell(
                             ep.index + 1,
                             ep.index == s.currentEpisodeIndex,
-                            if (isTv && ep.index == s.currentEpisodeIndex) Modifier.focusRequester(first) else Modifier,
+                            if (isTv && ep == focused) Modifier.focusRequester(first) else Modifier,
                         ) { vm.playEpisode(ep.index); vm.intent(UiIntent.PickedFromList) }
                     }
                 }

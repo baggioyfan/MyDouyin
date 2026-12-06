@@ -1252,7 +1252,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 						mobPlay.mu.Unlock()
 						log.Printf("mobPlay rate set: %s", mobileRateLabel(r))
 						// 选过的倍速也存进设置：桌面端和中途重开 App 都照它。
-						a.setSpeed(r)
+						a.setSpeed(a.mode, r)
 						rater.setRate(r)
 						c.Invalidate()
 					})

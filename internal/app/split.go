@@ -105,14 +105,14 @@ func (a *app) dropPicture(m appMode) {
 }
 
 // splitOpen turns 分屏 on. What plays in a long-video mode moves to the side
-// and plays on; from 抖音 or TikTok the side takes the long-video mode shown
-// last, which opens again where it was.
+// and plays on; otherwise the main pane stays as it is (#217) and the side
+// takes the long-video mode shown last, which opens again where it was.
 func (a *app) splitOpen() {
 	if a.split.on {
 		return
 	}
 	a.split.on, a.split.zoomed, a.split.side, a.split.sideMuted = true, false, modeNone, false
-	if sideable(a.mode) {
+	if _, playing := a.playback(a.mode); playing {
 		a.splitPin()
 		return
 	}
@@ -137,15 +137,26 @@ func (a *app) splitButton(c *ui.Context) {
 
 // splitPin, 固定到分屏, moves the main pane's mode to the side, where it plays
 // on, in place of what was there; the main pane goes back to the mode before.
+// A mode playing nothing stays in the main pane, where a video can be opened:
+// beside, it would only say so (#217).
 func (a *app) splitPin() {
 	pin := a.mode
 	if !a.split.on || !sideable(pin) {
 		return
 	}
+	if _, playing := a.playback(pin); !playing {
+		a.toast = modeTitle(pin) + " 现在没有在播：先在这里打开视频，再点「固定到分屏」"
+		return
+	}
+	leftYT := false
 	if old := a.split.side; old != modeNone && old != pin {
 		a.suspendMode(old)
+		leftYT = old == modeYouTube
 	}
 	a.split.side, a.split.sideMuted = pin, a.muted
+	if leftYT {
+		a.ytWeb.touch()
+	}
 	back := a.split.prev
 	if back == pin || back == modeNone {
 		back = modeDouyin
@@ -158,10 +169,15 @@ func (a *app) splitSetSide(m appMode) {
 	if !a.split.on || !sideable(m) || m == a.mode || m == a.split.side {
 		return
 	}
+	leftYT := false
 	if old := a.split.side; old != modeNone {
 		a.suspendMode(old)
+		leftYT = old == modeYouTube
 	}
 	a.split.side = m
+	if leftYT {
+		a.ytWeb.touch()
+	}
 	a.enterMode(m)
 	a.setVolume(a.volume, a.muted)
 }
@@ -183,10 +199,14 @@ func (a *app) splitClose() {
 	if !a.split.on {
 		return
 	}
-	if side := a.split.side; side != modeNone {
+	side := a.split.side
+	if side != modeNone {
 		a.suspendMode(side) // while it is the side, so its picture goes from the side pane
 	}
 	a.split.on, a.split.zoomed, a.split.side = false, false, modeNone
+	if side == modeYouTube && a.mode != modeYouTube {
+		a.ytWeb.touch()
+	}
 	a.splitVideo.hide()
 	a.splitVideo.player = nil
 	a.setVolume(a.volume, a.muted)
@@ -231,6 +251,14 @@ type sidePlay struct {
 
 // sidePlayback reads the side mode's player; false while it has none.
 func (a *app) sidePlayback() (sidePlay, bool) {
+	if !a.split.on {
+		return sidePlay{}, false
+	}
+	return a.playback(a.split.side)
+}
+
+// playback reads m's player; false while it has none.
+func (a *app) playback(m appMode) (sidePlay, bool) {
 	follow := func(vp videoPlayer) {
 		if s, ok := vp.(*streamPlayer); ok {
 			s.update()
@@ -245,10 +273,7 @@ func (a *app) sidePlayback() (sidePlay, bool) {
 		}
 		return ""
 	}
-	if !a.split.on {
-		return sidePlay{}, false
-	}
-	switch a.split.side {
+	switch m {
 	case modeHongguo:
 		if a.hg == nil || a.hg.player == nil {
 			break
@@ -350,7 +375,7 @@ func (a *app) splitView(c *ui.Context, main func()) {
 		split = ui.SplitVerticalPercent
 	}
 	split(c, &a.split.percent, mainPane, sidePane).SplitReset(50).
-		SplitLimits(ui.SplitLimits{FirstMin: 320, SecondMin: 240}).Label("分屏分隔条").Fill()
+		SplitLimits(ui.SplitLimits{FirstMin: 320, SecondMin: 240}).Label(tl("分屏分隔条")).Fill()
 }
 
 // sidePane is the side mode's player: whose it is, its title and buttons
@@ -362,15 +387,28 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool) {
 	surface.off = a.settingsOpen || a.upd.dialogOpen || a.brandMenuOpen || a.hubUI.open || a.picViewer.open || a.loginOpen
 	side := a.split.side
 	button := func(icon *ui.SVG, label string) bool {
-		return iconButton(c, icon, 16, vid.text, label).Tooltip(label).Clicked()
+		return iconButton(c, icon, 16, vid.text, label).Tooltip(tl(label)).Clicked()
+	}
+	// The window's own buttons sit over the pane's top where it reaches the
+	// window's top corners: Windows' at the right beside the main pane, and
+	// macOS's too once it fills the window. It starts below them there, as
+	// narrow as the divider leaves it, so 关闭分屏 stays in reach (#204). The
+	// room above drags the window, as a title bar does: with the side pane
+	// 全屏 nothing else would.
+	top := float32(0)
+	if bar := c.TitleBar(); a.split.zoomed && bar.Left+bar.Right > 0 || !a.split.vertical && bar.Right > 0 {
+		top = bar.Bottom
 	}
 	ui.Column(c.Key("split-side")).Fill().Children(func() {
+		if top > 0 {
+			ui.Box(c.Key("split-side-drag")).Height(top).DragWindow()
+		}
 		ui.Row(c.Key("split-side-bar")).Height(44).PaddingX(10).Gap(4).AlignItems(ui.Center).Background(ui.RGB(16, 16, 20)).Children(func() {
 			if side != modeNone {
 				ui.Image(c, modeLogo(side)).Size(20, 20)
-				ui.Text(c, modeTitle(side)).FontSize(13).FontWeight(700).TextColor(vid.text).SingleLine().Margin(0, 4)
+				ui.Text(c, tl(modeTitle(side))).FontSize(13).FontWeight(700).TextColor(vid.text).SingleLine().Margin(0, 4)
 			}
-			ui.Text(c, sp.title).FontSize(12.5).TextColor(vid.muted).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+			ui.Text(c, tl(sp.title)).FontSize(12.5).TextColor(vid.muted).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 			if side != modeNone {
 				if button(iconSearch, "副栏搜索") {
 					a.splitSearch()
@@ -393,7 +431,7 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool) {
 				a.splitClose()
 			}
 		})
-		stage := ui.ButtonBase(c.Key("split-side-stage")).Grow(1).Clip().FocusRing(false).Label("副栏画面")
+		stage := ui.ButtonBase(c.Key("split-side-stage")).Grow(1).Clip().FocusRing(false).Label(tl("副栏画面"))
 		stage.Children(func() {
 			surface.background(c, ui.RGB(0, 0, 0))
 			switch {
@@ -408,7 +446,7 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool) {
 				a.sideEmpty(c, sp, playing)
 			}
 			if sp.err != "" {
-				ui.Text(c, "播放出错："+sp.err).FontSize(12).TextColor(white).Absolute().Left(12).Right(12).Bottom(12)
+				ui.Text(c, tl("播放出错："+sp.err)).FontSize(12).TextColor(white).Absolute().Left(12).Right(12).Bottom(12)
 			}
 		})
 		if stage.Clicked() && sp.toggle != nil && sp.vp != nil {
@@ -431,7 +469,7 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool) {
 			}
 			ui.Box(c).Grow(1)
 			if sp.dur > 0 {
-				ui.Text(c, clock(sp.at)+" / "+clock(sp.dur)).FontSize(12).TextColor(vid.muted).SingleLine()
+				ui.Text(c, tl(clock(sp.at)+" / "+clock(sp.dur))).FontSize(12).TextColor(vid.muted).SingleLine()
 			}
 		})
 		if !sp.paused {
@@ -446,21 +484,21 @@ func (a *app) sideEmpty(c *ui.Context, sp sidePlay, playing bool) {
 	ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(12).Padding(20).Children(func() {
 		switch {
 		case playing && (sp.loading || sp.vp == nil):
-			ui.Text(c, "正在打开…").FontSize(13).TextColor(vid.muted)
+			ui.Text(c, tl("正在打开…")).FontSize(13).TextColor(vid.muted)
 			return
 		case a.split.side == modeNone:
-			ui.Text(c, "副栏还没有内容").FontSize(15).FontWeight(600).TextColor(white)
+			ui.Text(c, tl("副栏还没有内容")).FontSize(15).FontWeight(600).TextColor(white)
 		default:
-			ui.Text(c, modeTitle(a.split.side)+" 现在没有在播").FontSize(15).FontWeight(600).TextColor(white)
+			ui.Text(c, tl(modeTitle(a.split.side)+" 现在没有在播")).FontSize(15).FontWeight(600).TextColor(white)
 		}
-		ui.Text(c, "在主栏打开红果、B站、YouTube、人人或影视的视频，点左上角菜单里的「固定到分屏」放到这里").
+		ui.Text(c, tl("在主栏打开红果、B站、YouTube、人人或影视的视频，点左上角菜单里的「固定到分屏」放到这里")).
 			FontSize(12).TextColor(vid.muted).TextAlign(ui.Center)
 		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Children(func() {
 			for _, m := range []appMode{modeHongguo, modeBili, modeYouTube, modeRenren, modeTVBox} {
 				if m == a.mode || m == a.split.side {
 					continue
 				}
-				if ui.Button(c.Key("split-side:"+m.String()), "副栏看 "+modeTitle(m)).Clicked() {
+				if ui.Button(c.Key("split-side:"+m.String()), tl("副栏看 "+modeTitle(m))).Clicked() {
 					a.splitSetSide(m)
 				}
 			}

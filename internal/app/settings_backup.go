@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ const (
 	settingsBackupFormat  = "mydouyin-settings"
 	settingsBackupVersion = 1
 	webdavBackupName      = "mydouyin-settings.json"
+	webdavProbeName       = "mydouyin-test.json" // 测试连接 puts it and takes it away
 	webdavTimeout         = 30 * time.Second
 )
 
@@ -182,9 +184,16 @@ func (d davClient) folder() (*url.URL, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, errors.New("WebDAV 地址要以 http:// 或 https:// 开头")
 	}
-	if !strings.HasSuffix(u.Path, "/") {
+	if !strings.HasSuffix(u.EscapedPath(), "/") {
 		u.Path += "/"
-		u.RawPath = ""
+		if u.RawPath != "" {
+			u.RawPath += "/"
+		}
+	}
+	// 坚果云's address is its account root, which lists folders but takes
+	// no file: a PUT there is 404 ObjectNotFound (#214).
+	if strings.EqualFold(u.Hostname(), "dav.jianguoyun.com") && u.EscapedPath() == "/dav/" {
+		u.Path, u.RawPath = "/dav/MyDouyin/", ""
 	}
 	return u, nil
 }
@@ -203,6 +212,30 @@ func (d davClient) do(ctx context.Context, method string, u *url.URL, body []byt
 	client := d.http
 	if client == nil {
 		client = &http.Client{Transport: mygonetproxy.Transport().Clone()}
+	}
+	if method != http.MethodGet {
+		dav := *client
+		dav.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			from := via[0].URL
+			if !strings.EqualFold(from.Host, next.URL.Host) || (from.Scheme != next.URL.Scheme && next.URL.Scheme != "https") {
+				return errors.New("WebDAV 重定向到其他站点，请直接填写目标文件夹地址")
+			}
+			if len(via) >= 10 {
+				return errors.New("WebDAV 重定向次数过多")
+			}
+			if next.Response.StatusCode == http.StatusSeeOther {
+				return http.ErrUseLastResponse
+			}
+			// net/http changes DAV methods to GET on 301/302 and drops
+			// the body for the rest of the redirect chain.
+			next.Method = req.Method
+			if next.Body == nil || next.Body == http.NoBody {
+				next.Body, _ = req.GetBody()
+				next.GetBody, next.ContentLength = req.GetBody, req.ContentLength
+			}
+			return nil
+		}
+		client = &dav
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -227,45 +260,67 @@ func davError(op string, code int) error {
 
 const propfindBody = `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>`
 
-// ensureFolder checks the account on the folder, and makes the folder when
-// it is not there.
-func (d davClient) ensureFolder(ctx context.Context) (*url.URL, error) {
-	dir, err := d.folder()
-	if err != nil {
-		return nil, err
-	}
+var errNoCloudBackup = errors.New("云端还没有备份，先在一台电脑上「上传备份」")
+
+// probeFolder returns the collection URL that actually answered PROPFIND.
+func (d davClient) probeFolder(ctx context.Context, dir *url.URL) (*url.URL, bool, error) {
 	resp, err := d.do(ctx, "PROPFIND", dir, []byte(propfindBody), http.Header{
 		"Depth":        {"0"},
 		"Content-Type": {"application/xml; charset=utf-8"},
 	})
 	if err != nil {
+		return nil, false, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusMultiStatus:
+		return resp.Request.URL, true, nil
+	case http.StatusNotFound:
+		return resp.Request.URL, false, nil
+	case http.StatusOK:
+		var dav struct {
+			XMLName xml.Name `xml:"DAV: multistatus"`
+		}
+		if xml.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&dav) == nil {
+			return resp.Request.URL, true, nil
+		}
+		return nil, false, errors.New("服务器没有返回 WebDAV 目录，请填写网盘的 WebDAV 文件夹地址")
+	default:
+		return nil, false, davError("连接", resp.StatusCode)
+	}
+}
+
+func (d davClient) collection(ctx context.Context, create bool) (*url.URL, error) {
+	dir, err := d.folder()
+	if err != nil {
+		return nil, err
+	}
+	dir, exists, err := d.probeFolder(ctx, dir)
+	if err != nil || exists {
+		return dir, err
+	}
+	if !create {
+		return nil, errNoCloudBackup
+	}
+	resp, err := d.do(ctx, "MKCOL", dir, nil, nil)
+	if err != nil {
 		return nil, err
 	}
 	resp.Body.Close()
 	switch resp.StatusCode {
-	case http.StatusMultiStatus, http.StatusOK:
-		return dir, nil
-	case http.StatusNotFound:
-	default:
-		return nil, davError("连接", resp.StatusCode)
+	case http.StatusCreated:
+		return resp.Request.URL, nil
+	case http.StatusMethodNotAllowed: // Another client may have made it after the probe.
+		dir, exists, err = d.probeFolder(ctx, dir)
+		if err != nil || exists {
+			return dir, err
+		}
 	}
-	resp, err = d.do(ctx, "MKCOL", dir, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusMethodNotAllowed { // 405: there already
-		return nil, davError("建文件夹", resp.StatusCode)
-	}
-	return dir, nil
+	return nil, davError("建文件夹", resp.StatusCode)
 }
 
-func (d davClient) upload(ctx context.Context, data []byte) error {
-	dir, err := d.ensureFolder(ctx)
-	if err != nil {
-		return err
-	}
-	resp, err := d.do(ctx, http.MethodPut, dir.JoinPath(webdavBackupName), data, http.Header{"Content-Type": {"application/json"}})
+func (d davClient) put(ctx context.Context, u *url.URL, data []byte) error {
+	resp, err := d.do(ctx, http.MethodPut, u, data, http.Header{"Content-Type": {"application/json"}})
 	if err != nil {
 		return err
 	}
@@ -273,12 +328,39 @@ func (d davClient) upload(ctx context.Context, data []byte) error {
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
 		return nil
+	case http.StatusNotFound: // the folder is there: it is one that takes no file
+		return errors.New("WebDAV 这个文件夹放不进文件，请填它下面的子文件夹，如 …/MyDouyin/")
 	}
 	return davError("上传", resp.StatusCode)
 }
 
+// check is 测试连接: the folder answers as WebDAV and takes a file, so an
+// upload goes where the test went.
+func (d davClient) check(ctx context.Context) error {
+	dir, err := d.collection(ctx, true)
+	if err != nil {
+		return err
+	}
+	probe := dir.JoinPath(webdavProbeName)
+	if err := d.put(ctx, probe, []byte("{}")); err != nil {
+		return err
+	}
+	if resp, err := d.do(ctx, http.MethodDelete, probe, nil, nil); err == nil {
+		resp.Body.Close()
+	}
+	return nil
+}
+
+func (d davClient) upload(ctx context.Context, data []byte) error {
+	dir, err := d.collection(ctx, true)
+	if err != nil {
+		return err
+	}
+	return d.put(ctx, dir.JoinPath(webdavBackupName), data)
+}
+
 func (d davClient) download(ctx context.Context) ([]byte, error) {
-	dir, err := d.folder()
+	dir, err := d.collection(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +372,7 @@ func (d davClient) download(ctx context.Context) ([]byte, error) {
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound:
-		return nil, errors.New("云端还没有备份，先在一台电脑上「上传备份」")
+		return nil, errNoCloudBackup
 	default:
 		return nil, davError("下载", resp.StatusCode)
 	}
@@ -340,7 +422,7 @@ func (a *app) exportSettings() {
 	go func() {
 		dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent:      win,
-			Title:       "导出设置",
+			Title:       tl("导出设置"),
 			DefaultPath: "MyDouyin-设置备份-" + now.Format("20060102-1504") + ".json",
 			Filters:     backupFilters,
 		})
@@ -362,7 +444,7 @@ func (a *app) exportSettings() {
 func (a *app) importSettings() {
 	win := a.win
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "导入设置", Filters: backupFilters})
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: tl("导入设置"), Filters: backupFilters})
 		var data []byte
 		if err == nil && len(paths) > 0 {
 			data, err = os.ReadFile(paths[0])
@@ -403,8 +485,7 @@ func (a *app) webdavRun(work func(context.Context, davClient) ([]byte, error), d
 
 func (a *app) webdavTest() {
 	a.webdavRun(func(ctx context.Context, d davClient) ([]byte, error) {
-		_, err := d.ensureFolder(ctx)
-		return nil, err
+		return nil, d.check(ctx)
 	}, func(_ []byte, err error) {
 		a.toast = "WebDAV 连接正常"
 		if err != nil {
@@ -435,7 +516,7 @@ func (a *app) webdavRestore() {
 		r, err := mygo.Dialog.Message(mygo.MessageOptions{
 			Parent:       win,
 			Type:         mygo.MessageWarning,
-			Message:      "用云端的备份替换现在的设置？",
+			Message:      tl("用云端的备份替换现在的设置？"),
 			Detail:       "登录信息、密钥、代理和这台电脑专属的设置不会变。",
 			Buttons:      []string{"恢复", "取消"},
 			CancelButton: 1,
@@ -466,7 +547,7 @@ func (a *app) webdavRestore() {
 func (a *app) backupSettings(c *ui.Context, group func(string, func()), row func(string, string, func())) {
 	b := &a.backup
 	button := func(key, label, doing string, run func()) {
-		btn := ui.Button(c.Key(key), onOff(b.busy == key, doing, label))
+		btn := ui.Button(c.Key(key), tl(onOff(b.busy == key, doing, label)))
 		if b.busy != "" {
 			btn.Disabled(true)
 		} else if btn.Clicked() {
@@ -477,7 +558,7 @@ func (a *app) backupSettings(c *ui.Context, group func(string, func()), row func
 	input := func(key string, box *ui.Handle, text *string, placeholder, label string, password bool) {
 		ui.Row(c.Key(key+"-wrap")).Width(230).Height(32).PaddingX(10).Radius(8).AlignItems(ui.Center).
 			Background(pal.searchTint).Border(1, onOff(c.Focused(*box), pal.focusBorder, pal.searchBorder)).Children(func() {
-			in := ui.TextInputBase(c.Key(key), text).Bind(box).Grow(1).Placeholder(placeholder).FontSize(12.5).Label(label)
+			in := ui.TextInputBase(c.Key(key), text).Bind(box).Grow(1).Placeholder(tl(placeholder)).FontSize(12.5).Label(tl(label))
 			if password {
 				in.Password()
 			}

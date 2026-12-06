@@ -5,6 +5,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,6 +160,97 @@ func TestSplitFromDouyinOffersTheSide(t *testing.T) {
 	shot(t, tt, "split-empty.png")
 }
 
+// #217: in 红果 with nothing playing, the menu's 分屏 and 固定到分屏 leave
+// 红果 in the main pane, where a drama can be opened; moving it beside left
+// the side saying 红果 plays nothing and the main pane back on 抖音.
+func TestSplitLeavesAnIdleModeInTheMainPane(t *testing.T) {
+	t.Parallel()
+	a, tt, _, _ := newHGPlayerTestEnv(t, &playerStubHGService{}, time.Minute)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	menu := func(label string) {
+		t.Helper()
+		a.brandMenuOpen = true
+		tt.Frame()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("%s: %v; texts %q", label, err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	menu("分屏")
+	if !a.split.on || a.mode != modeHongguo || a.split.side == modeHongguo {
+		t.Fatalf("分屏 from an idle 红果: on %v, side %v, main %v", a.split.on, a.split.side, a.mode)
+	}
+	menu("固定到分屏")
+	if a.mode != modeHongguo || a.split.side == modeHongguo {
+		t.Fatalf("固定到分屏 from an idle 红果: side %v, main %v", a.split.side, a.mode)
+	}
+	if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, "先在这里打开视频") }) {
+		t.Fatalf("固定到分屏 with nothing playing said nothing: %q", tt.Texts())
+	}
+}
+
+// #204, #209: the window's own buttons sit over the side pane's top where it
+// reaches the window's top corners: Windows' at the right beside the main
+// pane, at any width the divider leaves it, and macOS's too once it fills the
+// window. The side bar keeps clear of them, so 关闭分屏 stays in reach; the
+// bottom pane of 上下 is nowhere near them and keeps its place.
+func TestSplitSideBarClearsWindowButtons(t *testing.T) {
+	t.Parallel()
+	a, tt, _, _ := newHGPlayerTestEnv(t, &playerStubHGService{}, time.Minute)
+	const winW = 1100
+	tt.Frame()
+	a.splitOpen()
+	labels := []string{"MyHongguo", "副栏搜索", "副栏静音", "交换主副栏", "副栏全屏", "退出副栏全屏", "改为上下分屏", "关闭分屏"}
+	clearOf := func(name string, bar ui.TitleBar) {
+		t.Helper()
+		tt.SetTitleBar(bar)
+		buttons := []ui.Rect{{X: 0, Y: 0, W: bar.Left, H: bar.Bottom}, {X: winW - bar.Right, Y: 0, W: bar.Right, H: bar.Bottom}}
+		for _, l := range labels {
+			r, ok := tt.Find(l)
+			if !ok {
+				continue
+			}
+			for _, b := range buttons {
+				if r.W > 0 && b.W > 0 && r.X < b.X+b.W && b.X < r.X+r.W && r.Y < b.Y+b.H && b.Y < r.Y+r.H {
+					t.Errorf("%s: %s at %+v, under the window's buttons at %+v", name, l, r, b)
+				}
+			}
+		}
+	}
+	windows := ui.TitleBar{Height: 56, Right: 138, Bottom: 56}
+	macOS := ui.TitleBar{Height: 50, Left: 78, Bottom: 32}
+
+	clearOf("左右, Windows", windows)
+	a.split.percent = float32(100*(winW-240)) / winW // the side as narrow as the divider goes
+	clearOf("左右 at its narrowest, Windows", windows)
+	a.split.percent = 50
+	clearOf("左右, macOS", macOS)
+	a.split.zoomed = true
+	clearOf("副栏全屏, Windows", windows)
+	clearOf("副栏全屏, macOS", macOS)
+	a.split.zoomed = false
+
+	a.split.vertical = true
+	clearOf("上下, Windows", windows)
+	tt.SetTitleBar(ui.TitleBar{})
+	plain, _ := tt.Find("关闭分屏")
+	tt.SetTitleBar(windows)
+	if r, _ := tt.Find("关闭分屏"); r != plain {
+		t.Errorf("上下: the window's buttons moved the bottom pane's 关闭分屏 from %+v to %+v", plain, r)
+	}
+	a.split.vertical = false
+
+	tt.Frame()
+	if err := tt.Click("关闭分屏"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.split.on {
+		t.Fatal("关闭分屏 left 分屏 on")
+	}
+}
+
 // shot saves what tt shows to DY_SPLIT_SHOT, for a look by eye.
 func shot(t *testing.T, tt *ui.Tester, name string) {
 	dir := os.Getenv("DY_SPLIT_SHOT")
@@ -172,5 +265,109 @@ func shot(t *testing.T, tt *ui.Tester, name string) {
 	defer f.Close()
 	if err := png.Encode(f, img); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// #217: each mode keeps its own speed. 红果 at 2x stays at 2x beside 抖音 at
+// 1.5x in 分屏 and across launches; a settings file from before keeps its
+// one speed for every mode.
+func TestEachModeKeepsItsOwnSpeed(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID, Duration: 120 * time.Second, ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	a, tt, opened, mu := newHGPlayerTestEnv(t, svc, 120*time.Second)
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	a.hgOpenPlayer(hg.Series{ID: "ser-sp", Title: "倍速短剧", EpisodeCount: 1}, []hg.Episode{{ID: "ep-1", Index: 1, Duration: 120 * time.Second}}, 0)
+	waitUntil(t, a, tt, "episode playing", func() bool {
+		return a.hg.player != nil && a.hg.player.pl.vp != nil && !a.hg.player.loading
+	})
+	mu.Lock()
+	ep := (*opened)[0].player
+	mu.Unlock()
+	speedOf := func() float64 {
+		ep.mu.Lock()
+		defer ep.mu.Unlock()
+		return ep.speed
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("%s: %v; texts %q", label, err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	tt.Move(400, 400)
+	tt.Frame()
+	click("倍速：倍速")
+	click("2x")
+	if speedOf() != 2 {
+		t.Fatalf("红果 at 2x plays at %v", speedOf())
+	}
+
+	click("分屏")
+	if a.mode != modeDouyin || a.split.side != modeHongguo || a.playSpeed() != 1 {
+		t.Fatalf("抖音 beside 红果: main %v, side %v, 抖音 at %v", a.mode, a.split.side, a.playSpeed())
+	}
+	a.setSpeed(a.mode, 1.5) // 抖音's own bar
+	if speedOf() != 2 || a.playSpeed() != 1.5 {
+		t.Fatalf("抖音 at 1.5x: 红果 beside plays at %v, 抖音 at %v", speedOf(), a.playSpeed())
+	}
+
+	flushTestSettings(t, a)
+	next := &app{}
+	next.loadSettings(a.settingsFile)
+	if next.speedOf(modeHongguo) != 2 || next.speedOf(modeDouyin) != 1.5 || next.speedOf(modeBili) != 1 {
+		t.Fatalf("read back: 红果 %v, 抖音 %v, B站 %v", next.speedOf(modeHongguo), next.speedOf(modeDouyin), next.speedOf(modeBili))
+	}
+
+	old := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(old, []byte(`{"playbackSpeed":1.25}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := &app{}
+	before.loadSettings(old)
+	for i := range modeCount {
+		if sp := before.speedOf(appMode(i)); sp != 1.25 {
+			t.Fatalf("a settings file from before #217: %v at %v", appMode(i), sp)
+		}
+	}
+}
+
+func TestSplitYouTubeWebViewIdleTimeout(t *testing.T) {
+	t.Parallel()
+	a := &app{mode: modeDouyin}
+	a.ytWeb.a = a
+	a.split = splitState{on: true, side: modeYouTube}
+
+	if got := a.ytWeb.idleTimeout(); got != ytWebIdleInYT {
+		t.Fatalf("YouTube in split side idleTimeout = %v, want %v", got, ytWebIdleInYT)
+	}
+
+	genBefore := a.ytWeb.idleGen
+	a.splitClose()
+	if a.ytWeb.idleGen == genBefore {
+		t.Fatal("splitClose did not reschedule ytWeb idle timer")
+	}
+	if got := a.ytWeb.idleTimeout(); got != ytWebIdleAway {
+		t.Fatalf("after splitClose idleTimeout = %v, want %v", got, ytWebIdleAway)
+	}
+
+	// Switching the side pane away from YouTube also shortens idle timeout.
+	a.split = splitState{on: true, side: modeYouTube}
+	a.hg = &hgApp{}
+	genBefore = a.ytWeb.idleGen
+	a.splitSetSide(modeHongguo)
+	if a.ytWeb.idleGen == genBefore {
+		t.Fatal("splitSetSide did not reschedule ytWeb idle timer")
+	}
+	if got := a.ytWeb.idleTimeout(); got != ytWebIdleAway {
+		t.Fatalf("after splitSetSide idleTimeout = %v, want %v", got, ytWebIdleAway)
 	}
 }

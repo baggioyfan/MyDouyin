@@ -58,7 +58,7 @@ func TestSettings(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "settings.json")
 	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
 	a.loadSettings(file)
-	if a.autoNext || a.dmOff || a.volume != 1 || a.speed != 1 || !a.upd.auto {
+	if a.autoNext || a.dmOff || a.volume != 1 || a.playSpeed() != 1 || !a.upd.auto {
 		t.Fatalf("defaults: %+v", a.current())
 	}
 	tt := newTester(a)
@@ -66,7 +66,7 @@ func TestSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.settingsOpen || !tt.HasText("播完自动下一个") || !tt.HasText("清晰度") || !tt.HasText("全局倍速") {
+	if !a.settingsOpen || !tt.HasText("播完自动下一个") || !tt.HasText("清晰度") || !tt.HasText("抖音的倍速；各模式分别记住，重启后保留，直播除外") {
 		t.Fatalf("dialog: %q", tt.Texts())
 	}
 	// Each page shows alone, chosen at the side.
@@ -85,7 +85,7 @@ func TestSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("全局倍速选择"); err != nil {
+	if err := tt.Click("倍速选择"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -93,8 +93,8 @@ func TestSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.speed != 2 || math.Float64frombits(a.speedBits.Load()) != 2 {
-		t.Fatalf("global playback speed: %v", a.speed)
+	if a.playSpeed() != 2 || math.Float64frombits(a.speedBits.Load()) != 2 {
+		t.Fatalf("抖音 playback speed: %v", a.playSpeed())
 	}
 	a.setVolume(0.4, false) // as the bar's volume
 	a.setDanmakuStyle(danmakuStyle{Speed: 0.75, Size: 21, Weight: dmWeightNormal, Stroke: dmStrokeThick, Opacity: 0.75, Area: 0.75})
@@ -106,7 +106,7 @@ func TestSettings(t *testing.T) {
 	}
 	next := &app{}
 	next.loadSettings(file)
-	if !next.autoNext || next.volume != 0.4 || next.speed != 2 || next.dmOff {
+	if !next.autoNext || next.volume != 0.4 || next.playSpeed() != 2 || next.dmOff {
 		t.Fatalf("read back: %+v", next.current())
 	}
 	if got := next.danmakuStyle(); got.Speed != 0.75 || got.Size != 21 || got.Weight != dmWeightNormal || got.Stroke != dmStrokeThick || got.Opacity != 0.75 || got.Area != 0.75 {
@@ -227,18 +227,18 @@ func TestPlaybackSpeedSettings(t *testing.T) {
 	a := &app{}
 	a.loadSettings(file)
 	for _, speed := range speeds {
-		a.setSpeed(speed)
+		a.setSpeed(a.mode, speed)
 		flushTestSettings(t, a)
 		next := &app{}
 		next.loadSettings(file)
-		if next.speed != speed || math.Float64frombits(next.speedBits.Load()) != speed {
-			t.Fatalf("speed %v read back as %v", speed, next.speed)
+		if next.playSpeed() != speed || math.Float64frombits(next.speedBits.Load()) != speed {
+			t.Fatalf("speed %v read back as %v", speed, next.playSpeed())
 		}
 	}
 }
 
 // 调速步进 is chosen in 设置 → 播放 and kept for the next launch; a speed the
-// keys set between the presets shows in 全局倍速 as it is.
+// keys set between the presets shows in 倍速 as it is.
 func TestSpeedStepSetting(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), "settings.json")
@@ -247,12 +247,12 @@ func TestSpeedStepSetting(t *testing.T) {
 	if a.playSpeedStep() != 0.25 {
 		t.Fatalf("default step %g", a.playSpeedStep())
 	}
-	a.setSpeed(1.1)
+	a.setSpeed(a.mode, 1.1)
 	a.openSettings(settingsPlay)
 	tt := newTester(a)
 	tt.Frame()
 	if !tt.HasText("1.1x") {
-		t.Fatalf("全局倍速 at 1.1x: %q", tt.Texts())
+		t.Fatalf("倍速 at 1.1x: %q", tt.Texts())
 	}
 	if err := tt.Click("调速步进选择"); err != nil {
 		t.Fatal(err)
@@ -265,8 +265,8 @@ func TestSpeedStepSetting(t *testing.T) {
 	flushTestSettings(t, a)
 	next := &app{}
 	next.loadSettings(file)
-	if next.playSpeedStep() != 0.5 || next.speed != 1.1 {
-		t.Fatalf("read back: step %g speed %g", next.playSpeedStep(), next.speed)
+	if next.playSpeedStep() != 0.5 || next.playSpeed() != 1.1 {
+		t.Fatalf("read back: step %g speed %g", next.playSpeedStep(), next.playSpeed())
 	}
 	if err := os.WriteFile(file, []byte(`{"speedStep":0.3}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -437,17 +437,17 @@ func TestLoadPlaybackSpeed(t *testing.T) {
 			}
 			a := &app{}
 			a.loadSettings(file)
-			if a.speed != tc.want || math.Float64frombits(a.speedBits.Load()) != tc.want || a.current().PlaybackSpeed != tc.want {
-				t.Fatalf("speed: got %v, want %v", a.speed, tc.want)
+			if a.playSpeed() != tc.want || math.Float64frombits(a.speedBits.Load()) != tc.want || a.current().PlaybackSpeed != tc.want {
+				t.Fatalf("speed: got %v, want %v", a.playSpeed(), tc.want)
 			}
 		})
 	}
 	for _, speed := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 		t.Run(fmt.Sprint(speed), func(t *testing.T) {
 			a := &app{}
-			a.setSpeed(speed)
-			if a.speed != 1 || math.Float64frombits(a.speedBits.Load()) != 1 {
-				t.Fatalf("invalid speed reached players: %v", a.speed)
+			a.setSpeed(a.mode, speed)
+			if a.playSpeed() != 1 || math.Float64frombits(a.speedBits.Load()) != 1 {
+				t.Fatalf("invalid speed reached players: %v", a.playSpeed())
 			}
 		})
 	}

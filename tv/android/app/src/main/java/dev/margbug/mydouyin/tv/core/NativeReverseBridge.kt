@@ -176,12 +176,29 @@ class NativeReverseBridge(
     private var seq = 0L
 
     /**
+     * Why this WebView cannot run the core's scripts, or null. They are async functions using `catch {}`
+     * (internal/core/web.go bridgeEval, mode_youtube_sign.go): an engine before Chrome 66, such as
+     * Android 5.1's stock Chrome 39, cannot parse them, and evaluateJavascript then never answers, so a
+     * YouTube play waited out the 45s signing timeout with nothing to tell (#221).
+     */
+    private val oldWebView: String? by lazy {
+        val chrome = chromeMajor(runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
+        if (chrome == null || chrome >= MIN_WEBVIEW_CHROME) {
+            null
+        } else {
+            "这台电视的 WebView 是 Chrome $chrome，太旧，跑不了网页签名：请在电脑上打开 MyDouyin 的「客厅伴侣服务」并配对，" +
+                "或把 Android System WebView 升级到 Chrome $MIN_WEBVIEW_CHROME 以上"
+        }
+    }
+
+    /**
      * Runs [WebEvalParams.js] (an expression whose value may be a Promise resolving to a JSON string,
      * internal/core/web.go bridgeEval) in the page at [WebEvalParams.url]. `evaluateJavascript` does not
      * await Promises, so the settled value comes back through a JS interface keyed by call id.
      */
     private suspend fun evalInWebView(params: WebEvalParams): WebEvalResult = evalLock.withLock {
         withContext(Dispatchers.Main) {
+            oldWebView?.let { throw IllegalStateException(it) }
             withTimeout(params.timeoutMs) {
                 val view = page(params.url, params.blank)
                 val value = suspendCancellableCoroutine { cont ->
@@ -278,6 +295,12 @@ class NativeReverseBridge(
         }
 
         private const val JS_CALLBACK = "__mydouyinBridge"
+
+        /** The first Chrome whose JavaScript has both async functions (55) and `catch {}` (66). */
+        const val MIN_WEBVIEW_CHROME = 66
+
+        /** The Chrome major version in a WebView's default user agent, or null when it names none. */
+        fun chromeMajor(userAgent: String): Int? = Regex("""\bChrome/(\d+)\.""").find(userAgent)?.groupValues?.get(1)?.toIntOrNull()
 
         /**
          * Settles [js], an expression whose value may be a Promise, and reports it to [JS_CALLBACK] under

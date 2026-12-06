@@ -354,7 +354,7 @@ func (l *Live) Sync() {
 	vp := l.unlockPinned()
 	defer l.unpin()
 	err := vp.Err()
-	if l.restoreMP4Audio(vp, err) {
+	if l.restoreNative(vp, err) {
 		return // the next frame syncs the player it opened
 	}
 	ready := pending && (vp.Ready() || vp.Duration() > 0)

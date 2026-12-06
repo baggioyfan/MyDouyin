@@ -343,19 +343,19 @@ func (a *app) ytDownloadDialogs(c *ui.Context) {
 		}
 		ui.DialogBase(c.Key("yt-download-options"), &y.downloadOptionsOpen, func(back, panel ui.Element) {
 			back.Background(ui.RGBA(0, 0, 0, 0.5))
-			panel.Width(min(400, w-32)).Radius(16).Padding(20).Background(pal.popover).Gap(12).Label("下载选项")
-			ui.Text(c, "下载选项").FontSize(17).FontWeight(700).TextColor(pal.strong)
-			ui.Text(c, ytFirstNonEmpty(o.player.detail.Title, o.player.video.Title)).TextColor(pal.text).MaxLines(2)
-			ui.Select(c.Key("yt-download-quality"), &o.quality, labels).Label("画质")
-			ui.Checkbox(c, &o.cover, "同时下载封面")
+			panel.Width(min(400, w-32)).Radius(16).Padding(20).Background(pal.popover).Gap(12).Label(tl("下载选项"))
+			ui.Text(c, tl("下载选项")).FontSize(17).FontWeight(700).TextColor(pal.strong)
+			ui.Text(c, tl(ytFirstNonEmpty(o.player.detail.Title, o.player.video.Title))).TextColor(pal.text).MaxLines(2)
+			trSelect(c.Key("yt-download-quality"), &o.quality, labels).Label(tl("画质"))
+			ui.Checkbox(c, &o.cover, tl("同时下载封面"))
 			if len(o.subtitles) > 1 {
-				ui.Select(c.Key("yt-download-subtitle"), &o.subtitle, o.subtitles).Label("字幕")
+				trSelect(c.Key("yt-download-subtitle"), &o.subtitle, o.subtitles).Label(tl("字幕"))
 			}
 			ui.Row(c.Key("yt-download-options-actions")).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c.Key("yt-download-cancel"), "取消").Clicked() {
+				if ui.Button(c.Key("yt-download-cancel"), tl("取消")).Clicked() {
 					y.downloadOptionsOpen = false
 				}
-				if ui.Button(c.Key("yt-download-start"), "开始下载").Clicked() {
+				if ui.Button(c.Key("yt-download-start"), tl("开始下载")).Clicked() {
 					y.downloadOptionsOpen = false
 					a.ytQueueDownload(o)
 				}
@@ -367,34 +367,34 @@ func (a *app) ytDownloadDialogs(c *ui.Context) {
 	}
 	ui.DialogBase(c.Key("yt-downloads"), &y.downloadsOpen, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.5))
-		panel.Width(min(660, w-32)).Height(min(540, h-32)).Radius(16).Padding(20).Gap(10).Background(pal.popover).Label("下载列表")
+		panel.Width(min(660, w-32)).Height(min(540, h-32)).Radius(16).Padding(20).Gap(10).Background(pal.popover).Label(tl("下载列表"))
 		ui.Row(c.Key("yt-downloads-head")).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "下载列表").FontSize(17).FontWeight(700).TextColor(pal.strong).Grow(1)
+			ui.Text(c, tl("下载列表")).FontSize(17).FontWeight(700).TextColor(pal.strong).Grow(1)
 			if iconButton(c.Key("yt-downloads-close"), iconClose, 16, pal.muted, "关闭").Clicked() {
 				y.downloadsOpen = false
 			}
 		})
 		if len(y.downloads) == 0 {
-			ui.Text(c, "还没有下载任务").TextColor(pal.muted)
+			ui.Text(c, tl("还没有下载任务")).TextColor(pal.muted)
 		}
 		ui.Scroll(c.Key("yt-downloads-list")).Grow(1).MinHeight(0).Children(func() {
 			for i := len(y.downloads) - 1; i >= 0; i-- {
 				j := y.downloads[i]
 				ui.Row(c.Key(j.Dst)).Gap(10).Padding(10, 0).AlignItems(ui.Center).Children(func() {
 					ui.Column(c.Key("info")).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Text(c, j.Title).TextColor(pal.strong).SingleLine()
-						ui.Text(c, filepath.Base(j.Dst)).TextColor(pal.muted).FontSize(12).SingleLine()
+						ui.Text(c, tl(j.Title)).TextColor(pal.strong).SingleLine()
+						ui.Text(c, tl(filepath.Base(j.Dst))).TextColor(pal.muted).FontSize(12).SingleLine()
 						status := ytFirstNonEmpty(j.status, onOff(j.Completed, "已完成", "待续传"))
 						if j.cancel == nil && j.Error != "" {
 							status = "下载失败：" + j.Error
 						}
-						ui.Text(c, status).TextColor(pal.muted).FontSize(12).MaxLines(2)
+						ui.Text(c, tl(status)).TextColor(pal.muted).FontSize(12).MaxLines(2)
 					})
 					if j.cancel != nil {
-						if ui.Button(c.Key(j.Dst+":pause"), "暂停").Clicked() {
+						if ui.Button(c.Key(j.Dst+":pause"), tl("暂停")).Clicked() {
 							j.cancel()
 						}
-					} else if !j.Completed && ui.Button(c.Key(j.Dst+":resume"), "继续下载").Clicked() {
+					} else if !j.Completed && ui.Button(c.Key(j.Dst+":resume"), tl("继续下载")).Clicked() {
 						a.ytRunDownload(j, nil)
 					}
 				})

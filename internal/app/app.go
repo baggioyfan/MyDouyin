@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -239,11 +240,15 @@ type stageHUD struct {
 }
 
 // want updates stage pointer activity for s and reports whether the HUD should
-// be visible and how long until it should auto-hide.
-func (h *stageHUD) want(s *slot, now time.Time, px, py float32, over, pinned bool) (show bool, hideIn time.Duration) {
+// be visible and how long until it should auto-hide. In clear screen mode (#247),
+// switching videos does not wake the bottom controls bar so browsing stays
+// picture-only until the user moves the pointer or hovers the bar.
+func (h *stageHUD) want(s *slot, now time.Time, px, py float32, over, pinned, clear bool) (show bool, hideIn time.Duration) {
 	if h.slot != s {
 		h.slot = s
-		h.activeAt = now
+		if !clear {
+			h.activeAt = now
+		}
 	}
 	switch {
 	case over && (!h.wasOver || px != h.pointerX || py != h.pointerY):
@@ -264,6 +269,16 @@ func (h *stageHUD) want(s *slot, now time.Time, px, py float32, over, pinned boo
 		return true, controlsHideAfter - elapsed
 	}
 	return false, 0
+}
+
+// setClear switches 清屏 (#247): hides captions, rail, and danmaku, and drops
+// the idle controls timer so enabling it via J or settings immediately leaves
+// only the video (while hovering the bottom bar or pausing still shows it).
+func (a *app) setClear(on bool) {
+	a.clear = on
+	if on {
+		a.stageHUD.activeAt = time.Time{}
+	}
 }
 
 // app is read and changed on the main thread: by the view, and by goroutines through post.
@@ -308,6 +323,8 @@ type app struct {
 
 	dySync, ttSync accountSync    // when each platform's account and follows were last fetched (platform.go)
 	relations      relationDialog // the 关注 / 粉丝 lists, opened from the counts (orbit.go)
+
+	pickPrev pickPreview // which of 精选's covers plays, and how (#210)
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
@@ -356,15 +373,20 @@ type app struct {
 
 	mentionSeq int // invalidates a pending mention lookup on another click or navigation
 
-	speed          float64     // 1 as recorded
-	speedStep      float64     // 调速步进, one of speedSteps; 0 for the default
-	keys           keyBindings // every action's keys (shortcuts.go); zero for the defaults
+	speeds         [modeCount]float64 // each mode's own speed (#217); 0 plays at 1x
+	speedStep      float64            // 调速步进, one of speedSteps; 0 for the default
+	keys           keyBindings        // every action's keys (shortcuts.go); zero for the defaults
 	keyOverrides   map[string]string
 	keyRec         *keyRecording // 快捷键 waiting for a key, nil otherwise
 	speedBits      atomic.Uint64 // speed for the decoders
 	speedDue       time.Time     // when the speed the keys set reaches the players; zero once it has
 	fwd            forward       // → held down (shortcuts.go)
 	autoNext       bool          // 连播: the next video once one ends, rather than again
+	reverseNext    bool          // 倒序连播: in an author's works or a 合集, 连播 goes up the list (#229)
+	followLatest   bool          // 关注 sorted 最新: the newest videos first, not Douyin's order (#227)
+	blurAction     string        // 切走窗口时, one of blurActions (#220)
+	blurResume     func()        // plays on what leaving the app paused, as it comes back
+	blurPip        bool          // 小窗 opened as the app was left, closed as it comes back
 	skipLive       bool          // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
 	skipAds        bool          // 跳过广告带货: skip Douyin's ads in 推荐 (#183)
 	loudnessNorm   bool          // 音量均衡: level every stream's loudness
@@ -414,6 +436,9 @@ type app struct {
 	quitting    bool
 	uiScale     float32 // 界面大小, one of uiScales; 0 for 100% (#37)
 	tray        *mygo.Tray
+
+	screenLocked bool
+	screenLocks  uint64
 	// 老板键 (#48): bossHidden while it hid the window, bossResume plays
 	// on what it paused; bossAcc is the key it took system wide, bossErr
 	// why it could not.
@@ -429,6 +454,10 @@ type app struct {
 	setLater    func(id string, on bool) error
 	dragging    bool    // the progress pressed, being dragged
 	dragAt      float32 // where along it, 0 to 1
+
+	commentsBelow bool    // 评论区位置 下方: 抖音's and B 站's comments open under the video (#207)
+	commentsH     float32 // their height there; 0 until first laid out
+	commentsW     float32 // 抖音's comments' width beside the video, as the divider left it; 0 for sideW's (#226)
 
 	stageHUD stageHUD // Stage HUD (controls, caption, rail, cursor) auto-hide state (ui.go).
 
@@ -550,6 +579,7 @@ type app struct {
 	hgFeedEpisodes       bool   // 刷剧's wheel and ↑/↓ go to another episode before another drama (#62)
 	hgNextSeasonOff      bool   // a season's last episode ends there, not on the next season's first (#189)
 	hgSourceReader       bool   // Media Engine here rejected 红果's HEVC: open episodes with Source Reader (#52)
+	hgDenseGrid          bool   // 红果's series grids show smaller cards, more to a screen (#199)
 	hgSignerURLBox       ui.Handle
 	hgSignerTokenBox     ui.Handle
 	hgSignerURLFocused   bool
@@ -1348,7 +1378,7 @@ func (a *app) setPip(on bool) {
 		return
 	}
 	a.pip = mygo.NewWindow(mygo.WindowOptions{
-		Title:           "MyDouyin 小窗",
+		Title:           tl("MyDouyin 小窗"),
 		Width:           480,
 		Height:          270,
 		MinWidth:        240,
@@ -1442,10 +1472,11 @@ func (a *app) toggleAlwaysOnTop() {
 // minSpeed and maxSpeed bound the speed; the menus' speeds are presets in it.
 const minSpeed, maxSpeed = 0.25, 4.0
 
-// setSpeed plays every video at s, kept within the bounds to the hundredth,
-// and the ones to come. What is not a speed plays at 1x.
-func (a *app) setSpeed(s float64) {
-	a.speed = clampSpeed(s)
+// setSpeed plays m's videos at s, kept within the bounds to the hundredth,
+// and the ones to come; the other modes keep their own (#217). What is not a
+// speed plays at 1x.
+func (a *app) setSpeed(m appMode, s float64) {
+	a.speeds[m] = clampSpeed(s)
 	a.speedDue = time.Time{}
 	a.applyRate()
 }
@@ -1464,7 +1495,7 @@ const speedSettle = 120 * time.Millisecond
 // keySpeed records the speed a key chose; settleSpeed plays it once the
 // presses stop.
 func (a *app) keySpeed(s float64) {
-	a.speed = clampSpeed(s)
+	a.speeds[a.mode] = clampSpeed(s)
 	a.speedDue = time.Now().Add(speedSettle)
 }
 
@@ -1482,10 +1513,11 @@ func (a *app) settleSpeed(c *ui.Context) {
 	a.applyRate()
 }
 
-// applyRate plays every video at rate(), and the ones to come.
+// applyRate plays every mode's videos at its rateOf, and the ones to come.
+// 抖音 and TikTok share a.pages, which hold the one of them showing.
 func (a *app) applyRate() {
-	r := a.rate()
-	a.speedBits.Store(math.Float64bits(r))
+	a.speedBits.Store(math.Float64bits(a.rate()))
+	r := a.rateOf(onOff(a.mode == modeTikTok, modeTikTok, modeDouyin))
 	for _, p := range a.pages {
 		for _, sl := range p.list {
 			if sl.ap != nil {
@@ -1496,11 +1528,11 @@ func (a *app) applyRate() {
 			}
 		}
 	}
-	a.hgApplySpeed(r)
-	a.biliApplySpeed(r)
-	a.ytApplySpeed(r)
-	a.rrApplySpeed(r)
-	a.tvApplySpeed(r)
+	a.hgApplySpeed(a.rateOf(modeHongguo))
+	a.biliApplySpeed(a.rateOf(modeBili))
+	a.ytApplySpeed(a.rateOf(modeYouTube))
+	a.rrApplySpeed(a.rateOf(modeRenren))
+	a.tvApplySpeed(a.rateOf(modeTVBox))
 }
 
 func (s *slot) pruneDanmaku(at, flightDur time.Duration) {
@@ -2027,7 +2059,7 @@ func (a *app) playSheetVideo(sh *sheet, t sheetTab, i int) {
 	}
 	switch t {
 	case sheetTabMix:
-		p.title = "合集：" + sh.v.Mix.Name
+		p.title = mixTitle + sh.v.Mix.Name
 	case sheetTabAuthor:
 		p.title, p.authorID = "@"+sh.v.Author, sh.v.AuthorID
 	}
@@ -2041,7 +2073,7 @@ func (a *app) playSheetVideo(sh *sheet, t sheetTab, i int) {
 
 // openMix opens v's series, unless p is it already.
 func (a *app) openMix(p *page, v dy.Video) {
-	if title := "合集：" + v.Mix.Name; p.title != title {
+	if title := mixTitle + v.Mix.Name; p.title != title {
 		a.open(&page{title: title, next: a.c.MixVideos(v.Mix.ID), grid: true})
 	}
 }
@@ -2271,6 +2303,24 @@ func (a *app) cur() *page { return a.pages[len(a.pages)-1] }
 
 // plays reports whether p shows a video rather than its covers.
 func (p *page) plays() bool { return !p.grid || p.playing }
+
+// mixTitle starts the title of a 合集's page.
+const mixTitle = "合集："
+
+// ordered reports whether p lists videos in an order of their own, an
+// author's works by date or a 合集's episodes, which 倒序连播 plays up
+// (#229); a feed has none to turn around.
+func (p *page) ordered() bool { return p.authorID != "" || strings.HasPrefix(p.title, mixTitle) }
+
+// autoStep is where 连播 goes from p's video: up the list with 倒序连播
+// in an ordered page, else down it.
+func (a *app) autoStep(p *page) int { return onOff(a.reverseNext && p.ordered(), -1, 1) }
+
+// hasAutoNext reports whether p has a video for 连播 to go to next.
+func (a *app) hasAutoNext(p *page) bool {
+	i := p.idx + a.autoStep(p)
+	return i >= 0 && i < len(p.list)
+}
 
 // isLiveOnly reports whether p (or its orbit source) is a dedicated live tab.
 func (p *page) isLiveOnly() bool {
@@ -2574,14 +2624,14 @@ func (a *app) fill() {
 		}
 	}
 	defer a.preloadNextVideo(p)
-	if !p.plays() { // covers, the grid asking for more as it scrolls; only 精选's first plays
+	if !p.plays() { // covers, the grid asking for more as it scrolls; only 精选's card previewing plays
 		if a.isHome(p) {
 			a.ensureOrbitLoaded()
 			a.sync()
 			return
 		}
 		for i, s := range p.list {
-			if i == 0 && p == a.picks && !s.v.IsAlbum() { // a 图文 post's card shows its cover
+			if a.previews(p, i) {
 				a.prepare(s)
 			} else if s != a.held {
 				a.release(s)
@@ -2642,6 +2692,35 @@ func (a *app) open(p *page) {
 	a.sheet = nil
 	a.paused = false
 	a.fill()
+}
+
+// followHold is how many videos 关注 sorted 最新 reads ahead of those it
+// shows, two or three of Douyin's pages, for those it gives out of order.
+const followHold = 12
+
+// followPage is 关注, its videos from feed: in Douyin's order, or the newest
+// first while it is sorted 最新 (#227).
+func (a *app) followPage(feed func() dy.Pager[dy.Video]) *page {
+	p := &page{title: "关注", grid: true}
+	p.restart = func() dy.Pager[dy.Video] {
+		if a.followLatest {
+			return dy.NewestFirst(feed(), followHold)
+		}
+		return feed()
+	}
+	p.next = p.restart()
+	return p
+}
+
+// setFollowLatest sorts 关注 最新 or as Douyin does, loading it anew.
+func (a *app) setFollowLatest(on bool) {
+	if a.followLatest == on {
+		return
+	}
+	a.followLatest = on
+	if a.follow != nil && a.follow.restart != nil {
+		a.refresh(a.follow)
+	}
 }
 
 // picksPage is 精选's tab id, which refresh takes from the top again.
@@ -2980,7 +3059,7 @@ func (a *app) save(s *slot) {
 		download = a.tt.Download
 	}
 	id := "save:" + dst
-	a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: "下载中…", Timeout: -1})
+	a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: tl("下载中…"), Timeout: -1})
 	go func() {
 		shown := ""
 		err := download(u, dst, func(done, total int64) {
@@ -2988,7 +3067,7 @@ func (a *app) save(s *slot) {
 				shown = title
 				a.post(func() {
 					if s.saved == "保存中…" {
-						a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: title, Timeout: -1})
+						a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: tl(title), Timeout: -1})
 					}
 				})
 			}
@@ -2999,7 +3078,7 @@ func (a *app) save(s *slot) {
 			} else {
 				s.saved = "已存到 下载/" + filepath.Base(dst)
 			}
-			a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: s.saved})
+			a.saveToasts = append(a.saveToasts, ui.Toast{ID: id, Title: tl(s.saved)})
 		})
 	}()
 }
@@ -3376,7 +3455,7 @@ func (a *app) release(s *slot) {
 }
 
 // sync plays the current video and holds the others; 精选's covers play
-// their first video, silent.
+// the one card previewing, silent until its 声音 is turned on (#210).
 func (a *app) sync() {
 	if !a.isShortVideo() {
 		return
@@ -3386,8 +3465,12 @@ func (a *app) sync() {
 	for i, s := range p.list {
 		switch {
 		case !s.opened():
-		case !p.plays() && i == 0 && p == a.picks && !s.v.IsAlbum(): // a 图文 post's card is its cover
-			s.play(false)
+		case !p.plays() && a.previews(p, i):
+			if a.pickPrev.paused {
+				s.pause()
+			} else {
+				s.play(a.pickPrev.sound)
+			}
 		case i == p.idx && !a.paused && p.plays():
 			s.play(true)
 			s.clock.run(now)
@@ -3612,8 +3695,13 @@ func (a *app) advanceAfterFrame(p *page, s *slot) {
 		if !a.autoNext || a.paused || !a.isShortVideo() || a.cur() != p || !p.plays() || p.idx >= len(p.list) || p.list[p.idx] != s {
 			return
 		}
+		d := a.autoStep(p)
+		if p.idx+d < 0 { // 倒序连播 at the top: the video plays again
+			a.toast = "倒序连播已到第一个视频"
+			return
+		}
 		a.lastNav = time.Time{}
-		a.step(1)
+		a.step(d)
 	})
 }
 
@@ -3982,7 +4070,7 @@ func Run() error {
 	a.orbitPicks = a.orbitPicksPage(c)
 	a.orbit = orbitState{source: orbitPicks}
 	a.loadOrbitCache()
-	a.follow = &page{title: "关注", next: c.FollowFeed(), grid: true, restart: c.FollowFeed}
+	a.follow = a.followPage(c.FollowFeed)
 	a.friends = &page{title: "朋友", next: c.FriendFeed(), grid: true, restart: c.FriendFeed}
 	a.live = &page{title: "直播", next: c.LiveRooms(), grid: true, liveOnly: true, restart: c.LiveRooms, covers: liveCovers}
 	a.drama = picksPage(c, "短剧", 300214) // 精选's 小剧场: Douyin's own 短剧 page comes rendered, with no list to read
@@ -4018,6 +4106,7 @@ func Run() error {
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)
 	a.loadSettings(settingsFile())
+	a.follow.next = a.follow.restart() // in the order the settings keep
 	a.openHubLog()
 	a.setCompanion(a.comp.on)
 	os.RemoveAll(a.dir) // leftovers of a crashed run
@@ -4040,7 +4129,7 @@ func Run() error {
 	})
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
-			Title:     a.windowTitle(),
+			Title:     tl(a.windowTitle()),
 			Hidden:    os.Getenv("DY_LIVE_WRITE") != "",
 			Width:     1280,
 			Height:    820,
@@ -4061,6 +4150,14 @@ func Run() error {
 		stopReleases := a.hgWatchReleases()
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting = true })
 		a.applyBossKey()
+		if runtime.GOOS == "windows" {
+			offLock := mygo.Power.OnLockScreen(a.pauseOnScreenLock)
+			offUnlock := mygo.Power.OnUnlockScreen(func() { a.screenLocked = false })
+			a.win.OnClosed(func() {
+				offLock()
+				offUnlock()
+			})
+		}
 		a.win.OnClose(func(e *mygo.CloseEvent) {
 			if a.keepInTray() {
 				e.PreventDefault()
@@ -4069,6 +4166,20 @@ func Run() error {
 		})
 		// Leaving the window, the user may look for what was watched on the phone.
 		a.win.OnBlur(a.sendWatchedNow)
+		// 切走窗口时 (#220): Windows reports no app going inactive, so the
+		// window's blur, and the app no longer active once things settle.
+		a.win.OnBlur(func() {
+			if a.blurAction != blurKeep {
+				time.AfterFunc(blurSettle, func() {
+					a.post(func() {
+						if !mygo.App.IsActive() {
+							a.leftApp()
+						}
+					})
+				})
+			}
+		})
+		a.win.OnFocus(a.cameBack)
 		a.followWhileMinimized(a.win)
 		a.win.OnClosed(func() {
 			stopReleases()

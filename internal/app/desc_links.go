@@ -70,14 +70,14 @@ func (a *app) descText(c *ui.Context, p *page, s *slot, text string, size float3
 	}
 	links := splitDescLinks(text, mentions...)
 	style := func(e ui.Element) ui.Element {
-		e = e.FontSize(size).TextColor(color).MaxLines(2)
+		e = e.FontSize(size).TextColor(color).MaxLines(2).Selectable()
 		if s != nil {
 			e.TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.4))
 		}
 		return e
 	}
 	if len(links) == 0 {
-		style(ui.Text(c, text))
+		style(ui.Text(c, tl(text)))
 		return
 	}
 	first := links[0].start
@@ -88,7 +88,7 @@ func (a *app) descText(c *ui.Context, p *page, s *slot, text string, size float3
 				ui.RichText(c, ui.Span{Text: text[last:link.start]})
 			}
 			label := text[link.start:link.end]
-			b := ui.Link(c.Key("desc-link:"+strconv.Itoa(link.start)), label, "").FontSize(size).
+			b := ui.Link(c.Key("desc-link:"+strconv.Itoa(link.start)), tl(label), "").FontSize(size).
 				DecorationColor(ui.RGBA(0, 0, 0, 0))
 			over := b.Hovered()
 			if s != nil {

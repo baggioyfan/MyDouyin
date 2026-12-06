@@ -245,8 +245,12 @@ func (w *ytWeb) open() error {
 	return nil
 }
 
+func (w *ytWeb) inYouTube() bool {
+	return w.a != nil && (w.a.mode == modeYouTube || (w.a.split.on && w.a.split.side == modeYouTube))
+}
+
 func (w *ytWeb) idleTimeout() time.Duration {
-	if w.a != nil && w.a.mode == modeYouTube {
+	if w.inYouTube() {
 		return ytWebIdleInYT
 	}
 	return ytWebIdleAway
@@ -271,7 +275,7 @@ func (w *ytWeb) expire(gen int) {
 	if gen != w.idleGen || w.v == nil {
 		return
 	}
-	if w.busy > 0 || (w.a != nil && w.a.mode == modeYouTube && w.a.yt != nil && w.a.yt.player != nil) {
+	if w.busy > 0 || (w.inYouTube() && w.a.yt != nil && w.a.yt.player != nil) {
 		w.touch()
 		return
 	}

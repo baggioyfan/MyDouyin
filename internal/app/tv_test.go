@@ -395,7 +395,6 @@ func newTVTestApp(t *testing.T, svc tvbox.Service) (*app, *ui.Tester, *tvOpened)
 		posted:       make(chan func(), 256),
 		settingsFile: filepath.Join(t.TempDir(), "settings.json"),
 		volume:       1,
-		speed:        1,
 		newTVService: func(tvbox.Config) tvbox.Service { return svc },
 		openTVStream: func(_ context.Context, rawURL string, opts media.StreamOptions, _ bool, vod bool) (players, error) {
 			if strings.Contains(rawURL, "bad") {
@@ -1981,6 +1980,54 @@ func TestTVNetdiskLoginRunsConfigCenterCard(t *testing.T) {
 	waitTV(t, a, tt, "login card run", func() bool { _, act := svc.log(); return act == "MDrive:LoginShow" })
 	if a.tv.subDialogOpen {
 		t.Fatal("片源管理 stayed open over the login dialog")
+	}
+}
+
+// 饭太硬's 我的云盘┃配置 lists the user's netdisk files beside its config
+// cards: a file has no action and plays from its detail, resuming where
+// 继续观看 left it (#200).
+func TestTVConfigCenterFilePlays(t *testing.T) {
+	t.Parallel()
+	svc := &fakeTVUI{fakeTVService: newFakeTVService()}
+	svc.cfg.Sites = append(slices.Clone(tvTestSites), tvTestSpiders...)
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tvOpenVodAt("MDrive", tvbox.Vod{SiteKey: "MDrive", ID: "夸父@fid1", Title: "[1.73GB] 1080p 1.mp4"}, 1, "", 0)
+	waitTV(t, a, tt, "playing", func() bool {
+		svc.fakeTVService.mu.Lock()
+		defer svc.fakeTVService.mu.Unlock()
+		return len(svc.playCalls) > 0
+	})
+	if got := svc.playCalls[len(svc.playCalls)-1]; got != "夸克原画|q2" {
+		t.Fatalf("played %q, want episode 2 of the file", got)
+	}
+}
+
+// 王二小's 🐮配置┃中心🐮 cards have no action either: their detail pops the
+// spider's dialog and has nothing to play, so no player opens.
+func TestTVConfigCenterCardRunsDetail(t *testing.T) {
+	t.Parallel()
+	svc := &fakeTVUI{fakeTVService: newFakeTVService()}
+	svc.cfg.Sites = append(slices.Clone(tvTestSites), tvbox.Site{Key: "Wexconfig", Name: "🐮配置┃中心🐮", Type: tvbox.SiteSpider, API: "csp_PanConfigGuard"})
+	svc.detail = &tvbox.VodDetail{Vod: tvbox.Vod{ID: "quark", Title: "设置成功后刷新配置中心"}}
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	a.tvAddSubscription("", "http://nas/t4/tok")
+	waitTV(t, a, tt, "config", func() bool { return a.tv.loaded != nil })
+	a.tvOpenVod(tvbox.Vod{SiteKey: "Wexconfig", ID: "quark", Title: "夸克扫码登录"})
+	waitTV(t, a, tt, "detail run", func() bool {
+		svc.fakeTVService.mu.Lock()
+		defer svc.fakeTVService.mu.Unlock()
+		return slices.Contains(svc.detailCalls, "Wexconfig|quark")
+	})
+	tvFrames(a, tt, 2)
+	if a.tv.player != nil {
+		t.Fatal("a config card opened the player")
+	}
+	if strings.HasPrefix(a.toast, "操作失败") || strings.Contains(a.toast, "没有可播放") {
+		t.Fatalf("toast %q", a.toast)
 	}
 }
 

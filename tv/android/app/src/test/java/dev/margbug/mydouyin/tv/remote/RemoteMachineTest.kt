@@ -180,7 +180,11 @@ class RemoteMachineTest {
         assertEquals(ShortPhase.SIDE_DRAWER, (d.state as RemoteState.ShortFeed).phase)
         d.down(DOWN)
         assertFalse(d.lastConsumed)
+        // ← moves focus through the episode grid (#222); the drawer closes once nothing is left of it.
         d.down(LEFT)
+        assertFalse(d.lastConsumed)
+        assertEquals(ShortPhase.SIDE_DRAWER, (d.state as RemoteState.ShortFeed).phase)
+        d.intent(UiIntent.LeftDrawerEdge)
         assertEquals(ShortPhase.FEED_PLAYING, (d.state as RemoteState.ShortFeed).phase)
         d.down(LEFT)
         assertEquals(ShortPhase.ACTION_DOCK, (d.state as RemoteState.ShortFeed).phase)

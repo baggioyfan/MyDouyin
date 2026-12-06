@@ -53,6 +53,8 @@ sealed interface UiIntent {
     data object PlayerSurfaceClick : UiIntent
     /** An item in the bottom drawer or channel list was chosen. */
     data object PickedFromList : UiIntent
+    /** ← in the short feed's side drawer found nothing left of the focus to move to. */
+    data object LeftDrawerEdge : UiIntent
     /** The vertical feed's 「画质 · 倍速」 button. */
     data object OpenPlaybackOptions : UiIntent
     data class OpenModal(val kind: ModalKind) : UiIntent
@@ -115,6 +117,8 @@ object RemoteMachine {
             is RemoteState.ShortFeed -> Transition(state.copy(phase = ShortPhase.FEED_PLAYING))
             else -> Transition(state)
         }
+        UiIntent.LeftDrawerEdge ->
+            if (state is RemoteState.ShortFeed && state.phase == ShortPhase.SIDE_DRAWER) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else Transition(state)
         UiIntent.OpenPlaybackOptions ->
             (state as? RemoteState.ShortFeed)?.let { Transition(it.copy(phase = ShortPhase.OPTIONS)) } ?: Transition(state)
         is UiIntent.OpenModal -> Transition(RemoteState.Modal(intent.kind, state))
@@ -256,8 +260,9 @@ object RemoteMachine {
                 } else {
                     Transition(state)
                 }
+            // ← moves through the episode grid first: the drawer reports LeftDrawerEdge when it cannot.
             ShortPhase.SIDE_DRAWER -> onDown(state, input) {
-                if (key == RemoteKey.LEFT || key == RemoteKey.BACK) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else pass(state)
+                if (key == RemoteKey.BACK) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else pass(state)
             }
             ShortPhase.OPTIONS -> onDown(state, input) {
                 if (key == RemoteKey.BACK || key == RemoteKey.MENU) Transition(state.copy(phase = ShortPhase.FEED_PLAYING)) else pass(state)
