@@ -1415,32 +1415,7 @@ func mobileMenuChip(c *ui.Context, key, label string, on, dim bool, tap func()) 
 func mobileEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, inner float32, tap func(int)) {
 	gap := mobS(8)
 	lo, hi := mobCellBounds(inner)
-	labels := make([]string, len(eps))
-	widths := make([]float32, len(eps))
-	for i := range eps {
-		label := eps[i].label
-		if label == "" {
-			label = strconv.Itoa(i + 1)
-		}
-		labels[i] = label
-		widths[i] = mobCellWidth(c, label, lo, hi)
-	}
-	// The lines are cut by what fits rather than by a count: a cell is as wide
-	// as its word, so a line of one-digit keys holds more than one of 第12集 上.
-	var lines [][]int
-	block := float32(0)
-	for i := 0; i < len(eps); {
-		line, w := []int{i}, widths[i]
-		j := i + 1
-		for j < len(eps) && w+gap+widths[j] <= inner {
-			w += gap + widths[j]
-			line = append(line, j)
-			j++
-		}
-		lines = append(lines, line)
-		block = max(block, w)
-		i = j
-	}
+	labels, widths, lines, block := mobCellLines(c, eps, lo, hi, gap, inner)
 	ui.Row(c.Key(key)).Width(inner).Justify(ui.Center).Children(func() {
 		ui.Column(c.Key(key + "-block")).Width(block).Gap(gap).Children(func() {
 			for li := range lines {

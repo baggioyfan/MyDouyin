@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"strconv"
 	"testing"
 
@@ -279,5 +280,63 @@ func TestMobileEpisodeRowsShareOneLeftEdge(t *testing.T) {
 	// the slack left over sits on both sides of it.
 	if half := mobS(mobCellMinW) / 2; first <= half {
 		t.Fatalf("the block is flush against the panel at %v: it is not centred", first)
+	}
+}
+
+// TestMobilePageEpGridIsCentred pins 选集 on a page of its own: the block sits
+// in the middle of the page's measure with the lines inside it on one left
+// edge, as the player's own 选集 panel does. Left flush, the episodes read as
+// a column of numbers hanging off the side of a tablet's page (2026-12-06).
+func TestMobilePageEpGridIsCentred(t *testing.T) {
+	saved, savedPal := mob, pal
+	t.Cleanup(func() { mob, pal = saved, savedPal })
+	mob.w, mob.h = 675, 1080
+
+	pad := mobS(18) // the page's own margin either side, as mobileDetailPage lays it
+	eps := mobileSeriesRefs(30, func(int) {})
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(mob.w).Padding(0, pad, 0, pad).Children(func() {
+			mobilePageEpGrid(c, "page-ep", eps, -1, func(int) {})
+		})
+	}, int(mob.w), int(mob.h))
+	tt.Frame()
+
+	find := func(label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("cell %q is missing", label)
+		}
+		return r
+	}
+	center := func(label string) float32 {
+		r := find(label)
+		return r.X + r.W/2
+	}
+	// A cell is as wide as its word plus its padding, and two cells of the
+	// same line sit that width and one gap apart, centre to centre.
+	cellW := center("2") - center("1") - mobS(8)
+	first := center("1")
+	if second := center("8"); second != first {
+		t.Fatalf("the second line starts at %v where the first starts at %v", second, first)
+	}
+	if last := center("29"); last != first {
+		t.Fatalf("the last line starts at %v where the first starts at %v", last, first)
+	}
+
+	// The first line is filled, so its edges are the block's; centred, the
+	// page's measure is shared out the same either side of it.
+	left := first - cellW/2
+	right := left
+	for i := 1; i <= len(eps); i++ {
+		r := find(strconv.Itoa(i))
+		if r.Y != find("1").Y {
+			continue
+		}
+		right = max(right, r.X+r.W/2+cellW/2)
+	}
+	l, r := left-pad, (mob.w-right)-pad
+	if math.Abs(float64(l-r)) > 1 {
+		t.Fatalf("the block's margins are %v and %v: it is not centred", l, r)
 	}
 }

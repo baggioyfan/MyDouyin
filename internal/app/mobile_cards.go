@@ -723,33 +723,75 @@ func mobCellWidth(c *ui.Context, label string, lo, hi float32) float32 {
 	return min(max(w+2*mobS(14), lo), hi)
 }
 
+// mobCellLines cuts a run of cells into the lines that fit measure, each cell
+// as wide as its own word between the bounds of mobCellBounds, and answers the
+// lines and the width of the widest -- the block a centred grid puts its slack
+// around. The lines are cut by what fits rather than by a count: a cell is as
+// wide as its word, so a line of one-digit keys holds more than one of 第12集 上.
+func mobCellLines(c *ui.Context, eps []mobEpRef, lo, hi, gap, measure float32) (labels []string, widths []float32, lines [][]int, block float32) {
+	labels = make([]string, len(eps))
+	widths = make([]float32, len(eps))
+	for i := range eps {
+		label := eps[i].label
+		if label == "" {
+			label = strconv.Itoa(i + 1)
+		}
+		labels[i] = label
+		widths[i] = mobCellWidth(c, label, lo, hi)
+	}
+	for i := 0; i < len(eps); {
+		line, w := []int{i}, widths[i]
+		j := i + 1
+		for j < len(eps) && w+gap+widths[j] <= measure {
+			w += gap + widths[j]
+			line = append(line, j)
+			j++
+		}
+		lines = append(lines, line)
+		block = max(block, w)
+		i = j
+	}
+	return labels, widths, lines, block
+}
+
 // mobilePageEpGrid is 选集 on a page of its own: a series' page, or a poster's
 // list of parts. It is the desktop's series page, cell for cell -- 38 high with
 // radius 10, on the raised plate with a hairline border, and the episode in
-// hand marked in the accent -- laid out as a run that wraps, each cell as wide
-// as its own word between the bounds of mobCellBounds: the equal share of the
-// row is not a floor, so a tablet's wide page does not stretch a two-digit
-// episode across half of it, and a long label still gets its room.
+// hand marked in the accent -- each cell as wide as its own word between the
+// bounds of mobCellBounds: the equal share of the row is not a floor, so a
+// tablet's wide page does not stretch a two-digit episode across half of it,
+// and a long label still gets its room.
+//
+// The block is centred in the page's measure and the lines inside it start at
+// the same left edge -- what the player's own 选集 panel does with
+// mobileEpGrid, since a page of episodes that hangs off one side reads as a
+// column of numbers rather than as the keypad both are.
 func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, tap func(int)) {
 	gap := mobS(8)
 	inner := mob.w - 2*mobS(18)
 	lo, hi := mobCellBounds(inner)
-	ui.Row(c.Key(key)).Wrap().Gap(gap).Children(func() {
-		for i := range eps {
-			idx := i
-			on := idx == cur
-			label := eps[i].label
-			if label == "" {
-				label = strconv.Itoa(i + 1)
-			}
-			cell := ui.Row(c.Key(key + "-" + strconv.Itoa(i))).
-				Width(mobCellWidth(c, label, lo, hi)).Height(mobS(mobCellH)).
-				Radius(mobS(mobCellR)).AlignItems(ui.Center).Justify(ui.Center)
-			bg, edge, fg := mobCellInk(on, false, pal.raised)
-			cell.Background(bg).Border(1, edge)
-			cell.OnClick(func() { tap(idx) }).Children(func() {
-				ui.Text(c, label).FontSize(mobS(mobCellFont)).SingleLine().
-					FontWeight(onOff(on, 700, 500)).TextColor(fg)
+	labels, widths, lines, block := mobCellLines(c, eps, lo, hi, gap, inner)
+	// The slack is padding, not a centred row: a row whose child carries its
+	// own width keeps that width and puts what is left on one side, which is
+	// how a block of episodes ended up hanging left on a tablet's page.
+	slack := max(0, (inner-block)/2)
+	ui.Column(c.Key(key)).Width(inner).Padding(0, 0, 0, slack).Gap(gap).Children(func() {
+		for li := range lines {
+			li := li
+			ui.Row(c.Key(key + "-line-" + strconv.Itoa(li))).Gap(gap).Children(func() {
+				for _, idx := range lines[li] {
+					idx := idx
+					on := idx == cur
+					cell := ui.Row(c.Key(key + "-" + strconv.Itoa(idx))).
+						Width(widths[idx]).Height(mobS(mobCellH)).
+						Radius(mobS(mobCellR)).AlignItems(ui.Center).Justify(ui.Center)
+					bg, edge, fg := mobCellInk(on, false, pal.raised)
+					cell.Background(bg).Border(1, edge)
+					cell.OnClick(func() { tap(idx) }).Children(func() {
+						ui.Text(c, labels[idx]).FontSize(mobS(mobCellFont)).SingleLine().
+							FontWeight(onOff(on, 700, 500)).TextColor(fg)
+					})
+				}
 			})
 		}
 	})
