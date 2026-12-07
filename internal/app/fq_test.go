@@ -4,17 +4,20 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/fq"
@@ -369,8 +372,9 @@ func TestFanqieBrowseSearchDetailShelfAndFallbackReader(t *testing.T) {
 			json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
 				"data": map[string]any{
-					"book_list": []map[string]any{
-						{"book_id": "7000000000000000003", "book_name": "出版测试书", "author": "乙作者"},
+					"total_count": 1,
+					"publication_list": []map[string]any{
+						{"book_id": "7000000000000000003", "book_name": "出版测试书", "author": "乙作者", "book_type": "都市脑洞"},
 					},
 				},
 			})
@@ -616,5 +620,100 @@ func TestFanqieBrowseSearchDetailShelfAndFallbackReader(t *testing.T) {
 	tt.Frame()
 	if a.mode != modeFanqie || a.fq.top() == nil || a.fq.top().kind != fqPageDetail {
 		t.Fatalf("fqOpenBookByID failed: mode=%v top=%+v", a.mode, a.fq.top())
+	}
+}
+
+type fqTestOHGTransport struct {
+	fn func(*sdk.Request) (*sdk.Response, error)
+}
+
+func (s fqTestOHGTransport) Do(_ context.Context, req *sdk.Request) (*sdk.Response, error) {
+	return s.fn(req)
+}
+
+func TestFanqieMallCategoryLoadsDefaultAndPreservesTabs(t *testing.T) {
+	webSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/author/book/category_list/v0/" {
+			if r.URL.Query().Get("gender") == "1" {
+				_, _ = w.Write([]byte(`{"code":0,"data":[{"category_id":1141,"label":"主分类","name":"西方奇幻"},{"category_id":1140,"label":"主分类","name":"东方仙侠"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"code":0,"data":[{"category_id":747,"label":"主分类","name":"女频悬疑"},{"category_id":1140,"label":"主分类","name":"东方仙侠"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":{"list":[]}}`))
+	}))
+	defer webSrv.Close()
+
+	ohgTr := fqTestOHGTransport{fn: func(req *sdk.Request) (*sdk.Response, error) {
+		u, _ := url.Parse(req.URL)
+		switch u.Path {
+		case "/service/2/device_register/":
+			return &sdk.Response{StatusCode: 200, Body: []byte(`{"new_user":1,"device_id_str":"7100000000000001","install_id_str":"7100000000000002"}`)}, nil
+		case "/reading/bookapi/new_category/front/v1/":
+			return &sdk.Response{StatusCode: 200, Body: []byte(`{"code":0,"message":"SUCCESS","data":{"category_tab_config":{"tab_type_list":[8,1,0],"tab_name_list":["全部","男生","女生"],"default_tab":8}}}`)}, nil
+		case "/reading/bookapi/new_category/landing/v1/":
+			cid := u.Query().Get("category_id")
+			status := u.Query().Get("book_status")
+			title := "悬疑首本书"
+			if cid == "1141" {
+				title = "奇幻男频书"
+			} else if cid == "1140" && status == "0" {
+				title = "仙侠完结书"
+			} else if cid == "1140" {
+				title = "仙侠连载书"
+			}
+			body := fmt.Sprintf(`{"code":0,"message":"SUCCESS","data":{"offset":10,"has_more":false,"category":{"id":%s,"name":"分类"},"rule":{"book_status":[{"name":"全部","value":"2"},{"name":"完结","value":"0"}]},"book_info":[{"book_id":"7100%s%s","book_name":%q,"author":"作者","category":"测试","word_number":"120000"}]}}`, cid, cid, status, title)
+			return &sdk.Response{StatusCode: 200, Body: []byte(body)}, nil
+		default:
+			return &sdk.Response{StatusCode: 404, Body: []byte(`{}`)}, nil
+		}
+	}}
+
+	dir := t.TempDir()
+	a := withRoots(&app{
+		pages:  []*page{stub("推荐", 1)},
+		posted: make(chan func(), 128),
+		newFQService: func(cfg fq.Config) (*fq.Service, error) {
+			cfg.Dir = dir
+			cfg.Secrets = fq.NewMemorySecretStore()
+			cfg.WebBaseURL = webSrv.URL
+			cfg.SearchBaseURL = webSrv.URL
+			cfg.HTTPClient = webSrv.Client()
+			cfg.OHGTransport = ohgTr
+			cfg.QPS = 100
+			cfg.Burst = 100
+			return fq.NewService(cfg)
+		},
+	})
+	tt := newTester(a)
+	a.switchMode(modeFanqie)
+	a.fqSelectRoot(fqRootMall)
+	a.fqSelectMallTab(fqMallCategory)
+	tt.Frame()
+	waitFQ(t, a, tt, func() bool { return a.fq.mallCat.loaded && !a.fq.mallCat.list.loading }, "initial mall category")
+	if a.fq.mallCat.err != "" || a.fq.mallCat.catID != "747" || a.fq.mallCat.activeTab != "8" || !tt.HasText("悬疑首本书") {
+		t.Fatalf("unexpected initial category state: err=%q catID=%q tab=%q texts=%q", a.fq.mallCat.err, a.fq.mallCat.catID, a.fq.mallCat.activeTab, tt.Texts())
+	}
+
+	// Switch main category + filter: gender tabs (全部/男生/女生) must remain intact.
+	a.fqSelectMallCategory("1140")
+	waitFQ(t, a, tt, func() bool { return !a.fq.mallCat.list.loading && tt.HasText("仙侠连载书") }, "switch main category")
+	a.fqSelectMallCategoryFilter("book_status", "0", false)
+	waitFQ(t, a, tt, func() bool { return !a.fq.mallCat.list.loading && tt.HasText("仙侠完结书") }, "apply book_status filter")
+	if len(a.fq.mallCat.tabs) != 3 {
+		t.Fatalf("expected 3 gender tabs preserved after landing reload, got %+v", a.fq.mallCat.tabs)
+	}
+
+	// Switch gender tab to 男生 (1): keeps 东方仙侠 (present in male list), or switches when missing.
+	a.fqSelectMallCategory("747")
+	waitFQ(t, a, tt, func() bool { return !a.fq.mallCat.list.loading && a.fq.mallCat.catID == "747" }, "back to 747")
+	a.fqSelectMallCategoryFilter("book_status", "0", false)
+	waitFQ(t, a, tt, func() bool { return !a.fq.mallCat.list.loading }, "filter on 747")
+	a.fqSelectMallCategoryTab("1")
+	waitFQ(t, a, tt, func() bool { return !a.fq.mallCat.list.loading && tt.HasText("奇幻男频书") }, "switch to male tab")
+	if a.fq.mallCat.catID != "1141" || len(a.fq.mallCat.filters) != 0 || len(a.fq.mallCat.tabs) != 3 {
+		t.Fatalf("unexpected male tab state: catID=%q filters=%v tabs=%v", a.fq.mallCat.catID, a.fq.mallCat.filters, a.fq.mallCat.tabs)
 	}
 }

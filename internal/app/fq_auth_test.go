@@ -284,6 +284,28 @@ func TestFQAuthWebViewCookieExtractionAndImport(t *testing.T) {
 	}
 }
 
+func TestFQWebLoginURLTargetsOfficialLoginRoute(t *testing.T) {
+	if !fqIsOfficialLoginURL(fqWebLoginURL) {
+		t.Fatalf("fqWebLoginURL = %q, want official Fanqie login route", fqWebLoginURL)
+	}
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{"https://fanqienovel.com/main/writer/login", true},
+		{"https://www.fanqienovel.com/main/writer/login?enter_from=reader", true},
+		{"https://fanqienovel.com/main/writer/login/qr", true},
+		{"https://fanqienovel.com/", false},
+		{"https://fanqienovel.com/main/writer/login-evil", false},
+		{"http://fanqienovel.com/main/writer/login", false},
+		{"https://evil-fanqienovel.com/main/writer/login", false},
+	} {
+		if got := fqIsOfficialLoginURL(tc.raw); got != tc.want {
+			t.Fatalf("fqIsOfficialLoginURL(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+}
+
 func TestFQAuthSidecarValidationTokenStorageAndHealth(t *testing.T) {
 	var gotAuth atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

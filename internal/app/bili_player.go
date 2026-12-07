@@ -196,6 +196,7 @@ type biliPlayer struct {
 	dmSettingsOpen bool
 	subtitleOpen   bool
 	coinOpen       bool
+	shareOpen      bool // 分享's menu (#309)
 
 	drawerOpen bool
 	drawerW    float32 // the side panel's width as last drawn, which sizes its covers
@@ -1785,11 +1786,9 @@ func (a *app) biliWatchToolbarAndDesc(c *ui.Context, bp *biliPlayer, winH float3
 		if desc := strings.TrimSpace(bp.video.Desc); desc != "" {
 			watchDesc(c, "bili-desc", &bp.descOpen, &bp.footScroll, func(lines int) ui.Element { return a.descRuns(c, desc, lines) }, nil)
 		}
-		if bp.pgc == nil || (bp.video.AID > 0 && strings.HasPrefix(bp.video.BVID, "BV")) {
-			ui.Row(c.Key("bili-watch-actions")).Gap(10).AlignItems(ui.Center).Children(func() {
-				a.biliWatchActionBar(c, bp, false)
-			})
-		}
+		ui.Row(c.Key("bili-watch-actions")).Gap(10).AlignItems(ui.Center).Children(func() {
+			a.biliWatchActionBar(c, bp, false)
+		})
 		// The tags close the foot, as on bilibili.com: each searches for itself
 		// over the video, as a search word in a comment does.
 		a.biliTagPills(c, bp, false)
@@ -1833,7 +1832,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, rotationVODBottom))
 		overOverlay := over && !a.clear && bp.hud.overlayHovered
 		pinned := bp.paused || bp.dragging || bp.loading || bp.errMsg != "" ||
-			bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.coinOpen || bp.favOpen || overBar || overOverlay ||
+			bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.coinOpen || bp.shareOpen || bp.favOpen || overBar || overOverlay ||
 			bp.sponsor.menuOpen || bp.sponsor.hovered
 		wantControls, hideIn := bp.hud.want(bp.stageKey(), now, px, py, over, pinned)
 		if hideIn > 0 {
@@ -2097,7 +2096,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			}
 			if show[biliBarDanmakuSet] {
 				a.danmakuSettingsButton(c, "bili-dm-set", &bp.dmSettingsOpen, func() {
-					bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false
+					bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.subtitleOpen, bp.coinOpen, bp.shareOpen = false, false, false, false, false, false
 				})
 			}
 
@@ -2337,7 +2336,7 @@ func (a *app) biliQualityMenu(c *ui.Context, bp *biliPlayer) {
 	if btn.Clicked() {
 		bp.qualityOpen = !bp.qualityOpen
 		if bp.qualityOpen {
-			bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false
+			bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen, bp.shareOpen = false, false, false, false, false, false
 		}
 	}
 	barMenu(c, "bili-quality-menu", btn, &bp.qualityOpen, 154, func() {
@@ -2360,7 +2359,7 @@ func (a *app) biliSpeedMenu(c *ui.Context, bp *biliPlayer) {
 	if btn.Clicked() {
 		bp.speedOpen = !bp.speedOpen
 		if bp.speedOpen {
-			bp.qualityOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false
+			bp.qualityOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen, bp.shareOpen = false, false, false, false, false, false
 		}
 	}
 	barMenu(c, "bili-speed-menu", btn, &bp.speedOpen, 84, func() {
@@ -2383,7 +2382,7 @@ func (a *app) biliVolumeButton(c *ui.Context, bp *biliPlayer) {
 	if btn.Clicked() {
 		bp.volumeOpen = !bp.volumeOpen
 		if bp.volumeOpen {
-			bp.qualityOpen, bp.speedOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false
+			bp.qualityOpen, bp.speedOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen, bp.shareOpen = false, false, false, false, false, false
 		}
 	}
 	barMenu(c, "bili-volume-menu", btn, &bp.volumeOpen, 48, func() {
@@ -2560,9 +2559,7 @@ func (a *app) biliDetailDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 			})
 		}
 
-		if bp.pgc == nil || (bp.video.AID > 0 && strings.HasPrefix(bp.video.BVID, "BV")) {
-			a.biliWatchActionBar(c, bp, true)
-		}
+		a.biliWatchActionBar(c, bp, true)
 
 		if desc := strings.TrimSpace(bp.video.Desc); desc != "" {
 			watchDesc(c, "bili-desc", &bp.descOpen, &bp.footScroll, func(lines int) ui.Element { return a.descRuns(c, desc, lines) }, nil)

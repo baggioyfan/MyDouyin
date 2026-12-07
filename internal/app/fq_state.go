@@ -592,22 +592,35 @@ func newFQRankState() *fqRankState {
 
 // fqCategoryState holds the 书城 → 分类 page state and filter selections.
 type fqCategoryState struct {
-	page      *fq.CategoryPage
-	catID     string
-	activeTab string
-	filters   map[string]string
-	list      *fqBookList
-	loaded    bool
-	loading   bool
-	err       string
-	gen       int
+	tabs       []fq.FilterOption
+	categories []fq.FilterOption
+	catsByTab  map[string][]fq.FilterOption
+	page       *fq.CategoryPage
+	catID      string
+	activeTab  string
+	filters    map[string]string
+	list       *fqBookList
+	loaded     bool
+	loading    bool
+	err        string
+	gen        int
 }
 
 func newFQCategoryState() *fqCategoryState {
 	return &fqCategoryState{
-		filters: map[string]string{},
-		list:    newFQBookList(),
+		catsByTab: map[string][]fq.FilterOption{},
+		filters:   map[string]string{},
+		list:      newFQBookList(),
 	}
+}
+
+func fqHasFilterOption(opts []fq.FilterOption, val string) bool {
+	for _, o := range opts {
+		if o.Value == val {
+			return true
+		}
+	}
+	return false
 }
 
 // fqPage is one pushed sub-page in MyFanqie.
@@ -1082,7 +1095,6 @@ func (a *app) fqLoadMallCategory(reset bool) {
 		cat.err = fqFirstNonEmpty(f.err, "番茄小说服务未就绪")
 		return
 	}
-	useLanding := cat.page != nil && (!reset || cat.activeTab != "" || len(cat.filters) > 0)
 	if reset {
 		cat.gen++
 		cat.list.reset()
@@ -1095,6 +1107,14 @@ func (a *app) fqLoadMallCategory(reset bool) {
 	gen := cat.gen
 	catID := cat.catID
 	tab := cat.activeTab
+	tabKey := fqFirstNonEmpty(tab, "8")
+	haveTabs := len(cat.tabs) > 0
+	cachedCats, haveCats := cat.catsByTab[tabKey]
+	if haveCats && len(cachedCats) > 0 {
+		cat.categories = cachedCats
+	} else {
+		haveCats = false
+	}
 	cursor := cat.list.cursor
 	filters := make(map[string]string, len(cat.filters))
 	for k, v := range cat.filters {
@@ -1106,14 +1126,32 @@ func (a *app) fqLoadMallCategory(reset bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), fqRequestTimeout)
 		defer cancel()
+		var fetchedCats []fq.FilterOption
+		resetFilters := false
+		if reset && !haveCats {
+			if list, cerr := svc.CategoryList(ctx, tabKey); cerr == nil && len(list) > 0 {
+				fetchedCats = list
+			}
+		}
+		activeCats := cachedCats
+		if len(fetchedCats) > 0 {
+			activeCats = fetchedCats
+		}
+		if reset && len(activeCats) > 0 && (catID == "" || !fqHasFilterOption(activeCats, catID)) {
+			catID = activeCats[0].Value
+			if len(filters) > 0 {
+				filters = nil
+				resetFilters = true
+			}
+		}
 		var (
 			pg  *fq.CategoryPage
 			err error
 		)
-		if useLanding {
-			pg, err = svc.CategoryLanding(ctx, catID, tab, filters, cursor)
-		} else {
+		if reset && !haveTabs && tab == "" && len(filters) == 0 {
 			pg, err = svc.Categories(ctx, catID)
+		} else {
+			pg, err = svc.CategoryLanding(ctx, catID, tab, filters, cursor)
 		}
 		a.post(func() {
 			if a.fq != f || cat.gen != gen {
@@ -1121,8 +1159,15 @@ func (a *app) fqLoadMallCategory(reset bool) {
 			}
 			cat.loading = false
 			cat.list.loading = false
+			if len(fetchedCats) > 0 {
+				if cat.catsByTab == nil {
+					cat.catsByTab = map[string][]fq.FilterOption{}
+				}
+				cat.catsByTab[tabKey] = fetchedCats
+				cat.categories = fetchedCats
+			}
 			if err != nil {
-				if cat.page == nil {
+				if cat.page == nil && len(cat.tabs) == 0 && len(cat.categories) == 0 {
 					cat.err = err.Error()
 				} else {
 					cat.list.err = err.Error()
@@ -1130,18 +1175,20 @@ func (a *app) fqLoadMallCategory(reset bool) {
 				return
 			}
 			cat.loaded = true
-			if pg.CategoryID != "" && cat.catID == "" {
-				cat.catID = pg.CategoryID
+			if resolved := fqFirstNonEmpty(pg.CategoryID, catID); resolved != "" {
+				cat.catID = resolved
 			}
-			if cat.page == nil || len(pg.Tabs) > 0 || len(pg.Filters) > 0 {
-				cat.page = pg
-				if cat.activeTab == "" && len(pg.Tabs) > 0 {
-					idx := pg.DefaultTab
-					if idx < 0 || idx >= len(pg.Tabs) {
-						idx = 0
-					}
-					cat.activeTab = pg.Tabs[idx].Value
+			if resetFilters {
+				cat.filters = map[string]string{}
+			}
+			if len(pg.Tabs) > 0 {
+				cat.tabs = pg.Tabs
+				if cat.activeTab == "" {
+					cat.activeTab = fq.ResolveDefaultCategoryTab(pg.Tabs, pg.DefaultTab)
 				}
+			}
+			if cat.page == nil || len(pg.Filters) > 0 {
+				cat.page = pg
 			}
 			added := cat.list.appendUnique(pg.Items)
 			cat.list.loaded = true
@@ -1157,21 +1204,40 @@ func (a *app) fqLoadMallCategory(reset bool) {
 	}()
 }
 
-func (a *app) fqSelectMallCategoryTab(tab string) {
+func (a *app) fqSelectMallCategory(catID string) {
 	f := a.ensureFQ()
-	if f.mallCat.activeTab == tab {
+	if f.mallCat.catID == catID {
 		return
 	}
-	f.mallCat.activeTab = tab
+	f.mallCat.catID = catID
+	f.mallCat.filters = map[string]string{}
 	a.fqLoadMallCategory(true)
 }
 
-func (a *app) fqSelectMallCategoryFilter(key, val string) {
+func (a *app) fqSelectMallCategoryTab(tab string) {
+	f := a.ensureFQ()
+	cat := f.mallCat
+	if cat.activeTab == tab {
+		return
+	}
+	cat.activeTab = tab
+	if cached := cat.catsByTab[fqFirstNonEmpty(tab, "8")]; len(cached) > 0 {
+		cat.categories = cached
+		if !fqHasFilterOption(cached, cat.catID) {
+			cat.catID = cached[0].Value
+			cat.filters = map[string]string{}
+		}
+	}
+	a.fqLoadMallCategory(true)
+}
+
+func (a *app) fqSelectMallCategoryFilter(key, val string, isDefault bool) {
 	f := a.ensureFQ()
 	if f.mallCat.filters == nil {
 		f.mallCat.filters = map[string]string{}
 	}
-	if f.mallCat.filters[key] == val {
+	cur := f.mallCat.filters[key]
+	if cur == val || (cur == "" && isDefault) {
 		return
 	}
 	if val == "" {

@@ -435,42 +435,53 @@ func (a *app) fqMallView(c *ui.Context, f *fqApp) {
 
 func (a *app) fqMallCategoryView(c *ui.Context, f *fqApp, inset float32) {
 	cat := f.mallCat
-	if cat.err != "" && cat.page == nil {
+	if cat.err != "" && cat.page == nil && len(cat.tabs) == 0 && len(cat.categories) == 0 {
 		ui.Column(c.Key("fq-cat-err")).Padding(20, inset+barGutter, 16, inset).AlignItems(ui.Center).Children(func() {
 			a.fqErrorBanner(c, "mall-cat", cat.err, func() { a.fqLoadMallCategory(true) })
 		})
 		return
 	}
-	if pg := cat.page; pg != nil {
-		if len(pg.Tabs) > 0 || len(pg.Filters) > 0 {
-			ui.Column(c.Key("fq-cat-filters")).Padding(4, inset+barGutter, 6, inset).Gap(6).Children(func() {
-				if len(pg.Tabs) > 0 {
-					ui.ScrollHorizontal(c.Key("fq-cat-tabs")).FillWidth().Height(34).Gap(6).AlignItems(ui.Center).Children(func() {
-						for _, opt := range pg.Tabs {
-							if fqFilterChip(c, "fq-ct:"+opt.Value, opt.Name, cat.activeTab == opt.Value, true).Clicked() {
-								a.fqSelectMallCategoryTab(opt.Value)
-							}
-						}
-					})
-				}
-				for gi, grp := range pg.Filters {
-					if len(grp.Options) == 0 {
-						continue
-					}
-					sel := cat.filters[grp.Key]
-					ui.ScrollHorizontal(c.Key(fmt.Sprintf("fq-cf:%d:%s", gi, grp.Key))).FillWidth().Height(32).Gap(6).AlignItems(ui.Center).Children(func() {
-						for _, opt := range grp.Options {
-							on := sel == opt.Value
-							if fqFilterChip(c, "fq-cfo:"+grp.Key+":"+opt.Value, opt.Name, on, true).Clicked() {
-								a.fqSelectMallCategoryFilter(grp.Key, opt.Value)
-							}
-						}
-					})
-				}
-			})
-		}
+	var filters []fq.FilterGroup
+	if cat.page != nil {
+		filters = cat.page.Filters
 	}
-	a.fqBookGrid(c, f, "mall-cat:"+cat.activeTab, cat.list, "该分类暂无小说",
+	if len(cat.tabs) > 0 || len(cat.categories) > 0 || len(filters) > 0 {
+		ui.Column(c.Key("fq-cat-filters")).Padding(2, inset+barGutter, 6, inset).Gap(5).Children(func() {
+			if len(cat.tabs) > 0 {
+				ui.ScrollHorizontal(c.Key("fq-cat-tabs")).FillWidth().Height(32).Gap(6).AlignItems(ui.Center).Children(func() {
+					for _, opt := range cat.tabs {
+						if fqFilterChip(c, "fq-ct:"+opt.Value, opt.Name, cat.activeTab == opt.Value, true).Clicked() {
+							a.fqSelectMallCategoryTab(opt.Value)
+						}
+					}
+				})
+			}
+			if len(cat.categories) > 0 {
+				ui.ScrollHorizontal(c.Key("fq-cat-main:"+cat.activeTab)).FillWidth().Height(32).Gap(6).AlignItems(ui.Center).Children(func() {
+					for _, opt := range cat.categories {
+						if fqFilterChip(c, "fq-cm:"+opt.Value, opt.Name, cat.catID == opt.Value, true).Clicked() {
+							a.fqSelectMallCategory(opt.Value)
+						}
+					}
+				})
+			}
+			for gi, grp := range filters {
+				if len(grp.Options) == 0 {
+					continue
+				}
+				sel := cat.filters[grp.Key]
+				ui.ScrollHorizontal(c.Key(fmt.Sprintf("fq-cf:%d:%s", gi, grp.Key))).FillWidth().Height(30).Gap(6).AlignItems(ui.Center).Children(func() {
+					for oi, opt := range grp.Options {
+						on := sel == opt.Value || (sel == "" && oi == 0)
+						if fqFilterChip(c, "fq-cfo:"+grp.Key+":"+opt.Value, opt.Name, on, true).Clicked() {
+							a.fqSelectMallCategoryFilter(grp.Key, opt.Value, oi == 0)
+						}
+					}
+				})
+			}
+		})
+	}
+	a.fqBookGrid(c, f, "mall-cat:"+cat.activeTab+":"+cat.catID, cat.list, "该分类暂无小说",
 		func() { a.fqLoadMallCategory(false) },
 		func() { a.fqLoadMallCategory(len(cat.list.items) == 0) })
 }

@@ -560,6 +560,7 @@ type rawRankBook struct {
 	Abstract          string          `json:"abstract"`
 	Desc              string          `json:"desc"`
 	Category          string          `json:"category"`
+	BookType          string          `json:"book_type"`
 	CategoryV2        json.RawMessage `json:"categoryV2"`
 	ThumbURL          string          `json:"thumb_url"`
 	ThumbURICam       string          `json:"thumbUri"`
@@ -596,7 +597,7 @@ func mapRankBooks(rows []rawRankBook, fontID, fontURL string) ([]BookSummary, bo
 		if words == 0 {
 			words = r.WordNumberCam.Int64()
 		}
-		cat := dec(r.Category)
+		cat := dec(firstNonEmpty(r.Category, r.BookType))
 		if cat == "" {
 			catV2, u := decodeCategoryV2(r.CategoryV2, fontID)
 			if u {
@@ -821,7 +822,7 @@ func (w *webClient) RecommendList(ctx context.Context, limit, offset int) (*Rank
 		offset = 0
 	}
 	endpoint := fmt.Sprintf("%s/api/rank/recommend/list?limit=%d&offset=%d", w.webBaseURL, limit, offset)
-	return w.fetchBookListAPI(ctx, "recommend", "推荐榜", endpoint, offset)
+	return w.fetchBookListAPI(ctx, "recommend", "推荐榜", endpoint, offset, offset)
 }
 
 // TopBookList queries /api/author/misc/top_book_list/v1/.
@@ -833,7 +834,7 @@ func (w *webClient) TopBookList(ctx context.Context, limit, offset int) (*RankBo
 		offset = 0
 	}
 	endpoint := fmt.Sprintf("%s/api/author/misc/top_book_list/v1/?limit=%d&offset=%d", w.webBaseURL, limit, offset)
-	return w.fetchBookListAPI(ctx, "top_books", "热门榜", endpoint, offset)
+	return w.fetchBookListAPI(ctx, "top_books", "热门榜", endpoint, offset, offset)
 }
 
 // PublicationList queries /api/node/publication/list.
@@ -845,28 +846,34 @@ func (w *webClient) PublicationList(ctx context.Context, pageIndex, pageCount in
 		pageCount = 20
 	}
 	endpoint := fmt.Sprintf("%s/api/node/publication/list?page_index=%d&page_count=%d", w.webBaseURL, pageIndex, pageCount)
-	return w.fetchBookListAPI(ctx, "publication", "出版书单", endpoint, pageIndex+1)
+	return w.fetchBookListAPI(ctx, "publication", "出版书单", endpoint, pageIndex*pageCount, pageIndex+1)
 }
 
-func (w *webClient) fetchBookListAPI(ctx context.Context, id, name, endpoint string, nextBase int) (*RankBoard, error) {
+func (w *webClient) fetchBookListAPI(ctx context.Context, id, name, endpoint string, pageOffset, nextBase int) (*RankBoard, error) {
 	body, err := w.get(ctx, endpoint, false, maxPageBytes)
 	if err != nil {
 		return nil, err
 	}
 	var env struct {
-		Code     flexInt       `json:"code"`
-		Msg      string        `json:"message"`
-		BookList []rawRankBook `json:"book_list"`
-		DataList []rawRankBook `json:"data_list"`
-		List     []rawRankBook `json:"list"`
-		HasMore  flexBool      `json:"has_more"`
-		Offset   flexInt       `json:"offset"`
-		Data     struct {
-			BookList []rawRankBook `json:"book_list"`
-			DataList []rawRankBook `json:"data_list"`
-			List     []rawRankBook `json:"list"`
-			HasMore  flexBool      `json:"has_more"`
-			Offset   flexInt       `json:"offset"`
+		Code            flexInt       `json:"code"`
+		Msg             string        `json:"message"`
+		BookList        []rawRankBook `json:"book_list"`
+		PublicationList []rawRankBook `json:"publication_list"`
+		DataList        []rawRankBook `json:"data_list"`
+		List            []rawRankBook `json:"list"`
+		HasMore         flexBool      `json:"has_more"`
+		Offset          flexInt       `json:"offset"`
+		TotalCount      flexInt       `json:"total_count"`
+		Total           flexInt       `json:"total"`
+		Data            struct {
+			BookList        []rawRankBook `json:"book_list"`
+			PublicationList []rawRankBook `json:"publication_list"`
+			DataList        []rawRankBook `json:"data_list"`
+			List            []rawRankBook `json:"list"`
+			HasMore         flexBool      `json:"has_more"`
+			Offset          flexInt       `json:"offset"`
+			TotalCount      flexInt       `json:"total_count"`
+			Total           flexInt       `json:"total"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &env); err != nil {
@@ -877,6 +884,9 @@ func (w *webClient) fetchBookListAPI(ctx context.Context, id, name, endpoint str
 	}
 	rows := env.Data.BookList
 	if len(rows) == 0 {
+		rows = env.Data.PublicationList
+	}
+	if len(rows) == 0 {
 		rows = env.Data.DataList
 	}
 	if len(rows) == 0 {
@@ -884,6 +894,9 @@ func (w *webClient) fetchBookListAPI(ctx context.Context, id, name, endpoint str
 	}
 	if len(rows) == 0 {
 		rows = env.BookList
+	}
+	if len(rows) == 0 {
+		rows = env.PublicationList
 	}
 	if len(rows) == 0 {
 		rows = env.DataList
@@ -903,15 +916,82 @@ func (w *webClient) fetchBookListAPI(ctx context.Context, id, name, endpoint str
 			nextOffset = nextBase + len(rows)
 		}
 	}
+	hasMore := env.Data.HasMore.Bool() || env.HasMore.Bool()
+	if !hasMore && len(rows) > 0 {
+		total := env.Data.TotalCount.Int()
+		if total <= 0 {
+			total = env.Data.Total.Int()
+		}
+		if total <= 0 {
+			total = env.TotalCount.Int()
+		}
+		if total <= 0 {
+			total = env.Total.Int()
+		}
+		if total > 0 && pageOffset+len(rows) < total {
+			hasMore = true
+		}
+	}
 	return &RankBoard{
 		ID:           id,
 		Name:         name,
 		Items:        items,
-		HasMore:      env.Data.HasMore.Bool() || env.HasMore.Bool(),
+		HasMore:      hasMore,
 		NextOffset:   nextOffset,
 		FontUnmapped: unmapped,
 		SourceName:   SourceWeb,
 	}, nil
+}
+
+// CategoryList fetches Fanqie's top-level novel categories from
+// /api/author/book/category_list/v0/. gender accepts "1" (male), "0" (female),
+// or "" / "8" (all).
+func (w *webClient) CategoryList(ctx context.Context, gender string) ([]FilterOption, error) {
+	endpoint := w.webBaseURL + "/api/author/book/category_list/v0/"
+	if g := strings.TrimSpace(gender); g == "0" || g == "1" {
+		endpoint += "?gender=" + g
+	}
+	body, err := w.get(ctx, endpoint, false, maxPageBytes)
+	if err != nil {
+		return nil, err
+	}
+	var env struct {
+		Code flexInt `json:"code"`
+		Msg  string  `json:"message"`
+		Data []struct {
+			CategoryID flexString `json:"category_id"`
+			Label      string     `json:"label"`
+			Name       string     `json:"name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		return nil, fmt.Errorf("fq: parse category_list json: %w", err)
+	}
+	if env.Code.Int() != 0 {
+		return nil, fmt.Errorf("fq: category_list error code %d: %s", env.Code.Int(), env.Msg)
+	}
+	var mainCats, allCats []FilterOption
+	seenMain := make(map[string]bool)
+	seenAll := make(map[string]bool)
+	for _, row := range env.Data {
+		id := strings.TrimSpace(row.CategoryID.String())
+		name := StripHTMLText(row.Name)
+		if id == "" || name == "" {
+			continue
+		}
+		if !seenAll[id] {
+			seenAll[id] = true
+			allCats = append(allCats, FilterOption{Name: name, Value: id})
+		}
+		if strings.TrimSpace(row.Label) == "主分类" && !seenMain[id] {
+			seenMain[id] = true
+			mainCats = append(mainCats, FilterOption{Name: name, Value: id})
+		}
+	}
+	if len(mainCats) > 0 {
+		return mainCats, nil
+	}
+	return allCats, nil
 }
 
 // FetchFontTTF downloads a WOFF or TTF font URL from a trusted ByteDance CDN

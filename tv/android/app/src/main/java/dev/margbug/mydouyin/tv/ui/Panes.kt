@@ -72,6 +72,7 @@ import dev.margbug.mydouyin.tv.core.TvUpdate
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
+import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import kotlinx.coroutines.launch
 
 // ------------------------------------------------------------------ search
@@ -497,11 +498,10 @@ private fun ReleaseNotes(notes: String) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     var focused by remember { mutableStateOf(false) }
-    val accent = LocalAccent.current
     Box(
         Modifier.fillMaxWidth().heightIn(max = 240.dp)
             .background(TvColors.ground, RoundedCornerShape(10.dp))
-            .border(2.dp, if (focused) accent else Color.Transparent, RoundedCornerShape(10.dp))
+            .border(TvDims.focusBorder, if (focused) TvColors.focusRing else Color.Transparent, RoundedCornerShape(10.dp))
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

@@ -718,3 +718,115 @@ func TestOHGTransportUsesProxyLimiterAndRefusesCredentials(t *testing.T) {
 		t.Fatal("expected SetCacheLimitMB to reject overflowing value")
 	}
 }
+
+type stubOHGTransport struct {
+	fn func(*sdk.Request) (*sdk.Response, error)
+}
+
+func (s stubOHGTransport) Do(_ context.Context, req *sdk.Request) (*sdk.Response, error) {
+	return s.fn(req)
+}
+
+func TestPublicationListCategoryListAndCategoriesDefaultLanding(t *testing.T) {
+	var seenGender []string
+	webSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/node/publication/list":
+			if r.URL.Query().Get("page_index") == "1" {
+				_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"total_count":3,"publication_list":[{"book_id":"6982529841564224528","book_name":"末页出版书","author":"作者丙","book_type":"社会现实","thumb_url":"http://p6-novel.byteimg.com/c.jpg"}]}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"total_count":3,"publication_list":[{"book_id":"6982529841564224526","book_name":"我在精神病院学斩神","author":"三九音域","book_type":"都市脑洞","thumb_url":"https://p3-reading-sign.fqnovelpic.com/a.jpg"},{"book_id":"7237477741191236660","book_name":"以夏天的名义","author":"折枝桂w","book_type":"青春校园","thumb_url":"http://p6-novel.byteimg.com/b.jpg"}]}}`))
+		case "/api/rank/recommend/list":
+			_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"total":9,"list":[{"bookId":"7080092010052324352","bookName":"特工易冷","author":"骁骑校","category":"都市日常","thumbUri":"https://p9-novel-sign.byteimg.com/r.jpg"}]}}`))
+		case "/api/author/book/category_list/v0/":
+			seenGender = append(seenGender, r.URL.Query().Get("gender"))
+			_, _ = w.Write([]byte(`{"code":0,"data":[{"category_id":1141,"label":"主分类","name":"西方奇幻"},{"category_id":1141,"label":"主分类","name":"西方奇幻"},{"category_id":68,"label":"主题","name":"末世"},{"category_id":1140,"label":"主分类","name":"东方仙侠"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer webSrv.Close()
+
+	var frontCatID, landingCatID, landingGender string
+	ohgTr := stubOHGTransport{fn: func(req *sdk.Request) (*sdk.Response, error) {
+		u, _ := url.Parse(req.URL)
+		switch u.Path {
+		case "/service/2/device_register/":
+			return &sdk.Response{StatusCode: 200, Body: []byte(`{"new_user":1,"device_id_str":"7100000000000001","install_id_str":"7100000000000002"}`)}, nil
+		case "/reading/bookapi/new_category/front/v1/":
+			frontCatID = u.Query().Get("category_id")
+			return &sdk.Response{StatusCode: 200, Body: []byte(`{"code":0,"message":"SUCCESS","data":{"category_tab_config":{"tab_type_list":[8,1,0],"tab_name_list":["全部","男生","女生"],"default_tab":8}}}`)}, nil
+		case "/reading/bookapi/new_category/landing/v1/":
+			landingCatID = u.Query().Get("category_id")
+			landingGender = u.Query().Get("query_gender")
+			return &sdk.Response{StatusCode: 200, Body: []byte(`{"code":0,"message":"SUCCESS","data":{"offset":10,"has_more":true,"category":{"id":1,"name":"都市","description":""},"rule":{"book_status":[{"name":"全部","value":"2"},{"name":"完结","value":"0"}]},"book_info":[{"book_id":"7087519624329169951","book_name":"都市修仙测试","author":"作者A","category":"都市修真","word_number":"500000","thumb_url":"https://p3-reading-sign.fqnovelpic.com/d.jpg"}]}}`)}, nil
+		default:
+			return &sdk.Response{StatusCode: 404, Body: []byte(`{}`)}, nil
+		}
+	}}
+
+	cfg := DefaultConfig(t.TempDir())
+	cfg.WebBaseURL = webSrv.URL
+	cfg.HTTPClient = webSrv.Client()
+	cfg.OHGTransport = ohgTr
+	cfg.QPS = 100
+	cfg.Burst = 100
+	svc, err := NewService(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	pub0, err := svc.PublicationList(context.Background(), 0, 2)
+	if err != nil {
+		t.Fatalf("PublicationList(0) failed: %v", err)
+	}
+	if len(pub0.Items) != 2 || pub0.Items[0].Title != "我在精神病院学斩神" || pub0.Items[0].Category != "都市脑洞" || !pub0.HasMore || pub0.NextOffset != 1 {
+		t.Fatalf("unexpected pub page 0: %+v", pub0)
+	}
+	pub1, err := svc.PublicationList(context.Background(), 1, 2)
+	if err != nil {
+		t.Fatalf("PublicationList(1) failed: %v", err)
+	}
+	if len(pub1.Items) != 1 || pub1.HasMore || pub1.NextOffset != 2 {
+		t.Fatalf("unexpected pub page 1: %+v", pub1)
+	}
+
+	rec, err := svc.RecommendList(context.Background(), 1, 0)
+	if err != nil {
+		t.Fatalf("RecommendList failed: %v", err)
+	}
+	if len(rec.Items) != 1 || rec.Items[0].Title != "特工易冷" || !rec.HasMore {
+		t.Fatalf("unexpected RecommendList: %+v", rec)
+	}
+
+	catsAll, err := svc.CategoryList(context.Background(), "8")
+	if err != nil {
+		t.Fatalf("CategoryList(8) failed: %v", err)
+	}
+	if len(catsAll) != 2 || catsAll[0].Value != "1141" || catsAll[0].Name != "西方奇幻" || catsAll[1].Value != "1140" {
+		t.Fatalf("unexpected CategoryList(8): %+v", catsAll)
+	}
+	if _, err := svc.CategoryList(context.Background(), "1"); err != nil {
+		t.Fatalf("CategoryList(1) failed: %v", err)
+	}
+	if len(seenGender) != 2 || seenGender[0] != "" || seenGender[1] != "1" {
+		t.Fatalf("unexpected gender queries: %v", seenGender)
+	}
+
+	pg, err := svc.Categories(context.Background(), "")
+	if err != nil {
+		t.Fatalf("Categories(\"\") failed: %v", err)
+	}
+	if frontCatID != defaultNovelCategoryID || landingCatID != defaultNovelCategoryID || landingGender != "" {
+		t.Fatalf("unexpected OHG calls: front=%q landing=%q gender=%q", frontCatID, landingCatID, landingGender)
+	}
+	if len(pg.Tabs) != 3 || ResolveDefaultCategoryTab(pg.Tabs, pg.DefaultTab) != "8" {
+		t.Fatalf("unexpected tabs: %+v default=%d", pg.Tabs, pg.DefaultTab)
+	}
+	if len(pg.Filters) != 1 || len(pg.Items) != 1 || pg.Items[0].Title != "都市修仙测试" || !pg.HasMore || pg.NextOffset != 10 {
+		t.Fatalf("unexpected merged CategoryPage: %+v", pg)
+	}
+}

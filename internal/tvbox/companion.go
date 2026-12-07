@@ -133,7 +133,8 @@ const LoopbackRelaySegment = "_loopback"
 // the engine handed out names that machine, not this one (#298). It is nil
 // for any other URL, or with a local or loopback engine.
 func (m *companion) relayURL(u *url.URL) *url.URL {
-	if u == nil || u.Scheme != "http" || !isLoopbackHost(u.Hostname()) {
+	port, ok := loopbackPort(u)
+	if !ok {
 		return nil
 	}
 	m.mu.Lock()
@@ -142,10 +143,6 @@ func (m *companion) relayURL(u *url.URL) *url.URL {
 	b, err := url.Parse(base)
 	if base == "" || err != nil || isLoopbackHost(b.Hostname()) {
 		return nil
-	}
-	port := u.Port()
-	if port == "" {
-		port = "80"
 	}
 	rel := LoopbackRelaySegment + "/" + port + u.EscapedPath()
 	if u.RawQuery != "" {
@@ -156,6 +153,27 @@ func (m *companion) relayURL(u *url.URL) *url.URL {
 		return nil
 	}
 	return out
+}
+
+// LoopbackPort is the port of raw, a loopback http URL: an address a site or
+// engine handed out for a service on the machine the engine runs on. ok is
+// false for any other URL.
+func LoopbackPort(raw string) (port string, ok bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", false
+	}
+	return loopbackPort(u)
+}
+
+func loopbackPort(u *url.URL) (string, bool) {
+	if u == nil || u.Scheme != "http" || !isLoopbackHost(u.Hostname()) {
+		return "", false
+	}
+	if p := u.Port(); p != "" {
+		return p, true
+	}
+	return "80", true
 }
 
 // companionReady reports whether type-3 sites can run: an engine is installed
@@ -854,10 +872,16 @@ func spiderError(site Site, method string, rep spiderReply) error {
 		msg += "（" + d + "）"
 	}
 	if rep.Stage == "interaction" {
-		return fmt.Errorf("tvbox: %s 需要先完成交互操作（如扫码登录或网页验证）：%s", site.Name, msg)
+		return interactionError{fmt.Errorf("tvbox: %s 需要先完成交互操作（如扫码登录或网页验证）：%s", site.Name, msg)}
 	}
 	return fmt.Errorf("tvbox: %s 的 T3 爬虫 %s 失败：%s", site.Name, method, msg)
 }
+
+// interactionError is a spider that gave up waiting for the user: a QR code
+// to scan or a page to verify, which the engine's /ui/events shows.
+type interactionError struct{ error }
+
+func (interactionError) Is(target error) bool { return target == ErrNeedInteraction }
 
 func (c *Client) cancelSpider(base, rpcID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), companionCancelWait)

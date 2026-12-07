@@ -14,7 +14,28 @@ import (
 	"time"
 )
 
-const maxCacheLimitMB = math.MaxInt64 >> 20
+const (
+	maxCacheLimitMB        = math.MaxInt64 >> 20
+	defaultNovelCategoryID = "1"
+)
+
+// ResolveDefaultCategoryTab picks the tab option matching defaultTab by value
+// first (openhongguo returns tab values like 8), falling back to slice index.
+func ResolveDefaultCategoryTab(tabs []FilterOption, defaultTab int) string {
+	if len(tabs) == 0 {
+		return ""
+	}
+	want := strconv.Itoa(defaultTab)
+	for _, t := range tabs {
+		if t.Value == want {
+			return t.Value
+		}
+	}
+	if defaultTab >= 0 && defaultTab < len(tabs) {
+		return tabs[defaultTab].Value
+	}
+	return tabs[0].Value
+}
 
 func cacheLimitMBToBytes(mb int) (int64, error) {
 	if mb < 0 || int64(mb) > maxCacheLimitMB {
@@ -273,18 +294,52 @@ func (s *Service) RankRows(ctx context.Context, cellID string, offset int) (*Ran
 	return s.ohg.RankRows(ctx, cellID, offset)
 }
 
-// Categories fetches novel category metadata and default rows via openhongguo.
+// CategoryList queries Fanqie's top-level novel categories (/api/author/book/category_list/v0/).
+func (s *Service) CategoryList(ctx context.Context, gender string) ([]FilterOption, error) {
+	return s.web.CategoryList(ctx, gender)
+}
+
+// Categories fetches novel category tabs and default landing rows via openhongguo.
+// An empty categoryID defaults to defaultNovelCategoryID ("1", 都市).
 func (s *Service) Categories(ctx context.Context, categoryID string) (*CategoryPage, error) {
 	if s.ohg == nil {
 		return nil, ErrUnavailable
 	}
-	return s.ohg.Categories(ctx, categoryID)
+	categoryID = strings.TrimSpace(categoryID)
+	if categoryID == "" {
+		categoryID = defaultNovelCategoryID
+	}
+	front, err := s.ohg.Categories(ctx, categoryID)
+	if err != nil {
+		return nil, err
+	}
+	if front.CategoryID == "" {
+		front.CategoryID = categoryID
+	}
+	if len(front.Items) == 0 && len(front.Filters) == 0 {
+		tab := ResolveDefaultCategoryTab(front.Tabs, front.DefaultTab)
+		landing, lerr := s.ohg.CategoryLanding(ctx, categoryID, tab, nil, "")
+		if lerr != nil {
+			return nil, lerr
+		}
+		landing.Tabs = front.Tabs
+		landing.DefaultTab = front.DefaultTab
+		if landing.CategoryID == "" {
+			landing.CategoryID = categoryID
+		}
+		return landing, nil
+	}
+	return front, nil
 }
 
 // CategoryLanding queries a filtered novel category page via openhongguo.
 func (s *Service) CategoryLanding(ctx context.Context, categoryID, tab string, filters map[string]string, cursor string) (*CategoryPage, error) {
 	if s.ohg == nil {
 		return nil, ErrUnavailable
+	}
+	categoryID = strings.TrimSpace(categoryID)
+	if categoryID == "" {
+		categoryID = defaultNovelCategoryID
 	}
 	return s.ohg.CategoryLanding(ctx, categoryID, tab, filters, cursor)
 }

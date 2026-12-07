@@ -39,6 +39,6 @@ tool github.com/egoist/mygo/cmd/mygo
 replace github.com/beilunyang/openhongguo => github.com/margbug01/openhongguo v0.4.2-0.20261203031615-37a904767800
 
 // Keep the fork: it adds mygoAndroid.cookies(url) which upstream mygo
-// (even at v0.11.2-0.20261206153009) does not have, and internal/app/web.go
+// (even at v0.11.2-0.20261207) does not have, and internal/app/web.go
 // login polling depends on it. Revisit when upstream ships cookies support.
 replace github.com/egoist/mygo => github.com/baggioyfan/mygo v0.11.2-0.20261205052657-55d0e8671242

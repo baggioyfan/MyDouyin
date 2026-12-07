@@ -867,6 +867,9 @@ func (a *app) biliLiveHeaderBar(c *ui.Context, b *biliApp, lp *biliLivePlayer) {
 			})
 		})
 
+		if iconButton(c.Key("blive-share"), iconShare, 16, pal.muted, "复制直播间链接").Clicked() { // #309
+			a.biliCopy(fmt.Sprintf("https://live.bilibili.com/%d", lp.room.RoomID), "已复制直播间链接")
+		}
 		a.biliLiveFollowButton(c, b, lp)
 		if !lp.drawerOpen {
 			sb := ui.ButtonBase(c.Key("blive-open-chat")).Height(30).PaddingX(10).Radius(6).Center().FocusRing(false).Label(tl("展开互动"))

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -26,11 +27,35 @@ import (
 const (
 	fqSidecarTokenKey     = "fanqie-sidecar-token"
 	fqWebLoginDomain      = "fanqienovel.com"
-	fqWebLoginURL         = "https://fanqienovel.com/"
+	fqWebLoginPath        = "/main/writer/login"
+	fqWebLoginURL         = "https://" + fqWebLoginDomain + fqWebLoginPath
 	fqWebPollInterval     = 2 * time.Second
 	fqSidecarTestTimeout  = 10 * time.Second
 	fqMaxShelfFileBytes   = 8 << 20
 	fqMaxSourcesFileBytes = 4 << 20
+
+	fqWebLoginLayoutScript = `(() => {
+	const host = location.hostname.toLowerCase();
+	if (host !== "fanqienovel.com" && host !== "www.fanqienovel.com") return;
+	const apply = () => {
+		if (!document.head || document.getElementById("mygo-fq-login-style")) return;
+		const style = document.createElement("style");
+		style.id = "mygo-fq-login-style";
+		style.textContent = [
+			".writer-login{overflow:auto!important}",
+			".writer-login .muye-header{position:absolute!important}",
+			".writer-login .muye-header-content{width:100%!important;padding:0 20px!important;margin:0 auto!important;box-sizing:border-box!important}",
+			".writer-login__content{min-height:100%!important;height:auto!important;box-sizing:border-box!important;padding:64px 12px 20px!important;justify-content:center!important}",
+			".writer-login__content__form{margin:auto!important;max-width:100%!important}"
+		].join("");
+		document.head.appendChild(style);
+	};
+	if (document.readyState === "loading") {
+		document.addEventListener("DOMContentLoaded", apply, { once: true });
+	} else {
+		apply();
+	}
+})();`
 )
 
 var (
@@ -638,7 +663,7 @@ func (a *app) fqOpenWebLogin() {
 	au.webStatus = "正在准备番茄小说官网登录页…"
 	v, err := a.win.NewWebView(mygo.WebViewOptions{
 		URL:             "about:blank",
-		Page:            mygo.PageOptions{UserAgentSuffix: safariUA},
+		Page:            mygo.PageOptions{UserAgentSuffix: safariUA, PreloadScript: fqWebLoginLayoutScript},
 		BackgroundColor: onOff(pal.dark, "#1b1c23", "#ffffff"),
 	})
 	if err != nil {
@@ -664,6 +689,13 @@ func (a *app) fqOpenWebLogin() {
 			}
 		})
 	}
+	p.OnDidFinishLoad(func() {
+		post(func() {
+			if !p.IsLoading() {
+				go fqSelectOfficialQRTab(ctx, p)
+			}
+		})
+	})
 	p.OnDidFailLoad(func(e *mygo.LoadError) {
 		if e == nil || e.URL == "about:blank" {
 			return
@@ -698,7 +730,7 @@ func (a *app) fqOpenWebLogin() {
 		ready := make(chan struct{})
 		post(func() {
 			au.webPhase = fqWebWaiting
-			au.webStatus = "请在官网页面扫码或登录，完成后将自动导入或点击下方按钮"
+			au.webStatus = "请在官网页面扫码或登录，完成后将自动导入或点击右侧按钮"
 			_ = p.LoadURL(fqWebLoginURL)
 			close(ready)
 		})
@@ -771,6 +803,51 @@ func (a *app) fqOpenWebLogin() {
 			})
 		}
 	}()
+}
+
+func fqIsOfficialLoginURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != fqWebLoginDomain && host != "www."+fqWebLoginDomain {
+		return false
+	}
+	return u.Path == fqWebLoginPath || strings.HasPrefix(u.Path, fqWebLoginPath+"/")
+}
+
+func fqSelectOfficialQRTab(ctx context.Context, p *mygo.Page) {
+	if ctx.Err() != nil || !fqIsOfficialLoginURL(p.URL()) {
+		return
+	}
+	evalCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, _ = p.EvalContext(evalCtx, `(() => {
+const host = location.hostname.toLowerCase();
+if (host !== "fanqienovel.com" && host !== "www.fanqienovel.com") return;
+if (location.pathname !== "/main/writer/login" && !location.pathname.startsWith("/main/writer/login/")) return;
+if (window.__mygoFanqieQRSelected || window.__mygoFanqieQRWatching) return;
+window.__mygoFanqieQRWatching = true;
+const cancel = () => { window.__mygoFanqieQRSelected = true; window.__mygoFanqieQRWatching = false; };
+document.addEventListener("pointerdown", (e) => {
+	if (e.target && e.target.closest && e.target.closest("#slogin-pc-login-form")) cancel();
+}, { capture: true, once: true });
+let tries = 0;
+const tick = () => {
+	if (window.__mygoFanqieQRSelected) return;
+	const tab = Array.from(document.querySelectorAll(".slogin-pc-form-header__title__tab"))
+		.find((el) => el.textContent && el.textContent.trim() === "扫码登录");
+	if (tab) {
+		cancel();
+		tab.click();
+		return;
+	}
+	if (++tries < 15) setTimeout(tick, 200);
+	else window.__mygoFanqieQRWatching = false;
+};
+tick();
+})();`)
 }
 
 func (a *app) fqOnWebLoginSuccess(st fq.AuthStatus) {
