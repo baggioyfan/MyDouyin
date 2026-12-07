@@ -624,6 +624,85 @@ func (a *app) mobilePlayAdopt(gen int, surf mobileSurface, err error) {
 	a.redraw()
 }
 
+// mobilePlaySeasonAdvance is 多季连播 (#189): an episode that ends on its
+// season's last one goes on to the next season's first episode, as the
+// desktop's player does, and never back to an earlier season or round again.
+// The seasons are usually read for the 选集 sheet; a play that never opened
+// it reads them here, once, and the next ended frame finds the season in
+// them. The ended episode stays put when the setting is off, the read is
+// still coming, the next season is not online yet, or this was the last one.
+func (a *app) mobilePlaySeasonAdvance() {
+	mobPlay.mu.Lock()
+	series, seasons, eps, ep := mobPlay.series, mobPlay.seasons, mobPlay.eps, mobPlay.ep
+	forID, busy := mobPlay.seasonFor, mobPlay.advancing || mobPlay.seasonBusy
+	mobPlay.mu.Unlock()
+	if a.hgNextSeasonOff || busy || series == nil || ep+1 < len(eps) {
+		return
+	}
+	if len(seasons) == 0 || forID != series.ID {
+		mobPlay.mu.Lock()
+		if mobPlay.seasonBusy {
+			mobPlay.mu.Unlock()
+			return
+		}
+		mobPlay.seasonBusy = true
+		s := *series
+		mobPlay.mu.Unlock()
+		log.Printf("mobPlay season advance: reading seasons of %s", s.ID)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			list, _ := a.mobileHGSeasons(ctx, s)
+			mobPlay.mu.Lock()
+			if mobPlay.series != nil && mobPlay.series.ID == s.ID {
+				mobPlay.seasons, mobPlay.seasonFor = list, s.ID
+			}
+			mobPlay.seasonBusy = false
+			mobPlay.mu.Unlock()
+			a.redraw()
+		}()
+		return
+	}
+	sn, _, ok := hgNextSeason(seasons, series.ID)
+	if !ok || sn.IsUpcoming() {
+		return // the last season, or a next one not online yet: stay put
+	}
+	s := hg.Series{
+		ID:            sn.SeriesID,
+		Title:         hgFirstNonEmpty(sn.Title, series.Title),
+		CoverURL:      hgFirstNonEmpty(sn.CoverURL, series.CoverURL),
+		EpisodeCount:  sn.EpisodeCount,
+		ReleaseStatus: sn.ReleaseStatus,
+		StatusText:    sn.StatusText,
+	}
+	mobPlay.mu.Lock()
+	mobPlay.advancing = true
+	mobPlay.mu.Unlock()
+	log.Printf("mobPlay season advance: %s -> %s", series.ID, s.ID)
+	a.mobilePlayLineSwitch(func(ctx context.Context) (*mobilePlayable, error) {
+		list, err := a.mobileHGEpisodes(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		if len(list) == 0 {
+			return nil, fmt.Errorf("下一季还没有可播的剧集")
+		}
+		// The next season plays from its first episode, not from where the
+		// history of that season left off, as the desktop's does.
+		return a.mobileHGPlayable(s, list, 0)(ctx)
+	}, s.Title, "")
+}
+
+// mobilePlayWatchWhole is 看完整 (#251): the feed's playback stops on the
+// drama playing and its 详情 opens in its place, to watch from any episode;
+// back from there comes back to the feed on the same drama.
+func (a *app) mobilePlayWatchWhole(s hg.Series) {
+	a.mobilePlayClose()
+	open := s
+	mob.detail = &open
+	a.redraw()
+}
+
 // mobPlayNext is the episode 连播 would go on to, or -1 when there is none or
 // it was turned off.
 func mobPlayNext() int {
@@ -804,6 +883,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 	lines, sites, altNext := mobPlay.lines, mobPlay.sites, mobPlay.altNext
 	sheet := mobPlay.qualOpen || mobPlay.rateOpen
 	cover := mobPlay.cover
+	series := mobPlay.series
 	mobPlay.mu.Unlock()
 
 	// A playing video keeps its title and bar for a moment and then gets out of
@@ -834,7 +914,8 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 
 	// 连播: an episode that ends goes on to the next, as the source's own app
 	// does, unless it was turned off. The flag keeps the build that lands while
-	// the next one resolves from opening it again.
+	// the next one resolves from opening it again. A season's last one goes on
+	// to the next season's first, the way the desktop player does (#189).
 	if surf != nil && surf.ended() {
 		if next := mobPlayNext(); next >= 0 {
 			mobPlay.mu.Lock()
@@ -843,6 +924,8 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			mobPlay.mu.Unlock()
 			log.Printf("mobPlay auto-next: %d", next+1)
 			go play()
+		} else {
+			a.mobilePlaySeasonAdvance()
 		}
 	}
 
@@ -931,6 +1014,19 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 							})
 						}
 					})
+					// 看完整: a drama playing out of the feed leaves it for its
+					// own page, where any episode plays. 红果 is the only
+					// source whose playback carries its series along.
+					if series != nil {
+						ui.Row(c.Key("mob-play-whole")).Height(mobS(30)).Radius(mobS(15)).
+							Background(ui.RGBA(255, 255, 255, 0.22)).Padding(0, mobS(12)).
+							AlignItems(ui.Center).OnClick(func() {
+							log.Printf("mobPlay watch whole: %s", series.ID)
+							a.mobilePlayWatchWhole(*series)
+						}).Children(func() {
+							ui.Text(c, "看完整").FontSize(mobS(12)).FontWeight(600).TextColor(white)
+						})
+					}
 					// The chrome over the video is the title and the way out. The
 					// switches -- 选集, 横竖屏 -- are keys on the foot's line,
 					// where a thumb already is; a top row put them out of reach

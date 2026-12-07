@@ -200,6 +200,9 @@ func (a *app) mobileAccountPage(c *ui.Context) {
 		// 观看历史 sits above the account: it is every source's own page, and
 		// it reads whether the account is signed in or not.
 		mobileAction(c, "观看历史", false, func() { a.mobileHistoryOpen() })
+		if a.mode == modeDouyin {
+			a.mobileSkipAdsRow(c)
+		}
 		a.mobileSyncSection(c)
 		if au.open == nil {
 			ui.Text(c, au.note).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(4)
@@ -228,6 +231,27 @@ func (a *app) mobileAccountPage(c *ui.Context) {
 			au.open()
 			a.redraw()
 		})
+	})
+}
+
+// mobileSkipAdsRow is the phone's one playback setting: the 推荐 feed drops
+// Douyin's ads the way the desktop's setting does (default off, kept in the
+// same settings.json). Turning it on reloads the feed, so ads already pulled
+// are gone at once.
+func (a *app) mobileSkipAdsRow(c *ui.Context) {
+	ui.Row(c.Key("mob-skip-ads")).Height(mobS(48)).Radius(mobS(12)).
+		Background(pal.raised).Padding(0, mobS(14)).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "跳过广告带货").FontSize(mobS(14)).FontWeight(600).TextColor(pal.strong)
+		ui.Box(c.Key("mob-skip-ads-gap")).Grow(1)
+		on := a.skipAds
+		if ui.Switch(c.Key("mob-skip-ads-sw"), &on).Label("跳过广告带货开关").Changed() {
+			a.skipAds = on
+			a.saveSettings()
+			if on {
+				mobDY.feed.reset()
+			}
+			a.redraw()
+		}
 	})
 }
 

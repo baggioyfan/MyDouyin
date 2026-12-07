@@ -101,8 +101,13 @@ func (a *app) mobileDYFeed(c *ui.Context) {
 			a.redraw()
 		})
 		return
-	case len(items) == 0:
+	case len(items) == 0 && !loaded:
 		a.mobileLoading(c, "正在加载推荐…")
+		return
+	case len(items) == 0:
+		// The pages came back, and what they held the feed drops: ads, with
+		// 跳过广告带货 on. Say so instead of spinning the loader forever.
+		a.mobilePlaceholder(c, "接连几批都是广告带货", "已停止拉取。关掉「我的」里的跳过广告带货，或退出推荐再进来可恢复")
 		return
 	}
 	if idx := a.mobileStreamFeed(c, items, im, &mobDY.pager, &mobFeed{
@@ -122,7 +127,30 @@ func (a *app) mobileDYFeedPage(ctx context.Context, cursor string) ([]mobileItem
 	if err != nil {
 		return nil, "", false, err
 	}
+	// 跳过广告带货: the recommend feed is the only list that hides ads (an
+	// author's page, a search and a video opened by itself show what they
+	// are), the same scope the desktop setting keeps.
+	if a.skipAds {
+		vids = mobileDYDropAds(vids)
+		if len(vids) == 0 {
+			// The whole batch was ads: stop the growth here rather than
+			// pulling again right away.
+			return nil, "", false, nil
+		}
+	}
 	return a.mobileDYItems(vids), "next", true, nil
+}
+
+// mobileDYDropAds takes Douyin's own ads (is_ads: 千川's 带货 promotions and
+// the rest) out of a recommend batch.
+func mobileDYDropAds(vids []dy.Video) []dy.Video {
+	kept := vids[:0]
+	for _, v := range vids {
+		if !v.Ad {
+			kept = append(kept, v)
+		}
+	}
+	return kept
 }
 
 // mobileDYList is 精选, 短剧, 关注 and 朋友: the lists the desktop reads through
