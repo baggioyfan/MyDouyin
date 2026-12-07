@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,23 @@ type mobFQReadPage struct {
 	dirOpen             bool
 	dirFrom             int
 	scroll              ui.ScrollState
+
+	// Paragraph-level progress, the desktop reader's own measures: the page
+	// rides in the same shelf entry the desktop keeps, so the two resume at
+	// each other's paragraph. paraY is each paragraph's content-space Y as
+	// the frame measured it, -1 unknown; pending is the spot a same-chapter
+	// reopen restores to before anything else saves over it.
+	paraY        []float32
+	paraMeasured bool
+	prevScrollY  float32
+	pendingPara         int
+	pendingRestoreRatio float64
+	pendingTries        int
+	lastObservedY  float32
+	lastMoveAt     time.Time
+	dirtyProgress  bool
+	lastSavedPara  int
+	lastSavedRatio float64
 }
 
 // mobileFQRoot is 番茄's root pages: the shelf, the mall and the shared 我的.
@@ -561,30 +579,44 @@ func (a *app) mobileFQLoadChapter(r *mobFQReadPage) {
 			if mobFQRead != r || itemID != r.itemID {
 				return
 			}
-			r.loading = ""
-			if err != nil {
-				r.err = err.Error()
-			} else {
-				r.content = ch
-				r.scroll = ui.ScrollState{}
-				if ch != nil {
-					if r.title == "" {
-						r.title = ch.BookName
-					}
-					r.author = fqFirstNonEmpty(r.author, ch.Author)
-					if _, ok := svc.GetShelfItem(r.sourceID, r.bookID); !ok {
-						_, _ = svc.AddToShelf(fq.ShelfItem{
-							BookID:   r.bookID,
-							SourceID: r.sourceID,
-							Title:    fqFirstNonEmpty(r.title, ch.BookName, "未命名"),
-							Author:   fqFirstNonEmpty(r.author, ch.Author),
-							CoverURL: r.covr,
-						})
-					}
-					go a.fqRecordReadProgress(r.sourceID, r.bookID, ch.ItemID, ch.Title, max(1, ch.Order), 0, 0)
+		r.loading = ""
+		if err != nil {
+			r.err = err.Error()
+		} else {
+			r.content = ch
+			r.scroll = ui.ScrollState{}
+			r.paraY, r.paraMeasured, r.prevScrollY = nil, false, 0
+			r.dirtyProgress, r.lastObservedY, r.lastMoveAt = false, 0, time.Time{}
+			r.pendingPara, r.pendingRestoreRatio, r.pendingTries = -1, -1, 0
+			if ch != nil {
+				if r.title == "" {
+					r.title = ch.BookName
 				}
+				r.author = fqFirstNonEmpty(r.author, ch.Author)
+				if _, ok := svc.GetShelfItem(r.sourceID, r.bookID); !ok {
+					_, _ = svc.AddToShelf(fq.ShelfItem{
+						BookID:   r.bookID,
+						SourceID: r.sourceID,
+						Title:    fqFirstNonEmpty(r.title, ch.BookName, "未命名"),
+						Author:   fqFirstNonEmpty(r.author, ch.Author),
+						CoverURL: r.covr,
+					})
+				}
+				// A reopen of the chapter the shelf is already on restores the
+				// saved paragraph -- the spot the desktop reader keeps in the
+				// same entry. The chapter's first record carries that spot too,
+				// so a quick leave never writes the page back to its top.
+				initPara, initRatio := 0, 0.0
+				if saved, ok := svc.GetShelfItem(r.sourceID, r.bookID); ok {
+					if p, rt := mobileFQArmResume(r, saved, ch.ItemID); p > 0 || rt > 0 {
+						initPara = min(p, max(0, len(ch.Paragraphs)-1))
+						initRatio = rt
+					}
+				}
+				go a.fqRecordReadProgress(r.sourceID, r.bookID, ch.ItemID, ch.Title, max(1, ch.Order), initPara, initRatio)
 			}
-			a.redraw()
+		}
+		a.redraw()
 		})
 	}()
 }
@@ -595,6 +627,7 @@ func (a *app) mobileFQStep(delta int) {
 	if r == nil {
 		return
 	}
+	a.mobileFQCheckpoint(r)
 	next := r.cur + delta
 	if next < 0 || next >= len(r.chapters) || len(r.chapters) == 0 {
 		return
@@ -602,6 +635,79 @@ func (a *app) mobileFQStep(delta int) {
 	r.cur = next
 	a.mobileFQReadOpenAt(r, r.chapters[next].ItemID)
 	a.redraw()
+}
+
+// mobileFQArmResume points a reopen of the chapter the shelf sits at at its
+// saved paragraph; a fresh chapter leaves the reader alone. It returns the
+// spot so the chapter's first record can carry it too.
+func mobileFQArmResume(r *mobFQReadPage, saved fq.ShelfItem, itemID string) (para int, ratio float64) {
+	if saved.LastItemID != itemID || (saved.ParagraphIndex <= 0 && saved.ScrollOffset <= 0) {
+		return 0, 0
+	}
+	r.pendingPara = max(0, saved.ParagraphIndex)
+	r.pendingRestoreRatio = fqClampRatio(saved.ScrollOffset)
+	return r.pendingPara, r.pendingRestoreRatio
+}
+
+// mobileFQCheckpoint persists the reader's spot the way the desktop's
+// fqReaderCheckpoint does: paragraph index and scroll ratio into the same
+// shelf entry, so the phone and the desktop resume at each other's
+// paragraph. Silent until the page moved or the spot drifted; a restore
+// under way is never saved over.
+func (a *app) mobileFQCheckpoint(r *mobFQReadPage) {
+	if r == nil || r.content == nil || r.err != "" || a.fq == nil || a.fq.svc == nil || !a.fqRecordHistoryEnabled() {
+		return
+	}
+	if r.pendingPara >= 0 || r.pendingRestoreRatio >= 0 {
+		return
+	}
+	paraIdx, ratio := r.currentParagraphIndex(), r.currentScrollRatio()
+	if !r.dirtyProgress && paraIdx == r.lastSavedPara && math.Abs(ratio-r.lastSavedRatio) < 0.005 {
+		return
+	}
+	a.fqRecordReadProgress(r.sourceID, r.bookID, r.itemID, r.content.Title, max(1, r.content.Order), paraIdx, ratio)
+	r.lastSavedPara, r.lastSavedRatio = paraIdx, ratio
+	r.dirtyProgress = false
+}
+
+// currentScrollRatio is how far into the chapter the page sits, 0..1.
+func (r *mobFQReadPage) currentScrollRatio() float64 {
+	if r.scroll.MaxY <= 0.5 {
+		return 0
+	}
+	return fqClampRatio(float64(r.scroll.Y) / float64(r.scroll.MaxY))
+}
+
+// currentParagraphIndex is the paragraph at the page's top: the measured
+// paragraph Ys when they are in, else the scroll ratio's share of the
+// chapter, the way the desktop's reader falls back.
+func (r *mobFQReadPage) currentParagraphIndex() int {
+	if r.content == nil || len(r.content.Paragraphs) == 0 {
+		return 0
+	}
+	n := len(r.content.Paragraphs)
+	if r.paraMeasured && len(r.paraY) == n {
+		probe := r.scroll.Y + mobS(24)
+		best := -1
+		for i, y := range r.paraY {
+			if y < 0 {
+				continue
+			}
+			if y <= probe {
+				best = i
+			} else if best >= 0 {
+				break
+			}
+		}
+		if best >= 0 {
+			return best
+		}
+	}
+	if r.scroll.MaxY <= 0.5 {
+		return 0
+	}
+	idx := int(math.Round(r.currentScrollRatio() * float64(n-1)))
+	return max(0, min(n-1, idx))
 }
 
 // mobileFQView draws the reader over the book page: a paper page, the chapter
@@ -614,6 +720,67 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 	dim := ui.RGBA(0x8A, 0x86, 0x7E, 1)
 	line := ui.RGBA(0, 0, 0, 0.08)
 	ui.Column(c.Key("mob-fq-read")).Width(mob.w).Grow(1).Background(paper).Children(func() {
+		// A pending restore applies once the scroll has laid out: the saved
+		// ratio first, the measured paragraph's Y when the frame has one, and
+		// the paragraph's share of the chapter as the last resort -- the same
+		// order the desktop's reader falls back in. One frame more may pass
+		// before the measurements land.
+		if r.content != nil && !r.dirOpen && (r.pendingPara >= 0 || r.pendingRestoreRatio >= 0) {
+			if r.scroll.MaxY > 0.5 {
+				if r.pendingRestoreRatio < 0 && r.pendingPara > 0 && !r.paraMeasured && r.pendingTries < 2 {
+					r.pendingTries++
+					c.AnimationFrame()
+				} else {
+					var target float32
+					switch {
+					case r.pendingRestoreRatio > 0:
+						target = float32(r.pendingRestoreRatio) * r.scroll.MaxY
+					case r.pendingPara >= 0 && r.paraMeasured && r.pendingPara < len(r.paraY) && r.paraY[r.pendingPara] >= 0:
+						target = r.paraY[r.pendingPara] - mobS(20)
+					case r.pendingPara > 0 && len(r.content.Paragraphs) > 1:
+						target = float32(r.pendingPara) / float32(len(r.content.Paragraphs)-1) * r.scroll.MaxY
+					}
+					r.scroll.Y = max(float32(0), min(r.scroll.MaxY, target))
+					r.lastObservedY = r.scroll.Y
+					r.dirtyProgress = false
+					r.pendingPara, r.pendingRestoreRatio, r.pendingTries = -1, -1, 0
+				}
+			} else {
+				// Not laid out yet, or a chapter that fits one screen: the
+				// page has nowhere to go, so the spot is the top.
+				r.pendingTries++
+				if r.pendingTries < 3 {
+					c.AnimationFrame()
+				} else {
+					r.scroll.Y = 0
+					r.lastObservedY = 0
+					r.dirtyProgress = false
+					r.pendingPara, r.pendingRestoreRatio, r.pendingTries = -1, -1, 0
+				}
+			}
+		}
+		// The desktop's debounced checkpoint: note that the page moved, and
+		// once the finger rests, save the spot -- paragraph and ratio -- into
+		// the shelf entry the desktop reads back.
+		if r.content != nil && r.err == "" && !r.dirOpen && r.pendingPara < 0 && r.pendingRestoreRatio < 0 {
+			now := c.Now()
+			if now.IsZero() {
+				now = time.Now()
+			}
+			if math.Abs(float64(r.scroll.Y-r.lastObservedY)) > 1 {
+				r.lastObservedY = r.scroll.Y
+				r.lastMoveAt = now
+				r.dirtyProgress = true
+			}
+			if r.dirtyProgress {
+				elapsed := now.Sub(r.lastMoveAt)
+				if elapsed >= fqProgressDebounce {
+					a.mobileFQCheckpoint(r)
+				} else {
+					c.After(fqProgressDebounce - elapsed)
+				}
+			}
+		}
 		// The chapter's own line, the back mark floating at its left.
 		ui.Row(c).Width(mob.w).Height(mobS(46)).Padding(0, mobS(44)).
 			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -634,8 +801,14 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 				a.mobileFQDirSheet(c, r, ink, dim)
 			})
 		} else {
-			ui.Scroll(c.Key("mob-fq-read-body")).Width(mob.w).Grow(1).TrackScroll(&r.scroll).
-				Padding(mobS(8), mobS(22), mobS(30), mobS(22)).Gap(mobS(14)).Children(func() {
+			sc := ui.Scroll(c.Key("mob-fq-read-body")).Width(mob.w).Grow(1).TrackScroll(&r.scroll).
+				Padding(mobS(8), mobS(22), mobS(30), mobS(22)).Gap(mobS(14))
+			var scrollTop float32
+			hasTop := false
+			if sb := sc.Bounds(); sb.H > 0 {
+				scrollTop, hasTop = sb.Y, true
+			}
+			sc.Children(func() {
 				switch {
 				case r.err != "":
 					ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(8)).Children(func() {
@@ -652,13 +825,35 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 						ui.Text(c, "正在加载本章…").FontSize(mobS(13)).TextColor(dim)
 					})
 				default:
+					// The paragraphs, measured as they draw: their content-space
+					// Y is what a checkpoint and a restore locate a paragraph by,
+					// the desktop reader's own measure.
+					n := len(r.content.Paragraphs)
+					if len(r.paraY) != n {
+						r.paraY = make([]float32, n)
+						for i := range r.paraY {
+							r.paraY[i] = -1
+						}
+						r.paraMeasured = false
+					}
+					measured := false
 					for i, p := range r.content.Paragraphs {
 						if strings.TrimSpace(p) == "" {
 							continue
 						}
-						ui.Text(c.Key("mob-fq-p-"+strconv.Itoa(i)), p).FontSize(mobS(r.font)).
+						t := ui.Text(c.Key("mob-fq-p-"+strconv.Itoa(i)), p).FontSize(mobS(r.font)).
 							TextColor(ink)
+						if hasTop {
+							if pb := t.Bounds(); pb.H > 0 {
+								r.paraY[i] = pb.Y - scrollTop + r.prevScrollY
+								measured = true
+							}
+						}
 					}
+					if measured {
+						r.paraMeasured = true
+					}
+					r.prevScrollY = r.scroll.Y
 				}
 			})
 		}

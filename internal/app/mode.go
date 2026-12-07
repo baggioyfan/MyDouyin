@@ -619,6 +619,7 @@ func (a *app) fqSuspend() {
 		a.fqReaderCheckpoint()
 		a.fq.img.clear()
 	}
+	a.mobileFQCheckpoint(mobFQRead)
 	a.dropPicture(modeFanqie)
 }
 

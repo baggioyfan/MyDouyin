@@ -430,8 +430,10 @@ func (a *app) mobilePop(c *ui.Context) {
 	case mobPlay.open:
 		a.mobilePlayClose()
 	case mobFQRead != nil:
-		// The reader closes over the book page: the spot it read is saved per
-		// chapter, so there is nothing to checkpoint here.
+		// The reader closes over the book page: the spot it read -- paragraph
+		// and scroll ratio -- lands in the shelf first, where the desktop's
+		// reader picks it up.
+		a.mobileFQCheckpoint(mobFQRead)
 		mobFQRead = nil
 	case mobFQBook != nil:
 		mobFQBook = nil

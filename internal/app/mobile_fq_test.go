@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -200,5 +202,96 @@ func TestMobileFQShelfEmptyPinsItsWords(t *testing.T) {
 	tt := fqDraw(a, func(c *ui.Context) { a.mobileFQRoot(c, "shelf") }, 414, 800)
 	if !mobileTextHas(tt, "书架还是空的") {
 		t.Fatalf("an empty shelf does not say so: %v", tt.Texts())
+	}
+}
+
+// mobFQTestParas is a chapter body of twenty distinct paragraphs.
+func mobFQTestParas(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("第%d段：夜色落下来，他抬起手，路灯把影子拉得很长，一直伸到街的尽头。", i+1)
+	}
+	return out
+}
+
+// TestMobileFQArmResumeAndCheckpoint pins the paragraph-accurate spot the
+// reader keeps: a reopen of the chapter the shelf sits on arms the pending
+// restore, and a checkpoint writes paragraph index and scroll ratio into the
+// same shelf entry the desktop reader reads back.
+func TestMobileFQArmResumeAndCheckpoint(t *testing.T) {
+	resetMobileFQ(t)
+	a := fqTestApp()
+	if _, notReady := a.mobileFQSvc(); notReady != "" {
+		t.Fatalf("service not ready: %s", notReady)
+	}
+	svc := a.fq.svc
+
+	// A reopen of the saved chapter arms the restore; a fresh chapter does not.
+	r := &mobFQReadPage{sourceID: fq.BuiltinSourceID, bookID: "b1"}
+	if p, rt := mobileFQArmResume(r, fq.ShelfItem{LastItemID: "c2", ParagraphIndex: 5, ScrollOffset: 0.63}, "c1"); p != 0 || rt != 0 {
+		t.Fatalf("another chapter's spot armed the reader: %d/%v", p, rt)
+	}
+	if p, rt := mobileFQArmResume(r, fq.ShelfItem{LastItemID: "c1", ParagraphIndex: 5, ScrollOffset: 0.63}, "c1"); p != 5 || rt != 0.63 ||
+		r.pendingPara != 5 || r.pendingRestoreRatio != 0.63 {
+		t.Fatalf("arm = %d/%v, pending %d/%v", p, rt, r.pendingPara, r.pendingRestoreRatio)
+	}
+
+	// The checkpoint writes the paragraph the page sits at.
+	r.itemID = "c1"
+	r.content = &fq.ChapterContent{ItemID: "c1", Title: "第一章", Order: 1, Paragraphs: mobFQTestParas(20)}
+	r.paraY = make([]float32, 20)
+	for i := range r.paraY {
+		r.paraY[i] = float32(i) * 100
+	}
+	r.paraMeasured = true
+	r.scroll = ui.ScrollState{Y: 450, MaxY: 2000}
+	r.dirtyProgress = true
+	r.pendingPara, r.pendingRestoreRatio = -1, -1
+	a.mobileFQCheckpoint(r)
+	saved, ok := svc.GetShelfItem(fq.BuiltinSourceID, "b1")
+	if !ok {
+		t.Fatal("the checkpoint wrote no shelf entry")
+	}
+	if saved.LastItemID != "c1" || saved.ParagraphIndex != 4 {
+		t.Fatalf("saved spot = %s para %d, want c1 para 4", saved.LastItemID, saved.ParagraphIndex)
+	}
+	if math.Abs(saved.ScrollOffset-0.225) > 0.001 {
+		t.Fatalf("saved ratio = %v, want 0.225", saved.ScrollOffset)
+	}
+}
+
+// TestMobileFQReaderRestoresPendingOnFrame pins the restore: a reader opened
+// on the chapter the shelf sits at lands on the saved paragraph once the
+// frame has laid the page out, and the pending spot is spent.
+func TestMobileFQReaderRestoresPendingOnFrame(t *testing.T) {
+	resetMobileFQ(t)
+	a := fqTestApp()
+	if _, notReady := a.mobileFQSvc(); notReady != "" {
+		t.Fatalf("service not ready: %s", notReady)
+	}
+	_, _ = a.fq.svc.SetProgress(fq.ShelfItem{
+		BookID: "b1", SourceID: fq.BuiltinSourceID,
+		LastItemID: "c1", LastTitle: "第一章", LastOrder: 1,
+		ParagraphIndex: 10, ScrollOffset: 0,
+	})
+	r := &mobFQReadPage{
+		sourceID: fq.BuiltinSourceID, bookID: "b1", itemID: "c1",
+		title: "书名", font: mobFQReadDef,
+		content: &fq.ChapterContent{ItemID: "c1", Title: "第一章", Order: 1, Paragraphs: mobFQTestParas(30)},
+	}
+	mobFQRead = r
+	mobileFQArmResume(r, fq.ShelfItem{LastItemID: "c1", ParagraphIndex: 10, ScrollOffset: 0}, "c1")
+	if r.pendingPara != 10 {
+		t.Fatalf("pending = %d, want 10", r.pendingPara)
+	}
+
+	for i := 0; i < 8 && r.pendingPara >= 0; i++ {
+		fqDraw(a, func(c *ui.Context) { a.mobileFQReadView(c) }, 414, 800)
+	}
+	if r.pendingPara >= 0 {
+		t.Fatal("the pending restore was never spent")
+	}
+	if r.scroll.Y <= 0 {
+		t.Fatalf("the page never moved: Y=%v MaxY=%v measured=%v", r.scroll.Y, r.scroll.MaxY, r.paraMeasured)
 	}
 }

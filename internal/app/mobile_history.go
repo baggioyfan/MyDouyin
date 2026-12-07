@@ -52,6 +52,9 @@ func (p *mobHistPage) snapshot() (loading bool, items []mobileItem) {
 // the frame: the local log answers at once, the sources' server histories get
 // the desktop panel's twelve seconds to join.
 func (a *app) mobileHistoryOpen() {
+	// The desktop's panel checkpoints the active reader first; the phone's
+	// 番茄 reader rides the same shelf entry, so its spot saves too.
+	a.mobileFQCheckpoint(mobFQRead)
 	p := &mobHistPage{loading: true}
 	mobHist = p
 	a.redraw()
