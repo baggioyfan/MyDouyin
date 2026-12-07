@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -568,5 +569,67 @@ func TestForgetIgnoresUnchangedCheckpointUntilProgressChanges(t *testing.T) {
 	}
 	if vis := l.Visible([]Item{{Source: YouTube, ID: "yt1", WatchedAt: at(10)}}); len(vis) != 1 {
 		t.Fatalf("tombstone should clear after progress advances: %+v", vis)
+	}
+}
+
+func TestSyncExportImportRoundTrip(t *testing.T) {
+	a, _ := OpenLog("")
+	a.Record(Item{Source: Douyin, ID: "v1", Title: "视频", WatchedAt: at(3)})
+	a.RecordSearch("老地方", Douyin)
+
+	data, err := a.Export()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The other device starts empty and merges.
+	b, _ := OpenLog("")
+	n, err := b.ImportMerge(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("merged %d entries, want 2", n)
+	}
+	if len(b.Recent(0)) != 1 || b.Recent(0)[0].ID != "v1" {
+		t.Fatalf("timeline did not travel: %v", b.Recent(0))
+	}
+	if len(b.Searches(0)) != 1 || b.Searches(0)[0].Text != "老地方" {
+		t.Fatalf("search did not travel: %v", b.Searches(0))
+	}
+
+	// Merging again changes nothing, and a newer play on either side wins.
+	b.Record(Item{Source: Douyin, ID: "v1", Title: "视频", Progress: 5 * time.Minute, WatchedAt: at(9)})
+	data, _ = b.Export()
+	if _, err := a.ImportMerge(data); err != nil {
+		t.Fatal(err)
+	}
+	got := a.Recent(0)[0]
+	if got.Progress != 5*time.Minute || !got.WatchedAt.Equal(at(9)) {
+		t.Fatalf("LWW broke: progress %v watchedAt %v", got.Progress, got.WatchedAt)
+	}
+}
+
+func TestImportMergeSearchesNewestWinsCaseless(t *testing.T) {
+	l, _ := OpenLog("")
+	l.RecordSearch("红豆", Douyin)
+	// The other device searched the same word at a newer time, plus a word
+	// of its own.
+	now := time.Now()
+	payload, err := json.Marshal(syncPayload{Version: 1, Searches: []Query{
+		{Text: "剧集", Source: Bili, At: now.Add(1 * time.Hour)},
+		{Text: "红豆", Source: Bili, At: now.Add(2 * time.Hour)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ImportMerge(payload); err != nil {
+		t.Fatal(err)
+	}
+	got := l.Searches(0)
+	if len(got) != 2 {
+		t.Fatalf("want two distinct words, got %d: %v", len(got), got)
+	}
+	if got[0].Text != "红豆" || !got[0].At.After(now) {
+		t.Fatalf("newest time should win for the same word: %+v", got[0])
 	}
 }

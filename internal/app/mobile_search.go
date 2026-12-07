@@ -98,6 +98,9 @@ func (a *app) mobileSearchRun() {
 		a.redraw()
 		return
 	}
+	// Whatever the source, a search lands in the log and owes the folder a
+	// round; the debounced queue folds bursts into one.
+	a.mobileSyncQueue()
 	if mobSearch.mode == modeTVBox {
 		a.mobileTVSearchStart(q)
 		a.redraw()

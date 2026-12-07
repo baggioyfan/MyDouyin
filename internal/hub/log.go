@@ -415,3 +415,80 @@ func writeAtomic(path string, data []byte) error {
 	}
 	return os.Rename(tmp, path)
 }
+
+// syncPayload is what one device hands another through the cloud folder: its
+// timeline and recent searches, as this log stores them. Cleared and hidden
+// stay home -- those are one device's own view, not facts to share.
+type syncPayload struct {
+	Version  int     `json:"version"`
+	Watched  []Item  `json:"watched,omitempty"`
+	Searches []Query `json:"searches,omitempty"`
+}
+
+// Export is this device's timeline and searches as a sync payload.
+func (l *Log) Export() ([]byte, error) {
+	if l == nil {
+		return nil, errors.New("还没有历史记录")
+	}
+	l.mu.Lock()
+	items := make([]Item, 0, len(l.watched))
+	for _, it := range l.watched {
+		items = append(items, it)
+	}
+	searches := make([]Query, len(l.searches))
+	copy(searches, l.searches)
+	l.mu.Unlock()
+	return json.Marshal(syncPayload{Version: 1, Watched: items, Searches: searches})
+}
+
+// ImportMerge merges another device's payload. Each watch keeps its latest
+// play -- RecordBatch is LWW by WatchedAt, so replaying a sync changes
+// nothing -- and each search its latest time.
+func (l *Log) ImportMerge(data []byte) (int, error) {
+	var p syncPayload
+	if err := json.Unmarshal(data, &p); err != nil || p.Version < 1 {
+		return 0, errors.New("不是 MyDouyin 的同步数据")
+	}
+	n := len(p.Watched) + len(p.Searches)
+	if len(p.Watched) > 0 {
+		l.RecordBatch(p.Watched)
+	}
+	if len(p.Searches) > 0 {
+		l.recordQueries(p.Searches)
+	}
+	return n, nil
+}
+
+// recordQueries folds qs into the searches: one entry per word no matter the
+// casing, the latest time winning, newest first, capped like the rest.
+func (l *Log) recordQueries(qs []Query) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	best := make(map[string]Query, len(l.searches)+len(qs))
+	for _, q := range l.searches {
+		best[strings.ToLower(q.Text)] = q
+	}
+	for _, q := range qs {
+		q.Text = strings.TrimSpace(q.Text)
+		if q.Text == "" {
+			continue
+		}
+		key := strings.ToLower(q.Text)
+		old, ok := best[key]
+		// A word the payload knows but dates not at all never beats the
+		// dated one this device keeps.
+		if !ok || (!q.At.IsZero() && q.At.After(old.At)) {
+			best[key] = q
+		}
+	}
+	merged := make([]Query, 0, len(best))
+	for _, q := range best {
+		merged = append(merged, q)
+	}
+	sort.SliceStable(merged, func(i, j int) bool { return merged[i].At.After(merged[j].At) })
+	if len(merged) > maxSearches {
+		merged = merged[:maxSearches]
+	}
+	l.searches = merged
+	l.scheduleLocked()
+}
