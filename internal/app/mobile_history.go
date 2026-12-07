@@ -30,9 +30,11 @@ import (
 // the item to the open the source's pages use.
 
 type mobHistPage struct {
-	mu      sync.Mutex
-	items   []mobileItem
-	loading bool
+	mu       sync.Mutex
+	hubItems []hub.Item   // the merged timeline, unfiltered
+	items    []mobileItem // hubItems under filter
+	loading  bool
+	filter   hub.Source // "" lists every source, the chip row sets it
 }
 
 // mobHist is the page on screen, or nil. Like mob and mobPick, it is a package
@@ -56,17 +58,36 @@ func (a *app) mobileHistoryOpen() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		items := a.mobileHistoryItems(a.mobileHistoryNow(ctx))
+		hubItems := a.mobileHistoryNow(ctx)
 		a.post(func() {
 			if mobHist != p { // the page was left while this was in flight
 				return
 			}
 			p.mu.Lock()
-			p.items, p.loading = items, false
+			p.hubItems, p.loading = hubItems, false
 			p.mu.Unlock()
+			a.mobileHistoryApply(p)
 			a.redraw()
 		})
 	}()
+}
+
+// mobileHistoryApply re-lays the page's grid under its filter, the way the
+// desktop's hubTimeline keeps only the chosen chip's source. Filter and
+// load both land on the main thread, so hubItems reads without the lock.
+func (a *app) mobileHistoryApply(p *mobHistPage) {
+	shown := p.hubItems
+	if p.filter != "" {
+		shown = make([]hub.Item, 0, len(p.hubItems))
+		for _, it := range p.hubItems {
+			if it.Source == p.filter {
+				shown = append(shown, it)
+			}
+		}
+	}
+	p.mu.Lock()
+	p.items = a.mobileHistoryItems(shown)
+	p.mu.Unlock()
 }
 
 // mobileHistoryNow is the desktop's hubHistoryNow, with the sources whose
@@ -251,6 +272,39 @@ func (a *app) mobileHistoryPlayShort(src hub.Source, id string) func() {
 	}
 }
 
+// mobileHistoryFilters is the desktop panel's chip row on the phone's
+// horizontal scroll: 全部 and each source the timeline mentions, in hub
+// order, spelled the way the phone's own words spell them. A tap narrows
+// the grid to that source.
+func (a *app) mobileHistoryFilters(c *ui.Context, items []hub.Item) {
+	seen := map[hub.Source]bool{}
+	for _, it := range items {
+		seen[it.Source] = true
+	}
+	labels := []string{"全部"}
+	srcs := []hub.Source{""}
+	for _, src := range hub.Sources() {
+		if seen[src] {
+			labels = append(labels, mobileHistorySource(src))
+			srcs = append(srcs, src)
+		}
+	}
+	if len(labels) == 1 {
+		return
+	}
+	active := 0
+	for i, src := range srcs {
+		if src == mobHist.filter {
+			active = i
+		}
+	}
+	a.mobilePillRow(c, "mob-hist-src", labels, active, func(i int) {
+		mobHist.filter = srcs[i]
+		a.mobileHistoryApply(mobHist)
+		a.redraw()
+	})
+}
+
 // mobileHistoryView is the page itself: the grid over the frame, the back mark
 // floating over it, as a detail page is.
 func (a *app) mobileHistoryView(c *ui.Context) {
@@ -266,6 +320,7 @@ func (a *app) mobileHistoryView(c *ui.Context) {
 			case len(items) == 0:
 				a.mobilePlaceholder(c, "还没有观看记录", "看过的视频和剧集会出现在这里")
 			default:
+				a.mobileHistoryFilters(c, mobHist.hubItems)
 				mobileGrid(c, items, im, nil, mobCovers34)
 			}
 		})
