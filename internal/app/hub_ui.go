@@ -64,6 +64,8 @@ func modeHubSource(m appMode) hub.Source {
 		return hub.Renren
 	case modeTVBox:
 		return hub.TVBox
+	case modeFanqie:
+		return hub.Fanqie
 	}
 	return hub.Douyin
 }
@@ -250,6 +252,10 @@ func (a *app) hubCheckpointActive() {
 		if a.tv != nil && a.tv.player != nil && !a.tv.player.paused {
 			a.tvCheckpoint(true)
 		}
+	case modeFanqie:
+		if top := a.fq.top(); top != nil && top.kind == fqPageReader {
+			a.fqReaderCheckpoint()
+		}
 	}
 }
 
@@ -416,6 +422,10 @@ func (a *app) hubImages(src hub.Source) *images {
 		if a.tv != nil {
 			return a.tv.img
 		}
+	case hub.Fanqie:
+		if a.fq != nil {
+			return a.fq.img
+		}
 	}
 	return a.img
 }
@@ -472,6 +482,8 @@ func (a *app) hubOpenItem(it hub.Item) {
 		a.switchMode(modeRenren)
 	case hub.TVBox:
 		a.switchMode(modeTVBox)
+	case hub.Fanqie:
+		a.switchMode(modeFanqie)
 	default:
 		a.switchMode(modeDouyin)
 		if it.Live || a.c == nil {
@@ -505,6 +517,8 @@ func (a *app) hubResume(it hub.Item) {
 		a.rrOpenDramaAt(rr.Drama{ID: it.ID, Title: it.Title, CoverURL: it.Cover}, epSID, it.Episode, it.Progress)
 	case hub.TVBox:
 		a.tvHubOpen(it)
+	case hub.Fanqie:
+		a.fqHubOpen(it)
 	}
 }
 
@@ -532,6 +546,9 @@ func (a *app) hubOpenNative(src hub.Source, q string) {
 	case hub.TVBox:
 		a.switchMode(modeTVBox)
 		a.tvSearch(q)
+	case hub.Fanqie:
+		a.switchMode(modeFanqie)
+		a.fqSearch(q)
 	default:
 		a.switchMode(modeDouyin)
 		a.query = q
@@ -921,7 +938,7 @@ const (
 )
 
 func hubPortrait(src hub.Source) bool {
-	return src == hub.Douyin || src == hub.TikTok || src == hub.Hongguo || src == hub.Renren || src == hub.TVBox
+	return src == hub.Douyin || src == hub.TikTok || src == hub.Hongguo || src == hub.Renren || src == hub.TVBox || src == hub.Fanqie
 }
 
 func hubSourceColor(src hub.Source) ui.Color {
@@ -938,6 +955,8 @@ func hubSourceColor(src hub.Source) ui.Color {
 		return renrenAccent
 	case hub.TVBox:
 		return tvboxAccent
+	case hub.Fanqie:
+		return fanqieAccent
 	}
 	return douyinAccent
 }
@@ -1022,19 +1041,21 @@ func (a *app) hubThumb(c *ui.Context, it hub.Item) {
 				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
 			}
 		}
-		if it.Live {
-			liveBadge(c)
-		} else if it.Duration > 0 {
-			ui.Row(c).Absolute().Bottom(6).Right(6).Height(17).PaddingX(5).Radius(5).
-				AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.6)).Children(func() {
-				ui.Text(c, tl(clock(it.Duration))).FontSize(10.5).TextColor(ui.RGBA(255, 255, 255, 0.92))
-			})
-		}
-		if it.Progress > 0 && it.Duration > 0 && !it.Live {
-			frac := min(1, float32(it.Progress)/float32(it.Duration))
-			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(3).Background(ui.RGBA(255, 255, 255, 0.3)).Children(func() {
-				ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(hubThumbW * frac).Background(hubSourceColor(it.Source))
-			})
+		if it.Source != hub.Fanqie {
+			if it.Live {
+				liveBadge(c)
+			} else if it.Duration > 0 {
+				ui.Row(c).Absolute().Bottom(6).Right(6).Height(17).PaddingX(5).Radius(5).
+					AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.6)).Children(func() {
+					ui.Text(c, tl(clock(it.Duration))).FontSize(10.5).TextColor(ui.RGBA(255, 255, 255, 0.92))
+				})
+			}
+			if it.Progress > 0 && it.Duration > 0 && !it.Live {
+				frac := min(1, float32(it.Progress)/float32(it.Duration))
+				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(3).Background(ui.RGBA(255, 255, 255, 0.3)).Children(func() {
+					ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(hubThumbW * frac).Background(hubSourceColor(it.Source))
+				})
+			}
 		}
 	})
 }
@@ -1058,13 +1079,20 @@ func hubItemSub(it hub.Item) string {
 		parts = append(parts, s)
 	}
 	if it.Episode > 0 {
-		parts = append(parts, fmt.Sprintf("第 %d 集", it.Episode))
+		if it.Source == hub.Fanqie {
+			parts = append(parts, fmt.Sprintf("第 %d 章", it.Episode))
+		} else {
+			parts = append(parts, fmt.Sprintf("第 %d 集", it.Episode))
+		}
 	}
 	return strings.Join(parts, " · ")
 }
 
 // hubProgressText says how far an entry was watched, as B站's history does.
 func hubProgressText(it hub.Item) string {
+	if it.Source == hub.Fanqie {
+		return ""
+	}
 	switch {
 	case it.Live:
 		return "直播"

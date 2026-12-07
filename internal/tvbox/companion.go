@@ -123,6 +123,41 @@ func (c *Client) companion() *companion {
 	return c.comp
 }
 
+// LoopbackRelaySegment is where an external engine on another machine relays
+// its loopback URLs: <engine>/_loopback/<port>/<path>. It matches
+// companion.LoopbackSegment, the paired desktop's side.
+const LoopbackRelaySegment = "_loopback"
+
+// relayURL is where to send a request for u, a loopback http URL, when the
+// configured external engine runs on another machine: there a loopback URL
+// the engine handed out names that machine, not this one (#298). It is nil
+// for any other URL, or with a local or loopback engine.
+func (m *companion) relayURL(u *url.URL) *url.URL {
+	if u == nil || u.Scheme != "http" || !isLoopbackHost(u.Hostname()) {
+		return nil
+	}
+	m.mu.Lock()
+	base := m.externalURL
+	m.mu.Unlock()
+	b, err := url.Parse(base)
+	if base == "" || err != nil || isLoopbackHost(b.Hostname()) {
+		return nil
+	}
+	port := u.Port()
+	if port == "" {
+		port = "80"
+	}
+	rel := LoopbackRelaySegment + "/" + port + u.EscapedPath()
+	if u.RawQuery != "" {
+		rel += "?" + u.RawQuery
+	}
+	out, err := url.Parse(strings.TrimRight(base, "/") + "/" + rel)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
 // companionReady reports whether type-3 sites can run: an engine is installed
 // and either an external server or a local Java runtime is available.
 func (c *Client) companionReady() bool {

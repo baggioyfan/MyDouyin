@@ -989,10 +989,14 @@ func (a *app) biliReportProgress(bp *biliPlayer, pos time.Duration, force bool) 
 
 	bp.lastReportWall = now
 	bp.lastReportSec = sec
+	w := bili.WatchProgress{AID: aid, CID: cid, Progress: pos, Duration: bp.duration()}
+	if ep, ok := bp.currentPGCEpisode(); ok && bp.pgc.SeasonID > 0 {
+		w.SeasonID, w.EPID, w.Kind = bp.pgc.SeasonID, ep.EPID, bp.pgc.Kind
+	}
 	svc := b.svc
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = svc.ReportProgress(ctx, aid, cid, pos)
+		_ = svc.ReportProgress(ctx, w)
 		cancel()
 	}()
 }
