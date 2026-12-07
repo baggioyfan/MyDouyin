@@ -1,0 +1,770 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"douyin/internal/fq"
+)
+
+// The phone's 番茄 roots. The backend is the same pure-Go fq.Service the
+// desktop reads through, so the phone's pages only hold their own list state
+// and draw -- the reader, the shelf and the mall never share a page stack with
+// the desktop's fqApp, whose stack is bound to its own window.
+//
+// Reading progress goes through the desktop's fqRecordReadProgress, so the
+// shelf, the hub timeline and the desktop's reader all see the phone's reading
+// the way they see the desktop's own.
+
+const (
+	mobFQDirPage = 80   // 目录 rows a page shows
+	mobFQReadDef = 18.0 // the reader's first font size, DIP
+)
+
+var (
+	mobFQ     mobFQState
+	mobFQBook *mobFQBookPage
+	mobFQRead *mobFQReadPage
+)
+
+// mobFQState is 番茄's root pages' state on the phone.
+type mobFQState struct {
+	mall       mobList
+	mallScroll ui.ScrollState
+	shelf      []fq.ShelfItem
+	shelfErr   string
+}
+
+// mobFQBookPage is the book page the phone pushes over its frame.
+type mobFQBookPage struct {
+	sourceID, bookID string
+	title, cover     string
+	detail           *fq.BookDetail
+	inShelf          bool
+	resume           fq.ShelfItem // the shelf entry's reading spot, if any
+	loading, err     string
+	gen              int
+	dirFrom          int // where the 目录's page starts
+}
+
+// mobFQReadPage is the reader the phone pushes over the book page.
+type mobFQReadPage struct {
+	sourceID, bookID    string
+	title, author, covr string
+	chapters            []fq.ChapterMeta
+	cur                 int
+	itemID              string
+	content             *fq.ChapterContent
+	loading, err        string
+	font                float32
+	dirOpen             bool
+	dirFrom             int
+	scroll              ui.ScrollState
+}
+
+// mobileFQRoot is 番茄's root pages: the shelf, the mall and the shared 我的.
+func (a *app) mobileFQRoot(c *ui.Context, key string) {
+	switch key {
+	case "shelf":
+		a.mobileFQShelf(c)
+	case "mall":
+		a.mobileFQMall(c)
+	default:
+		a.mobilePlaceholder(c, "番茄 · "+mobileRootLabel(key), "该根页待接")
+	}
+}
+
+// mobileFQSvc is the service or the word for why there is none.
+func (a *app) mobileFQSvc() (*fq.Service, string) {
+	f := a.ensureFQ()
+	if f == nil || f.svc == nil {
+		return nil, fqFirstNonEmpty(f.err, "番茄小说服务未就绪")
+	}
+	return f.svc, ""
+}
+
+// mobileFQItems maps book summaries to the wall's cells. A book's tap opens
+// its page, as a drama's cell opens its episode list.
+func (a *app) mobileFQItems(books []fq.BookSummary) []mobileItem {
+	out := make([]mobileItem, 0, len(books))
+	for _, b := range books {
+		book := b
+		desc := strings.TrimSpace(book.Abstract)
+		if book.Category != "" {
+			desc = strings.TrimSpace(book.Category + " · " + desc)
+		}
+		out = append(out, mobileItem{
+			key:    "fq-" + fqNormSource(book.SourceID) + "-" + book.BookID,
+			cover:  book.CoverURL,
+			title:  book.Title,
+			desc:   desc,
+			author: book.Author,
+			open:   func() { a.mobileFQOpenBookPage(book.SourceID, book.BookID, book.Title, book.CoverURL) },
+		})
+	}
+	return out
+}
+
+// mobileFQMall is 书城: the recommendation's wall of covers, 换一批 for another
+// run. The recommendation has no end to walk to, so a chip asks for the next
+// batch instead of a scroll that never stops asking.
+func (a *app) mobileFQMall(c *ui.Context) {
+	loading, errMsg, items, loaded, more, cursor := mobFQ.mall.snapshot()
+	if !loaded && !loading && errMsg == "" {
+		mobileFetch(a, &mobFQ.mall, "", a.mobileFQMallPage)
+	}
+	switch {
+	case errMsg != "":
+		a.mobileError(c, errMsg, func() {
+			mobFQ.mall.reset()
+			a.redraw()
+		})
+		return
+	case len(items) == 0:
+		a.mobileLoading(c, "正在加载书城…")
+		return
+	}
+	ui.Column(c.Key("mob-fq-mall")).Width(mob.w).Grow(1).Children(func() {
+		mobileGrid(c, items, a.mobileImages(), &mobFQ.mallScroll, mobCovers34)
+		if loading {
+			ui.Row(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(c, "正在加载…").FontSize(mobS(12)).TextColor(pal.muted)
+			})
+			return
+		}
+		if more && cursor != "" {
+			ui.Row(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Padding(0, 0, mobS(14), 0).
+				Children(func() {
+					next := cursor
+					ui.Row(c).Height(mobS(34)).Padding(mobS(16), mobS(10)).Radius(mobS(17)).
+						AlignItems(ui.Center).Background(pal.well).OnClick(func() {
+						mobileFetchReplacing(a, &mobFQ.mall, next, a.mobileFQMallPage)
+						a.redraw()
+					}).Children(func() {
+						ui.Text(c, "换一批").FontSize(mobS(13)).FontWeight(600).TextColor(pal.strong)
+					})
+				})
+		}
+	})
+}
+
+// mobileFQMallPage is one page of the recommendation, offset-carried.
+func (a *app) mobileFQMallPage(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+	svc, notReady := a.mobileFQSvc()
+	if svc == nil {
+		return nil, "", false, fmt.Errorf("%s", notReady)
+	}
+	off := 0
+	if n, err := strconv.Atoi(cursor); err == nil && n > 0 {
+		off = n
+	}
+	p, err := svc.RecommendList(ctx, 20, off)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if p == nil {
+		return nil, "", false, nil
+	}
+	next := ""
+	if p.HasMore && p.NextOffset > off {
+		next = strconv.Itoa(p.NextOffset)
+	}
+	return a.mobileFQItems(p.Items), next, p.HasMore, nil
+}
+
+// mobileFQShelf is 书架: what this device keeps, read fresh from the store
+// each time the page is drawn -- the store is local, so the read is cheap.
+// A book's tap goes straight into its reader at the spot the shelf keeps.
+func (a *app) mobileFQShelf(c *ui.Context) {
+	svc, notReady := a.mobileFQSvc()
+	if svc == nil {
+		a.mobileError(c, notReady, func() { a.redraw() })
+		return
+	}
+	mobFQ.shelf = svc.ListShelf()
+	im := a.mobileImages()
+	if len(mobFQ.shelf) == 0 {
+		ui.Column(c.Key("mob-fq-shelf-empty")).Width(mob.w).Grow(1).
+			AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(10)).Padding(0, mobS(30)).Children(func() {
+			ui.Text(c, "书架还是空的").FontSize(mobS(15)).FontWeight(600).TextColor(pal.strong)
+			ui.Text(c, "去书城找一本书，点开它的页面加进书架；看过的位置会记在这里。").
+				FontSize(mobS(12)).TextColor(pal.muted).TextAlign(ui.Center).MaxLines(3)
+		})
+		return
+	}
+	items := make([]mobileItem, 0, len(mobFQ.shelf))
+	for _, it := range mobFQ.shelf {
+		entry := it
+		desc := "还没开始读"
+		badge := ""
+		if entry.LastTitle != "" {
+			desc = entry.LastTitle
+			badge = "看到第 " + strconv.Itoa(max(1, entry.LastOrder)) + " 章"
+		}
+		items = append(items, mobileItem{
+			key:    "fq-shelf-" + fqNormSource(entry.SourceID) + "-" + entry.BookID,
+			cover:  entry.CoverURL,
+			title:  entry.Title,
+			desc:   desc,
+			badge:  badge,
+			author: entry.Author,
+			open: func() {
+				a.mobileFQRead(entry.SourceID, entry.BookID, entry.LastItemID, entry.Title, entry.CoverURL)
+			},
+		})
+	}
+	mobileGrid(c, items, im, nil, mobCovers34)
+}
+
+// mobileFQOpenBookPage pushes the book page and asks the service for the
+// detail. One book owns one page: opening it again brings the page to front.
+func (a *app) mobileFQOpenBookPage(sourceID, bookID, title, cover string) {
+	bookID = strings.TrimSpace(bookID)
+	if bookID == "" {
+		return
+	}
+	srcID := fqNormSource(sourceID)
+	if mobFQBook != nil && mobFQBook.sourceID == srcID && mobFQBook.bookID == bookID {
+		a.redraw()
+		return
+	}
+	mobFQBook = &mobFQBookPage{
+		sourceID: srcID,
+		bookID:   bookID,
+		title:    strings.TrimSpace(title),
+		cover:    strings.TrimSpace(cover),
+	}
+	a.mobileFQLoadBook()
+	a.redraw()
+}
+
+// mobileFQLoadBook reads the detail and the shelf entry the page shows.
+func (a *app) mobileFQLoadBook() {
+	b := mobFQBook
+	if b == nil {
+		return
+	}
+	svc, notReady := a.mobileFQSvc()
+	if svc == nil {
+		b.loading, b.err = "", notReady
+		return
+	}
+	b.gen++
+	gen := b.gen
+	b.loading = "正在加载…"
+	b.err = ""
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		d, err := svc.BookDetail(ctx, b.sourceID, b.bookID)
+		a.post(func() {
+			if mobFQBook != b || b.gen != gen {
+				return
+			}
+			b.loading = ""
+			if err != nil {
+				b.err = err.Error()
+			} else {
+				b.detail = d
+				if d != nil {
+					if b.title == "" {
+						b.title = d.Title
+					}
+					if b.cover == "" {
+						b.cover = d.CoverURL
+					}
+				}
+				b.inShelf, b.resume = false, fq.ShelfItem{}
+				if it, ok := svc.GetShelfItem(b.sourceID, b.bookID); ok {
+					b.inShelf = it.InShelf
+					b.resume = it
+				}
+			}
+			a.redraw()
+		})
+	}()
+}
+
+// mobileFQToggleShelf adds the book to the shelf or takes it off, as the page's
+// one button says.
+func (a *app) mobileFQToggleShelf() {
+	b := mobFQBook
+	if b == nil || b.detail == nil {
+		return
+	}
+	svc, _ := a.mobileFQSvc()
+	if svc == nil {
+		return
+	}
+	if b.inShelf {
+		_ = svc.RemoveFromShelf(b.sourceID, b.bookID)
+		b.inShelf = false
+	} else {
+		d := b.detail
+		_, _ = svc.AddToShelf(fq.ShelfItem{
+			BookID:   b.bookID,
+			SourceID: b.sourceID,
+			Title:    d.Title,
+			Author:   d.Author,
+			CoverURL: d.CoverURL,
+			Category: fqFirstNonEmpty(d.Category, d.CategoryV2),
+			InShelf:  true,
+		})
+		b.inShelf = true
+	}
+	a.redraw()
+}
+
+// mobileFQView draws the book page: cover, words, the shelf button, the read
+// button at the spot the shelf keeps, and the 目录.
+func (a *app) mobileFQView(c *ui.Context) {
+	b := mobFQBook
+	im := a.mobileImages()
+	ui.Box(c.Key("mob-fq-book")).Width(mob.w).Grow(1).Background(mobInk).Children(func() {
+		ui.Scroll(c.Key("mob-fq-book-scroll")).Grow(1).TrackScroll(nil).
+			Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
+			switch {
+			case b.err != "" && b.detail == nil:
+				a.mobileError(c, b.err, func() { a.mobileFQLoadBook(); a.redraw() })
+				return
+			case b.detail == nil:
+				a.mobileLoading(c, fqFirstNonEmpty(b.loading, "正在加载…"))
+				return
+			}
+			d := b.detail
+			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
+				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(10)).Clip().Background(pal.well).Children(func() {
+					mobileCover(c, d.CoverURL, im)
+				})
+				ui.Column(c).Grow(1).Gap(mobS(6)).Children(func() {
+					ui.Text(c, d.Title).FontSize(mobS(19)).FontWeight(600).TextColor(pal.strong).MaxLines(2)
+					if d.Author != "" {
+						ui.Text(c, d.Author).FontSize(mobS(13)).TextColor(mobRail).MaxLines(1)
+					}
+					meta := make([]string, 0, 3)
+					if c := fqFirstNonEmpty(d.Category, d.CategoryV2); c != "" {
+						meta = append(meta, c)
+					}
+					if d.ChapterCount > 0 {
+						meta = append(meta, strconv.Itoa(d.ChapterCount)+" 章")
+					}
+					if d.WordCount > 0 {
+						meta = append(meta, fqWordCount(d.WordCount))
+					}
+					if len(meta) > 0 {
+						ui.Text(c, strings.Join(meta, " · ")).FontSize(mobS(12)).TextColor(mobDim).MaxLines(1)
+					}
+				})
+			})
+			if abs := strings.TrimSpace(d.Abstract); abs != "" {
+				ui.Text(c, abs).FontSize(mobS(13)).TextColor(mobRail).MaxLines(6)
+			}
+			// The two buttons: the shelf, and the read that starts where the
+			// shelf left off.
+			resumeID := b.resume.LastItemID
+			resumeWord := "开始阅读"
+			if resumeID != "" {
+				resumeWord = "继续阅读"
+				if b.resume.LastTitle != "" {
+					resumeWord = "继续 · " + b.resume.LastTitle
+				}
+			} else if len(d.Chapters) > 0 {
+				resumeID = d.Chapters[0].ItemID
+			}
+			ui.Row(c).Gap(mobS(10)).Children(func() {
+				ui.Row(c).Height(mobS(42)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+					Background(pal.well).OnClick(func() { a.mobileFQToggleShelf() }).Children(func() {
+					ink := pal.strong
+					word := "加入书架"
+					if b.inShelf {
+						ink = pal.accent
+						word = "已在书架 · 移出"
+					}
+					ui.Text(c, word).FontSize(mobS(14)).FontWeight(600).TextColor(ink)
+				})
+				if resumeID != "" {
+					id := resumeID
+					ui.Row(c).Height(mobS(42)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+						Background(pal.accent).OnClick(func() {
+						a.mobileFQRead(b.sourceID, b.bookID, id, b.title, b.cover)
+					}).Children(func() {
+						ui.Text(c, resumeWord).FontSize(mobS(14)).FontWeight(600).TextColor(white).MaxLines(1)
+					})
+				}
+			})
+			// The 目录: a count and a page of chapters, 更多 asks for the next
+			// page -- a long novel's full list is thousands of rows, and a
+			// phone draws them a page at a time.
+			if n := len(d.Chapters); n > 0 {
+				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, "目录 · 共 "+strconv.Itoa(n)+" 章").FontSize(mobS(14)).FontWeight(600).TextColor(pal.strong)
+				})
+				to := min(n, b.dirFrom+mobFQDirPage)
+				for i := b.dirFrom; i < to; i++ {
+					ch := d.Chapters[i]
+					idx := i
+					marked := b.resume.LastItemID == ch.ItemID
+					ink := onOff(ch.Locked, mobDim, mobRail)
+					ui.Row(c.Key("mob-fq-dir-"+strconv.Itoa(idx))).Height(mobS(40)).Padding(mobS(6), mobS(8)).
+						Radius(mobS(8)).AlignItems(ui.Center).Gap(mobS(8)).
+						OnClick(func() {
+							if ch.Locked {
+								return
+							}
+							a.mobileFQRead(b.sourceID, b.bookID, ch.ItemID, b.title, b.cover)
+						}).Children(func() {
+						ui.Text(c, strconv.Itoa(idx+1)).FontSize(mobS(12)).TextColor(mobDim)
+						ui.Text(c, ch.Title).FontSize(mobS(13)).TextColor(ink).Grow(1).MaxLines(1)
+						if marked {
+							ui.Text(c, "读到这里").FontSize(mobS(11)).TextColor(pal.accent)
+						} else if ch.Locked {
+							ui.Text(c, "锁").FontSize(mobS(11)).TextColor(mobDim)
+						}
+					})
+				}
+				if to < n {
+					ui.Row(c).Height(mobS(36)).AlignItems(ui.Center).Justify(ui.Center).Radius(mobS(8)).
+						Background(pal.well).OnClick(func() {
+						b.dirFrom = to
+						a.redraw()
+					}).Children(func() {
+						ui.Text(c, "显示更多（还有 "+strconv.Itoa(n-to)+" 章）").FontSize(mobS(13)).TextColor(mobRail)
+					})
+				}
+			}
+		})
+	})
+}
+
+// mobileFQRead pushes the reader: the book's chapters are read once and held,
+// the chapter asked about loaded, the spot the reader opens at found in the
+// directory the service keeps.
+func (a *app) mobileFQRead(sourceID, bookID, itemID, title, cover string) {
+	bookID = strings.TrimSpace(bookID)
+	if bookID == "" {
+		return
+	}
+	srcID := fqNormSource(sourceID)
+	if mobFQRead != nil && mobFQRead.bookID == bookID && mobFQRead.sourceID == srcID {
+		if itemID != "" && itemID != mobFQRead.itemID {
+			a.mobileFQReadOpenAt(mobFQRead, itemID)
+		}
+		a.redraw()
+		return
+	}
+	r := &mobFQReadPage{
+		sourceID: srcID,
+		bookID:   bookID,
+		title:    strings.TrimSpace(title),
+		covr:     strings.TrimSpace(cover),
+		font:     mobFQReadDef,
+	}
+	mobFQRead = r
+	a.mobileFQLoadChapters(r)
+	a.mobileFQReadOpenAt(r, itemID)
+	a.redraw()
+}
+
+// mobileFQReadOpenAt reads the chapter asked about, or the first when none was
+// named. The reader is r, already the one on top.
+func (a *app) mobileFQReadOpenAt(r *mobFQReadPage, itemID string) {
+	itemID = strings.TrimSpace(itemID)
+	if itemID == "" {
+		if r.content != nil {
+			return
+		}
+		if len(r.chapters) > 0 {
+			itemID = r.chapters[0].ItemID
+		}
+	} else {
+		for i, ch := range r.chapters {
+			if ch.ItemID == itemID {
+				r.cur = i
+				break
+			}
+		}
+	}
+	if itemID == "" || (itemID == r.itemID && r.content != nil) {
+		return
+	}
+	r.itemID = itemID
+	a.mobileFQLoadChapter(r)
+}
+
+// mobileFQLoadChapters reads the book's directory once per reader.
+func (a *app) mobileFQLoadChapters(r *mobFQReadPage) {
+	if len(r.chapters) > 0 || r.loading == "dir" {
+		return
+	}
+	svc, notReady := a.mobileFQSvc()
+	if svc == nil {
+		if r.err == "" {
+			r.err = notReady
+		}
+		return
+	}
+	r.loading = "dir"
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		d, err := svc.Directory(ctx, r.sourceID, r.bookID, false)
+		a.post(func() {
+			if mobFQRead != r {
+				return
+			}
+			r.loading = ""
+			if err != nil {
+				r.err = err.Error()
+			} else if d != nil {
+				r.chapters = d.Chapters
+				// The chapter asked for may live in the directory that just
+				// came: place the reader on it when the first load missed.
+				if r.content == nil {
+					for i, ch := range d.Chapters {
+						if ch.ItemID == r.itemID {
+							r.cur = i
+							break
+						}
+					}
+				}
+			}
+			a.redraw()
+		})
+	}()
+}
+
+// mobileFQLoadChapter reads one chapter's paragraphs and notes the spot: the
+// reading progress is saved per chapter through the desktop's recorder, so the
+// shelf and the hub timeline see the phone's reading too. A book the store has
+// no entry for gets one first -- without it the recorder has no title or
+// cover to carry into the timeline.
+func (a *app) mobileFQLoadChapter(r *mobFQReadPage) {
+	svc, notReady := a.mobileFQSvc()
+	if svc == nil {
+		r.loading, r.err = "", notReady
+		a.redraw()
+		return
+	}
+	r.loading = "chapter"
+	r.err = ""
+	itemID := r.itemID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		ch, err := svc.Chapter(ctx, r.sourceID, r.bookID, itemID, false)
+		a.post(func() {
+			if mobFQRead != r || itemID != r.itemID {
+				return
+			}
+			r.loading = ""
+			if err != nil {
+				r.err = err.Error()
+			} else {
+				r.content = ch
+				r.scroll = ui.ScrollState{}
+				if ch != nil {
+					if r.title == "" {
+						r.title = ch.BookName
+					}
+					r.author = fqFirstNonEmpty(r.author, ch.Author)
+					if _, ok := svc.GetShelfItem(r.sourceID, r.bookID); !ok {
+						_, _ = svc.AddToShelf(fq.ShelfItem{
+							BookID:   r.bookID,
+							SourceID: r.sourceID,
+							Title:    fqFirstNonEmpty(r.title, ch.BookName, "未命名"),
+							Author:   fqFirstNonEmpty(r.author, ch.Author),
+							CoverURL: r.covr,
+						})
+					}
+					go a.fqRecordReadProgress(r.sourceID, r.bookID, ch.ItemID, ch.Title, max(1, ch.Order), 0, 0)
+				}
+			}
+			a.redraw()
+		})
+	}()
+}
+
+// mobileFQStep turns the page: the chapter before or after this one.
+func (a *app) mobileFQStep(delta int) {
+	r := mobFQRead
+	if r == nil {
+		return
+	}
+	next := r.cur + delta
+	if next < 0 || next >= len(r.chapters) || len(r.chapters) == 0 {
+		return
+	}
+	r.cur = next
+	a.mobileFQReadOpenAt(r, r.chapters[next].ItemID)
+	a.redraw()
+}
+
+// mobileFQView draws the reader over the book page: a paper page, the chapter
+// above it, the chapter's paragraphs, and the bar that turns pages, sizes the
+// words and opens the 目录.
+func (a *app) mobileFQReadView(c *ui.Context) {
+	r := mobFQRead
+	paper := ui.RGBA(0xF7, 0xF5, 0xF0, 1)
+	ink := ui.RGBA(0x30, 0x30, 0x30, 1)
+	dim := ui.RGBA(0x8A, 0x86, 0x7E, 1)
+	line := ui.RGBA(0, 0, 0, 0.08)
+	ui.Column(c.Key("mob-fq-read")).Width(mob.w).Grow(1).Background(paper).Children(func() {
+		// The chapter's own line, the back mark floating at its left.
+		ui.Row(c).Width(mob.w).Height(mobS(46)).Padding(0, mobS(44)).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Column(c).AlignItems(ui.Center).Gap(mobS(1)).Children(func() {
+				ui.Text(c, fqFirstNonEmpty(r.title, "番茄小说")).FontSize(mobS(11)).TextColor(dim).MaxLines(1)
+				title := "加载中…"
+				if ch := r.content; ch != nil {
+					title = ch.Title
+				}
+				ui.Text(c, title).FontSize(mobS(13)).FontWeight(600).TextColor(ink).MaxLines(1)
+			})
+		})
+		// The page's middle: the chapter's paragraphs, or the 目录 when it is
+		// open -- the sheet takes the body's slot rather than stacking under
+		// the bar, so one back-ish tap (关闭) returns to the page.
+		if r.dirOpen {
+			ui.Box(c.Key("mob-fq-dir-slot")).Width(mob.w).Grow(1).Children(func() {
+				a.mobileFQDirSheet(c, r, ink, dim)
+			})
+		} else {
+			ui.Scroll(c.Key("mob-fq-read-body")).Width(mob.w).Grow(1).TrackScroll(&r.scroll).
+				Padding(mobS(8), mobS(22), mobS(30), mobS(22)).Gap(mobS(14)).Children(func() {
+				switch {
+				case r.err != "":
+					ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(8)).Children(func() {
+						ui.Text(c, r.err).FontSize(mobS(13)).TextColor(ink).TextAlign(ui.Center).MaxLines(4)
+						ui.Row(c).Height(mobS(34)).Padding(mobS(16), mobS(8)).Radius(mobS(17)).
+							AlignItems(ui.Center).Background(line).OnClick(func() {
+							a.mobileFQLoadChapter(r)
+						}).Children(func() {
+							ui.Text(c, "重试").FontSize(mobS(13)).TextColor(ink)
+						})
+					})
+				case r.content == nil:
+					ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						ui.Text(c, "正在加载本章…").FontSize(mobS(13)).TextColor(dim)
+					})
+				default:
+					for i, p := range r.content.Paragraphs {
+						if strings.TrimSpace(p) == "" {
+							continue
+						}
+						ui.Text(c.Key("mob-fq-p-"+strconv.Itoa(i)), p).FontSize(mobS(r.font)).
+							TextColor(ink)
+					}
+				}
+			})
+		}
+		// The bar: turn the page, open the 目录, size the words.
+		ui.Row(c).Width(mob.w).Height(mobS(50)).Padding(0, mobS(8)).Background(paper).
+			AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Height(mobS(44)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+				OnClick(func() { a.mobileFQStep(-1) }).Children(func() {
+				ui.Text(c, "上一章").FontSize(mobS(13)).TextColor(onOff(r.cur > 0, ink, dim))
+			})
+			ui.Row(c).Height(mobS(44)).Width(mobS(58)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+				OnClick(func() { r.dirOpen = !r.dirOpen; a.redraw() }).Children(func() {
+				ui.Text(c, "目录").FontSize(mobS(13)).TextColor(ink)
+			})
+			ui.Row(c).Height(mobS(44)).Width(mobS(40)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+				OnClick(func() { r.font = max(14, r.font-1); a.redraw() }).Children(func() {
+				ui.Text(c, "A-").FontSize(mobS(13)).TextColor(ink)
+			})
+			ui.Row(c).Height(mobS(44)).Width(mobS(40)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+				OnClick(func() { r.font = min(26, r.font+1); a.redraw() }).Children(func() {
+				ui.Text(c, "A+").FontSize(mobS(13)).TextColor(ink)
+			})
+			ui.Row(c).Height(mobS(44)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+				OnClick(func() { a.mobileFQStep(1) }).Children(func() {
+				ui.Text(c, "下一章").FontSize(mobS(13)).TextColor(onOff(r.cur < len(r.chapters)-1, ink, dim))
+			})
+		})
+	})
+}
+
+// mobileFQDirSheet is the reader's 目录: a page of the chapters, 上一页/下一页
+// under it, and the chapter being read marked.
+func (a *app) mobileFQDirSheet(c *ui.Context, r *mobFQReadPage, ink, dim ui.Color) {
+	n := len(r.chapters)
+	ui.Column(c.Key("mob-fq-dir-body")).Width(mob.w).Grow(1).Padding(mobS(10), mobS(16), mobS(10), mobS(16)).Gap(mobS(8)).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Text(c, "目录"+onOff(n > 0, " · 共 "+strconv.Itoa(n)+" 章", "")).FontSize(mobS(14)).FontWeight(600).TextColor(ink)
+			ui.Row(c).Height(mobS(28)).Padding(mobS(10), mobS(6)).Radius(mobS(14)).Background(ui.RGBA(0, 0, 0, 0.06)).
+				AlignItems(ui.Center).OnClick(func() { r.dirOpen = false; a.redraw() }).Children(func() {
+				ui.Text(c, "关闭").FontSize(mobS(12)).TextColor(dim)
+			})
+		})
+		switch {
+		case n == 0 && r.err != "":
+			ui.Text(c, r.err).FontSize(mobS(12)).TextColor(dim).MaxLines(3)
+		case n == 0:
+			ui.Text(c, "正在加载目录…").FontSize(mobS(12)).TextColor(dim)
+		default:
+			from := min(r.dirFrom, max(0, n-1))
+			to := min(n, from+mobFQDirPage)
+			for i := from; i < to; i++ {
+				ch := r.chapters[i]
+				idx := i
+				on := idx == r.cur
+				ui.Row(c.Key("mob-fq-dir-row-"+strconv.Itoa(idx))).Height(mobS(38)).Padding(mobS(4), mobS(6)).
+					Radius(mobS(8)).AlignItems(ui.Center).Gap(mobS(8)).
+					OnClick(func() {
+						if ch.Locked {
+							return
+						}
+						r.dirOpen = false
+						r.cur = idx
+						a.mobileFQReadOpenAt(r, ch.ItemID)
+						a.redraw()
+					}).Children(func() {
+					ui.Text(c, strconv.Itoa(idx+1)).FontSize(mobS(11)).TextColor(onOff(on, ink, dim))
+					ui.Text(c, ch.Title).FontSize(mobS(13)).TextColor(onOff(on, ink, dim)).Grow(1).MaxLines(1)
+					if ch.Locked {
+						ui.Text(c, "锁").FontSize(mobS(11)).TextColor(dim)
+					}
+				})
+			}
+			ui.Row(c).Height(mobS(40)).Gap(mobS(10)).AlignItems(ui.Center).Children(func() {
+				prev := from > 0
+				ui.Row(c).Height(mobS(36)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+					Background(ui.RGBA(0, 0, 0, 0.06)).OnClick(func() {
+					if prev {
+						r.dirFrom = max(0, from-mobFQDirPage)
+						a.redraw()
+					}
+				}).Children(func() {
+					ui.Text(c, "上一页").FontSize(mobS(13)).TextColor(onOff(prev, ink, dim))
+				})
+				next := to < n
+				ui.Row(c).Height(mobS(36)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+					Background(ui.RGBA(0, 0, 0, 0.06)).OnClick(func() {
+					if next {
+						r.dirFrom = to
+						a.redraw()
+					}
+				}).Children(func() {
+					ui.Text(c, "下一页").FontSize(mobS(13)).TextColor(onOff(next, ink, dim))
+				})
+			})
+		}
+	})
+}
+
+// fqWordCount says a book's size the way a bookstore's card does.
+func fqWordCount(n int64) string {
+	switch {
+	case n >= 100_000_000:
+		return strconv.FormatFloat(float64(n)/100_000_000, 'f', 1, 64) + " 亿字"
+	case n >= 10_000:
+		return strconv.FormatFloat(float64(n)/10_000, 'f', 1, 64) + " 万字"
+	default:
+		return strconv.FormatInt(n, 10) + " 字"
+	}
+}

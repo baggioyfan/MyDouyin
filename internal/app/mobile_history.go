@@ -120,6 +120,8 @@ func mobileHistorySource(src hub.Source) string {
 		return "人人"
 	case hub.TVBox:
 		return "TVBox"
+	case hub.Fanqie:
+		return "番茄"
 	}
 	return "抖音"
 }
@@ -141,7 +143,11 @@ func mobileHistoryMeta(it hub.Item) string {
 // words the 追剧 page and the player's own bar use.
 func mobileHistoryBadge(it hub.Item) string {
 	if it.Episode > 0 {
-		return "看到第 " + strconv.Itoa(it.Episode) + " 集"
+		unit := "集"
+		if it.Source == hub.Fanqie {
+			unit = "章"
+		}
+		return "看到第 " + strconv.Itoa(it.Episode) + " " + unit
 	}
 	if it.Progress > 0 && it.Duration > 0 && !it.Finished() {
 		return "看到 " + mobileClock(it.Progress)
@@ -179,6 +185,19 @@ func (a *app) mobileHistoryTap(it hub.Item) func() {
 		return a.mobileYTOpen(yt.Video{ID: it.ID, Title: it.Title, Author: it.Author, Cover: it.Cover})
 	case hub.Renren:
 		return a.mobileRROpen(rr.Drama{ID: it.ID, Title: it.Title, CoverURL: it.Cover})
+	case hub.Fanqie:
+		// A book opens its page: the reader picks the chapter up from the
+		// spot the shelf keeps, which the timeline's Episode points at too.
+		return func() {
+			sourceID, bookID := fqHubDecodeID(it.ID)
+			if bookID == "" {
+				return
+			}
+			if a.mode != modeFanqie {
+				a.switchMode(modeFanqie)
+			}
+			a.mobileFQOpenBookPage(sourceID, bookID, it.Title, it.Cover)
+		}
 	case hub.TVBox:
 		return func() {
 			t := a.ensureTV()

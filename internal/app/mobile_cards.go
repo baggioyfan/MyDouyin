@@ -635,6 +635,10 @@ func (a *app) mobileImages() *images {
 		if a.tv != nil {
 			return a.tv.img
 		}
+	case modeFanqie:
+		if a.fq != nil {
+			return a.fq.img
+		}
 	}
 	return a.img
 }

@@ -141,6 +141,20 @@ func (a *app) mobileAuthOf(mode appMode) mobileAuth {
 			name: "红果",
 			note: "红果不用账号：这台设备本身就是一个匿名身份，看得见的都能看",
 		}
+	case modeFanqie:
+		note := "未登录：免费章节直接读，登录后可读书架同步和付费章节"
+		if f := a.fq; f != nil && f.svc != nil {
+			if st := f.svc.AuthStatus(); st.Authenticated {
+				note = "已登录" + onOff(st.Expired, "（会话过期，去桌面端重新登录）", "")
+				if st.Nickname != "" {
+					note = "已登录 · " + st.Nickname
+				}
+			}
+		}
+		return mobileAuth{
+			name: "番茄",
+			note: note + "；番茄的网页登录在桌面端的 MyFanqie 里做",
+		}
 	case modeYouTube:
 		return mobileAuth{
 			name: "YouTube",

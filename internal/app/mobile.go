@@ -120,6 +120,11 @@ var mobileSources = []struct {
 		{"live", iconLive, "直播"},
 		{"mine", iconUser, "我的"},
 	}},
+	{modeFanqie, "番茄", []mobileRoot{
+		{"shelf", iconLater, "书架"},
+		{"mall", iconCompass, "书城"},
+		{"me", iconUser, "我的"},
+	}},
 }
 
 // The frame's fixed measures in DIPs: the source row, the bottom bar, and the
@@ -339,6 +344,14 @@ func (a *app) mobileView(c *ui.Context) {
 				a.mobilePlayerPage(c)
 				return
 			}
+			if r := mobFQRead; r != nil {
+				a.mobileFQReadView(c)
+				return
+			}
+			if b := mobFQBook; b != nil {
+				a.mobileFQView(c)
+				return
+			}
 			if s := mob.detail; s != nil {
 				a.mobileDetailPage(c, s)
 				return
@@ -394,7 +407,7 @@ func (a *app) mobileCanPop() bool {
 	if a.mobileLoginOn() || mobPlay.open || mobSearch.open {
 		return true
 	}
-	return mob.detail != nil || mobPick != nil || mobHist != nil || mobUser != nil ||
+	return mobFQRead != nil || mobFQBook != nil || mob.detail != nil || mobPick != nil || mobHist != nil || mobUser != nil ||
 		mob.srcOpen || mob.root != 0
 }
 
@@ -416,6 +429,12 @@ func (a *app) mobilePop(c *ui.Context) {
 		mobPlay.mu.Unlock()
 	case mobPlay.open:
 		a.mobilePlayClose()
+	case mobFQRead != nil:
+		// The reader closes over the book page: the spot it read is saved per
+		// chapter, so there is nothing to checkpoint here.
+		mobFQRead = nil
+	case mobFQBook != nil:
+		mobFQBook = nil
 	case mob.detail != nil:
 		mob.detail = nil
 		a.mobilePickClose()
@@ -546,6 +565,8 @@ func (a *app) mobileBody(c *ui.Context) {
 			a.mobileTTRoot(c, root.key)
 		case modeTVBox:
 			a.mobileTVRoot(c, root.key)
+		case modeFanqie:
+			a.mobileFQRoot(c, root.key)
 		default:
 			a.mobilePlaceholder(c, src.label+" · "+root.label, "待接 "+src.mode.String()+"/"+root.key)
 		}

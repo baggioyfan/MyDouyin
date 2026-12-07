@@ -248,6 +248,28 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 				return nil, "", false, err
 			}
 			return a.mobileRRItems(p.Items), p.NextCursor, p.HasMore, nil
+
+		case modeFanqie:
+			svc, notReady := a.mobileFQSvc()
+			if svc == nil {
+				return nil, "", false, fmt.Errorf("%s", notReady)
+			}
+			off := 0
+			if n, err := strconv.Atoi(cursor); err == nil && n > 0 {
+				off = n
+			}
+			p, err := svc.Search(ctx, q, off, 20)
+			if err != nil {
+				return nil, "", false, err
+			}
+			if p == nil {
+				return nil, "", false, nil
+			}
+			next := ""
+			if p.HasMore && len(p.Items) > 0 {
+				next = strconv.Itoa(off + len(p.Items))
+			}
+			return a.mobileFQItems(p.Items), next, p.HasMore, nil
 		}
 		return nil, "", false, fmt.Errorf("%s 没有搜索", mode.String())
 	}
@@ -258,7 +280,7 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 // at once, which mobileTVSearchStart does.
 func mobileSearchable(mode appMode) bool {
 	switch mode {
-	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren, modeTVBox:
+	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren, modeTVBox, modeFanqie:
 		return true
 	}
 	return false
