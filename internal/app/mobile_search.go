@@ -103,6 +103,12 @@ func (a *app) mobileSearchRun() {
 		a.redraw()
 		return
 	}
+	// Every mobile search lands in the hub's recent-search log -- TVBox
+	// records its own inside mobileTVSearchStart, the rest record here --
+	// so the history the field shows empty is the same one everywhere.
+	if a.hub != nil {
+		a.hub.RecordSearch(q, modeHubSource(mobSearch.mode))
+	}
 	mobileFetch(a, &mobSearch.list, "", a.mobileSearchPage(q))
 	a.redraw()
 }
@@ -313,6 +319,70 @@ func (a *app) mobileSearchView(c *ui.Context) {
 	})
 }
 
+// mobileSearchHistory is what the search page shows while the field is empty:
+// the latest 20 searches, newest first, one row each, shared by every source
+// -- the same log the desktop's 引力场 reads. A tap fills the field and runs
+// the search; the ✕ forgets one word; 清空 forgets them all. With nothing
+// searched yet the page keeps the hint it has always shown.
+func (a *app) mobileSearchHistory(c *ui.Context, source string) {
+	var qs []hub.Query
+	if a.hub != nil {
+		qs = a.hub.Searches(20)
+	}
+	if len(qs) == 0 {
+		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
+			Gap(mobS(8)).Padding(0, 28).Children(func() {
+			ui.Icon(c, iconSearch).Size(mobS(34), mobS(34)).TextColor(mobDim)
+			ui.Text(c, "搜索"+source).FontSize(mobS(15)).FontWeight(600).TextColor(mobRail)
+			ui.Text(c, "输入关键词，结果会按两列铺开，点开就播。").
+				FontSize(mobS(12)).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
+		})
+		return
+	}
+	ui.Column(c).Grow(1).Padding(mobS(12), 0, 0, 0).Gap(0).Children(func() {
+		ui.Row(c.Key("mob-search-hist-head")).Width(mob.w).Height(mobS(30)).
+			Padding(0, 18).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, iconHistory).Size(mobS(13), mobS(13)).TextColor(mobDim)
+			ui.Text(c, "搜索历史").FontSize(mobS(12.5)).FontWeight(600).TextColor(mobDim)
+			ui.Box(c.Key("mob-search-hist-spacer")).Grow(1)
+			ui.Box(c.Key("mob-search-hist-clear")).Height(mobS(26)).Padding(0, 8).
+				Radius(mobS(13)).AlignItems(ui.Center).Justify(ui.Center).
+				OnClick(func() {
+					a.hub.ForgetSearch("")
+					a.redraw()
+				}).Children(func() {
+				ui.Text(c, "清空").FontSize(mobS(11.5)).TextColor(mobDim)
+			})
+		})
+		ui.Scroll(c.Key("mob-search-hist-scroll")).Grow(1).Children(func() {
+			ui.Column(c.Key("mob-search-hist-list")).Width(mob.w).Gap(0).Children(func() {
+				for i, q := range qs {
+					q := q
+					ui.Row(c.Key(fmt.Sprintf("mob-search-hist-%d", i))).Width(mob.w).
+						Height(mobS(42)).Padding(0, 18).Gap(mobS(6)).AlignItems(ui.Center).
+						Children(func() {
+							ui.Box(c.Key("mob-search-hist-word")).Grow(1).Height(mobS(42)).
+								AlignItems(ui.Center).OnClick(func() {
+								mobSearch.query = q.Text
+								a.mobileSearchRun()
+							}).Children(func() {
+								ui.Text(c, q.Text).FontSize(mobS(13.5)).TextColor(mobRail).MaxLines(1)
+							})
+							ui.Box(c.Key("mob-search-hist-drop")).Size(mobS(28), mobS(28)).
+								Radius(mobS(14)).AlignItems(ui.Center).Justify(ui.Center).
+								OnClick(func() {
+									a.hub.ForgetSearch(q.Text)
+									a.redraw()
+								}).Children(func() {
+								ui.Icon(c, iconClose).Size(mobS(11), mobS(11)).TextColor(mobDim)
+							})
+						})
+				}
+			})
+		})
+	})
+}
+
 // mobileTVOpenMerged is what a tap on a poster does. The desktop answers the
 // same tap by picking a copy and playing it -- the one watched before, else
 // the fastest site its probe measured, else the first -- and keeps the rest
@@ -339,13 +409,7 @@ func (a *app) mobileSearchResults(c *ui.Context, source string) {
 	q := strings.TrimSpace(mobSearch.query)
 	switch {
 	case q == "":
-		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-			Gap(mobS(8)).Padding(0, 28).Children(func() {
-			ui.Icon(c, iconSearch).Size(mobS(34), mobS(34)).TextColor(mobDim)
-			ui.Text(c, "搜索"+source).FontSize(mobS(15)).FontWeight(600).TextColor(mobRail)
-			ui.Text(c, "输入关键词，结果会按两列铺开，点开就播。").
-				FontSize(mobS(12)).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
-		})
+		a.mobileSearchHistory(c, source)
 	case errMsg != "":
 		a.mobileError(c, errMsg, func() {
 			mobSearch.list.reset()
@@ -373,13 +437,7 @@ func (a *app) mobileTVSearchResults(c *ui.Context) {
 	q := strings.TrimSpace(mobTVSearch.q)
 	switch {
 	case q == "":
-		ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
-			Gap(mobS(8)).Padding(0, 28).Children(func() {
-			ui.Icon(c, iconSearch).Size(mobS(34), mobS(34)).TextColor(mobDim)
-			ui.Text(c, "搜索片源").FontSize(mobS(15)).FontWeight(600).TextColor(mobRail)
-			ui.Text(c, "输入片名，订阅里的站会同时搜；同一个片子来自几个站，只占一张海报。").
-				FontSize(mobS(12)).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
-		})
+		a.mobileSearchHistory(c, "片源")
 	case mobTVSearch.err != "":
 		a.mobileError(c, mobTVSearch.err, func() { a.mobileSearchRun() })
 	case len(items) == 0:
