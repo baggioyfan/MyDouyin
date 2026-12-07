@@ -121,8 +121,8 @@ func TestMobileBiliPGCPlayableUsesTheEpisode(t *testing.T) {
 // answers with, since that is the only cursor it takes.
 func TestMobileBiliDynPageCarriesTheOffset(t *testing.T) {
 	var got string
-	svc := &stubBiliService{dynamicFn: func(_ context.Context, offset string) (bili.DynamicPage, error) {
-		got = offset
+	svc := &stubBiliService{dynamicFn: func(_ context.Context, q bili.DynamicQuery) (bili.DynamicPage, error) {
+		got = q.Offset
 		return bili.DynamicPage{
 			Items:      []bili.Video{{BVID: "BV1", Title: "新投稿"}},
 			NextOffset: "off-2",

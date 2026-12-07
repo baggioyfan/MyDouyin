@@ -77,7 +77,7 @@ func (a *app) mobileBiliDynPage(ctx context.Context, cursor string) ([]mobileIte
 	if b == nil || b.svc == nil {
 		return nil, "", false, errors.New("B站客户端未就绪")
 	}
-	p, err := b.svc.DynamicVideos(ctx, cursor)
+	p, err := b.svc.DynamicVideos(ctx, bili.DynamicQuery{Offset: cursor})
 	if err != nil {
 		return nil, "", false, err
 	}
