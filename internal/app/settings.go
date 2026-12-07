@@ -49,6 +49,7 @@ type settings struct {
 	AutoUpdate     bool          `json:"autoUpdate"`
 	Theme          string        `json:"theme,omitempty"` // "", "light", or "dark"
 	Mode           string        `json:"mode,omitempty"`
+	StartPage      string        `json:"startPage,omitempty"`   // 抖音's launch page: "" for 引力场, "picks" or "feed" (#257)
 	ModeOrder      []string      `json:"modeOrder,omitempty"`   // the modes' order in the lists, by appMode.String; nil for appMode's (#197)
 	HiddenModes    []string      `json:"hiddenModes,omitempty"` // the modes the lists leave out
 	EdgeDockOff    bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
@@ -84,6 +85,9 @@ type settings struct {
 	AISub          *aisub.Config `json:"aiSub,omitempty"`          // AI 实时字幕用户自填接口配置
 	AISubAuto      bool          `json:"aiSubAuto,omitempty"`      // 无自带字幕时自动启用 AI 字幕
 	Lang           string        `json:"lang,omitempty"`           // 界面语言: "" for Chinese, "en" for English (#228)
+
+	BiliGridDensity string `json:"biliGridDensity,omitempty"` // MyBili feed card density: "", "medium", or "compact"
+	BiliWatchLayout string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
@@ -147,6 +151,7 @@ func (s settings) equal(other settings) bool {
 		s.AutoUpdate == other.AutoUpdate &&
 		s.Theme == other.Theme &&
 		s.Mode == other.Mode &&
+		s.StartPage == other.StartPage &&
 		slices.Equal(s.ModeOrder, other.ModeOrder) &&
 		slices.Equal(s.HiddenModes, other.HiddenModes) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
@@ -180,6 +185,8 @@ func (s settings) equal(other settings) bool {
 		eqAISub(s.AISub, other.AISub) &&
 		s.AISubAuto == other.AISubAuto &&
 		s.Lang == other.Lang &&
+		s.BiliGridDensity == other.BiliGridDensity &&
+		s.BiliWatchLayout == other.BiliWatchLayout &&
 		maps.Equal(s.KeyBindings, other.KeyBindings)
 }
 
@@ -227,6 +234,9 @@ func (a *app) loadSettings(file string) {
 	a.setDanmakuBlock(s.DanmakuBlock)
 	a.orbit.theme = s.Theme
 	a.mode = parseAppMode(s.Mode)
+	if slices.ContainsFunc(launchPages, func(l struct{ value, label string }) bool { return l.value == s.StartPage }) {
+		a.launchPage = s.StartPage
+	}
 	a.modes, a.dockOff = parseModeLayout(s.ModeOrder, s.HiddenModes), s.EdgeDockOff
 	a.hgDirect = hgDirect
 	a.hgSignerURL = strings.TrimSpace(s.HGSignerURL)
@@ -280,6 +290,8 @@ func (a *app) loadSettings(file string) {
 		a.aiSub.cfg = aisub.Config{}
 	}
 	a.aiSub.autoEnable = s.AISubAuto
+	a.biliGridDensity = normalizeBiliGridDensity(s.BiliGridDensity)
+	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
 	a.applyTikTokRegion(s.TikTokRegion)
 	if s.ProxyURL != "" {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
@@ -347,6 +359,7 @@ func (a *app) current() settings {
 		AutoUpdate:     a.upd.auto,
 		Theme:          a.orbit.theme,
 		Mode:           a.mode.String(),
+		StartPage:      a.launchPage,
 		ModeOrder:      modeOrder,
 		HiddenModes:    hiddenModes,
 		EdgeDockOff:    a.dockOff,
@@ -383,6 +396,9 @@ func (a *app) current() settings {
 		AISubAuto:      a.aiSub.autoEnable,
 		Lang:           uiLang(),
 		KeyBindings:    a.keyOverrides,
+
+		BiliGridDensity: normalizeBiliGridDensity(a.biliGridDensity),
+		BiliWatchLayout: normalizeBiliWatchLayout(a.biliWatchLayout),
 	}
 }
 
@@ -715,6 +731,9 @@ func (a *app) settingsBody(c *ui.Context) {
 			})
 		})
 		a.extPlayerSettings(c, group, row)
+		if a.mode == modeDouyin {
+			a.localSettings(c, group, row)
+		}
 		group("窗口", func() {
 			row("界面大小", "文字和按钮一起放大缩小，也可按 "+zoomKeyName, func() {
 				labels := make([]string, len(uiScales))

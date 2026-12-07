@@ -582,8 +582,9 @@ func (a *app) switchMode(next appMode) {
 
 	out := a.mode
 	if a.split.on && next == a.split.side { // 分屏: the side's mode comes here, this one goes beside it
-		a.split.side = onOff(sideable(out), out, modeNone)
-		a.muted, a.split.sideMuted = a.split.sideMuted, a.muted
+		a.split.setSide(onOff(sideable(out), out, modeNone))
+		a.muted, a.split.sideMuted = a.split.sideMuted, a.muted // each pane's sound goes with what it plays
+		a.volume, a.split.sideVolume, a.split.sideVolumeSet = a.sideVolume(), a.volume, true
 	}
 	if !a.split.on || out != a.split.side {
 		a.suspendMode(out)
@@ -832,7 +833,11 @@ func (a *app) windowButtonsInset(c *ui.Context, pad float32) (left, right float3
 		return pad, pad
 	}
 	bar := c.TitleBar()
-	return bar.Left + pad, bar.Right + pad
+	rightInset := bar.Right
+	if a.splitHorizontal() {
+		rightInset = 0
+	}
+	return bar.Left + pad, rightInset + pad
 }
 
 func (a *app) brandMenuLeft() float32 {
@@ -903,7 +908,7 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 				subtitle = "在副栏播放 · 点这里换到主栏"
 			}
 			b := ui.ButtonBase(c.Key("mode:"+m.String())).Row().Padding(9, 10).Gap(10).Radius(10).
-				AlignItems(ui.Center).FocusRing(false).Label(tl("切换到 " + modeTitle(m)))
+				AlignItems(ui.Center).FocusRing(false).Label(tl("切换到 " + modeTitle(m))).Drag(modeDrag{mode: m})
 			switch {
 			case b.Hovered():
 				b.Background(pal.hover)
@@ -929,10 +934,14 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 			if b.Clicked() {
 				a.switchMode(m)
 			}
+			if b.Dragging() { // the menu and its backdrop go, for the drop targets under them
+				a.brandMenuOpen = false
+			}
 		}
 		ui.Box(c).Height(1).Margin(2, 6).Background(pal.hairline)
 		// 分屏 (#166): what plays in a long-video mode goes beside the main pane.
-		action := func(key string, icon *ui.SVG, title, sub string) bool {
+		// keys is the shortcut that does the same, shown at its right (#288).
+		action := func(key string, icon *ui.SVG, title, sub, keys string) bool {
 			b := ui.ButtonBase(c.Key(key)).Row().Padding(8, 10).Gap(10).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(tl(title))
 			if b.Hovered() {
 				b.Background(pal.hover)
@@ -943,27 +952,42 @@ func (a *app) brandMenu(c *ui.Context, x float32) {
 					ui.Text(c, tl(title)).FontSize(13).FontWeight(600).TextColor(pal.text).SingleLine()
 					ui.Text(c, tl(sub)).FontSize(11.5).TextColor(pal.muted).SingleLine()
 				})
+				if keys != "" {
+					ui.Text(c, tl(keys)).FontSize(11).TextColor(pal.faint).SingleLine()
+				}
 			})
 			return b.Clicked()
 		}
+		_, playing := a.playback(a.mode)
+		splitKey, pinKey, closeKey := a.splitKeyName(), "", ""
+		if sideable(a.mode) && playing { // what splitKey does now
+			pinKey = splitKey
+		} else {
+			closeKey = splitKey
+		}
 		if !a.split.on {
 			sub := "副栏接着播上次的长视频，主栏照常用"
-			if _, playing := a.playback(a.mode); playing {
+			if playing {
 				sub = "这里在播的挪到副栏，主栏回到上一个模式"
 			}
-			if action("split-open", iconLayers, "分屏", sub) {
+			if action("split-open", iconLayers, "分屏", sub, splitKey) {
 				a.brandMenuOpen = false
 				a.splitOpen()
 			}
-			return
+		} else {
+			if sideable(a.mode) && action("split-pin", iconPin, "固定到分屏", "把这里在播的挪到副栏", pinKey) {
+				a.brandMenuOpen = false
+				a.splitPin()
+			}
+			if action("split-close", iconClose, "退出分屏", "副栏停止播放，只留主栏", closeKey) {
+				a.brandMenuOpen = false
+				a.splitClose()
+			}
 		}
-		if sideable(a.mode) && action("split-pin", iconPin, "固定到分屏", "把这里在播的挪到副栏") {
+		// 退出 (#261): the frameless window has no close button of its own.
+		if action("quit", iconLogout, "退出 MyDouyin", "关闭窗口并退出程序", "") {
 			a.brandMenuOpen = false
-			a.splitPin()
-		}
-		if action("split-close", iconClose, "退出分屏", "副栏停止播放，只留主栏") {
-			a.brandMenuOpen = false
-			a.splitClose()
+			a.quit()
 		}
 	})
 }
@@ -1049,7 +1073,8 @@ func (a *app) dockItem(c *ui.Context, m appMode) {
 		name, about = name+"·副", "在副栏播放 · 点这里换到主栏"
 	}
 	b := ui.ButtonBase(c.Key("dock:" + m.String())).Column().Width(60).PaddingY(7).Gap(4).Radius(10).
-		AlignItems(ui.Center).Label(tl("切换到 " + modeTitle(m))).Tooltip(tl(modeTitle(m) + " · " + about + "（" + modeKeyName(m) + "）"))
+		AlignItems(ui.Center).Label(tl("切换到 " + modeTitle(m))).Tooltip(tl(modeTitle(m) + " · " + about + "（" + modeKeyName(m) + "）")).
+		Drag(modeDrag{mode: m})
 	switch {
 	case b.Hovered():
 		b.Background(pal.hover)
@@ -1063,6 +1088,9 @@ func (a *app) dockItem(c *ui.Context, m appMode) {
 	if b.Clicked() {
 		a.edge = modeDock{}
 		a.switchMode(m)
+	}
+	if b.Dragging() {
+		a.edge = modeDock{}
 	}
 }
 
@@ -1101,6 +1129,20 @@ func (a *app) modeSettings(c *ui.Context, group func(string, func()), row func(s
 			on := !a.dockOff
 			if ui.Switch(c.Key("edgeDock"), &on).Label(tl("左边缘模式浮窗开关")).Changed() {
 				a.dockOff = !on
+			}
+		})
+	})
+	group("启动", func() {
+		row("抖音启动页", "打开 MyDouyin 进入抖音时先显示哪一页，下次启动生效", func() {
+			labels, label := make([]string, len(launchPages)), ""
+			for i, l := range launchPages {
+				labels[i] = l.label
+				if l.value == a.launchPage {
+					label = l.label
+				}
+			}
+			if trSelect(c.Key("startPage"), &label, labels).Width(120).Label(tl("抖音启动页选择")).Changed() {
+				a.launchPage = launchPages[slices.Index(labels, label)].value
 			}
 		})
 	})

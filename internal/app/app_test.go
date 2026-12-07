@@ -124,7 +124,7 @@ func TestControls(t *testing.T) {
 		t.Fatalf("after typing: paused %v, query %q", a.paused, a.query)
 	}
 	tt.ClickAt(600, 400) // the video
-	tt.Frame()
+	tt.Advance(doubleClickWait)
 	if !a.paused {
 		t.Fatal("clicking the video did not pause")
 	}
@@ -179,7 +179,7 @@ func TestVideoPictureMouseSwipe(t *testing.T) {
 			const x, y = 610, 350
 			assert := func(idx int, paused bool) {
 				t.Helper()
-				tt.Frame()
+				tt.Advance(doubleClickWait) // a click's pause waits for a second
 				if p.idx != idx || a.paused != paused {
 					t.Fatalf("video=%d paused=%t, want video=%d paused=%t", p.idx, a.paused, idx, paused)
 				}
@@ -1283,22 +1283,62 @@ func TestRelatedTab(t *testing.T) {
 }
 
 // A video of a series shows it under its text, with its episode; a click
-// opens the series' grid. Live: the series loads in the background.
-func TestLiveMixChip(t *testing.T) {
+// opens 合集 beside the video, the video still playing, and closes it when
+// 合集 shows, as the avatar does TA的作品 (#266). In a 合集's own page, played
+// from that tab, the chip still opens and closes it.
+func TestMixChipTogglesSidePanel(t *testing.T) {
 	t.Parallel()
-	c := live(t)
+	ep := func(n int) dy.Video {
+		return dy.Video{ID: fmt.Sprint("e", n), Desc: fmt.Sprintf("第%d集正片", n), Author: "作者", AuthorID: "au",
+			Mix: dy.Mix{ID: "m", Name: "某合集", Episode: n, Updated: 9}}
+	}
 	p := stub("推荐", 1)
-	p.list[0].v.Mix = dy.Mix{ID: "1", Name: "某合集", Episode: 2, Updated: 9}
-	a := withRoots(&app{c: c, pages: []*page{p}})
+	p.list[0].v = ep(2)
+	ready(t, p.list[0])
+	a := withRoots(&app{pages: []*page{p}})
 	tt := newTester(a)
 	if !tt.HasText("合集 · 某合集 · 第2集，更新至第9集") {
 		t.Fatalf("no series: %q", tt.Texts())
 	}
-	if err := tt.Click("合集：某合集"); err != nil {
-		t.Fatal(err)
+	chip := func(what string) {
+		t.Helper()
+		n := a.cur().list[a.cur().idx].v.Mix.Episode // the page's title is 合集：某合集 too
+		if err := tt.Click(fmt.Sprintf("合集 · 某合集 · 第%d集，更新至第9集", n)); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		tt.Frame()
 	}
-	if len(a.pages) != 2 || a.cur().title != "合集：某合集" || !a.cur().grid {
-		t.Fatalf("after a click: %d pages %q", len(a.pages), a.cur().title)
+	chip("open")
+	if len(a.pages) != 1 || a.sheet == nil || a.sheet.tab != sheetTabMix || a.paused {
+		t.Fatalf("after a click: %d pages, sheet %+v, paused %v", len(a.pages), a.sheet, a.paused)
+	}
+	chip("close")
+	if a.sheet != nil {
+		t.Fatalf("a click on 合集 open left the panel on tab %d", a.sheet.tab)
+	}
+	a.comments(p.list[0])
+	chip("from 评论")
+	if a.sheet == nil || a.sheet.tab != sheetTabMix {
+		t.Fatalf("from 评论: sheet %+v", a.sheet)
+	}
+
+	f := a.sheet.feed(sheetTabMix)
+	f.items, f.done = []dy.Video{ep(1), ep(2), ep(3)}, true
+	tt.Advance(400 * time.Millisecond) // 评论 fades out, then 合集 in
+	if err := tt.Click("第3集正片"); err != nil {
+		t.Fatalf("%v: %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if len(a.pages) != 2 || a.cur().title != "合集：某合集" || a.sheet == nil {
+		t.Fatalf("played from 合集: %d pages %q, sheet %v", len(a.pages), a.cur().title, a.sheet != nil)
+	}
+	chip("close in the 合集's page")
+	if a.sheet != nil {
+		t.Fatal("the chip in a 合集's page did not close it")
+	}
+	chip("open in the 合集's page")
+	if len(a.pages) != 2 || a.sheet == nil || a.sheet.tab != sheetTabMix || a.sheet.v.ID != "e3" {
+		t.Fatalf("the chip in a 合集's page: %d pages, sheet %+v", len(a.pages), a.sheet)
 	}
 }
 
@@ -1532,47 +1572,154 @@ func TestLiveRoomUI(t *testing.T) {
 	}
 }
 
-// The heart and the star like and save at once on screen, without pausing,
-// and stay dimmed till Douyin answers; one Douyin refuses goes back as it
-// was, saying why.
+// The heart likes at once on screen, without pausing; pressed again, by
+// the heart or Z, while the like is on its way, it turns at once too, and
+// Douyin gets the last press once the first is back (#282). A like Douyin
+// refuses, or holds for its verification (#260), shows Douyin's state
+// again, saying why. The star saves at once too, and one refused goes back.
 func TestLikeSave(t *testing.T) {
 	t.Parallel()
 	p := stub("推荐", 1)
 	p.list[0].v = dy.Video{ID: "42", Author: "作者", Likes: 10, Collects: 5}
 	ready(t, p.list[0])
 	s := p.list[0]
-	a := withRoots(&app{pages: []*page{p}, posted: make(chan func(), 8)})
+	a := withRoots(&app{pages: []*page{p}, posted: make(chan func(), 8), signedIn: true})
+	a.web.a = a
 	answer := make(chan error)
-	var sent []string
-	a.setLiked = func(id string, on bool) error { sent = append(sent, fmt.Sprint("like ", id, " ", on)); return <-answer }
-	a.setSaved = func(v dy.Video, on bool) error {
-		sent = append(sent, fmt.Sprint("save ", v.ID, " ", on))
-		return <-answer
-	}
+	sent := make(chan string, 8)
+	a.setLiked = func(id string, on bool) error { sent <- fmt.Sprint("like ", id, " ", on); return <-answer }
+	a.setSaved = func(v dy.Video, on bool) error { sent <- fmt.Sprint("save ", v.ID, " ", on); return <-answer }
 	tt := newTester(a)
-	if err := tt.Click("点赞"); err != nil {
-		t.Fatal(err)
+	next := func(want string) {
+		t.Helper()
+		waitFor(t, a, tt, func() bool { return len(sent) > 0 })
+		if got := <-sent; got != want {
+			t.Fatalf("sent %q, want %q", got, want)
+		}
 	}
-	tt.Frame()
-	if !s.v.Liked || s.v.Likes != 11 || !s.liking || a.paused || !tt.HasText("11") {
-		t.Fatalf("after a click: %+v liking %v paused %v", s.v, s.liking, a.paused)
+	shows := func(how string, liked bool, likes int) {
+		t.Helper()
+		tt.Frame()
+		if s.v.Liked != liked || s.v.Likes != likes || !tt.HasText(fmt.Sprint(likes)) {
+			t.Fatalf("%s: liked %v with %d, want %v with %d", how, s.v.Liked, s.v.Likes, liked, likes)
+		}
 	}
-	tt.Click("取消点赞") // still on its way: nothing more
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	click("点赞")
+	shows("a click", true, 11)
+	if !s.liking || a.paused {
+		t.Fatalf("after a click: liking %v paused %v", s.liking, a.paused)
+	}
+	next("like 42 true")
+	click("取消点赞")
+	shows("pressed again on its way", false, 10)
+	tt.Key(0, ui.KeyZ)
+	tt.Key(0, ui.KeyZ)
+	shows("Z twice more", false, 10)
+	if len(sent) != 0 {
+		t.Fatal("a press on the way sent a second write at once")
+	}
+	answer <- nil
+	next("like 42 false") // the last press, once the first is back
 	answer <- nil
 	waitFor(t, a, tt, func() bool { return !s.liking })
-	if !s.v.Liked || s.v.Likes != 11 {
-		t.Fatalf("after Douyin took it: %+v", s.v)
+	shows("after Douyin took both", false, 10)
+
+	click("点赞")
+	next("like 42 true")
+	click("取消点赞")
+	click("点赞")
+	answer <- errors.New("网络错误")
+	waitFor(t, a, tt, func() bool { return !s.liking })
+	shows("refused, pressed meanwhile", false, 10)
+	if !tt.HasText("点赞没成功：网络错误") || len(sent) != 0 {
+		t.Fatalf("refused: %q, %d more sent", tt.Texts(), len(sent))
 	}
-	if err := tt.Click("收藏"); err != nil {
-		t.Fatal(err)
-	}
+
+	click("点赞")
+	next("like 42 true")
+	answer <- &dy.PassportError{}
+	// No window in tests: the verification page cannot open, which shows it was asked for.
+	waitFor(t, a, tt, func() bool { return tt.HasText("验证页打不开：窗口还没打开") })
+	shows("held for verification", false, 10)
+
+	click("收藏")
+	next("save 42 true")
 	answer <- errors.New("不行")
 	waitFor(t, a, tt, func() bool { return !s.saving })
 	if s.v.Saved || s.v.Collects != 5 || !tt.HasText("收藏没成功：不行") {
 		t.Fatalf("a refused save stayed: %+v, %q", s.v, tt.Texts())
 	}
-	if len(sent) != 2 || sent[0] != "like 42 true" || sent[1] != "save 42 true" {
-		t.Fatalf("sent %q", sent)
+}
+
+// A double click on the picture likes the video, as Douyin's, and leaves
+// it playing; on one liked already it keeps the like. A click alone
+// pauses once no second came; a second click later than that, which the
+// system still counts in a double click, plays again (#282). A room has
+// nothing to like: a click pauses it at once.
+func TestDoubleClickLikes(t *testing.T) {
+	t.Parallel()
+	p := stub("推荐", 2)
+	p.list[0].v = dy.Video{ID: "42", Author: "作者", Likes: 10}
+	p.list[1].v = dy.Video{ID: "live:1", Author: "主播", Live: &dy.Live{RoomID: "1"}}
+	ready(t, p.list[0])
+	s := p.list[0]
+	a := withRoots(&app{pages: []*page{p}, posted: make(chan func(), 8)})
+	sent := make(chan bool, 8)
+	a.setLiked = func(_ string, on bool) error { sent <- on; return nil }
+	tt := newTester(a)
+	tt.Frame()
+	const x, y = 600, 400
+	double := func() {
+		tt.ClickAt(x, y)
+		tt.ClickAt(x, y)
+		tt.Advance(time.Second)
+		waitFor(t, a, tt, func() bool { return !s.liking })
+	}
+
+	double()
+	if !s.v.Liked || s.v.Likes != 11 || a.paused || len(sent) != 1 || !<-sent {
+		t.Fatalf("a double click: liked %v with %d, paused %v", s.v.Liked, s.v.Likes, a.paused)
+	}
+	double()
+	if !s.v.Liked || s.v.Likes != 11 || a.paused || len(sent) != 0 {
+		t.Fatalf("a double click on a liked video: liked %v with %d, paused %v, %d sent", s.v.Liked, s.v.Likes, a.paused, len(sent))
+	}
+
+	tt.ClickAt(x, y)
+	tt.Advance(doubleClickWait - 10*time.Millisecond)
+	if a.paused {
+		t.Fatal("a click paused before a second could come")
+	}
+	tt.Advance(60 * time.Millisecond)
+	if !a.paused {
+		t.Fatal("a click alone did not pause")
+	}
+	tt.ClickAt(x, y) // 300 ms after the first
+	tt.Frame()
+	if a.paused || !s.v.Liked {
+		t.Fatalf("a late second click: paused %v, liked %v", a.paused, s.v.Liked)
+	}
+	tt.Advance(time.Second)
+	tt.ClickAt(x, y)
+	tt.Key(0, ui.KeySpace) // a pause meanwhile is the click's
+	tt.Advance(time.Second)
+	if !a.paused {
+		t.Fatal("a click's waiting pause undid Space's")
+	}
+	tt.Key(0, ui.KeySpace)
+
+	a.play(p, 1)
+	tt.Frame()
+	tt.ClickAt(x, y)
+	if !a.paused {
+		t.Fatal("a click on a room did not pause it at once")
 	}
 }
 
@@ -1703,8 +1850,9 @@ func waitFor(t *testing.T, a *app, tt *ui.Tester, ok func() bool) {
 // 分享 opens a panel of whom Douyin's share panel offers, not everyone
 // followed (#53), which its search narrows, typing a space without pausing;
 // opening it loads the video's page, where sharing goes, ahead (#134); a 分享
-// sends the video to one, showing 发送中… then 已分享; one that fails goes
-// back to 分享 and says why.
+// sends the video to one, showing 发送中… at once, which a second press does
+// not send again, then 已分享 once it went; one that fails goes back to 分享
+// and says why, to be tried again (#282).
 func TestSharePanel(t *testing.T) {
 	t.Parallel()
 	p := stub("推荐", 1)
@@ -1753,9 +1901,10 @@ func TestSharePanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("发送中…") {
+	if !tt.HasText("发送中…") || tt.HasText("已分享") {
 		t.Fatalf("sending shows %q", tt.Texts())
 	}
+	tt.Click("分享给乙 丙") // pressed again while it goes: disabled
 	answer <- nil
 	waitFor(t, a, tt, func() bool { return tt.HasText("已分享") })
 	a.shareQuery = ""
@@ -1768,6 +1917,14 @@ func TestSharePanel(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("没分享给甲：对方没回复，只能发一条") || len(sent) != 2 || sent[0] != "42 乙 丙" || sent[1] != "42 甲" {
 		t.Fatalf("after a refusal: %q, sent %q", tt.Texts(), sent)
+	}
+	if err := tt.Click("分享给甲"); err != nil {
+		t.Fatalf("a refused share cannot be tried again: %v", err)
+	}
+	answer <- nil
+	waitFor(t, a, tt, func() bool { return a.shared["42|a"] == "done" })
+	if len(sent) != 3 || sent[2] != "42 甲" {
+		t.Fatalf("tried again: sent %q", sent)
 	}
 }
 
@@ -3236,7 +3393,7 @@ func TestTheaterTopEdgeMovesWindow(t *testing.T) {
 		t.Fatal("the stage's top edge toggled playback instead of moving the window")
 	}
 	tt.ClickAt(550, 300) // the picture, below the strip
-	tt.Frame()
+	tt.Advance(doubleClickWait)
 	if a.paused == paused {
 		t.Fatal("the picture below the strip no longer toggles playback")
 	}
@@ -3410,5 +3567,27 @@ func TestVolumeHoverSlider(t *testing.T) {
 	}
 	if err := tt.Click("静音"); err != nil || !a.muted {
 		t.Fatalf("pressing the speaker did not mute: %v", err)
+	}
+}
+
+// 小窗 takes the picture's shape (#252): a portrait live room or video gets a
+// portrait window, a landscape one a landscape window, its longer side kept
+// as the user left it and never under the least.
+func TestPipFit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		cw, ch, vw, vh int
+		w, h           int
+	}{
+		{"portrait live in the first 小窗", 480, 270, 1080, 1920, 270, 480},
+		{"landscape after portrait", 270, 480, 1920, 1080, 480, 270},
+		{"a 小窗 made bigger stays so", 800, 450, 720, 1280, 450, 800},
+		{"a very wide picture keeps the least height", 240, 135, 2560, 800, 240, 135},
+		{"a tiny 小窗 grows to the least", 100, 100, 1080, 1920, 135, 240},
+	} {
+		if w, h := pipFit(tc.cw, tc.ch, tc.vw, tc.vh); w != tc.w || h != tc.h {
+			t.Errorf("%s: %d×%d for %d×%d in %d×%d; want %d×%d", tc.name, w, h, tc.vw, tc.vh, tc.cw, tc.ch, tc.w, tc.h)
+		}
 	}
 }

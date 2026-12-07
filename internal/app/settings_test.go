@@ -292,8 +292,11 @@ func TestKeyBindingSettings(t *testing.T) {
 	if got := a.bound(actTheater).combos; len(got) != 1 || got[0] != (keyCombo{0, ui.KeyT}) {
 		t.Fatalf("theater read as %v", got)
 	}
-	if got := a.bound(actFullscreen).combos; got[0] != (keyCombo{0, ui.KeyH}) || len(a.keyOverrides) != 1 {
+	if got := a.bound(actFullscreen).combos; got[0] != (keyCombo{0, ui.KeyH}) || a.keyOverrides["fullscreen"] != "" {
 		t.Fatalf("an invalid binding: fullscreen %v, overrides %v", got, a.keyOverrides)
+	}
+	if len(a.bound(actSplit).combos) != 0 { // T was the user's before 分屏 had it (#288)
+		t.Fatalf("分屏 took the user's T: overrides %v", a.keyOverrides)
 	}
 
 	a.openSettings(settingsKeys)
@@ -609,5 +612,46 @@ func TestDockLabelsSetting(t *testing.T) {
 	reloaded.loadSettings(file)
 	if !reloaded.dockLabels {
 		t.Fatal("reloaded settings lost 侧栏显示文字")
+	}
+}
+
+// 抖音启动页 (#257), chosen in 设置, is the root 抖音 opens on at the next
+// launch; settings written before it open on 引力场 as they did.
+func TestLaunchPageSetting(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(file, []byte(`{"autoNext":true,"mode":"douyin"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := withRoots(&app{pages: []*page{stub("推荐", 1)}, home: &page{title: "引力场"}})
+	old.loadSettings(file)
+	if old.launchRoot() != old.home {
+		t.Fatalf("settings from before #257 open on %q", old.launchRoot().title)
+	}
+
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, settingsFile: file})
+	a.openSettings(settingsModes)
+	tt := newTester(a)
+	tt.Frame()
+	body, _ := tt.Find("顺序和显示")
+	for _, s := range []string{"抖音启动页选择", "精选"} {
+		for i := 0; ; i++ { // under the modes, scrolled to
+			err := tt.Click(s)
+			if err == nil {
+				break
+			}
+			if i == 10 {
+				t.Fatalf("%s: %v; %q", s, err, tt.Texts())
+			}
+			tt.Scroll(body.X, body.Y, 0, 150)
+			tt.Frame()
+		}
+		tt.Frame()
+	}
+	flushTestSettings(t, a)
+	next := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	next.loadSettings(file)
+	if next.launchRoot() != next.picks {
+		t.Fatalf("精选 chosen: the next launch opens on %q", next.launchRoot().title)
 	}
 }

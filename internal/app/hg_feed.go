@@ -148,16 +148,16 @@ func (a *app) hgFeedLoading() bool {
 // itself on each drama, as a drama opened from a list does (#62).
 func (a *app) hgFeedOpen(s hg.Series) {
 	h := a.hg
-	drawer, tab, commentTab := false, hgDrawerTabEpisodes, 0
+	drawer, tab, commentTab, full := false, hgDrawerTabEpisodes, 0, theaterDrawer{}
 	if old := h.player; old != nil && old.feed {
-		drawer, tab, commentTab = old.drawerOpen, old.drawerTab, old.commentTab
+		drawer, tab, commentTab, full = old.drawerOpen, old.drawerTab, old.commentTab, old.drawerFull
 	}
 	a.hgReleasePlayer()
 	h.discardStack()
 	a.hgOpenPlayer(s, nil, 0)
 	hp := h.player
 	hp.feed = true
-	hp.drawerOpen, hp.drawerInit, hp.drawerTab, hp.commentTab = drawer, true, tab, commentTab
+	hp.drawerOpen, hp.drawerInit, hp.drawerTab, hp.commentTab, hp.drawerFull = drawer, true, tab, commentTab, full
 }
 
 // hgFeedStep moves 刷剧 to the drama after (delta 1) or before (-1).
@@ -253,7 +253,27 @@ func (a *app) hgFeedBar(c *ui.Context) bool {
 	if scope >= 0 {
 		a.hgSetFeedScope(hgFeedScopes[scope].value)
 	}
-	return overStep || overScope
+	whole := ui.ButtonBase(c.Key("hg-feed-whole")).Height(28).PaddingX(10).Radius(14).Shrink(0).Center().
+		FocusRing(false).Label(tl("看完整"))
+	whole.Background(onOff(whole.Hovered(), ui.RGBA(255, 255, 255, 0.22), ui.RGBA(255, 255, 255, 0.12)))
+	whole.Children(func() {
+		ui.Text(c, tl("看完整")).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+	})
+	if whole.Clicked() {
+		a.hgFeedWatchWhole()
+	}
+	return overStep || overScope || whole.Hovered()
+}
+
+// hgFeedWatchWhole is 看完整 (#251): 刷剧 stops on the drama playing and opens
+// its 详情 in its place, to watch from any episode; Back from there comes
+// back to 刷剧 on the same drama (hgPop).
+func (a *app) hgFeedWatchWhole() {
+	h := a.hg
+	s := h.player.series
+	a.hgStopPlayer()
+	h.discardStack()
+	a.hgOpenDetail(s)
 }
 
 // hgFeedView is 刷剧 before a drama plays: 发现 loading, or failing.
