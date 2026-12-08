@@ -374,6 +374,15 @@ func (a *app) mobilePlayStart(resolve mobilePlayableFrom, title, sub string) {
 	a.mobilePlayResolve(resolve, title, sub, 0)
 }
 
+// mobilePlayStartAt is mobilePlayStart landing the picture at a spot the
+// timeline kept: 断点续播 opens at the part and second it was last left at.
+func (a *app) mobilePlayStartAt(resolve mobilePlayableFrom, title, sub string, after time.Duration) {
+	mobPlay.mu.Lock()
+	mobPlay.queue, mobPlay.qidx = nil, 0
+	mobPlay.mu.Unlock()
+	a.mobilePlayResolve(resolve, title, sub, after)
+}
+
 // mobilePlayFeed opens a video a feed's page offered, with the list it came
 // from: the player then walks that list, so a swipe on the video goes to the
 // next one. It is mobilePlayStart with the queue kept, which is the whole
@@ -1679,16 +1688,53 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 	}
 	panel.Radius(mobS(18)).Clip().Background(ui.Hex("#121214")).Padding(pad, mobS(12)).Gap(mobS(10)).
 		Children(func() {
-			ui.Row(c).Height(mobS(22)).AlignItems(ui.Center).Children(func() {
-				title := "选集"
-				if len(episodes) == 0 {
-					title = "播放源"
+			// A 红果 play carries its series: the sheet then splits into 选集
+			// and 简介 (#356, as the desktop's drawer does). The rest of the
+			// sources keep the single 选集 head they always had.
+			if series != nil {
+				tab := func(key, label string, on bool, tap func()) {
+					row := ui.Row(c.Key(key)).Height(mobS(30)).Padding(0, mobS(14)).
+						Radius(mobS(15)).AlignItems(ui.Center).Background(mobileMenuPlate)
+					if row.Pressed() {
+						row.Background(ui.RGBA(255, 255, 255, 0.08))
+					}
+					row.OnClick(tap).Children(func() {
+						ui.Text(c, label).FontSize(mobS(13.5)).
+							FontWeight(onOff(on, 700, 500)).SingleLine().
+							TextColor(onOff(on, pal.accent, white))
+					})
 				}
-				ui.Text(c, title).FontSize(mobS(15)).FontWeight(600).TextColor(white).Grow(1)
-				if len(episodes) > 0 {
-					ui.Text(c, strconv.Itoa(len(episodes))+" 集").FontSize(mobS(12)).TextColor(mobDim)
+				ui.Row(c).Height(mobS(30)).AlignItems(ui.Center).Gap(mobS(8)).Children(func() {
+					tab("mob-ep-tab-eps", "选集", !mobHG.infoTab, func() {
+						mobHG.infoTab = false
+						a.redraw()
+					})
+					tab("mob-ep-tab-info", "简介", mobHG.infoTab, func() {
+						mobHG.infoTab = true
+						a.mobileHGInfoEnsure(series.ID)
+						a.redraw()
+					})
+					ui.Box(c.Key("mob-ep-tab-gap")).Grow(1)
+					if !mobHG.infoTab && len(episodes) > 0 {
+						ui.Text(c, strconv.Itoa(len(episodes))+" 集").FontSize(mobS(12)).TextColor(mobDim)
+					}
+				})
+				if mobHG.infoTab {
+					a.mobileHGInfoBody(c, *series)
+					return
 				}
-			})
+			} else {
+				ui.Row(c).Height(mobS(22)).AlignItems(ui.Center).Children(func() {
+					title := "选集"
+					if len(episodes) == 0 {
+						title = "播放源"
+					}
+					ui.Text(c, title).FontSize(mobS(15)).FontWeight(600).TextColor(white).Grow(1)
+					if len(episodes) > 0 {
+						ui.Text(c, strconv.Itoa(len(episodes))+" 集").FontSize(mobS(12)).TextColor(mobDim)
+					}
+				})
+			}
 			// 第几季 above the episodes, as the series page lists them: the
 			// season playing marked, and a tap on another one takes the player
 			// there with the same episode number. One season is no choice, so

@@ -49,6 +49,7 @@ type mobFQBookPage struct {
 	inShelf          bool
 	resume           fq.ShelfItem // the shelf entry's reading spot, if any
 	loading, err     string
+	msg              string // a one-line word about the batch cache
 	gen              int
 	dirFrom          int // where the 目录's page starts
 }
@@ -338,6 +339,93 @@ func (a *app) mobileFQToggleShelf() {
 	a.redraw()
 }
 
+// mobileFQCacheBook starts or cancels the whole-book batch cache from the
+// phone's book page (0.2.96's 批量缓存, as the desktop's does). The chapters
+// land in the same offline cache the reader reads when a network fails, and
+// the progress and the result live in f.batch, which the page renders.
+func (a *app) mobileFQCacheBook(p *mobFQBookPage) {
+	svc, notReady := a.mobileFQSvc()
+	if notReady != "" || p == nil || p.detail == nil {
+		return
+	}
+	f := a.ensureFQ()
+	key := fqBookKey(p.sourceID, p.bookID)
+	if f.batch.running {
+		if f.batch.bookKey == key {
+			a.fqCancelBatchCache()
+			return
+		}
+		p.msg = "已有另一本书正在缓存"
+		a.redraw()
+		return
+	}
+	if stats := svc.CacheStats(); !stats.Enabled || stats.LimitBytes <= 0 {
+		p.msg = "离线缓存不可用"
+		a.redraw()
+		return
+	}
+	srcID, bookID := fqNormSource(p.sourceID), p.bookID
+	chapters := append([]fq.ChapterMeta(nil), p.detail.Chapters...)
+	ctx, cancel := context.WithCancel(context.Background())
+	f.batch.gen++
+	gen := f.batch.gen
+	f.batch.running, f.batch.bookKey = true, key
+	f.batch.sourceID, f.batch.bookID = srcID, bookID
+	f.batch.title = fqFirstNonEmpty(p.title, bookID)
+	f.batch.cancel = cancel
+	f.batch.progress = fq.BatchCacheProgress{Total: len(chapters)}
+	p.msg = ""
+	go func() {
+		res := svc.BatchCacheBook(ctx, srcID, bookID, &fq.Directory{
+			BookID: bookID, SourceID: srcID, Chapters: chapters,
+		}, f.batch.opts, nil)
+		cancel()
+		a.post(func() {
+			if f.batch.gen != gen {
+				return
+			}
+			f.batch.running, f.batch.cancel = false, nil
+			f.batch.progress = res
+			a.redraw()
+		})
+	}()
+	a.redraw()
+}
+
+// mobileFQCacheRow is the book page's batch-cache line: the word it holds and
+// what a tap does while it runs, sits done or waits.
+func (a *app) mobileFQCacheRow(c *ui.Context, b *mobFQBookPage) {
+	f := a.ensureFQ()
+	if f == nil {
+		return
+	}
+	key := fqBookKey(b.sourceID, b.bookID)
+	var word, note string
+	ink := pal.accent
+	switch {
+	case f.batch.running && f.batch.bookKey == key:
+		pr := f.batch.progress
+		word, ink = fmt.Sprintf("缓存中 %d/%d · 点按取消", pr.Done, max(1, pr.Total)), mobDim
+	case !f.batch.running && f.batch.bookKey == key && f.batch.progress.Total > 0:
+		note = fqBatchSummaryToast(f.batch.progress)
+		fallthrough
+	default:
+		word = "缓存全本（离线可读）"
+	}
+	ui.Row(c.Key("mob-fq-cache")).Height(mobS(40)).Radius(mobS(10)).AlignItems(ui.Center).
+		Justify(ui.Center).Background(pal.well).OnClick(func() {
+		a.mobileFQCacheBook(b)
+	}).Children(func() {
+		ui.Text(c, word).FontSize(mobS(13.5)).FontWeight(600).TextColor(ink).MaxLines(1)
+	})
+	if note != "" {
+		ui.Text(c.Key("mob-fq-cache-note"), note).FontSize(mobS(11.5)).TextColor(mobDim)
+	}
+	if b.msg != "" {
+		ui.Text(c.Key("mob-fq-cache-msg"), b.msg).FontSize(mobS(11.5)).TextColor(mobDim)
+	}
+}
+
 // mobileFQView draws the book page: cover, words, the shelf button, the read
 // button at the spot the shelf keeps, and the 目录.
 func (a *app) mobileFQView(c *ui.Context) {
@@ -415,6 +503,7 @@ func (a *app) mobileFQView(c *ui.Context) {
 					})
 				}
 			})
+			a.mobileFQCacheRow(c, b)
 			// The 目录: a count and a page of chapters, 更多 asks for the next
 			// page -- a long novel's full list is thousands of rows, and a
 			// phone draws them a page at a time.

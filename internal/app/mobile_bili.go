@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -179,7 +180,7 @@ func (a *app) mobileBiliPGCOpen(s bili.PGCSeason) func() {
 					label = strconv.Itoa(i + 1)
 				}
 				refs[i] = mobEpRef{label: label, play: func() {
-					a.mobilePlayStart(a.mobileBiliPGCPlayable(d, ep), d.Title, label)
+					a.mobileBiliPGCPlay(s, d.Episodes, i)
 				}}
 			}
 			return refs, nil
@@ -187,9 +188,26 @@ func (a *app) mobileBiliPGCOpen(s bili.PGCSeason) func() {
 	}
 }
 
+// mobileBiliPGCPlay plays the season's episode at idx. An episode the season's
+// timeline entry was left at picks up the second it stopped on (#302, as 番剧
+// do); any other one starts over.
+func (a *app) mobileBiliPGCPlay(s bili.PGCSeason, eps []bili.PGCEpisode, idx int) {
+	ep := eps[idx]
+	after := time.Duration(0)
+	if it, ok := a.hub.Get(hub.Bili, biliSeasonID(s.SeasonID)); ok &&
+		(it.Episode == idx+1 || it.Ref == ep.EPID) {
+		if _, at, ok := biliVideoResume(it); ok {
+			after = at
+		}
+	}
+	a.mobilePlayStartAt(a.mobileBiliPGCPlayable(s, ep, idx), s.Title, ep.Title, after)
+}
+
 // mobileBiliPGCPlayable resolves one PGC episode. It is the same stream B站
-// hands a video, so it goes through the same proxy.
-func (a *app) mobileBiliPGCPlayable(s bili.PGCSeason, ep bili.PGCEpisode) mobilePlayableFrom {
+// hands a video, so it goes through the same proxy. The record carries the
+// season's own ID, the episode's EPID and its place, the way the desktop's
+// player and B站's own history name them, so every end picks up the same spot.
+func (a *app) mobileBiliPGCPlayable(s bili.PGCSeason, ep bili.PGCEpisode, idx int) mobilePlayableFrom {
 	return func(ctx context.Context) (*mobilePlayable, error) {
 		b := a.ensureBili()
 		if b == nil || b.svc == nil {
@@ -204,7 +222,8 @@ func (a *app) mobileBiliPGCPlayable(s bili.PGCSeason, ep bili.PGCEpisode) mobile
 			title = s.Title
 		}
 		return a.mobileBiliStream(b.svc, pb, title, s.Title, ep.Cover, hub.Item{
-			Source: hub.Bili, ID: ep.BVID, Episode: int(ep.EPID),
+			Source: hub.Bili, ID: biliSeasonID(s.SeasonID),
+			Ref: ep.EPID, Episode: idx + 1,
 			Title: title, Cover: ep.Cover, Duration: ep.Duration,
 		})
 	}
@@ -395,9 +414,19 @@ func mobileBiliDesc(v bili.Video) string {
 }
 
 // mobileBiliOpen is what a tap on a B站 tile does: resolve the video and play
-// it. The resolve runs off the frame, so the tap is immediate.
+// it. The resolve runs off the frame, so the tap is immediate. A video the
+// timeline has a spot for picks up where it was left, part and second (#360).
 func (a *app) mobileBiliOpen(v bili.Video) func() {
 	return func() {
+		if v.BVID != "" && v.CID <= 0 {
+			if it, ok := a.hub.Get(hub.Bili, v.BVID); ok {
+				if cid, at, ok := biliVideoResume(it); ok && cid > 0 {
+					v.CID = cid
+					a.mobilePlayStartAt(a.mobileBiliPlayable(v), v.Title, mobileBiliDesc(v), at)
+					return
+				}
+			}
+		}
 		a.mobilePlayStart(a.mobileBiliPlayable(v), v.Title, mobileBiliDesc(v))
 	}
 }
@@ -433,6 +462,7 @@ func (a *app) mobileBiliPlayable(v bili.Video) mobilePlayableFrom {
 		}
 		return a.mobileBiliStream(b.svc, pb, v.Title, mobileBiliDesc(v), v.Cover, hub.Item{
 			Source: hub.Bili, ID: v.BVID, Title: v.Title, Cover: v.Cover,
+			Ref: cid, // the part, which picks up where it was left (#360)
 		})
 	}
 }

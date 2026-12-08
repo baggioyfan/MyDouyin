@@ -101,7 +101,7 @@ func TestMobileBiliPGCPlayableUsesTheEpisode(t *testing.T) {
 
 	pl, err := a.mobileBiliPGCPlayable(
 		bili.PGCSeason{Title: "某番"},
-		bili.PGCEpisode{EPID: 42, CID: 84, Title: "第3话"},
+		bili.PGCEpisode{EPID: 42, CID: 84, Title: "第3话"}, 2,
 	)(context.Background())
 	if err != nil {
 		t.Fatal(err)

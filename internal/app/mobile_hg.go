@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -37,6 +38,15 @@ type mobHGState struct {
 	rankContent, rankBoard string
 	newDate                string
 	trackFavs              bool // true: 我的追剧, false: 最近观看
+	trackEdit              bool // 管理: a tap on a 最近观看 card removes it
+
+	// The player drawer's 简介 (#356): the series the pane holds, read once
+	// per series off the frame.
+	infoTab  bool
+	infoFor  string
+	info     hg.Series
+	infoBusy bool
+	infoErr  string
 
 	// 分类: the dimensions 红果 offers, what is picked in each, and the results.
 	// The panel is read once and kept: 红果's own filter page does the same,
@@ -482,24 +492,138 @@ func (a *app) mobileHGTrack(c *ui.Context) {
 		a.mobilePlaceholder(c, "还没有追剧", "看过的剧集会出现在这里")
 		return
 	}
-	items := make([]mobileItem, 0, len(entries))
-	for i := range entries {
-		e := entries[i]
-		s := hg.Series{ID: e.SeriesID, Title: e.Title, CoverURL: e.CoverURL, EpisodeCount: e.EpisodeCount}
-		badge := ""
-		if e.EpisodeIndex > 0 {
-			badge = "看到第 " + strconv.Itoa(e.EpisodeIndex) + " 集"
+	ui.Column(c.Key("mob-hg-track")).Width(mob.w).Grow(1).Gap(mobS(10)).Children(func() {
+		// 管理: a tap on a 最近观看 card then takes the record out of the
+		// list (the way the desktop's 删除记录 does), instead of opening it.
+		if !mobHG.trackFavs {
+			ui.Row(c).Width(mob.w).AlignItems(ui.Center).Children(func() {
+				ui.Box(c.Key("mob-hg-track-gap")).Grow(1)
+				ui.Row(c.Key("mob-hg-track-edit")).Height(mobS(30)).Padding(0, mobS(14)).
+					Radius(mobS(15)).AlignItems(ui.Center).Background(pal.raised).
+					OnClick(func() {
+						mobHG.trackEdit = !mobHG.trackEdit
+						a.redraw()
+					}).Children(func() {
+					ui.Text(c, onOff(mobHG.trackEdit, "完成", "管理")).FontSize(mobS(12.5)).TextColor(pal.strong)
+				})
+			})
 		}
-		items = append(items, mobileItem{
-			key:   e.SeriesID + "-" + strconv.Itoa(i),
-			cover: e.CoverURL,
-			title: e.Title,
-			desc:  e.UpdatedAt.Format("01-02 15:04"),
-			badge: badge,
-			open:  a.mobileSeriesOpener(s),
-		})
+		items := make([]mobileItem, 0, len(entries))
+		for i := range entries {
+			e := entries[i]
+			s := hg.Series{ID: e.SeriesID, Title: e.Title, CoverURL: e.CoverURL, EpisodeCount: e.EpisodeCount}
+			badge := ""
+			switch {
+			case !mobHG.trackFavs && hgSeriesDone(e):
+				badge = "已看完"
+			case e.EpisodeIndex > 0:
+				badge = "看到第 " + strconv.Itoa(e.EpisodeIndex) + " 集"
+			}
+			desc := e.UpdatedAt.Format("01-02 15:04")
+			open := a.mobileSeriesOpener(s)
+			if !mobHG.trackFavs && mobHG.trackEdit {
+				desc, open = "点按删除这条记录", a.mobileHGHistoryRemover(e.SeriesID)
+			}
+			items = append(items, mobileItem{
+				key:   e.SeriesID + "-" + strconv.Itoa(i),
+				cover: e.CoverURL,
+				title: e.Title,
+				desc:  desc,
+				badge: badge,
+				open:  open,
+			})
+		}
+		mobileGrid(c, items, im, nil, mobCovers34)
+	})
+}
+
+// mobileHGHistoryRemover takes a series out of 最近观看 on this phone (#348,
+// as the desktop's 删除记录): the local record is gone, a followed series
+// stays followed, and playing it again lists it anew.
+func (a *app) mobileHGHistoryRemover(seriesID string) func() {
+	return func() {
+		a.hgRemoveHistory(seriesID, false)
+		a.redraw()
 	}
-	mobileGrid(c, items, im, nil, mobCovers34)
+}
+
+// mobileHGInfoEnsure reads a series' 简介 once, for the pane the player's
+// drawer shows. A play from a feed card or a season carries a shallow series,
+// so the synopsis, score, tags and cast ask the service for the whole of it.
+func (a *app) mobileHGInfoEnsure(id string) {
+	if id == "" || mobHG.infoFor == id {
+		return
+	}
+	h := a.ensureHG()
+	if h == nil || h.svc == nil {
+		return
+	}
+	mobHG.infoFor, mobHG.infoBusy, mobHG.infoErr, mobHG.info = id, true, "", hg.Series{}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		s, err := h.svc.GetSeries(ctx, id)
+		a.post(func() {
+			mobHG.infoBusy = false
+			if err != nil {
+				mobHG.infoErr = err.Error()
+			} else {
+				mobHG.info = s
+			}
+			a.redraw()
+		})
+	}()
+}
+
+// mobileHGInfoBody is the drawer's 简介 pane, the 基本信息 of Hongguo's
+// detail page on a phone's sheet: the three stats, the synopsis in full, the
+// tags and the cast, in the sheet's own dark palette.
+func (a *app) mobileHGInfoBody(c *ui.Context, s hg.Series) {
+	ui.Scroll(c.Key("mob-hg-info")).Grow(1).Gap(mobS(12)).Children(func() {
+		switch {
+		case mobHG.infoBusy && mobHG.info.ID == "":
+			ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(c, "正在读取简介…").FontSize(mobS(13)).TextColor(mobDim)
+			})
+		case mobHG.infoErr != "" && mobHG.info.ID == "":
+			ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(c, "简介读取失败："+mobHG.infoErr).FontSize(mobS(13)).TextColor(mobDim).MaxLines(3).TextAlign(ui.Center)
+			})
+		default:
+			if mobHG.info.ID == s.ID {
+				s = mobHG.info
+			}
+			ui.Row(c).Gap(mobS(8)).Children(func() {
+				stat := func(value, label string) {
+					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Padding(mobS(10), mobS(6)).Gap(mobS(3)).
+						Radius(mobS(10)).AlignItems(ui.Center).Background(mobileMenuPlate).Children(func() {
+						ui.Text(c, value).FontSize(mobS(15)).FontWeight(700).TextColor(white).SingleLine()
+						ui.Text(c, label).FontSize(mobS(11.5)).TextColor(mobDim).SingleLine()
+					})
+				}
+				stat(hgFirstNonEmpty(s.Score, "暂无"), "评分")
+				stat(onOff(s.FollowCount > 0, mobileCount(int(s.FollowCount)), "—"), "追剧")
+				stat(hgFirstNonEmpty(s.DisplayStatus(), "—"), "集数")
+			})
+			ui.Text(c, "基本信息").FontSize(mobS(13.5)).FontWeight(600).TextColor(white)
+			ui.Text(c, hgFirstNonEmpty(strings.TrimSpace(s.Abstract), "暂无简介")).
+				FontSize(mobS(13)).TextColor(onOff(s.Abstract != "", white, mobDim))
+			if tags := hgSeriesTags(s); len(tags) > 0 {
+				ui.ScrollHorizontal(c.Key("mob-hg-info-tags")).Height(mobS(30)).Gap(mobS(6)).
+					AlignItems(ui.Center).Children(func() {
+					for _, tag := range tags {
+						ui.Row(c).Height(mobS(24)).Padding(0, mobS(10)).Radius(mobS(12)).
+							AlignItems(ui.Center).Background(mobileMenuPlate).Children(func() {
+							ui.Text(c, tag).FontSize(mobS(11.5)).TextColor(mobDim).SingleLine()
+						})
+					}
+				})
+			}
+			if len(s.Actors) > 0 {
+				ui.Text(c, "主演："+strings.Join(s.Actors, "、")).FontSize(mobS(12.5)).TextColor(mobDim)
+			}
+		}
+	})
 }
 
 // mobileSeriesOpener is what a tap on a series does: open its page over the

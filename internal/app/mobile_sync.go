@@ -126,11 +126,37 @@ func (a *app) mobileSyncNow(reason string) {
 					return err
 				}
 			}
+			// The MyFanqie shelf rides along (0.2.96's WebDAV sync): the same
+			// file the desktop's 云备份 writes, merged on restore, so a shelf
+			// kept on any device shows up here.
+			if data, ok, err := d.syncGet(ctx, webdavFQShelfName); err != nil {
+				return err
+			} else if ok {
+				if err := a.restoreFQBackup(data, nil); err != nil {
+					return err
+				}
+			}
 			payload, err := a.hub.Export()
 			if err != nil {
 				return err
 			}
-			return d.syncPut(ctx, mobSyncFileName, payload)
+			if err := d.syncPut(ctx, mobSyncFileName, payload); err != nil {
+				return err
+			}
+			// This shelf, and any custom sources, go back for the others.
+			shelf, sources, err := a.fqBackupPayloads()
+			if err != nil {
+				return err
+			}
+			if shelf != nil {
+				if err := d.syncPut(ctx, webdavFQShelfName, shelf); err != nil {
+					return err
+				}
+			}
+			if sources != nil {
+				return d.syncPut(ctx, webdavFQSourcesName, sources)
+			}
+			return nil
 		}()
 		a.post(func() {
 			mobSync.busy = ""
