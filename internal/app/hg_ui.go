@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -853,9 +854,9 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 				if ui.Button(c.Key("track-unfav:"+s.ID), tl("取消追剧")).Clicked() {
 					a.hgSetFavorite(s, false)
 				}
-			case !e.InCloud:
+			default:
 				if ui.Button(c.Key("track-del:"+s.ID), tl("删除记录")).Clicked() {
-					a.hgRemoveHistory(s.ID)
+					a.hgRemoveHistory(s.ID, e.InCloud)
 				}
 			}
 		}
@@ -916,6 +917,55 @@ func (a *app) hgSearchView(c *ui.Context, h *hgApp, p *hgPage) {
 	a.hgSeriesGrid(c, h, "search:"+s.query+":"+string(s.filter), s.active(), "没有找到相关短剧或漫剧", load, load)
 }
 
+// hgSeriesTags is s's category, then its tags, each once.
+func hgSeriesTags(s hg.Series) []string {
+	var out []string
+	for _, tag := range append([]string{s.Category}, s.Tags...) {
+		if tag = strings.TrimSpace(tag); tag != "" && !slices.Contains(out, tag) {
+			out = append(out, tag)
+		}
+	}
+	return out
+}
+
+// hgSoftTag is a tag of the series' detail: a grey pill.
+func hgSoftTag(c *ui.Context, tag string) {
+	ui.Row(c).Height(24).PaddingX(9).Radius(12).AlignItems(ui.Center).Background(pal.hover).Children(func() {
+		ui.Text(c, tl(tag)).FontSize(11.5).TextColor(pal.muted).SingleLine()
+	})
+}
+
+// hgInfoDrawerBody is the player drawer's 简介 (#356), the 基本信息 of
+// Hongguo's detail page: score, 追剧 count and episodes, then the synopsis
+// in full, wrapping and scrolling, the tags and the cast.
+func hgInfoDrawerBody(c *ui.Context, s hg.Series) {
+	ui.Scroll(c.Key("hg-drawer-info")).Grow(1).Padding(14, hgDrawerPadX, 16, hgDrawerPadX).Gap(14).Children(func() {
+		ui.Row(c).Gap(8).Children(func() {
+			stat := func(value, label string) {
+				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Padding(10, 6).Gap(3).Radius(10).AlignItems(ui.Center).Background(pal.well).Children(func() {
+					ui.Text(c, tl(value)).FontSize(15).FontWeight(700).TextColor(pal.strong).SingleLine()
+					ui.Text(c, tl(label)).FontSize(11.5).TextColor(pal.muted).SingleLine()
+				})
+			}
+			stat(hgFirstNonEmpty(s.Score, "暂无"), "评分")
+			stat(onOff(s.FollowCount > 0, biliCount(s.FollowCount), "—"), "追剧")
+			stat(hgFirstNonEmpty(s.DisplayStatus(), "—"), "集数")
+		})
+		ui.Text(c, tl("基本信息")).FontSize(14).FontWeight(700).TextColor(pal.strong)
+		ui.Text(c, tl(hgFirstNonEmpty(strings.TrimSpace(s.Abstract), "暂无简介"))).FontSize(13).LineHeight(cmLineHeight).TextColor(onOff(s.Abstract != "", pal.text, pal.faint))
+		if tags := hgSeriesTags(s); len(tags) > 0 {
+			ui.Row(c).Wrap().Gap(6).Children(func() {
+				for _, tag := range tags {
+					hgSoftTag(c, tag)
+				}
+			})
+		}
+		if len(s.Actors) > 0 {
+			ui.Text(c, tl("主演："+strings.Join(s.Actors, "、"))).FontSize(12.5).TextColor(pal.muted)
+		}
+	})
+}
+
 func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 	s := p.series
 	var (
@@ -970,20 +1020,8 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 							ui.Text(c, tl(status)).FontSize(12).FontWeight(onOff(s.IsUpcoming(), 600, 500)).TextColor(tc).SingleLine()
 						})
 					}
-					seenTag := map[string]bool{}
-					addTag := func(tag string) {
-						tag = strings.TrimSpace(tag)
-						if tag == "" || seenTag[tag] {
-							return
-						}
-						seenTag[tag] = true
-						ui.Row(c).Height(24).PaddingX(9).Radius(12).AlignItems(ui.Center).Background(pal.hover).Children(func() {
-							ui.Text(c, tl(tag)).FontSize(11.5).TextColor(pal.muted).SingleLine()
-						})
-					}
-					addTag(s.Category)
-					for _, tag := range s.Tags {
-						addTag(tag)
+					for _, tag := range hgSeriesTags(s) {
+						hgSoftTag(c, tag)
 					}
 				})
 

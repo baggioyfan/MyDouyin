@@ -1585,7 +1585,10 @@ func (a *app) hgSetFavorite(series hg.Series, on bool) {
 	a.hgSyncFavorite(series, on)
 }
 
-func (a *app) hgRemoveHistory(seriesID string) {
+// hgRemoveHistory takes a series out of 最近观看 on this device. A record
+// the account keeps stays there, but out of this list until the series is
+// played again (#348).
+func (a *app) hgRemoveHistory(seriesID string, inCloud bool) {
 	h := a.ensureHG()
 	if h.hist == nil || seriesID == "" {
 		return
@@ -1595,7 +1598,7 @@ func (a *app) hgRemoveHistory(seriesID string) {
 		a.toast = "删除观看记录失败：" + err.Error()
 		return
 	}
-	a.toast = "已删除观看记录"
+	a.toast = onOff(inCloud, "已从本机的最近观看移除，红果账号里的记录不变", "已删除观看记录")
 }
 
 func (a *app) hgOpenPerson(userID, name, avatarURL string) {

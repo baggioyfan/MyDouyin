@@ -4,7 +4,7 @@
 
 ## 当前已支持范围
 
-- **桌面端**：macOS（Apple Silicon / Intel）、Windows 10 / 11（x64），内置抖音（MyDouyin）、红果短剧（MyHongguo）、TikTok（MyTikTok）、哔哩哔哩（MyBili）、YouTube（MyYouTube）、人人视频（MyRenren）与 TVBox 影视（MyTV）七种模式。
+- **桌面端**：macOS（Apple Silicon / Intel）、Windows 10 / 11（x64），内置抖音（MyDouyin）、红果短剧（MyHongguo）、TikTok（MyTikTok）、哔哩哔哩（MyBili）、YouTube（MyYouTube）、人人视频（MyRenren）、TVBox 影视（MyTV）与番茄小说（MyFanqie）八种模式。
 - **Android / Android TV**：已推出并持续迭代，版本进展与反馈集中追踪于 [#8](https://github.com/margbug01/MyDouyin/issues/8)。
 
 ## 大平台与跨端规划（远期）

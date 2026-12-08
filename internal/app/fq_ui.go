@@ -327,6 +327,7 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 			})
 		}
 		ui.Spacer(c)
+		a.fqShelfSyncHeaderControls(c, f)
 		if fqActionPill(c, "fq-shelf-import", fqIconImport, "导入", false).Tooltip(tl("导入书架备份")).Clicked() {
 			a.fqImportShelfAction()
 		}
@@ -337,6 +338,8 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 			a.fqSelectRoot(fqRootMall)
 		}
 	})
+
+	a.fqShelfSyncBanner(c, f, inset)
 
 	if len(f.shelf) == 0 {
 		ui.Column(c.Key("fq-shelf-empty")).Grow(1).Center().Gap(12).Padding(32).Children(func() {
@@ -1054,6 +1057,8 @@ func (a *app) fqDetailHero(c *ui.Context, f *fqApp, d *fqDetailState, sum fq.Boo
 						a.fqToggleShelf(sum, chTotal)
 					}
 
+					a.fqDetailBatchActions(c, f, d, sum)
+
 					// Wave 3 Hongguo short-drama adaptation seam
 					det := fq.BookDetail{BookSummary: sum}
 					if d.detail != nil {
@@ -1451,6 +1456,7 @@ func (a *app) fqSettingsSection(
 	group func(string, func()),
 	row func(string, string, func()),
 	seg func(string, string, string, []string, func(string)),
+	disclosure func(key, title, note, pill string, pillOK bool, open *bool, body func()),
 ) {
 	group("番茄小说", func() {
 		row("默认字号", "小说正文阅读字号（13～32 px）", func() {
@@ -1556,6 +1562,7 @@ func (a *app) fqSettingsSection(
 				a.fqRecordHistoryOff = !on
 			}
 		})
+		a.fqTTSSettingsDisclosure(c, row, disclosure)
 	})
 	a.fqSettingsExtra(c, group, row)
 }

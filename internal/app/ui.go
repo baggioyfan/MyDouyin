@@ -82,6 +82,8 @@ func (a *app) view(c *ui.Context) {
 	}
 	c.SetZoom(a.fitZoom())
 	a.syncMinSize(c)
+	a.clearStage = false
+	defer a.syncWindowButtons()
 	var p *page
 	if a.isShortVideo() {
 		p = a.cur()
@@ -203,6 +205,15 @@ func (a *app) view(c *ui.Context) {
 	// A mouse's back button goes back, after the player's keys: bound to an
 	// action there (#331), the first shortcut registered takes it.
 	c.OnShortcut(0, ui.KeyBack, a.escape)
+	// F5 reloads MyBili's list showing (#351), after the player's keys so
+	// an action bound to F5 there keeps it.
+	if a.mode == modeBili && !modalOpen && !textFocused {
+		c.OnShortcut(0, ui.KeyF5, func() {
+			if !c.ShortcutRepeated() {
+				a.biliRefreshKey()
+			}
+		})
+	}
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 		if !c.ShortcutRepeated() {
 			a.toggleAlwaysOnTop()
@@ -960,6 +971,12 @@ func (a *app) topBar(c *ui.Context, p *page) {
 				ui.Text(c, tl("我的")).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
 			} else if a.pages[0] != p || p.grid && p.playing {
 				ui.Text(c, tl(p.title)).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
+				if p.query != "" && !(p.grid && p.playing) { // 综合 as Douyin's search opens, or 视频 only (#358)
+					tab := onOff(a.searchVideos, "视频", "综合")
+					if trSelect(c.Key("search-tab"), &tab, []string{"综合", "视频"}).Width(112).Label(tl("搜索分类")).Changed() {
+						a.setSearchVideos(p, tab == "视频")
+					}
+				}
 			} else { // a root, which the dock names: the mark, where 引力场 has it
 				a.brandSwitcher(c)
 				// What the dock's 推荐 does pressed again, in sight (#147).
@@ -1607,6 +1624,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 			a.collectFolders != nil && a.collectFolders.open || a.lv.catOpen ||
 			c.Focused(a.dmBox) || overBar || overOverlay
 		wantControls, hideIn := a.stageHUD.want(s, now, px, py, over, pinned, a.clear)
+		a.clearStage = true
 		if hideIn > 0 {
 			c.After(hideIn)
 		}
@@ -3616,12 +3634,20 @@ func (a *app) commentsSideW(winW, room float32) float32 {
 // sideW's. It reports whether it is pressed, as the panel then follows the
 // pointer rather than slides.
 func (a *app) commentsResizer(c *ui.Context, panelW float32) bool {
-	strip := ui.Box(c.Key("comments-resizer")).Absolute().Left(0).Top(0).Bottom(0).Width(8).ZIndex(10).
-		Cursor(ui.CursorResizeEW).Label(tl("评论区宽度分隔条"))
+	return sideResizer(c, "comments-resizer", "评论区宽度分隔条", &a.commentsW, panelW)
+}
+
+// sideResizer is the strip along the left edge of a panel beside the video,
+// panelW wide, that the pointer drags to size it, its width kept in *w
+// between commentsMinW and commentsMaxW; a double click sets *w to 0, the
+// default's. It reports whether it is pressed.
+func sideResizer(c *ui.Context, key, label string, w *float32, panelW float32) bool {
+	strip := ui.Box(c.Key(key)).Absolute().Left(0).Top(0).Bottom(0).Width(8).ZIndex(10).
+		Cursor(ui.CursorResizeEW).Label(tl(label))
 	if strip.DoubleClicked() {
-		a.commentsW = 0
+		*w = 0
 	} else if dx, _, ok := strip.Dragged(); ok && dx != 0 {
-		a.commentsW = min(max(panelW-dx, commentsMinW), commentsMaxW)
+		*w = min(max(panelW-dx, commentsMinW), commentsMaxW)
 	}
 	return strip.Pressed()
 }
@@ -3903,6 +3929,11 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 			a.openAuthorHandle(a.cur(), name, id, handle)
 		}
 	}
+	// byAuthor reports whether a commenter posted the video. An empty ID or
+	// handle never matches, so a comment missing them is never marked (#364).
+	byAuthor := func(id, handle string) bool {
+		return id != "" && id == sh.v.AuthorID || handle != "" && handle == sh.v.AuthorHandle
+	}
 	if cm.AuthorID == "" && cm.ReplyToID == "" {
 		who := cm.Author
 		if cm.ReplyTo != "" {
@@ -3912,9 +3943,15 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 	} else {
 		ui.Row(c.Key("who")).Gap(4).AlignItems(ui.Center).Children(func() {
 			nameBtn("author:"+cm.ID, cm.Author, cm.AuthorID, cm.AuthorHandle)
+			if byAuthor(cm.AuthorID, cm.AuthorHandle) {
+				biliTag(c, "作者", white, pal.accent)
+			}
 			if cm.ReplyTo != "" {
 				ui.Text(c, "▸").FontSize(nameSize).TextColor(pal.faint)
 				nameBtn("replyto:"+cm.ID, cm.ReplyTo, cm.ReplyToID, "")
+				if byAuthor(cm.ReplyToID, "") {
+					biliTag(c, "作者", white, pal.accent)
+				}
 			}
 		})
 	}

@@ -102,14 +102,16 @@ func TestSplitReadsFanqieBesideDouyin(t *testing.T) {
 		t.Fatal("the reader covers the side bar")
 	}
 	shotThemes(t, a, tt, "split-fanqie-reader", nil)
-	// The main pane's player keeps its keys (→ seeks, ] speeds up); the book
-	// takes the ones it leaves.
+	// The main pane's player keeps its keys (→ seeks, ] speeds up); the side
+	// reader registers no window shortcuts (so Cmd+F stays closed), while
+	// PageDown still scrolls the reader natively while the pointer hovers it.
 	speed := a.playSpeed()
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyBracketRight)
+	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
-	if a.fq.reader.itemID != splitFQCh1 || a.playSpeed() == speed {
-		t.Fatalf("→ and ] beside: chapter %s, the main pane's speed %v (was %v)", a.fq.reader.itemID, a.playSpeed(), speed)
+	if a.fq.reader.itemID != splitFQCh1 || a.playSpeed() == speed || a.fq.reader.searchOpen {
+		t.Fatalf("→, ] and Cmd+F beside: chapter %s, main speed %v (was %v), searchOpen %v", a.fq.reader.itemID, a.playSpeed(), speed, a.fq.reader.searchOpen)
 	}
 	y := a.fq.reader.scroll.Y
 	tt.Key(0, ui.KeyPageDown)
@@ -160,4 +162,102 @@ func TestSplitFanqieFitsANarrowSide(t *testing.T) {
 		}
 	}
 	shotThemes(t, a, tt, "split-fanqie-narrow", nil)
+}
+
+// Regression test: unzoomed side-pane reader must not register window shortcuts
+// (even when the main pane has no player capturing keys), while zooming the
+// side pane restores reader shortcuts in both scroll and paged modes.
+func TestSplitFanqieSidePaneShortcutGuard(t *testing.T) {
+	a, tt := newFQTestApp(t, splitFQServer(t))
+	// Clear main-pane videos so playerKeys registers nothing; any shortcut firing
+	// proves the reader itself registered a window shortcut.
+	a.pages = []*page{stub("推荐", 0)}
+	a.dropMode(modeFanqie)
+	tt.Frame()
+
+	a.fqOpenChapter("", splitFQBook, splitFQCh1, 1)
+	waitFQ(t, a, tt, func() bool { return a.fq.reader.chapter != nil }, "chapter beside")
+	rd := &a.fq.reader
+
+	// Keep pointer over the main pane so mygo/ui's hover scrollKey does not
+	// target the side pane's scroll container.
+	tt.Move(100, 300)
+
+	// Scroll mode, unzoomed: none of the reader window shortcuts should fire.
+	a.fqPageMode = "scroll"
+	rd.scroll.Y = 200
+	tt.Frame()
+	for _, k := range []struct {
+		mods ui.Modifiers
+		key  ui.Key
+	}{
+		{ui.Cmd, ui.KeyF},
+		{0, ui.KeyLeft},
+		{0, ui.KeyRight},
+		{0, ui.KeyPageDown},
+		{0, ui.KeyBracketLeft},
+		{0, ui.KeyBracketRight},
+	} {
+		tt.Key(k.mods, k.key)
+		tt.Frame()
+	}
+	if rd.searchOpen || rd.scroll.Y != 200 || rd.itemID != splitFQCh1 {
+		t.Fatalf("unzoomed scroll reader stole shortcut: searchOpen=%v scrollY=%v itemID=%s", rd.searchOpen, rd.scroll.Y, rd.itemID)
+	}
+	tt.Key(0, ui.KeyPageUp)
+	tt.Frame()
+	if rd.scroll.Y != 200 {
+		t.Fatalf("unzoomed scroll reader stole PageUp: scrollY=%v", rd.scroll.Y)
+	}
+
+	// Paged mode, unzoomed: Space/Right/PageDown/Left/PageUp/[/]/Cmd+F ignored.
+	a.fqPageMode = "paged"
+	tt.Frame()
+	a.fqReaderStepPage(1)
+	tt.Frame()
+	tt.Frame() // settle scroll offset sync
+	if rd.pageIdx != 1 {
+		t.Fatalf("setup paged mode: pageIdx=%d totalPages=%d", rd.pageIdx, rd.totalPages)
+	}
+	for _, key := range []ui.Key{ui.KeySpace, ui.KeyRight, ui.KeyPageDown, ui.KeyLeft, ui.KeyPageUp, ui.KeyBracketRight, ui.KeyBracketLeft} {
+		tt.Key(0, key)
+		tt.Frame()
+		if rd.pageIdx != 1 || rd.itemID != splitFQCh1 {
+			t.Fatalf("unzoomed paged reader stole key %v: pageIdx=%d itemID=%s", key, rd.pageIdx, rd.itemID)
+		}
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	if rd.searchOpen {
+		t.Fatal("unzoomed paged reader stole Cmd+F")
+	}
+
+	// Zoomed side pane restores reader shortcuts (Right, PageUp, Cmd+F, ]).
+	click(t, tt, "副栏全屏")
+	if !a.split.zoomed {
+		t.Fatal("expected split side pane to zoom")
+	}
+	beforePage := rd.pageIdx
+	tt.Move(100, 300)
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if rd.pageIdx != beforePage+1 {
+		t.Fatalf("zoomed paged reader Right: pageIdx=%d, want %d", rd.pageIdx, beforePage+1)
+	}
+	tt.Key(0, ui.KeyPageUp)
+	tt.Frame()
+	if rd.pageIdx != beforePage {
+		t.Fatalf("zoomed paged reader PageUp: pageIdx=%d, want %d", rd.pageIdx, beforePage)
+	}
+	tt.Key(0, ui.KeyBracketRight)
+	tt.Frame()
+	if rd.itemID != splitFQCh2 {
+		t.Fatalf("zoomed ] did not open next chapter: itemID=%s next=%q", rd.itemID, rd.chapter.NextItemID)
+	}
+	waitFQ(t, a, tt, func() bool { return rd.chapter != nil && rd.chapter.ItemID == splitFQCh2 }, "zoomed ] loads next chapter")
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	if !rd.searchOpen {
+		t.Fatal("zoomed side reader Cmd+F did not open search")
+	}
 }

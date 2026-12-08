@@ -2534,6 +2534,39 @@ func TestHGPlayerBarShowsFollowCount(t *testing.T) {
 	}
 }
 
+// #356: the drawer's 简介 shows what series detail says of a drama opened
+// without it: score, 追剧 count, episodes, the synopsis, tags and cast.
+func TestHGDrawerSynopsis(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{}
+	svc.episodesFn = func(_ context.Context, id string) ([]hg.Episode, error) {
+		return []hg.Episode{{ID: id + "-ep-1", Index: 1}, {ID: id + "-ep-2", Index: 2}}, nil
+	}
+	synopsis := "一场雨夜车祸，让外卖员墨默与酒店总经理陆雨馨有了交集。他原本只想挣钱给父亲治病，却因接连的误会丢了工作。"
+	svc.getSeriesFn = func(_ context.Context, id string) (hg.Series, error) {
+		return hg.Series{ID: id, Abstract: synopsis, Score: "9.1分", Category: "都市", Tags: []string{"大男主", "都市", "现代"},
+			Actors: []string{"墨默", "陆雨馨"}, FollowCount: 231000, EpisodeCount: 2}, nil
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	a.hgOpenPlayer(hg.Series{ID: "drama-s", Title: "逆袭人生"}, nil, 0)
+	waitUntil(t, a, tt, "detail in", func() bool { return a.hg.player != nil && a.hg.player.series.Abstract != "" && a.hg.player.listLoaded })
+	a.hg.player.drawerOpen = true
+	tt.Frame()
+	if tt.HasText(synopsis) {
+		t.Fatal("选集 shows the synopsis")
+	}
+	if err := tt.Click("简介"); err != nil {
+		t.Fatalf("%v; texts=%q", err, tt.Texts())
+	}
+	tt.Frame()
+	for _, want := range []string{"基本信息", synopsis, "9.1分", "23.1万", "全2集", "都市", "大男主", "现代", "主演：墨默、陆雨馨"} {
+		if !tt.HasText(want) {
+			t.Fatalf("简介 lacks %q: %q", want, tt.Texts())
+		}
+	}
+}
+
 // 换一部 in 刷剧 goes to the next drama though its wheel is set to 换一集.
 func TestHGNextDramaKeyInFeed(t *testing.T) {
 	t.Parallel()

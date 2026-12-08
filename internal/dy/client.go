@@ -1582,22 +1582,69 @@ func SearchVerifyPath(keyword string) string {
 	return pagePath(searchPath, searchQuery(keyword, 0))
 }
 
-// Search pages through the videos found for keyword. Held back for Douyin's
-// verification, it asks the app's page, as Comments does, and is ErrVerify
-// while the page is held back too.
+// Search pages through the videos found for keyword, as the search page's
+// 视频 tab lists them. Held back for Douyin's verification, it asks the app's
+// page, as Comments does, and is ErrVerify while the page is held back too.
 func (c *Client) Search(keyword string) Pager[Video] {
-	type entry struct {
-		Aweme *aweme `json:"aweme_info"`
-	}
-	return searchPager(c, searchPath, func(offset int) string { return searchQuery(keyword, offset) }, func(es []entry) []Video {
-		var list []aweme
-		for _, e := range es {
-			if e.Aweme != nil {
-				list = append(list, *e.Aweme)
-			}
+	return searchPager(c, searchPath, func(offset int) string { return searchQuery(keyword, offset) }, searchVideos)
+}
+
+const generalSearchPath = "/aweme/v1/web/general/search/single/"
+
+func generalSearchQuery(keyword string, offset int) string {
+	return fmt.Sprintf("search_channel=aweme_general&enable_history=1&keyword=%s&search_source=normal_search&query_correct_type=1&is_filter_search=0&from_group_id=&offset=%d&count=10&need_filter_settings=1&list_type=single", url.QueryEscape(keyword), offset)
+}
+
+// SearchGeneralVerifyPath is SearchGeneral's first page as the app's page asks it.
+func SearchGeneralVerifyPath(keyword string) string {
+	return pagePath(generalSearchPath, generalSearchQuery(keyword, 0))
+}
+
+// SearchGeneral pages through what the search page's 综合 tab finds for
+// keyword, Douyin's own default and better matched than 视频 (#358): its
+// videos and 图文, and those of the 合集 cards among them. Its cards of
+// accounts and related words are left out: SearchUsers has the accounts. It
+// needs no more than Search does and passes verification as Search does
+// (seen 2026-12-08).
+func (c *Client) SearchGeneral(keyword string) Pager[Video] {
+	return searchPager(c, generalSearchPath, func(offset int) string { return generalSearchQuery(keyword, offset) }, searchVideos)
+}
+
+// SearchGeneralElseVideos is SearchGeneral for those that cannot show Douyin's
+// verification, which 综合 asks for sooner than 视频 does (seen 2026-12-08:
+// 视频 answered while 综合 was held back): held back on its first page, it is
+// Search.
+func (c *Client) SearchGeneralElseVideos(keyword string) Pager[Video] {
+	next, first := c.SearchGeneral(keyword), true
+	return func() ([]Video, error) {
+		vs, err := next()
+		if first && errors.Is(err, ErrVerify) {
+			next = c.Search(keyword)
+			vs, err = next()
 		}
-		return videos(list)
-	})
+		first = false
+		return vs, err
+	}
+}
+
+// searchEntry is a search's entry: a video (type 1) or a 合集 card of some
+// (type 16, 综合 only); others have neither.
+type searchEntry struct {
+	Aweme *aweme `json:"aweme_info"`
+	Mix   struct {
+		Items []aweme `json:"mix_items"`
+	} `json:"aweme_mix_info"`
+}
+
+func searchVideos(es []searchEntry) []Video {
+	var list []aweme
+	for _, e := range es {
+		if e.Aweme != nil {
+			list = append(list, *e.Aweme)
+		}
+		list = append(list, e.Mix.Items...)
+	}
+	return videos(list)
 }
 
 const liveSearchPath = "/aweme/v1/web/live/search/"

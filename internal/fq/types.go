@@ -37,6 +37,7 @@ const (
 
 	// Source name tags recorded on responses.
 	SourceWeb     = "fanqie-web"
+	SourceApp     = "fanqie-app"
 	SourceSidecar = "sidecar"
 	SourceOHG     = "openhongguo"
 	SourceCache   = "cache"
@@ -116,6 +117,13 @@ type Config struct {
 	OHGDistributionOrigin string
 	HTTPClient            *http.Client
 	Now                   func() time.Time
+
+	// DisableAppChannel turns off the anonymous fanqie-app chapter channel
+	// (chapter reads fall back to the locked-prone web pages).
+	DisableAppChannel bool
+	// AppAPIOrigin and AppRegisterOrigin override the app API hosts, for tests.
+	AppAPIOrigin      string
+	AppRegisterOrigin string
 }
 
 // DefaultConfig returns a Config populated with recommended production defaults.
