@@ -52,7 +52,7 @@
 | Property | Specification |
 | --- | --- |
 | **Eight modes in one** | `MyDouyin` (`Cmd+1`), `MyHongguo` (`Cmd+2`), `MyTikTok` (`Cmd+3`), `MyBili` (`Cmd+4`), `MyYouTube` (`Cmd+5`), `MyRenren` (`Cmd+6`), `MyTV` (`Cmd+7`), and `MyFanqie` (`Cmd+8`), switching cleanly with isolated state |
-| **Supported platforms** | macOS 13 or later (Apple Silicon / arm64 and Intel / x86_64), Windows 10 / 11 (x64); MyFanqie is desktop-only (not on Android TV) |
+| **Supported platforms** | macOS 13 or later (Apple Silicon / arm64 and Intel / x86_64), Windows 10 / 11 (x64); the Android TV app reads MyFanqie novels too (pages turn with the remote) |
 | **Playback and streaming** | Across the seven video modes: native AVFoundation on macOS (zero persistent disk cache); native Media Foundation + D3D11 GPU textures on Windows (no FFmpeg); built-in Hongguo streaming CENC decryption, bilibili DASH-to-HLS local bridge, pure-Go YouTube SABR adaptive streaming (no Node/Deno/yt-dlp), Renren Video direct Alibaba Cloud CDN preference with automatic failover, and MyTV pure-Go MKV / TS remuxing with m3u8 ad filtering |
 | **Subtitles and danmaku** | TikTok WebVTT subtitle overlay with automatic Chinese translation, YouTube bilingual subtitles and chapters, bilibili segmented long-video danmaku and AI subtitles, Douyin and Hongguo live danmaku, Renren Video all/curated danmaku list with timestamp jump, and MyTV same-name SRT / ASS subtitles from drives plus online subtitle search |
 | **Novel reading and TTS** | MyFanqie reads free Fanqie chapters directly without login (paid content stays locked), with 5 paper themes, scroll and paged modes, split side-pane reading, Hongguo drama cross-links, WOFF/TTF fallback fonts, offline caching and TXT export, declarative JSON custom book sources, and offline system or OpenAI-compatible `/v1/audio/speech` read-aloud TTS |
@@ -206,7 +206,7 @@ MyTV ships with no content. On first entry, open **片源管理 (Sources)** and 
 
 ## MyFanqie mode: direct free novel reading, TTS, split-pane reader, and custom sources
 
-MyFanqie is the eighth mode in the brand switcher (`Cmd+8` / `Ctrl+8`). It targets the **macOS 13+ (Apple Silicon / Intel)** and **Windows 10/11 (x64)** desktop client (not included on Android TV). The floating left rail provides **Shelf, Store, Charts, and History** (`书架、书城、榜单、历史`), while reading records and search also integrate with unified cross-mode Hub history and search.
+MyFanqie is the eighth mode in the brand switcher (`Cmd+8` / `Ctrl+8`). It targets the **macOS 13+ (Apple Silicon / Intel)** and **Windows 10/11 (x64)** desktop client; the Android TV app has For You, Shelf, Recently read, Charts and a full-screen reader (← → turn pages, the next chapter opens at a chapter's end, and the paragraph you stopped at is kept). The floating left rail provides **Shelf, Store, Charts, and History** (`书架、书城、榜单、历史`), while reading records and search also integrate with unified cross-mode Hub history and search.
 
 MyFanqie reads free chapters directly; paid chapters, paid stories, and paid publications remain locked and paid authentication is never bypassed. Custom book sources and the optional external HTTP Sidecar are supplied by the user.
 

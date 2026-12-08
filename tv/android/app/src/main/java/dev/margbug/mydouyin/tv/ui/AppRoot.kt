@@ -153,6 +153,7 @@ private fun ReadyRoot(vm: AppViewModel) {
     if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") { DetailScreen(vm, blocked = remote is RemoteState.Modal) }
     if (base is RemoteState.LongPlayer) LongPlayerScreen(vm, base)
     if (base is RemoteState.ShortFeed) ShortFeedScreen(vm, base)
+    if (base is RemoteState.Reader) ReaderScreen(vm, base)
     if (remote is RemoteState.Modal) {
         when (remote.kind) {
             ModalKind.PHONE_REMOTE -> PhoneRemoteModal(vm)
@@ -167,7 +168,7 @@ private fun ReadyRoot(vm: AppViewModel) {
 private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFocus: FocusRequester, blocked: Boolean) {
     if (!LocalIsTv.current) {
         Row(Modifier.fillMaxSize().safeDrawingPadding()) {
-            Rail(vm, railFocus)
+            Rail(vm, railFocus, contentFocus)
             Box(Modifier.weight(1f).fillMaxSize().padding(start = 8.dp, end = 12.dp, top = 8.dp)) {
                 ContentPane(vm)
             }
@@ -191,7 +192,7 @@ private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFoc
         ) {
             ContentPane(vm)
         }
-        Rail(vm, railFocus)
+        Rail(vm, railFocus, contentFocus)
     }
 }
 

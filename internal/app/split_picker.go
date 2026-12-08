@@ -235,6 +235,8 @@ func (a *app) splitFeed(m appMode) (items []hub.Item, loading bool, errText stri
 			}
 		}
 		return items, t.homeLoading, t.homeErr
+	case modeLive:
+		return a.liveSplitFeed()
 	}
 	return nil, false, ""
 }

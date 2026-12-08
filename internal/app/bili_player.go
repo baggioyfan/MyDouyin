@@ -2155,7 +2155,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 	// panel's × closes it and the bar under the video opens it again.
 	show := fitBar(w-fit.width(), biliBarBase, []float32{
 		biliBarNav: onOff(hasMulti, float32(70), 0), biliBarDrawer: onOff(a.theater, float32(61), 0), biliBarDanmaku: 36, biliBarQuality: 82,
-		biliBarSplit: 36, biliBarPip: 36, biliBarExt: 36, biliBarSpeed: 49, biliBarSubtitle: 49, biliBarDanmakuSet: 34, biliBarClear: 73,
+		biliBarSplit: 36, biliBarPip: 36, biliBarStealth: 36, biliBarExt: 36, biliBarSpeed: 49, biliBarSubtitle: 49, biliBarDanmakuSet: 34, biliBarClear: 73,
 		biliBarSponsor: onOff(strings.TrimSpace(a.sponsor.server) != "", float32(49), 0),
 	})
 	col := ui.Column(c.Key("bili-controls")).Absolute().Left(0).Right(0).Bottom(0).
@@ -2227,6 +2227,9 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			if show[biliBarPip] && iconButton(c.Key("bili-pip"), iconPip, 16, onOff(a.pipOn, vid.accent, white), onOff(a.pipOn, "关闭小窗", "小窗")).Clicked() {
 				a.setPip(!a.pipOn)
 			}
+			if show[biliBarStealth] && iconButton(c.Key("bili-stealth"), iconEyeOff, 16, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
+				a.toggleStealth()
+			}
 
 			if show[biliBarExt] {
 				a.extPlayerButton(c, "bili-ext", a.biliHandoff)
@@ -2265,6 +2268,7 @@ const (
 	biliBarDanmakuSet
 	biliBarClear
 	biliBarSponsor // 空降 (#278), once a server is set
+	biliBarStealth // 隐身模式 (#370)
 )
 
 // biliBarBase is what the bar always shows, the time as long as an hour's

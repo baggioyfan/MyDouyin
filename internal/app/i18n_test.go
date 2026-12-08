@@ -289,6 +289,12 @@ func TestEnglishModes(t *testing.T) {
 		a.fqSelectRoot(fqRootRecent)
 		look(t, a, tt, 3)
 	})
+	t.Run("mylive", func(t *testing.T) {
+		a := withRoots(&app{pages: []*page{stub("推荐", 1)}, posted: make(chan func(), 64)})
+		tt := newTester(a)
+		a.switchMode(modeLive)
+		look(t, a, tt, 4)
+	})
 	t.Run("hub", func(t *testing.T) {
 		a := newHubApp(t) // loads settings, Chinese in them
 		setUILang(langEnglish)

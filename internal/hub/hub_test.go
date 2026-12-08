@@ -683,3 +683,41 @@ func TestFanqieSourceAndMerge(t *testing.T) {
 		t.Fatalf("Fanqie zero-clock item should be neither finished nor unfinished: %+v", got)
 	}
 }
+
+func TestLiveSourceAndMerge(t *testing.T) {
+	srcs := Sources()
+	if len(srcs) == 0 || srcs[len(srcs)-1] != Live {
+		t.Fatalf("Sources() should end with Live: %v", srcs)
+	}
+	if got := Live.Label(); got != "直播" {
+		t.Fatalf("Live.Label() = %q, want %q", got, "直播")
+	}
+
+	older := Item{
+		Source:    Live,
+		ID:        "huya:660000",
+		Title:     "LPL 夏季赛",
+		Author:    "英雄联盟赛事",
+		Cover:     "https://example.com/huya.jpg",
+		Live:      true,
+		WatchedAt: at(2),
+	}
+	newer := Item{
+		Source:    Live,
+		ID:        "huya:660000",
+		Title:     "LPL 决赛",
+		Live:      true,
+		WatchedAt: at(6),
+	}
+	merged := Merge([]Item{older}, []Item{newer})
+	if len(merged) != 1 {
+		t.Fatalf("want 1 merged Live item, got %d: %+v", len(merged), merged)
+	}
+	got := merged[0]
+	if got.Title != "LPL 决赛" || got.Author != "英雄联盟赛事" || !got.Live {
+		t.Fatalf("unexpected merged Live item: %+v", got)
+	}
+	if got.Finished() || got.Unfinished() {
+		t.Fatalf("Live item must not report Finished or Unfinished: %+v", got)
+	}
+}

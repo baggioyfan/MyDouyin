@@ -42,6 +42,8 @@ import dev.margbug.mydouyin.tv.core.PairRequest
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.QrStart
+import dev.margbug.mydouyin.tv.core.ReadChapter
+import dev.margbug.mydouyin.tv.core.ReadProgress
 import dev.margbug.mydouyin.tv.core.SearchResponse
 import dev.margbug.mydouyin.tv.core.SuggestResponse
 import dev.margbug.mydouyin.tv.core.ToastLevel
@@ -72,6 +74,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /** A value fetched from the core. */
@@ -102,6 +106,14 @@ data class FeedState(
 )
 
 data class DetailUi(val card: MediaCard, val load: Load<Detail> = Load.Loading, val routeId: String = "", val group: Int = 0)
+
+/** The book open in the reader; [top] is the paragraph to scroll to once [chapter] shows ([READER_AT_END]: its last page). */
+data class ReaderUi(val book: MediaCard, val chapter: Load<ReadChapter>, val top: Int = 0, val gen: Int = 0)
+
+const val READER_AT_END = -1
+const val READER_FONT_MIN = 20
+const val READER_FONT_MAX = 44
+const val READER_FONT_DEFAULT = 28
 
 private fun MediaCard.reservationOnly() = extra["reservationOnly"] == JsonPrimitive(true)
 
@@ -194,6 +206,27 @@ internal fun startupMode(lastModeId: String?, defaultMode: Mode, modes: List<Mod
     return Mode.fromId(lastModeId.orEmpty())?.takeIf { it in available }
         ?: defaultMode.takeIf { it in available }
         ?: Mode.TVBOX
+}
+
+/** Builds a D-pad channel switcher list, grouping Mode.LIVE rooms by their subscription group when >1 group exists. */
+internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
+    val lives = list.filter { it.isLive || it.source == Mode.LIVE }
+        .let { if (it.any { c -> c.source == card.source && c.id == card.id }) it else listOf(card) + it }
+        .distinctBy { "${it.source.id}:${it.id}" }
+    val groupNames = lives.map { it.extra["group"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+    val distinctNonEmpty = groupNames.filter { it.isNotEmpty() }.distinct()
+    val groups = if (distinctNonEmpty.size > 1) {
+        val grouped = LinkedHashMap<String, MutableList<MediaCard>>()
+        lives.forEachIndexed { i, c ->
+            val g = groupNames[i].ifEmpty { "其他" }
+            grouped.getOrPut(g) { mutableListOf() }.add(c)
+        }
+        grouped.entries.map { it.key to it.value.toList() }
+    } else {
+        listOf("" to lives)
+    }
+    val flatIndex = groups.flatMap { it.second }.indexOfFirst { it.source == card.source && it.id == card.id }.coerceAtLeast(0)
+    return LiveList(groups, flatIndex)
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -404,6 +437,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is Effect.FeedStep -> shortStep(effect.delta)
             is Effect.VideoStep -> videoStep(effect.delta)
             is Effect.ChannelStep -> liveStep(effect.delta)
+            is Effect.PageStep -> turnPage(effect.delta)
+            Effect.CloseReader -> closeReader()
         }
     }
 
@@ -420,7 +455,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             is CoreEvent.RemoteOpen -> {
                 leaveOverlays()
-                openCard(MediaCard(source = event.source, id = event.id, extra = buildJsonObject { if (event.url.isNotEmpty()) put("url", event.url) }))
+                openCard(MediaCard(source = event.source, id = event.id, isLive = event.source == Mode.LIVE, extra = buildJsonObject { if (event.url.isNotEmpty()) put("url", event.url) }))
             }
             is CoreEvent.SourceAdded -> {
                 showToast("手机已添加片源：${event.name.ifEmpty { event.kind }}")
@@ -432,11 +467,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is CoreEvent.RemoteKeyPressed -> _injectKeys.tryEmit(event.key)
             is CoreEvent.Handoff -> {
                 leaveOverlays()
-                showToast("已从电脑接力：${event.card.title}")
+                val label = if (event.card.source == Mode.LIVE) "正在播放直播：${event.card.title}" else "已从电脑接力：${event.card.title}"
+                showToast(label)
+                if (event.card.isLive || event.card.source == Mode.LIVE) {
+                    val candidates = feeds.values.flatMap { it.load.valueOrNull?.items.orEmpty() }.filter { it.source == event.card.source }
+                    liveList = liveListFor(event.card, candidates)
+                }
                 // `episode` here is the 0-based index (internal/companion Handoff); the card's is 1-based.
                 val req = PlayRequest(event.card.source, event.card.id, episodeIndex = event.episode, extra = event.card.extra)
                 playOrigin = event.card
-                play(req, live = event.card.isLive, startAtSec = event.positionSec)
+                play(req, live = event.card.isLive || event.card.source == Mode.LIVE, startAtSec = event.positionSec)
             }
             is CoreEvent.CompanionChanged -> companion = companion.copy(paired = event.paired, online = event.online, peerName = event.peerName)
             is CoreEvent.AuthUpdated -> {
@@ -467,6 +507,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun leaveOverlays() {
         when (remote) {
             is RemoteState.LongPlayer, is RemoteState.ShortFeed -> intent(UiIntent.ClosePlayer)
+            is RemoteState.Reader -> intent(UiIntent.CloseReader)
             else -> Unit
         }
         if (remote is RemoteState.Modal) intent(UiIntent.CloseModal)
@@ -657,8 +698,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 play(requestFor(card), live = false)
             }
             OpenAction.LIVE_PLAYER -> {
-                val lives = list.filter { it.isLive }.ifEmpty { listOf(card) }
-                liveList = LiveList(listOf("" to lives), lives.indexOf(card).coerceAtLeast(0))
+                liveList = liveListFor(card, list)
                 playOrigin = card
                 play(requestFor(card), live = true)
             }
@@ -677,9 +717,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var playOrigin: MediaCard? = null
 
     fun openDetail(card: MediaCard) {
-        val c = client ?: return
         detail = DetailUi(card)
         intent(UiIntent.OpenDetail)
+        fetchDetail(card)
+    }
+
+    private fun fetchDetail(card: MediaCard) {
+        val c = client ?: return
         viewModelScope.launch {
             val r = runCatching { c.detail(card) }
             val d = detail ?: return@launch
@@ -700,6 +744,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val route = det.routes.firstOrNull { it.id == d.routeId } ?: det.routes.firstOrNull()
         val ep = route?.episodes?.firstOrNull { it.index == episodeIndex }
         val card = det.card ?: d.card
+        if (card.source == Mode.FANQIE) return openReader(card, if (resume) "" else ep?.id.orEmpty())
         playOrigin = card
         val req = PlayRequest(card.source, card.id, routeId = route?.id.orEmpty(), episodeIndex = episodeIndex, episodeId = ep?.id.orEmpty(), extra = card.extra)
         play(req, live = card.isLive, startAtSec = if (resume) det.resumePositionSec else 0)
@@ -717,7 +762,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c = client ?: return
         viewModelScope.launch {
             runCatching { c.interact(InteractRequest(card.source, card.id, action, target, card.authorId)) }
-                .onSuccess { a -> detail = detail?.copy(load = Load.Ready(det.copy(collected = a.collected, followed = a.followed))) }
+                .onSuccess { a ->
+                    detail = detail?.copy(load = Load.Ready(det.copy(collected = a.collected, followed = a.followed)))
+                    if (card.source == Mode.FANQIE) invalidateMode(Mode.FANQIE) // 书架 shows it at once
+                }
                 .onFailure(::showError)
         }
     }
@@ -754,12 +802,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun switchQuality(id: String) {
         val r = playback.request ?: return
-        resolve(r.copy(quality = id), (playback.positionMs() / 1000).toInt())
+        val resumeSec = if (playback.session?.isLive == true) null else (playback.positionMs() / 1000).toInt()
+        resolve(r.copy(quality = id), resumeSec)
     }
 
     fun switchRoute(id: String) {
         val r = playback.request ?: return
-        resolve(r.copy(routeId = id), (playback.positionMs() / 1000).toInt())
+        val resumeSec = if (playback.session?.isLive == true) null else (playback.positionMs() / 1000).toInt()
+        resolve(r.copy(routeId = id), resumeSec)
     }
 
     fun playEpisode(index: Int) {
@@ -876,6 +926,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { c.interact(InteractRequest(s.source, s.id, action, target, authorIdOf(s))) }
                 .onSuccess { a ->
                     if (playback.session?.sessionId == s.sessionId) playback.updateActions(a)
+                    if (s.source == Mode.LIVE && action == InteractAction.FOLLOW) {
+                        invalidateMode(Mode.LIVE)
+                        if (mode == Mode.LIVE) loadChannels(Mode.LIVE)
+                    }
                     showToast(actionToast(action, a))
                 }
                 .onFailure(::showError)
@@ -1297,6 +1351,118 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c = client ?: return
         viewModelScope.launch {
             runCatching { c.unpair() }.onSuccess { showToast("已解除配对"); refreshCompanion() }.onFailure(::showError)
+        }
+    }
+
+    // ---------------------------------------------------------------- MyFanqie reader
+
+    var reader by mutableStateOf<ReaderUi?>(null)
+        private set
+    private val readerPrefs = app.getSharedPreferences("reader", Context.MODE_PRIVATE)
+    var readerFontSp by mutableIntStateOf(readerPrefs.getInt("fontSp", READER_FONT_DEFAULT))
+        private set
+    private val _readerPages = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    /** Page turns for the reader's list to scroll; at a chapter's end it calls [turnChapter]. */
+    val readerPages: SharedFlow<Int> = _readerPages
+    /** The paragraph at the top of the reader now. */
+    private var readerAt = 0
+    private var readerSaveJob: Job? = null
+    private var readerNext: ReadChapter? = null
+
+    /** Opens [book] at [itemId], or where it was left when empty. */
+    fun openReader(book: MediaCard, itemId: String = "") {
+        intent(UiIntent.OpenReader)
+        loadChapter(book, itemId, atEnd = false)
+    }
+
+    private fun loadChapter(book: MediaCard, itemId: String, atEnd: Boolean) {
+        val c = client ?: return
+        val gen = (reader?.gen ?: 0) + 1
+        val ready = readerNext?.takeIf { itemId.isNotEmpty() && it.itemId == itemId }
+        readerNext = null
+        if (ready != null) return showChapter(book, ready, atEnd, gen)
+        reader = ReaderUi(book, Load.Loading, gen = gen)
+        viewModelScope.launch {
+            val r = runCatching { c.readChapter(book.id, itemId) }
+            if (reader?.gen != gen) return@launch
+            r.fold({ showChapter(book, it, atEnd, gen) }, { reader = ReaderUi(book, Load.Failed(errorOf(it)), gen = gen) })
+        }
+    }
+
+    private fun showChapter(book: MediaCard, ch: ReadChapter, atEnd: Boolean, gen: Int) {
+        readerAt = if (atEnd) ch.paragraphs.lastIndex.coerceAtLeast(0) else ch.paragraph
+        reader = ReaderUi(book, Load.Ready(ch), top = if (atEnd) READER_AT_END else ch.paragraph, gen = gen)
+        saveReading()
+        if (ch.nextId.isEmpty()) return
+        val c = client ?: return
+        viewModelScope.launch {
+            val next = runCatching { c.readChapter(book.id, ch.nextId) }.getOrNull()
+            if (reader?.gen == gen) readerNext = next
+        }
+    }
+
+    /** A page turn from the remote or a tap; a chapter that failed to load loads again. */
+    fun turnPage(delta: Int) {
+        val r = reader ?: return
+        when (r.chapter) {
+            is Load.Ready -> _readerPages.tryEmit(delta)
+            is Load.Failed -> loadChapter(r.book, "", atEnd = false)
+            Load.Loading -> Unit
+        }
+    }
+
+    /** Past either end of a chapter: the next one from its top, the previous from its last page. */
+    fun turnChapter(delta: Int, atEnd: Boolean = delta < 0) {
+        val r = reader ?: return
+        val ch = r.chapter.valueOrNull ?: return
+        val id = if (delta > 0) ch.nextId else ch.prevId
+        if (id.isEmpty()) return showToast(if (delta > 0) "已经是最后一章了" else "已经是第一章了")
+        loadChapter(r.book, id, atEnd)
+    }
+
+    /** 目录 in the reader's panel: the book's detail page, whose contents pick a chapter. */
+    fun readerContents() {
+        val book = reader?.book ?: return
+        intent(UiIntent.CloseReader)
+        openDetail(book)
+    }
+
+    /** The reader's list settled with [paragraph] on top; saved once it rests 1.5 s. */
+    fun onReaderAt(paragraph: Int) {
+        if (paragraph == readerAt) return
+        readerAt = paragraph
+        readerSaveJob?.cancel()
+        readerSaveJob = viewModelScope.launch {
+            delay(1_500)
+            saveReading()
+        }
+    }
+
+    private fun saveReading(): Job? {
+        readerSaveJob?.cancel()
+        val ch = reader?.chapter?.valueOrNull ?: return null
+        val c = client ?: return null
+        val p = ReadProgress(ch.bookId, ch.itemId, readerAt)
+        return viewModelScope.launch { runCatching { c.saveReadProgress(p) } }
+    }
+
+    fun setReaderFont(delta: Int) {
+        readerFontSp = (readerFontSp + delta).coerceIn(READER_FONT_MIN, READER_FONT_MAX)
+        readerPrefs.edit().putInt("fontSp", readerFontSp).apply()
+    }
+
+    /** Leaving the reader: once the place is saved, the detail page and the shelves show it. */
+    private fun closeReader() {
+        val book = reader?.book
+        val saved = saveReading()
+        reader = null
+        readerNext = null
+        viewModelScope.launch {
+            saved?.join()
+            invalidateMode(Mode.FANQIE)
+            refreshHistory()
+            val d = detail
+            if (book != null && d != null && d.card.id == book.id) fetchDetail(d.card)
         }
     }
 

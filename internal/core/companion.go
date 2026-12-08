@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"douyin/internal/companion"
 	"douyin/internal/hub"
+	"douyin/internal/live"
 )
 
 // companionState is the TV's side of the desktop companion: the client, its
@@ -299,6 +301,13 @@ func (c *Core) importFiles(files []companion.File) (int, error) {
 			n++
 			continue
 		}
+		if rel == "Douyin/live-follows.json" {
+			if err := c.importLiveFollows(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
+				return n, err
+			}
+			n++
+			continue
+		}
 		if err := writeFileAtomic(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
 			return n, err
 		}
@@ -347,4 +356,28 @@ func (c *Core) importDesktopSettings(raw []byte) error {
 	b, _ := json.Marshal(patch)
 	_, err := c.applySettings(b)
 	return err
+}
+
+// importLiveFollows merges desktop live subscriptions additively into the TV's
+// live-follows.json so TV-local follows, remarks and custom groups are kept.
+func (c *Core) importLiveFollows(followsPath string, raw []byte) error {
+	if l := c.modes[ModeLive]; l != nil {
+		if a := l.loaded(); a != nil {
+			if lm, ok := a.(*liveMode); ok && lm.hub != nil && lm.hub.Follows() != nil {
+				_, err := lm.hub.Follows().ImportBackup(raw)
+				return err
+			}
+		}
+	}
+	st, err := live.NewFollowStore(followsPath)
+	if err != nil {
+		return err
+	}
+	if _, err := st.ImportBackup(raw); err != nil {
+		return err
+	}
+	if _, statErr := os.Stat(followsPath); errors.Is(statErr, os.ErrNotExist) {
+		return st.Save()
+	}
+	return nil
 }

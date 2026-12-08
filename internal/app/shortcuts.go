@@ -94,6 +94,7 @@ const (
 	actFQBookmark
 	actFQTTSToggle
 	actFQFind
+	actStealth
 	actCount
 	actNone keyActionID = -1
 )
@@ -211,7 +212,8 @@ var keyActions = [actCount]keyAction{
 	actSplit:     {"split", scopeWindow, "分屏：打开；主栏在播长视频时固定到分屏，否则退出分屏", key1(ui.KeyT), nil},
 
 	// None by default: a key taken system wide is taken from every app.
-	actBoss: {"boss", scopeGlobal, "老板键", nil, nil},
+	actBoss:    {"boss", scopeGlobal, "老板键", nil, nil},
+	actStealth: {"stealth", scopeGlobal, "隐身模式", nil, nil}, // #370
 }
 
 // fixedKey is a key 快捷键 lists that cannot be bound elsewhere: one view
@@ -221,7 +223,7 @@ type fixedKey struct{ name, what string }
 // windowKeys are the keys view registers on the window, with ⌘ (Ctrl off
 // macOS): 切换模式, 置顶, 透明度 and 缩放.
 var windowKeys = []keyCombo{
-	{ui.Cmd, ui.Key1}, {ui.Cmd, ui.Key2}, {ui.Cmd, ui.Key3}, {ui.Cmd, ui.Key4}, {ui.Cmd, ui.Key5}, {ui.Cmd, ui.Key6}, {ui.Cmd, ui.Key7}, {ui.Cmd, ui.Key8},
+	{ui.Cmd, ui.Key1}, {ui.Cmd, ui.Key2}, {ui.Cmd, ui.Key3}, {ui.Cmd, ui.Key4}, {ui.Cmd, ui.Key5}, {ui.Cmd, ui.Key6}, {ui.Cmd, ui.Key7}, {ui.Cmd, ui.Key8}, {ui.Cmd, ui.Key9},
 	{ui.Cmd | ui.Shift, ui.KeyT}, {ui.Cmd | ui.Shift, ui.KeyBracketLeft}, {ui.Cmd | ui.Shift, ui.KeyBracketRight},
 	{ui.Cmd, ui.KeyEqual}, {ui.Cmd | ui.Shift, ui.KeyEqual}, {ui.Cmd, ui.KeyMinus}, {ui.Cmd, ui.Key0},
 }
@@ -273,12 +275,19 @@ var keyGroups = []struct {
 	{"红果短剧", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actHGDownload}},
 	{"哔哩哔哩", []fixedKey{{"F5", "刷新首页、动态等当前列表或搜索结果"}}, []keyActionID{actBiliDrawer}},
 	{"番茄小说阅读", nil, []keyActionID{actFQPrevChapter, actFQNextChapter, actFQPrevPage, actFQNextPage, actFQTOC, actFQBookmark, actFQTTSToggle, actFQFind}},
+	{"聚合直播", []fixedKey{
+		{"1 / 2 / 3 / 4", "独听对应画面（其他画面静音，再按恢复）"},
+		{"M", "当前选中画面静音 / 恢复声音"},
+		{"R", "重新连接当前选中画面直播流"},
+		{"Tab", "依次切换当前选中的多屏画面"},
+		{"F5", "立即刷新全部关注主播开播状态"},
+	}, nil},
 	{"窗口", []fixedKey{
-		{onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6 / ⌘7 / ⌘8", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8"), "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩 / YouTube / 人人视频 / MyTV / 番茄小说"},
+		{onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6 / ⌘7 / ⌘8 / ⌘9", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6 / 7 / 8 / 9"), "切换抖音 / 红果短剧 / TikTok / 哔哩哔哩 / YouTube / 人人视频 / MyTV / 番茄小说 / 聚合直播"},
 		{pinKeyName, "窗口置顶"},
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 		{zoomKeyName, "放大 / 缩小 / 还原界面"},
-	}, []keyActionID{actCycleMode, actSplit, actBoss}},
+	}, []keyActionID{actCycleMode, actSplit, actBoss, actStealth}},
 }
 
 // globalKeyOK reports whether k can be taken system wide: with Ctrl, Alt
@@ -501,6 +510,7 @@ func (a *app) setKeyBindings(b keyBindings) {
 	}
 	a.keys, a.keyOverrides = b, overrides
 	a.applyBossKey()
+	a.applyStealthKey()
 }
 
 // keyOwners returns every action other than id (and skip) that k triggers
@@ -531,7 +541,7 @@ func (a *app) bindKey(id keyActionID, k keyCombo) {
 	for _, other := range keyOwners(&b, id, actNone, k) {
 		rest := slices.DeleteFunc(slices.Clone(b[other].combos), func(c keyCombo) bool { return c == k })
 		for _, old := range oldKeys {
-			if other == actBoss && !globalKeyOK(old) {
+			if keyActions[other].scope == scopeGlobal && !globalKeyOK(old) {
 				continue
 			}
 			if len(keyOwners(&b, other, id, old)) == 0 && !slices.Contains(rest, old) {
@@ -578,8 +588,11 @@ func (a *app) recordKey(ev ui.InputEvent) {
 		r.note = k.label() + " 留给了「" + what + "」，换一个键"
 		return
 	}
-	if r.id == actBoss && !globalKeyOK(k) {
+	if keyActions[r.id].scope == scopeGlobal && !globalKeyOK(k) {
 		r.note = "老板键在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
+		if r.id == actStealth {
+			r.note = "隐身模式在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
+		}
 		return
 	}
 	b := a.snapshotBindings()
@@ -697,9 +710,18 @@ func (a *app) seekBy() func(d time.Duration) {
 	return nil
 }
 
+// pipActs are the player's keys 小窗 takes as well as the seek keys (#371):
+// those for what it plays and shows, not those opening a panel or going
+// full screen in the main window, minimized behind it.
+var pipActs = map[keyActionID]bool{
+	actVolumeUp: true, actVolumeDown: true, actSpeedUp: true, actSpeedDown: true, actSpeedReset: true,
+	actClear: true, actDanmaku: true, actAutoNext: true, actHGNextDrama: true,
+}
+
 // playerKeys registers the keys of the player showing unless blocked, as by
-// a dialog or a text field, and ends a held → once it is let go of.
-func (a *app) playerKeys(c *ui.Context, blocked bool) {
+// a dialog or a text field, and ends a held → once it is let go of. In 小窗
+// (pip) it registers pipActs alone.
+func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 	seek := a.seekBy()
 	if a.fwd.held && !anyKeyDown(c, a.bound(actSeekForward).combos) {
 		switch {
@@ -730,7 +752,9 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 	default:
 		return
 	}
-	c.OnShortcut(ui.Shift, ui.KeySlash, func() { a.openSettings(settingsKeys) })
+	if !pip {
+		c.OnShortcut(ui.Shift, ui.KeySlash, func() { a.openSettings(settingsKeys) })
+	}
 	if s != nil && len(s.photos()) > 1 { // the seek keys go through a 图文 post's pictures
 		for id, d := range map[keyActionID]int{actSeekBack: -1, actSeekForward: 1} {
 			for _, k := range a.bound(id).combos {
@@ -754,7 +778,7 @@ func (a *app) playerKeys(c *ui.Context, blocked bool) {
 		if s != nil && isLocalVideo(s.v) && (in == scopeDouyin || in == scopeDouyinOnly) {
 			active = localKeys[id]
 		}
-		if run == nil || !active {
+		if run == nil || !active || pip && !pipActs[id] {
 			continue
 		}
 		for _, k := range a.bound(id).combos {
@@ -816,6 +840,8 @@ func (a *app) playPause(blocked, shortVideoBlocked bool) func() {
 		return a.rrTogglePlay
 	case a.tvPlaying() || a.tvLivePlaying():
 		return a.tvTogglePlay
+	case a.mode == modeLive && a.livePlaying():
+		return a.liveToggleFocusedPlay
 	}
 	return nil
 }
@@ -849,7 +875,7 @@ func (a *app) liveShowing() bool {
 	if s := a.shownVideo(); s != nil && s.v.Live != nil {
 		return true
 	}
-	return a.biliLivePlaying() || a.tvLivePlaying()
+	return a.biliLivePlaying() || a.tvLivePlaying() || (a.mode == modeLive && a.livePlaying())
 }
 
 // albumShowing reports whether the player showing shows a 图文 post,

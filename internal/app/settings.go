@@ -68,12 +68,14 @@ type settings struct {
 	ExtPlayer        string        `json:"extPlayer,omitempty"`       // 外部播放器's ID, "" for the first found (#185)
 	ExtPlayerPath    string        `json:"extPlayerPath,omitempty"`   // the player program picked by hand
 	ExtPlayerArgs    string        `json:"extPlayerArgs,omitempty"`   // the options it starts with: 超分, 插帧
+	DownloadDir      string        `json:"downloadDir,omitempty"`     // 下载位置, "" for the system's Downloads (#366)
 	ProxyURL         string        `json:"proxyUrl,omitempty"`        // TikTok's proxy, http(s):// or socks5://; "" finds the system's
 	TikTokRegion     string        `json:"tiktokRegion,omitempty"`    // e.g. "US", "JP", "GB"
 	Subtitles        *bool         `json:"subtitles,omitempty"`       // nil or true shows WebVTT subtitles on TikTok
 	SubTranslate     *bool         `json:"subTranslate,omitempty"`    // nil or true translates non-Chinese subtitles to Chinese
 	SubtitleSize     float32       `json:"subtitleSize,omitempty"`    // 字幕大小, a scale of subSizes; 0 for 标准
 	SeeThrough       float64       `json:"seeThrough,omitempty"`      // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
+	PipShape         string        `json:"pipShape,omitempty"`        // 小窗方向: "" follows the picture, "portrait" or "landscape" (#371)
 	CloseToTray      bool          `json:"closeToTray,omitempty"`     // 关闭窗口时缩到托盘 rather than quit
 	MinimizeToTray   bool          `json:"minimizeToTray,omitempty"`  // 最小化窗口时缩到托盘 (#362)
 	TrayKeepsPlaying bool          `json:"trayPlaying,omitempty"`     // 缩到托盘时继续播放 rather than pause (#362)
@@ -207,12 +209,14 @@ func (s settings) equal(other settings) bool {
 		s.HGSourceReader == other.HGSourceReader &&
 		s.HGDenseGrid == other.HGDenseGrid &&
 		s.ExtPlayer == other.ExtPlayer && s.ExtPlayerPath == other.ExtPlayerPath && s.ExtPlayerArgs == other.ExtPlayerArgs &&
+		s.DownloadDir == other.DownloadDir &&
 		s.ProxyURL == other.ProxyURL &&
 		s.TikTokRegion == other.TikTokRegion &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
 		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
 		s.SubtitleSize == other.SubtitleSize &&
 		s.SeeThrough == other.SeeThrough &&
+		s.PipShape == other.PipShape &&
 		s.CloseToTray == other.CloseToTray &&
 		s.MinimizeToTray == other.MinimizeToTray &&
 		s.TrayKeepsPlaying == other.TrayKeepsPlaying &&
@@ -314,6 +318,7 @@ func (a *app) loadSettings(file string) {
 	a.hgSourceReader = s.HGSourceReader
 	a.hgDenseGrid = s.HGDenseGrid
 	a.ext.id, a.ext.path, a.ext.args = s.ExtPlayer, s.ExtPlayerPath, s.ExtPlayerArgs
+	setDownloadDir(s.DownloadDir)
 	a.applyThemeSource()
 	a.loudnessNorm = s.LoudnessNorm
 	loudnessNormNow.Store(a.loudnessNorm)
@@ -333,6 +338,9 @@ func (a *app) loadSettings(file string) {
 	a.subTranslateOff = s.SubTranslate != nil && !*s.SubTranslate
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
+	if slices.ContainsFunc(pipShapes, func(p struct{ value, label string }) bool { return p.value == s.PipShape }) {
+		a.pipShape = s.PipShape
+	}
 	a.closeToTray = s.CloseToTray
 	a.minimizeToTray, a.trayKeepsPlaying = s.MinimizeToTray, s.TrayKeepsPlaying
 	if slices.ContainsFunc(blurActions, func(b struct{ value, label string }) bool { return b.value == s.BlurAction }) {
@@ -477,12 +485,14 @@ func (a *app) current() settings {
 		ExtPlayer:        a.ext.id,
 		ExtPlayerPath:    a.ext.path,
 		ExtPlayerArgs:    a.ext.args,
+		DownloadDir:      customDownloadDir(),
 		ProxyURL:         a.proxyURL,
 		TikTokRegion:     region,
 		Subtitles:        subs,
 		SubTranslate:     subTr,
 		SubtitleSize:     a.subSize,
 		SeeThrough:       a.seeThrough,
+		PipShape:         a.pipShape,
 		CloseToTray:      a.closeToTray,
 		MinimizeToTray:   a.minimizeToTray,
 		TrayKeepsPlaying: a.trayKeepsPlaying,
@@ -528,10 +538,12 @@ func (a *app) current() settings {
 }
 
 type settingsWriter struct {
-	mu      sync.Mutex
-	writeMu sync.Mutex
-	pending *settings
-	timer   *time.Timer
+	mu          sync.Mutex
+	writeMu     sync.Mutex
+	pending     *settings
+	path        string
+	writtenPath string
+	timer       *time.Timer
 }
 
 // saveSettings queues the latest changed settings at the end of a frame.
@@ -539,22 +551,29 @@ func (a *app) saveSettings() {
 	if a.settingsFile == "" {
 		return
 	}
+	w := &a.settingsSave
 	s := a.current()
 	if s.equal(a.saved) {
-		return
+		w.mu.Lock()
+		w.path = a.settingsFile
+		needsPathSync := w.writtenPath != "" && w.writtenPath != a.settingsFile && w.pending == nil
+		w.mu.Unlock()
+		if !needsPathSync {
+			return
+		}
 	}
 	s.DanmakuBlock = slices.Clone(s.DanmakuBlock)
 	s.KeyBindings = maps.Clone(s.KeyBindings)
 	a.saved = s
-	w := &a.settingsSave
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.path = a.settingsFile
 	w.pending = &s
 	if w.timer == nil {
-		path, win := a.settingsFile, a.win
+		win := a.win
 		var timer *time.Timer
 		timer = time.AfterFunc(1500*time.Millisecond, func() {
-			if err := w.write(path, timer); err != nil && win != nil {
+			if err := w.write("", timer); err != nil && win != nil {
 				win.Update(func() { a.toast = "设置没存上：" + err.Error() })
 			}
 		})
@@ -571,7 +590,10 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 	w.writeMu.Lock()
 	defer w.writeMu.Unlock()
 	w.mu.Lock()
-	if timer != nil && w.timer != timer || w.pending == nil {
+	if path == "" {
+		path = w.path
+	}
+	if timer != nil && w.timer != timer || w.pending == nil || path == "" {
 		w.mu.Unlock()
 		return nil
 	}
@@ -584,13 +606,15 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 	w.mu.Unlock()
 
 	err := writeSettings(path, s)
+	w.mu.Lock()
 	if err != nil {
-		w.mu.Lock()
 		if w.pending == nil {
 			w.pending = s
 		}
-		w.mu.Unlock()
+	} else {
+		w.writtenPath = path
 	}
+	w.mu.Unlock()
 	return err
 }
 
@@ -1064,6 +1088,18 @@ func (a *app) settingsBody(c *ui.Context) {
 			row("缩到托盘时继续播放", "关闭或最小化到托盘后不暂停，适合听音乐", func() {
 				ui.Switch(c.Key("trayKeepsPlaying"), &a.trayKeepsPlaying).Label(tl("缩到托盘时继续播放"))
 			})
+			row("小窗方向", "自动跟随视频横竖；固定后换视频不再翻转窗口，画面加黑边完整显示，小窗底栏也能切换", func() {
+				labels, cur := make([]string, len(pipShapes)), ""
+				for i, p := range pipShapes {
+					labels[i] = p.label
+					if p.value == a.pipShape {
+						cur = p.label
+					}
+				}
+				seg("pipShape", "小窗方向选择", cur, labels, func(v string) {
+					a.setPipShape(pipShapes[slices.Index(labels, v)].value)
+				})
+			})
 			row("透明度", "窗口置顶和小窗时生效，也可按 "+seeThroughKeyName+" 或右键置顶按钮", func() {
 				tenths := math.Round(a.seeThrough * 10) // whole steps: a step of 0.1 snaps 0.7 down to 0.6
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -1208,6 +1244,9 @@ func (a *app) settingsBody(c *ui.Context) {
 				if id == actBoss {
 					desc = onOff(a.bossErr != "", a.bossErr, "暂停并藏起窗口，再按一次回来；在别的程序里也能按")
 				}
+				if id == actStealth {
+					desc = onOff(a.stealth.keyErr != "", a.stealth.keyErr, stealthKeyNote)
+				}
 				if matches(g.title, act.what, desc, a.bound(id).name) {
 					acts = append(acts, id)
 				}
@@ -1227,6 +1266,9 @@ func (a *app) settingsBody(c *ui.Context) {
 						desc := ""
 						if id == actBoss {
 							desc = onOff(a.bossErr != "", a.bossErr, "暂停并藏起窗口，再按一次回来；在别的程序里也能按")
+						}
+						if id == actStealth {
+							desc = onOff(a.stealth.keyErr != "", a.stealth.keyErr, stealthKeyNote)
 						}
 						row(act.what, desc, func() {
 							b := ui.ButtonBase(c.Key("key-" + act.id)).FocusRing(false).Label(tl("修改" + act.what + "的快捷键"))
@@ -1286,6 +1328,7 @@ func (a *app) settingsBody(c *ui.Context) {
 					}
 				})
 			})
+			a.downloadDirRow(c, row)
 			a.extPlayerRow(c, row)
 			disclosure("ext-adv", "外部播放器高级选项（4K 超分 / 插帧）", "MyTV 默认外部打开、mpv 启动参数预设", "", false, &a.settingsExtAdvOpen, func() {
 				a.extPlayerAdvRows(c, row)

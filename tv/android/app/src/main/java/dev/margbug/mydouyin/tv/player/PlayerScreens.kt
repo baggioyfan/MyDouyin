@@ -367,6 +367,7 @@ private fun TouchLongControls(vm: AppViewModel, s: PlaySession, modifier: Modifi
             }
             items(drawerTabs(s)) { tab ->
                 val text = when (tab) {
+                    DrawerTab.ROUTES -> s.routes.firstOrNull { it.active }?.let { "线路 ${it.name}" } ?: tab.label
                     DrawerTab.QUALITY -> s.qualities.firstOrNull { it.active }?.let { "画质 ${it.label}" } ?: tab.label
                     DrawerTab.SPEED -> "倍速 ${speedText(pb.speed)}"
                     else -> tab.label
@@ -519,8 +520,11 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                         item { PillButton("投币", { vm.interact(InteractAction.COIN) }) }
                         item { PillButton("一键三连", { vm.interact(InteractAction.TRIPLE) }) }
                     }
-                    if (s.actions.canCollect) item { PillButton("收藏", { vm.interact(InteractAction.COLLECT) }, leading = "★") }
-                    if (s.actions.canFollow) item { PillButton("关注 ${s.author}", { vm.interact(InteractAction.FOLLOW) }) }
+                    if (s.actions.canCollect) item { PillButton(if (s.actions.collected) "已收藏" else "收藏", { vm.interact(InteractAction.COLLECT) }, selected = s.actions.collected, leading = "★") }
+                    if (s.actions.canFollow) {
+                        val followLabel = listOf(if (s.actions.followed) "已关注" else "关注", s.author).filter { it.isNotEmpty() }.joinToString(" ")
+                        item { PillButton(followLabel, { vm.interact(InteractAction.FOLLOW) }, selected = s.actions.followed) }
+                    }
                 }
             }
         }
@@ -560,8 +564,9 @@ private fun ChannelList(vm: AppViewModel, modifier: Modifier) {
         LazyColumn(Modifier.width(240.dp).then(if (isTv) Modifier.focusRestorer() else Modifier), state = list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             itemsIndexed(channels) { i, ch ->
                 val flat = offset + i
+                val label = if (ch.source == Mode.LIVE && ch.author.isNotEmpty() && ch.author != ch.title) "${ch.author} · ${ch.title}" else ch.title
                 PillButton(
-                    "${flat + 1}  ${ch.title}",
+                    "${flat + 1}  $label",
                     { vm.playLiveChannel(flat); vm.intent(UiIntent.PickedFromList) },
                     Modifier.fillMaxWidth().let { if (isTv && flat == live.index) it.focusRequester(first) else it },
                     selected = flat == live.index,

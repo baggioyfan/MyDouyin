@@ -14,6 +14,7 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
+	livepkg "douyin/internal/live"
 	"douyin/internal/rr"
 	"douyin/internal/yt"
 
@@ -66,6 +67,8 @@ func modeHubSource(m appMode) hub.Source {
 		return hub.TVBox
 	case modeFanqie:
 		return hub.Fanqie
+	case modeLive:
+		return hub.Live
 	}
 	return hub.Douyin
 }
@@ -426,6 +429,10 @@ func (a *app) hubImages(src hub.Source) *images {
 		if a.fq != nil {
 			return a.fq.img
 		}
+	case hub.Live:
+		if a.ml != nil {
+			return a.ml.img
+		}
 	}
 	return a.img
 }
@@ -484,6 +491,8 @@ func (a *app) hubOpenItem(it hub.Item) {
 		a.switchMode(modeTVBox)
 	case hub.Fanqie:
 		a.switchMode(modeFanqie)
+	case hub.Live:
+		a.switchMode(modeLive)
 	default:
 		a.switchMode(modeDouyin)
 		if it.Live || a.c == nil {
@@ -519,7 +528,36 @@ func (a *app) hubResume(it hub.Item) {
 		a.tvHubOpen(it)
 	case hub.Fanqie:
 		a.fqHubOpen(it)
+	case hub.Live:
+		a.liveHubOpen(it)
 	}
+}
+
+func (a *app) liveHubOpen(it hub.Item) {
+	plat, roomID, ok := liveDecodeHubID(it.ID)
+	if !ok {
+		return
+	}
+	l := a.ensureLive()
+	slotIdx := l.targetPlaySlot()
+	if a.split.on && a.split.side == modeLive {
+		slotIdx = l.focusedPlaySlot()
+	}
+	a.liveOpenRoomInSlot(slotIdx, plat, roomID, it.Title, it.Author, it.Cover, "")
+}
+
+func (a *app) liveHubSearchNative(q string) {
+	l := a.ensureLive()
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return
+	}
+	if parsed := livepkg.ParseInput(q, ""); parsed.OK || parsed.NeedsShortResolve {
+		l.rawInput = q
+		a.liveSubmitInput()
+		return
+	}
+	l.searchQuery = q
 }
 
 // hubOpenNative runs q's search in src's own mode and page, which knows its
@@ -549,6 +587,9 @@ func (a *app) hubOpenNative(src hub.Source, q string) {
 	case hub.Fanqie:
 		a.switchMode(modeFanqie)
 		a.fqSearch(q)
+	case hub.Live:
+		a.switchMode(modeLive)
+		a.liveHubSearchNative(q)
 	default:
 		a.switchMode(modeDouyin)
 		a.query = q
@@ -957,6 +998,8 @@ func hubSourceColor(src hub.Source) ui.Color {
 		return tvboxAccent
 	case hub.Fanqie:
 		return fanqieAccent
+	case hub.Live:
+		return liveAccent
 	}
 	return douyinAccent
 }

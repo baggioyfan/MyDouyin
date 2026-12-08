@@ -34,6 +34,7 @@ const (
 	modeRenren
 	modeTVBox
 	modeFanqie
+	modeLive
 )
 
 func (m appMode) String() string {
@@ -52,6 +53,8 @@ func (m appMode) String() string {
 		return "tvbox"
 	case modeFanqie:
 		return "fanqie"
+	case modeLive:
+		return "live"
 	}
 	return "douyin"
 }
@@ -72,6 +75,8 @@ func parseAppMode(s string) appMode {
 		return modeTVBox
 	case "fanqie", "fq", "novel", "myfanqie":
 		return modeFanqie
+	case "live", "mylive", "livehub":
+		return modeLive
 	}
 	return modeDouyin
 }
@@ -103,6 +108,8 @@ func modeTitle(m appMode) string {
 		return "MyTV"
 	case modeFanqie:
 		return "MyFanqie"
+	case modeLive:
+		return "MyLive"
 	}
 	return "MyDouyin"
 }
@@ -123,6 +130,8 @@ func modeLogo(m appMode) *ui.Bitmap {
 		return tvboxLogo
 	case modeFanqie:
 		return fanqieLogo
+	case modeLive:
+		return liveLogo
 	}
 	return logo
 }
@@ -705,7 +714,7 @@ func (a *app) switchMode(next appMode) {
 	a.redraw()
 }
 
-const modeCount = int(modeFanqie) + 1
+const modeCount = int(modeLive) + 1
 
 // modeLayout is the order the modes are listed in and the ones the lists
 // leave out (#197), which the brand menu, the edge dock and 循环切换模式 go
@@ -871,6 +880,8 @@ func (a *app) suspendMode(m appMode) {
 		a.tvSuspend()
 	case modeFanqie:
 		a.fqSuspend()
+	case modeLive:
+		a.liveSuspend()
 	}
 }
 
@@ -897,6 +908,9 @@ func (a *app) enterMode(m appMode) {
 	case modeFanqie:
 		a.ensureFQ()
 		a.fqEnsureActiveLoaded()
+	case modeLive:
+		a.ensureLive()
+		a.liveEnsureActiveLoaded()
 	case modeTikTok:
 		if a.win != nil && (!a.signedIn || a.me.ID == "") {
 			a.startTikTokLogin()
@@ -970,6 +984,7 @@ var modeAbout = [modeCount]struct{ short, sub string }{
 	modeRenren:  {"人人", "人人视频 · 美剧韩剧 · 弹幕"},
 	modeTVBox:   {"MyTV", "TVBox 订阅 · T4 / CMS · 直播"},
 	modeFanqie:  {"番茄", "番茄小说 · 书架 · 阅读"},
+	modeLive:    {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音"},
 }
 
 // modeKeyName is the window key that switches to m, ⌘1 to ⌘8 in appMode's

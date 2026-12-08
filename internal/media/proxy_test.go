@@ -819,3 +819,53 @@ func TestStreamProxyServesAfterAFailedAccept(t *testing.T) {
 		t.Fatalf("got %d bytes, want the %d of the stream", len(got), len(payload))
 	}
 }
+
+func TestExposeCoreProxyRemuxesLiveFLVAndPassthroughsVOD(t *testing.T) {
+	t.Parallel()
+	flv := rewriteFLV(readFLVFixture(t, "hevc_aac.flv"), huyaAnnexBHEVC)
+	liveSrv := fastLiveFLV(t, flv)
+
+	// Core live route (vod=false) remuxes HTTP-FLV into an fMP4 #EXTM3U playlist.
+	coreURL, coreRelease, err := ExposeCoreProxy(context.Background(), liveSrv.URL+"/room.flv", StreamOptions{
+		Headers: map[string]string{"Referer": "https://www.huya.com/"},
+	}, false)
+	if err != nil {
+		t.Fatalf("ExposeCoreProxy live: %v", err)
+	}
+	t.Cleanup(coreRelease)
+	playlist := getText(t, coreURL)
+	if !strings.HasPrefix(playlist, "#EXTM3U\n") || !strings.Contains(playlist, `#EXT-X-MAP:URI="flv/init0.mp4"`) {
+		t.Fatalf("ExposeCoreProxy live did not serve fMP4 playlist:\n%s", playlist)
+	}
+
+	// External desktop player route (ExposeProxy) still passes raw FLV bytes untouched.
+	rawSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/x-flv")
+		_, _ = w.Write(flv)
+	}))
+	defer rawSrv.Close()
+	extURL, extRelease, err := ExposeProxy(context.Background(), rawSrv.URL+"/room.flv", StreamOptions{}, false)
+	if err != nil {
+		t.Fatalf("ExposeProxy live: %v", err)
+	}
+	defer extRelease()
+	if got := get(t, extURL); !isFLVHeader(got) {
+		t.Fatalf("ExposeProxy live altered FLV bytes: %x", got[:min(16, len(got))])
+	}
+
+	// Core VOD route (vod=true) delegates to ExposeProxy passthrough without renaming hev1.
+	file := append([]byte(nil), testStsd("hev1", "dvhe")...)
+	vodSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(file))
+	}))
+	defer vodSrv.Close()
+	vodURL, vodRelease, err := ExposeCoreProxy(context.Background(), vodSrv.URL+"/vod.mp4", StreamOptions{}, true)
+	if err != nil {
+		t.Fatalf("ExposeCoreProxy vod: %v", err)
+	}
+	defer vodRelease()
+	if got := get(t, vodURL); !bytes.Equal(got, file) {
+		t.Fatal("ExposeCoreProxy vod did not preserve passthrough bytes")
+	}
+}

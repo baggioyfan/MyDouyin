@@ -11,6 +11,7 @@ import (
 	"douyin/internal/fq"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
+	livepkg "douyin/internal/live"
 	"douyin/internal/yt"
 )
 
@@ -32,6 +33,8 @@ func (a *app) hubEnsure(src hub.Source) {
 		a.ensureTV()
 	case hub.Fanqie:
 		a.ensureFQ()
+	case hub.Live:
+		a.ensureLive()
 	}
 }
 
@@ -62,6 +65,9 @@ func (a *app) hubProviders() []hub.Provider {
 	}
 	if a.fq != nil && a.fq.svc != nil {
 		ps = append(ps, fqHubProvider{svc: a.fq.svc})
+	}
+	if a.ml != nil && a.ml.service() != nil {
+		ps = append(ps, liveHubProvider{a: a, l: a.ml})
 	}
 	return ps
 }
@@ -440,6 +446,95 @@ func (p fqHubProvider) Search(ctx context.Context, q string) ([]hub.Item, error)
 			Author: b.Author,
 			Cover:  b.CoverURL,
 		})
+	}
+	return out, nil
+}
+
+// liveHubProvider integrates MyLive (hub.Live) with cross-mode history and search:
+// Recent returns watch log entries for hub.Live, while Search resolves direct live
+// links/commands via livehub.ResolveInput and matches subscribed channels.
+type liveHubProvider struct {
+	a *app
+	l *liveApp
+}
+
+func (p liveHubProvider) Source() hub.Source { return hub.Live }
+
+func (p liveHubProvider) Recent(context.Context) ([]hub.Item, error) {
+	if p.a == nil || p.a.hub == nil {
+		return nil, nil
+	}
+	var out []hub.Item
+	for _, it := range p.a.hub.Recent(0) {
+		if it.Source == hub.Live {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+func (p liveHubProvider) Search(ctx context.Context, q string) ([]hub.Item, error) {
+	q = strings.TrimSpace(q)
+	svc := p.l.service()
+	if q == "" || p.l == nil || svc == nil {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var out []hub.Item
+
+	if resolved, err := svc.ResolveInput(ctx, q, ""); err == nil && resolved.OK && livepkg.IsLivePlatform(resolved.Platform) && resolved.RoomID != "" {
+		id := liveEncodeHubID(resolved.Platform, resolved.RoomID)
+		title := firstNonEmptyStr(resolved.SuggestedName, livePlatformLabel(resolved.Platform)+" "+resolved.RoomID)
+		author := resolved.SuggestedName
+		var cover string
+		sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if st, serr := svc.CheckStatus(sctx, resolved.Platform, resolved.RoomID); serr == nil {
+			title = firstNonEmptyStr(st.Title, st.Anchor, title)
+			author = firstNonEmptyStr(st.Anchor, author)
+			cover = st.Cover
+		}
+		cancel()
+		seen[strings.ToLower(id)] = true
+		out = append(out, hub.Item{
+			Source: hub.Live,
+			ID:     id,
+			Title:  title,
+			Author: firstNonEmptyStr(author, livePlatformLabel(resolved.Platform)),
+			Cover:  cover,
+			Live:   true,
+		})
+	}
+
+	if p.l.follows != nil {
+		ql := strings.ToLower(q)
+		for _, ch := range p.l.follows.List() {
+			if !livepkg.IsLivePlatform(ch.Platform) {
+				continue
+			}
+			id := liveEncodeHubID(ch.Platform, ch.RoomID)
+			if id == "" || seen[strings.ToLower(id)] {
+				continue
+			}
+			st, _ := p.l.roomStatus(ch)
+			match := strings.Contains(strings.ToLower(ch.Name), ql) ||
+				strings.Contains(strings.ToLower(ch.RoomID), ql) ||
+				strings.Contains(strings.ToLower(ch.Group), ql) ||
+				strings.Contains(strings.ToLower(livePlatformLabel(ch.Platform)), ql) ||
+				strings.Contains(strings.ToLower(st.Title), ql) ||
+				strings.Contains(strings.ToLower(st.Anchor), ql)
+			if !match {
+				continue
+			}
+			seen[strings.ToLower(id)] = true
+			out = append(out, hub.Item{
+				Source: hub.Live,
+				ID:     id,
+				Title:  firstNonEmptyStr(st.Title, ch.Name),
+				Author: ch.Name,
+				Cover:  st.Cover,
+				Live:   true,
+			})
+		}
 	}
 	return out, nil
 }

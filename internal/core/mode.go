@@ -129,6 +129,8 @@ var modeMeta = map[Mode]ModeInfo{
 	ModeYouTube: {ID: ModeYouTube, Name: "MyYouTube", Label: "YouTube", AccentColor: "#FF0033"},
 	ModeDouyin:  {ID: ModeDouyin, Name: "MyDouyin", Label: "抖音", AccentColor: "#FE2C55", IsVertical: true},
 	ModeTikTok:  {ID: ModeTikTok, Name: "MyTikTok", Label: "TikTok", AccentColor: "#25F4EE", IsVertical: true},
+	ModeLive:    {ID: ModeLive, Name: "MyLive", Label: "聚合直播", AccentColor: "#10B981"},
+	ModeFanqie:  {ID: ModeFanqie, Name: "MyFanqie", Label: "番茄小说", AccentColor: "#FA541C"},
 }
 
 // sessionFiles is where each mode that signs in keeps its login, relative to

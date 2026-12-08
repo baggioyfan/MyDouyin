@@ -52,7 +52,7 @@
 | 属性 | 说明 |
 | --- | --- |
 | **八模式一体** | `MyDouyin`（`⌘1`）、`MyHongguo`（`⌘2`）、`MyTikTok`（`⌘3`）、`MyBili`（`⌘4`）、`MyYouTube`（`⌘5`）、`MyRenren`（`⌘6`）、`MyTV`（`⌘7`）、`MyFanqie`（`⌘8`），单窗秒切且状态互不干扰 |
-| **支持系统** | macOS 13 及以上（Apple Silicon / arm64 与 Intel / x86_64）、Windows 10 / 11（x64）；MyFanqie 仅提供桌面端（不含 Android TV 版） |
+| **支持系统** | macOS 13 及以上（Apple Silicon / arm64 与 Intel / x86_64）、Windows 10 / 11（x64）；Android TV 版也能读番茄小说（遥控器翻页） |
 | **视频解码与流媒体** | 7 种视频模式：macOS 原生 AVFoundation（零写盘硬解）；Windows 原生 Media Foundation + D3D11 GPU 纹理（无需 FFmpeg）；内置红果流式 CENC 解密、B 站 DASH→HLS 本地桥接、YouTube 纯 Go SABR 自适应流解析（无需 Node/Deno/yt-dlp）、人人视频阿里云 CDN 优先自动容灾，以及 MyTV 的 MKV / TS 纯 Go 转封装与 m3u8 插播广告过滤 |
 | **字幕与弹幕** | TikTok WebVTT 多语言字幕自动译中、YouTube 中英双语字幕与章节跳转、B 站长视频分段弹幕与 AI 字幕、抖音/红果实时弹幕，人人视频全部/精选弹幕列表与时间点跳转，以及 MyTV 网盘同名 SRT / ASS 字幕与在线字幕搜索 |
 | **小说阅读与听书** | MyFanqie 免登录直读番茄免费章节（付费内容保持锁定），提供 5 种纸张主题、滚动/翻页双模式、分栏伴读、红果短剧联动、WOFF/TTF 回退字体、离线缓存与 TXT 导出、声明式 JSON 自定义书源，以及系统离线语音 / OpenAI 兼容 `/v1/audio/speech` 听书朗读 |
@@ -206,7 +206,7 @@ MyTV 自己不带影片。第一次进入时，在「片源管理」里添加订
 
 ## 番茄小说模式（MyFanqie）：免登录读免费章节、听书、分栏与自定义书源
 
-MyFanqie 是品牌切换菜单中的第八个模式（`⌘8` / `Ctrl+8` 进入），面向 **macOS 13+（Apple Silicon / Intel）** 与 **Windows 10/11（x64）** 桌面端（不含 Android TV 版）。左侧悬浮导航轨提供 **书架、书城、榜单、历史** 四个入口，阅读记录与搜索同时接入全局跨模式历史与全来源搜索。
+MyFanqie 是品牌切换菜单中的第八个模式（`⌘8` / `Ctrl+8` 进入），面向 **macOS 13+（Apple Silicon / Intel）** 与 **Windows 10/11（x64）** 桌面端；Android TV 版提供推荐、书架、最近在读、排行与全屏阅读器（遥控器左右键翻页，翻到章末自动进下一章，记住读到哪一段）。左侧悬浮导航轨提供 **书架、书城、榜单、历史** 四个入口，阅读记录与搜索同时接入全局跨模式历史与全来源搜索。
 
 MyFanqie 仅直读免费章节；付费章节、付费故事与付费出版物保持锁定，不绕过任何付费鉴权。自定义书源与可选外部 HTTP Sidecar 均由用户自行配置。
 
@@ -261,9 +261,9 @@ curl -fsSL https://dl.imclawd.tech/mydouyin/install.sh | sh
 2. 需要系统装好 GTK3、WebKitGTK 4.1 和 GStreamer 插件（各发行版的安装命令见下文「Linux（社区实验性适配）从源码编译与运行」）。视频走 GStreamer，有 VA-API / NVDEC 硬解时自动启用；只支持 H.264 硬解的老显卡可以用 `MYDOUYIN_PREFER_H264=1` 启动。
 3. 目前只在 CachyOS + Wayland + AMD 780M 上实测过，其他发行版遇到问题欢迎提 issue。
 
-### Android TV（实验性，仅含视频模式）安装步骤
+### Android TV（实验性）安装步骤
 
-> Android TV 版仅包含 7 种视频模式，不含桌面端的 MyFanqie 番茄小说阅读器。
+> Android TV 版包含 8 种视频模式与番茄小说阅读器，读书的进度存在电视本机，不和电脑同步。
 
 1. 从 Cloudflare 加速源或 [GitHub Releases](https://github.com/margbug01/MyDouyin/releases/latest) 下载 APK：不确定就装 `mydouyin-tv-<版本>-universal.apk`（体积大一些，ARM 的电视和盒子都能装）；确定电视跑的是 64 位系统可以装更小的 `arm64-v8a`，32 位系统装 `armeabi-v7a`（不少电视芯片是 64 位、系统却是 32 位，装错会提示无法安装）。x86 的盒子暂不支持。
    - **Android 5.1（API 22）的老电视**装 `mydouyin-tv-api22-<版本>-<架构>.apk`（同样分 `arm64-v8a`、`armeabi-v7a`、`universal`）。它是独立的应用（包名 `dev.margbug.mydouyin.tv.legacy`），可以和正式版同时装。系统自带的 WebView 太老，网页登录和 YouTube 可能用不了，请用扫码或「桌面伴侣」登录。

@@ -194,6 +194,9 @@ private fun GridFeed(vm: AppViewModel, key: String, tab: ChannelTab, page: FeedP
                 }
             }
         }
+        // A page left with less than a row once live rooms and 图文 are dropped fetches the next
+        // at once: a TV loads more only as focus nears the end, which one card never asks for (#377).
+        if (page.hasMore && items.size < 6) LaunchedEffect(key, page.nextCursor) { vm.loadMore(mode, tab.id) }
         if (items.isEmpty()) {
             StatusMessage("这里还没有内容")
             return@Column

@@ -21,6 +21,7 @@ var imageReferer = map[Mode]string{
 	ModeBili:   "https://www.bilibili.com/",
 	ModeDouyin: "https://www.douyin.com/",
 	ModeTikTok: "https://www.tiktok.com/",
+	ModeFanqie: "https://fanqienovel.com/",
 }
 
 const maxImageBytes = 12 << 20

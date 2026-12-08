@@ -122,7 +122,7 @@ func (a *app) biliStartQR() {
 			}
 		}
 		a.post(func() {
-			if a.bili != b || b.qrGen != gen || !b.loginOpen {
+			if a.bili != b || b.qrGen != gen || (!b.loginOpen && !a.liveBiliQRActive()) {
 				return
 			}
 			b.qrLoading = false
@@ -165,7 +165,7 @@ func (a *app) biliStartQR() {
 			}
 			done := res.Status == bili.QRExpired || res.Status == bili.QRSuccess
 			a.post(func() {
-				if a.bili != b || b.qrGen != gen || !b.loginOpen {
+				if a.bili != b || b.qrGen != gen || (!b.loginOpen && !a.liveBiliQRActive()) {
 					return
 				}
 				b.qrStatus = res.Status
@@ -189,6 +189,7 @@ func (a *app) biliOnLoginSuccess(acc bili.Account) {
 	b.signedIn = true
 	b.account = acc
 	a.biliCloseLogin()
+	a.liveReloadPlatformCells("bilibili")
 	name := strings.TrimSpace(acc.Name)
 	if name == "" {
 		name = "B 站账号"

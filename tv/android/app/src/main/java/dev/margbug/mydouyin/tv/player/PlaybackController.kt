@@ -229,7 +229,7 @@ class PlaybackController(
     }
 
     private fun prepare(p: ExoPlayer, s: PlaySession) {
-        p.setMediaSource(mediaSource(s), resumeAtMs)
+        if (s.isLive) p.setMediaSource(mediaSource(s)) else p.setMediaSource(mediaSource(s), resumeAtMs)
         p.setPlaybackSpeed(rate)
         p.playWhenReady = resumePlaying
         p.prepare()

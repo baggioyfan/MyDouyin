@@ -8,6 +8,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -207,6 +208,21 @@ type streamProxy struct {
 	routes map[string]*proxyRoute
 }
 
+func mediaCipherSuites() []uint16 {
+	base := tls.CipherSuites()
+	out := make([]uint16, 0, len(base)+2)
+	for _, cs := range base {
+		out = append(out, cs.ID)
+	}
+	// Legacy CDN edges such as Douyu's *.edgesrv.com:8443 negotiate only
+	// TLS 1.2 RSA-key-exchange AEAD GCM suites disabled by Go 1.22+ defaults.
+	out = append(out,
+		tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+	)
+	return out
+}
+
 var localProxy = &streamProxy{
 	routes: make(map[string]*proxyRoute),
 	client: &http.Client{
@@ -218,6 +234,9 @@ var localProxy = &streamProxy{
 				Timeout:   15 * time.Second,
 				KeepAlive: 30 * time.Second,
 			}).DialContext,
+			TLSClientConfig: &tls.Config{
+				CipherSuites: mediaCipherSuites(),
+			},
 			ResponseHeaderTimeout: 20 * time.Second,
 			MaxIdleConns:          32,
 			MaxIdleConnsPerHost:   16,
@@ -489,6 +508,17 @@ func ExposeProxy(ctx context.Context, source string, opts StreamOptions, vod boo
 		}
 	}
 	return localProxy.registerOptions(ctx, source, opts, vod)
+}
+
+// ExposeCoreProxy exposes an HTTP(S) media stream for core API clients such as
+// Android TV Media3. VOD streams delegate to ExposeProxy passthrough, while
+// live streams keep native HTTP-FLV and endless MPEG-TS to HLS remuxing active.
+func ExposeCoreProxy(ctx context.Context, source string, opts StreamOptions, vod bool) (string, func(), error) {
+	if vod {
+		return ExposeProxy(ctx, source, opts, true)
+	}
+	opts.passthrough = false
+	return localProxy.registerOptions(ctx, source, opts, false)
 }
 
 // muxedForExternal is opts with its DASH or SABR tracks muxed into one fMP4
