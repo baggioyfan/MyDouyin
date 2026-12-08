@@ -443,14 +443,23 @@ func (s *Store) ExportJSON() ([]byte, error) {
 // ImportJSON validates and merges a JSON backup, keeping entries with newer timestamps.
 func (s *Store) ImportJSON(data []byte) (importedItems, importedBookmarks int, err error) {
 	if len(data) > maxShelfImportSize {
-		return 0, 0, ErrPayloadTooLarge
+		return 0, 0, fmt.Errorf("%w: shelf backup exceeds %d MiB", ErrPayloadTooLarge, maxShelfImportSize>>20)
 	}
 	var exp ShelfExport
 	if err := json.Unmarshal(data, &exp); err != nil {
-		return 0, 0, fmt.Errorf("fq: invalid shelf export json: %w", err)
+		return 0, 0, fmt.Errorf("%w: %v", ErrNotShelfBackup, err)
+	}
+	// A book source export also carries "version": 1, so the items key is what
+	// tells a shelf backup apart; ExportJSON always writes it.
+	var keys struct {
+		Items json.RawMessage `json:"items"`
+	}
+	_ = json.Unmarshal(data, &keys)
+	if keys.Items == nil {
+		return 0, 0, fmt.Errorf("%w: no items field", ErrNotShelfBackup)
 	}
 	if exp.Version != shelfSchemaVersion {
-		return 0, 0, fmt.Errorf("fq: unsupported shelf export version %d", exp.Version)
+		return 0, 0, fmt.Errorf("%w: unsupported version %d", ErrNotShelfBackup, exp.Version)
 	}
 	if len(exp.Items) > maxShelfEntries || len(exp.Bookmarks) > maxShelfEntries {
 		return 0, 0, ErrPayloadTooLarge

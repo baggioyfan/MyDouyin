@@ -250,6 +250,8 @@ type hgApp struct {
 	// Track (favorites, watch history & reservations)
 	trackTab    int  // 0 = 我的追剧, 1 = 最近观看, 2 = 我的预约
 	trackPicked bool // the user tapped a tab; until then an empty 我的追剧 yields to 最近观看
+	trackFilter int  // the pill of hgWatchPills picked over 我的追剧 and 最近观看
+	resFilter   int  // the pill of hgResPills picked over 我的预约
 	trackList   ui.ListState
 	trackRev    uint64
 	resRev      uint64
@@ -1500,6 +1502,9 @@ func mergeHGSeries(base, detail hg.Series) hg.Series {
 	}
 	if detail.EpisodeCount > 0 {
 		out.EpisodeCount = detail.EpisodeCount
+	}
+	if detail.FollowCount > 0 {
+		out.FollowCount = detail.FollowCount
 	}
 	if out.IsUpcoming() {
 		out.Finished = false

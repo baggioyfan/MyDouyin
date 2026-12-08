@@ -1347,14 +1347,15 @@ func (a *app) fqReaderModalBlocked() bool {
 // --- Main Reader View ---
 
 // fqReaderView renders the active chapter inside a full-canvas pane respecting
-// a.roomSize(c) so split side-pane video works beside the reader.
+// a.fqRoom(c): the main pane's beside a side video, or the side pane's (#341).
 func (a *app) fqReaderView(c *ui.Context) {
 	f := a.fq
 	if f == nil {
 		return
 	}
 	rd := &f.reader
-	winW, winH := a.roomSize(c)
+	winW, winH := a.fqRoom(c)
+	beside := a.fqBeside()
 	rp := fqReaderPaletteFor(a.fqPaperThemeValue(), pal)
 
 	fontSize := float32(a.fqFontSizeValue())
@@ -1363,9 +1364,10 @@ func (a *app) fqReaderView(c *ui.Context) {
 	paged := pageMode == "paged"
 	pageW := min(float32(a.fqPageWidthValue()), max(280, winW-48))
 	sidePad := max(20, (winW-pageW)/2)
-	leftInset := brandBarLeft()
+	// Beside, the side pane's own bars hold the window's corners.
+	leftInset := onOff(beside, float32(12), brandBarLeft())
 	rightInset := float32(16)
-	if !a.splitHorizontal() {
+	if !a.splitHorizontal() && !beside {
 		rightInset += windowTitleBarRight(c)
 	}
 

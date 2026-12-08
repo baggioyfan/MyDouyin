@@ -1383,7 +1383,7 @@ func (a *app) fqSearch(raw string) {
 		return
 	}
 	f := a.ensureFQ()
-	a.query = q
+	*a.fqQuery() = q
 	a.fqRecordHubSearch(q)
 	f.reloadLocal()
 	sourceFilter := ""

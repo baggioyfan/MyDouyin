@@ -68,6 +68,7 @@ var (
 	ErrFontUnmapped       = errors.New("fq: PUA font hash is not mapped")
 	ErrInvalidSource      = errors.New("fq: invalid book source rule")
 	ErrPayloadTooLarge    = errors.New("fq: response body exceeds limit")
+	ErrNotShelfBackup     = errors.New("fq: not a shelf backup")
 	ErrSessionExpired     = errors.New("fq: web session expired or invalid")
 	ErrUnavailable        = errors.New("fq: upstream unavailable")
 )

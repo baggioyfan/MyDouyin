@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -479,20 +480,57 @@ func TestFQAuthCustomBookSourcesRoundTripAndValidation(t *testing.T) {
 	a.fqOpenSourcesDialogTab(fqSourcesTabCustom)
 	tt.Frame()
 
-	// Invalid rule inputs display inline validation errors.
-	for name, bad := range map[string]string{
-		"invalid json":  `{oops`,
-		"reserved id":   `[{"id":"fanqie","name":"Clash","base_url":"https://example.com","enabled":true}]`,
-		"bad regex":     `[{"id":"r1","name":"BadRe","base_url":"https://example.com","enabled":true,"search_url":"/s?q={query}","search_mode":"regex","search":{"title":"[unclosed"}}]`,
-		"blocked local": `[{"id":"loc1","name":"Local","base_url":"http://127.0.0.1:9000","enabled":true}]`,
+	// Invalid rule inputs display categorized, localized inline errors without "fq:" prefix.
+	for _, tc := range []struct {
+		name       string
+		input      string
+		wantTitle  string
+		wantSubstr string
+	}{
+		{"url input", "https://gcore.jsdelivr.net/gh/yuedu520/yuedu/250412.json", "暂不支持 URL 导入", "从文件导入 JSON"},
+		{"legado single", `{"bookSourceName":"阅读源","bookSourceUrl":"https://legado.example"}`, "不支持 Legado 书源", "Legado"},
+		{"invalid json", `{oops`, "JSON 语法错误", "第 1 行第 2 列"},
+		{"single missing url", `{"id":"s1","name":"缺地址"}`, "书源字段无效", "base_url 不能为空"},
+		{"reserved id", `[{"id":"fanqie","name":"Clash","base_url":"https://example.com","enabled":true}]`, "书源字段无效", "第 1 条 · id"},
+		{"bad regex", `[{"id":"r1","name":"BadRe","base_url":"https://example.com","enabled":true,"search_url":"/s?q={query}","search_mode":"regex","search":{"title":"[unclosed"}}]`, "书源正则规则无效", "search.title"},
+		{"blocked local", `[{"id":"loc1","name":"Local","base_url":"http://127.0.0.1:9000","enabled":true}]`, "书源地址不安全", "allow_local"},
+		{"bad version", `{"version":2,"sources":[]}`, "书源格式版本不支持", "version=2"},
 	} {
-		if _, err := a.fqImportSourcesBytes([]byte(bad)); err == nil {
-			t.Fatalf("%s: expected error", name)
+		if _, err := a.fqImportSourcesBytes([]byte(tc.input)); err == nil {
+			t.Fatalf("%s: expected error", tc.name)
 		}
-		if a.fq.authUI.sourceErr != "导入书源失败" || a.fq.authUI.sourceErrDetail == "" {
-			t.Fatalf("%s: missing inline error detail: err=%q detail=%q", name, a.fq.authUI.sourceErr, a.fq.authUI.sourceErrDetail)
+		if a.fq.authUI.sourceErr != tc.wantTitle || !strings.Contains(a.fq.authUI.sourceErrDetail, tc.wantSubstr) {
+			t.Fatalf("%s: got err=%q detail=%q, want title=%q substr=%q", tc.name, a.fq.authUI.sourceErr, a.fq.authUI.sourceErrDetail, tc.wantTitle, tc.wantSubstr)
+		}
+		if strings.Contains(a.fq.authUI.sourceErr, "fq:") || strings.Contains(a.fq.authUI.sourceErrDetail, "fq:") {
+			t.Fatalf("%s: raw fq: prefix leaked: err=%q detail=%q", tc.name, a.fq.authUI.sourceErr, a.fq.authUI.sourceErrDetail)
 		}
 	}
+
+	// Inline URL pre-check hint shows when pasting an http(s) link.
+	a.fq.authUI.sourcePasteOpen = true
+	a.fq.authUI.sourceJSON = "https://gcore.jsdelivr.net/gh/yuedu520/yuedu/250412.json"
+	tt.Frame()
+	if !tt.HasText("暂不支持直接粘贴 URL") {
+		t.Fatalf("expected inline URL hint while pasting link; texts=%q", tt.Texts())
+	}
+
+	// Collapsible minimal example JSON fills editor and imports cleanly as a single object.
+	a.fq.authUI.sourcePasteOpen = false
+	a.fq.authUI.sourceJSON = ""
+	tt.Frame()
+	if err := tt.Click("查看最小书源 JSON 示例"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("填入输入框"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if n, err := a.fqImportSourcesBytes([]byte(a.fq.authUI.sourceJSON)); err != nil || n != 1 {
+		t.Fatalf("minimal example JSON failed to import: n=%d err=%v", n, err)
+	}
+	a.fqDeleteSource("demo_source")
 
 	// Import valid declarative JSON sources (including one with allow_local badge).
 	validJSON := `[
@@ -635,6 +673,35 @@ func TestFQAuthBookshelfExportImportRoundTrip(t *testing.T) {
 	thirdApp.fqImportShelfAction()
 	waitFQ(t, thirdApp, tt3, func() bool { return !thirdApp.fq.authUI.shelfBusy && len(thirdApp.fq.shelf) == 1 }, "shelf file import")
 	_ = tt2
+}
+
+// Picking the wrong file under 我的书架 →「导入」says what this button takes (#341).
+func TestFQShelfImportWrongFileToast(t *testing.T) {
+	dir := t.TempDir()
+	big := filepath.Join(dir, "novel.json")
+	if err := os.WriteFile(big, make([]byte, fqMaxShelfFileBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fqReadFileBounded(big, fqMaxShelfFileBytes); !errors.Is(err, fq.ErrPayloadTooLarge) {
+		t.Fatalf("fqReadFileBounded oversized: err = %v, want ErrPayloadTooLarge", err)
+	}
+	sources := filepath.Join(dir, "sources.json")
+	if err := os.WriteFile(sources, []byte(`{"version":1,"sources":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	origOpen := fqOpenDialogFn
+	t.Cleanup(func() { fqOpenDialogFn = origOpen })
+	for _, tc := range []struct{ path, want string }{
+		{big, "导入书架失败：文件太大（上限 8 MiB）。这里只导入「导出」生成的书架备份，不支持小说正文；书源请到顶栏「书源」导入"},
+		{sources, "导入书架失败：这不是书架备份。这里只导入「导出」生成的书架备份，不支持小说正文；书源请到顶栏「书源」导入"},
+	} {
+		a, tt := newFQTestApp(t, nil)
+		a.switchMode(modeFanqie)
+		fqOpenDialogFn = func(mygo.OpenDialogOptions) ([]string, error) { return []string{tc.path}, nil }
+		a.fqImportShelfAction()
+		waitFQ(t, a, tt, func() bool { return slices.Contains(tt.Texts(), tc.want) }, "toast "+tc.want)
+	}
 }
 
 func TestFQAuthSettingsKeepLocalStripsSidecar(t *testing.T) {

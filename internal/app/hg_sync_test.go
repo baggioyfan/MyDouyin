@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -96,4 +98,120 @@ func TestHGProgressUploadQueuesDistinctSeriesAndCoalescesPerSeries(t *testing.T)
 	if ups[2].Series.ID != sC.ID || ups[2].Position != 30*time.Second {
 		t.Fatalf("upload[2] = %+v, want %s @ 30s", ups[2], sC.ID)
 	}
+}
+
+// #343: 全部 / 未看完 / 已看完 over 我的追剧 and 最近观看. A series is 已看完
+// once its last episode played to the end here, or the account's record of
+// it sits at the end of its last episode. Added but not started, part way, at
+// the last episode short of its end, and an unknown episode count are 未看完.
+func TestHGTrackFiltersByWatchedToTheEnd(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{
+		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
+			return hg.Playback{
+				EpisodeID: epID,
+				Duration:  60 * time.Second,
+				ExpiresAt: time.Now().Add(10 * time.Minute),
+				Streams:   []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + epID + ".mp4", Height: 720}},
+			}, nil
+		},
+	}
+	earlier := time.Now().Add(-time.Hour)
+	acct := &fakeHGAccount{loggedIn: true, account: hg.Account{BizUserID: "1"}, hist: []hg.CloudProgress{
+		{Series: hg.Series{ID: "9006", Title: "手机看完"}, EpisodeID: "c60", EpisodeIndex: 60, EpisodeCount: 60,
+			Position: 118 * time.Second, Duration: 2 * time.Minute, UpdatedAt: earlier},
+		{Series: hg.Series{ID: "9007", Title: "单集刚看"}, EpisodeIndex: 1, EpisodeCount: 1,
+			Position: 5 * time.Second, BookType: hg.BookTypeSingle, UpdatedAt: earlier},
+	}}
+	a, tt, opened, mu := newHGPlayerTestEnv(t, svc, 60*time.Second)
+	a.newHGAccount = func(hg.Service) hgAccountAPI { return acct }
+	a.switchMode(modeHongguo)
+	tt.Frame()
+	waitUntil(t, a, tt, "cloud history", func() bool { return a.hg.auth.histLoaded })
+
+	hist := a.hg.hist
+	for _, s := range []hg.Series{{ID: "9001", Title: "刚追", EpisodeCount: 80}, {ID: "9002", Title: "看到第五集", EpisodeCount: 80}} {
+		if _, err := hist.ToggleFavorite(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = hist.RecordProgress(hg.Series{ID: "9002", EpisodeCount: 80}, hg.Episode{ID: "e5", Index: 5}, 30*time.Second)
+	_ = hist.RecordProgress(hg.Series{ID: "9004", Title: "集数未知"}, hg.Episode{ID: "x3", Index: 3}, 10*time.Second)
+	_ = hist.RecordProgress(hg.Series{ID: "9005", Title: "最后一集没看完", EpisodeCount: 80}, hg.Episode{ID: "e80", Index: 80, Duration: 2 * time.Minute}, 40*time.Second)
+	a.hg.trackRev++
+
+	click := func(s string) {
+		t.Helper()
+		if err := tt.Click(s); err != nil {
+			t.Fatalf("%v; texts=%q", err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	shows := func(want, not []string) {
+		t.Helper()
+		for _, s := range want {
+			if !tt.HasText(s) {
+				t.Fatalf("lacks %q: %q", s, tt.Texts())
+			}
+		}
+		for _, s := range not {
+			if tt.HasText(s) {
+				t.Fatalf("shows %q: %q", s, tt.Texts())
+			}
+		}
+	}
+	a.hgSelectRoot(hgRootTrack)
+	tt.Frame()
+	click("我的追剧 (2)")
+	shows([]string{"全部 (2)", "未看完 (2)", "已看完 (0)"}, nil)
+	click("已看完 (0)")
+	shows([]string{"还没有看完的剧集", "未看完 (2)"}, []string{"刚追"})
+
+	// Watch both episodes of 看完了 to the end, and follow it.
+	done := hg.Series{ID: "9003", Title: "看完了", EpisodeCount: 2}
+	a.hgOpenPlayer(done, []hg.Episode{{ID: "d1", Index: 1, Duration: time.Minute}, {ID: "d2", Index: 2, Duration: time.Minute}}, 0)
+	tt.Frame()
+	waitUntil(t, a, tt, "d1 playing", func() bool { return a.hg.player != nil && a.hg.player.pl.vp != nil })
+	last := func() *fakeHGVideoPlayer {
+		mu.Lock()
+		defer mu.Unlock()
+		return (*opened)[len(*opened)-1].player
+	}
+	last().setErr(io.EOF)
+	tt.Frame()
+	waitUntil(t, a, tt, "d2 playing", func() bool {
+		return a.hg.player.epIdx == 1 && a.hg.player.pl.vp != nil && !a.hg.player.loading
+	})
+	last().setPos(20 * time.Second)
+	a.hgCheckpoint(true)
+	if e, _ := hist.Get("9003"); e.Finished || hgSeriesDone(e) {
+		t.Fatalf("part way into the last episode counts as done: %+v", e)
+	}
+	last().setErr(io.EOF)
+	tt.Frame()
+	if !a.hg.player.finished {
+		t.Fatal("last episode did not finish")
+	}
+	waitUntil(t, a, tt, "end reported to the account", func() bool {
+		acct.mu.Lock()
+		defer acct.mu.Unlock()
+		n := len(acct.uploads)
+		return n > 0 && acct.uploads[n-1].EpisodeIndex == 2 && acct.uploads[n-1].Position == time.Minute
+	})
+	a.hgStopPlayer()
+	if _, err := hist.ToggleFavorite(done); err != nil {
+		t.Fatal(err)
+	}
+	a.hg.trackRev++
+	a.hgSelectRoot(hgRootTrack)
+	tt.Frame()
+
+	shows([]string{"全部 (3)", "未看完 (2)", "已看完 (1)", "看完了"}, []string{"刚追", "看到第五集"})
+	click("未看完 (2)")
+	shows([]string{"刚追", "看到第五集"}, []string{"看完了"})
+
+	click("最近观看 (6)")
+	shows([]string{"全部 (6)", "未看完 (4)", "已看完 (2)", "看到第五集", "集数未知", "最后一集没看完", "单集刚看"}, []string{"看完了", "手机看完"})
+	click("已看完 (2)")
+	shows([]string{"看完了", "手机看完"}, []string{"集数未知", "最后一集没看完", "单集刚看"})
 }

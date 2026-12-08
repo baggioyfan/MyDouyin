@@ -2505,6 +2505,35 @@ func TestHGRemoteKeys(t *testing.T) {
 	}
 }
 
+// 刷剧 opens a drama with no 追剧 count; the stage's bar shows the one series
+// detail has beside 追剧, and nothing for a drama with none (#337).
+func TestHGPlayerBarShowsFollowCount(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{}
+	svc.episodesFn = func(_ context.Context, id string) ([]hg.Episode, error) {
+		return []hg.Episode{{ID: id + "-ep-1", Index: 1}}, nil
+	}
+	svc.getSeriesFn = func(_ context.Context, id string) (hg.Series, error) {
+		if id == "drama-a" {
+			return hg.Series{ID: id, FollowCount: 13032345}, nil
+		}
+		return hg.Series{ID: id}, nil
+	}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, 90*time.Second)
+	a.switchMode(modeHongguo)
+	h := a.hg
+	h.root, h.feed, h.feedIdx = hgRootFeed, []hg.Series{{ID: "drama-a", Title: "太奶奶"}, {ID: "drama-b", Title: "无人追"}}, 0
+	a.hgFeedOpen(h.feed[0])
+	waitUntil(t, a, tt, "追剧 count beside 追剧", func() bool { return tt.HasText("1303.2万") })
+
+	a.hgFeedOpen(h.feed[1])
+	waitUntil(t, a, tt, "drama B listed", func() bool { return a.hg.player.listLoaded })
+	tt.Frame()
+	if !tt.HasText("无人追") || tt.HasText("1303.2万") || a.hg.player.series.FollowCount != 0 {
+		t.Fatalf("drama without a count: texts %q, FollowCount %d", tt.Texts(), a.hg.player.series.FollowCount)
+	}
+}
+
 // 换一部 in 刷剧 goes to the next drama though its wheel is set to 换一集.
 func TestHGNextDramaKeyInFeed(t *testing.T) {
 	t.Parallel()

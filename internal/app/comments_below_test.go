@@ -6,7 +6,7 @@ import (
 	"douyin/internal/dy"
 )
 
-// #207: 评论区位置 下方, chosen in 设置, opens 抖音's comments under the video
+// #207: 互动面板位置 下方, chosen in 设置, opens 抖音's comments under the video
 // across the window; the divider between them sizes them and is kept, the
 // wheel over them scrolls them rather than going to the next video, and
 // closing them gives the video its room back.
@@ -23,11 +23,11 @@ func TestCommentsBelowTheVideo(t *testing.T) {
 		tt.Frame()
 	}
 	click("设置")
-	click("评论区位置选择")
+	click("互动面板位置选择")
 	click("下方")
 	click("关闭设置")
 	if !a.commentsBelow {
-		t.Fatal("评论区位置 下方 not chosen")
+		t.Fatal("互动面板位置 下方 not chosen")
 	}
 
 	items := make([]dy.Comment, 30)
@@ -40,7 +40,7 @@ func TestCommentsBelowTheVideo(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "comments-below.png")
-	split, ok := tt.Access("评论区分隔条")
+	split, ok := tt.Access("互动面板分隔条")
 	divY := split.Bounds.Y + split.Bounds.H - a.commentsH - 6 // the divider, in the gap over the comments
 	first, ok2 := tt.Find("第一条评论")
 	if !ok || !ok2 || first.Y <= divY {
@@ -83,7 +83,7 @@ func TestCommentsBelowTheVideo(t *testing.T) {
 	}
 
 	click("关闭评论")
-	if _, ok := tt.Access("评论区分隔条"); ok || a.sheet != nil {
+	if _, ok := tt.Access("互动面板分隔条"); ok || a.sheet != nil {
 		t.Fatal("closed, the comments still split the room")
 	}
 }
@@ -152,7 +152,7 @@ func TestBiliPanelBelowTheVideo(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "bili-below.png")
-	split, ok := tt.Access("评论区分隔条")
+	split, ok := tt.Access("互动面板分隔条")
 	divY := split.Bounds.Y + split.Bounds.H - a.commentsH - 6
 	stage, ok2 := tt.Access("bili-stage")
 	tabs, ok3 := tt.Find("相关推荐")
@@ -162,7 +162,7 @@ func TestBiliPanelBelowTheVideo(t *testing.T) {
 	_, _ = stage, ok2
 	a.bili.player.drawerOpen = false
 	tt.Frame()
-	if _, ok := tt.Access("评论区分隔条"); ok {
+	if _, ok := tt.Access("互动面板分隔条"); ok {
 		t.Fatal("the panel closed, the room is still split")
 	}
 }
@@ -183,13 +183,13 @@ func TestCommentsBelowClosedFromTheRail(t *testing.T) {
 		r := railButton(t, tt, "评论")
 		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 		tt.Frame()
-		if _, ok := tt.Access("评论区分隔条"); a.sheet == nil || !ok {
+		if _, ok := tt.Access("互动面板分隔条"); a.sheet == nil || !ok {
 			t.Fatalf("theater %v: 评论 left sheet=%v, split %v; want the comments under the video", theater, a.sheet != nil, ok)
 		}
 		r = railButton(t, tt, "评论")
 		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 		tt.Frame()
-		if _, ok := tt.Access("评论区分隔条"); a.sheet != nil || ok {
+		if _, ok := tt.Access("互动面板分隔条"); a.sheet != nil || ok {
 			t.Fatalf("theater %v: 评论 again left sheet=%v, split %v; want them closed", theater, a.sheet != nil, ok)
 		}
 	}

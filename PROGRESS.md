@@ -1,5 +1,12 @@
 # PROGRESS
 
+## Windows 长时间连播内存与线程增长的已知局限（2026-12-08，#342）
+
+- **查到什么**：MSI（Windows 11 22621，Intel Arc + RTX 4070 Laptop）桌面会话实测，原先 `mygo/ui/video` 每打开一集视频都新建一套独立的 `ID3D11Device`、`ID3D11DeviceContext` 与 `IMFDXGIDeviceManager`。`IMFMediaEngine::Shutdown()` 与 `Release()` 同步返回那一刻，Media Foundation 后台异步队列仍持有 `mgr=7, ctx=3, dev=27` 个 COM 引用，而 `e.notify` 用假引用计数（恒返回 1）当场调 `CoTaskMemFree`，压测重用该内存块时触发崩溃。对照实验确认：仅残留 1 个 `ID3D11Device` 引用就会钉死 `+17.2` 个驱动工作线程、`+40.0 MiB` 私有内存、`+110` 个句柄；残留整套引擎与设备为 `+18.2~25` 线程、`+65~90 MiB` 私有内存、`+180` 句柄，按红果每分钟切 1 集算，120 分钟正好对应报告的 `2934 线程 / 22167 句柄 / 12.4 GB`。
+- **改了什么**：① `mygo/ui/video/mf_windows.go` 改为全进程共享单个视频 `ID3D11Device` 与 `IMFDXGIDeviceManager`（仅在 `GetDeviceRemovedReason != 0` 时退役重建），关闭引擎释放环形纹理后冲洗上下文；② `e.notify` 改为真实原子 COM 引用计数，等 Media Foundation 最后一个异步引用 `Release` 归零再 `CoTaskMemFree`；③ `mygo/internal/gpu/d3d11` 给共享视频纹理与 NV12 纹理补齐弱引用，窗口最小化空闲 `TrimIdleImages` 与周期 `sweep` 在源表面被 GC 回收后立即释放共享纹理；④ `MyDouyin`「复制诊断信息」新增 `进程资源` 行（Windows 私有内存、线程、句柄，以及各平台 Go 堆、协程、播放器活跃/累计打开数）。
+- **验证到哪一步**：MSI 桌面会话实跑 `mygo` 的 `ui/video` 与 `internal/gpu/d3d11` 单测全过（除原本即失败的 `TestOpenDataContainers`）；`MyDouyin` 接入新 `mygo` 后，双路 1080P CENC 视频（HEVC + H.264）同帧分屏并发硬解正常出画（总线程 47），连续 30 集 `1080×1920` HEVC CENC 预热 + MP4 拆轨 + 响度均衡切集后收尾 `PM=204.6 MiB`、`Threads=46`、`LiveCounts 活跃 0 / 累计 33`。
+- **没覆盖的**：MSI 是 Windows 11 22621，没有报告者的 Windows 11 Pro for Workstations Dev（`10.0.29716`）环境，未在 `29716` 上实跑 2 小时红果自动连播。若 `29716` 的 `mfmediaengine.dll` 自身还有独立于 D3D11 设备的后台线程泄漏，升级后复跑 20 分钟点一次「复制诊断信息」即可从 `进程资源` 行直接确认。
+
 ## Windows 红果拖进度条无效（#310）、切回前台画面卡（#313）没复现（2026-12-07）
 
 - **测了什么**：MSI（Windows 11 22621，Intel Arc + RTX 4070 Laptop）上：① 窗口里用 Media Engine 播 ffmpeg 造的 CENC 加密 MP4、真实红果一集（1080P hvc1，本机放和直连红果 CDN 两种），走 #223 的 MP4 拆轨，拖到 20 s / 40%、+5 s、−10 s、2 倍速，0.1 s 内落到目标，`split sound to` 跟着走；② 编出本仓库的真 App（单独的 APPDATA，复制 Mac 上的红果设备与会话），打开真实剧集，走 `hgSeek` 和 V/方向键同一条 `seekBy`，开着 AI 字幕自动启用，都正常；③ 同进程开一个更大的窗口盖住播放窗口并抢走焦点 10 s，再切回，帧率约 58/s 不掉、画面位置一直走。

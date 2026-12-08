@@ -14,17 +14,20 @@ import (
 const maxNonFavoriteHistory = 200
 
 type WatchEntry struct {
-	SeriesID     string                   `json:"series_id"`
-	Title        string                   `json:"title"`
-	CoverURL     string                   `json:"cover_url,omitempty"`
-	EpisodeCount int                      `json:"episode_count,omitempty"`
-	EpisodeID    string                   `json:"episode_id,omitempty"`
-	EpisodeIndex int                      `json:"episode_index,omitempty"`
-	Duration     time.Duration            `json:"duration,omitempty"`
-	Position     time.Duration            `json:"position,omitempty"`
-	UpdatedAt    time.Time                `json:"updated_at,omitempty"`
-	Favorited    bool                     `json:"favorited,omitempty"`
-	Positions    map[string]time.Duration `json:"positions,omitempty"`
+	SeriesID     string        `json:"series_id"`
+	Title        string        `json:"title"`
+	CoverURL     string        `json:"cover_url,omitempty"`
+	EpisodeCount int           `json:"episode_count,omitempty"`
+	EpisodeID    string        `json:"episode_id,omitempty"`
+	EpisodeIndex int           `json:"episode_index,omitempty"`
+	Duration     time.Duration `json:"duration,omitempty"`
+	Position     time.Duration `json:"position,omitempty"`
+	UpdatedAt    time.Time     `json:"updated_at,omitempty"`
+	Favorited    bool          `json:"favorited,omitempty"`
+	// Finished is set when EpisodeID, the series' last episode, played to
+	// its end; recording another episode clears it.
+	Finished  bool                     `json:"finished,omitempty"`
+	Positions map[string]time.Duration `json:"positions,omitempty"`
 }
 
 type historyFile struct {
@@ -109,6 +112,9 @@ func (s *HistoryStore) recordProgressMemory(series Series, ep Episode, pos time.
 	} else if entry.EpisodeID != ep.ID {
 		entry.Duration = 0
 	}
+	if entry.EpisodeID != ep.ID {
+		entry.Finished = false
+	}
 	entry.EpisodeID = ep.ID
 	entry.EpisodeIndex = ep.Index
 	entry.Position = pos
@@ -130,7 +136,7 @@ func (s *HistoryStore) recordProgressMemory(series Series, ep Episode, pos time.
 }
 
 func (s *HistoryStore) ClearEpisodePosition(seriesID, episodeID string) error {
-	if !s.clearEpisodePositionMemory(seriesID, episodeID, false) {
+	if !s.clearEpisodePositionMemory(seriesID, episodeID, false, false) {
 		return nil
 	}
 	return s.flushOnce()
@@ -139,10 +145,16 @@ func (s *HistoryStore) ClearEpisodePosition(seriesID, episodeID string) error {
 // ClearEpisodePositionAsync clears an episode's saved resume position in memory
 // immediately and schedules a coalesced background flush to disk.
 func (s *HistoryStore) ClearEpisodePositionAsync(seriesID, episodeID string) {
-	s.clearEpisodePositionMemory(seriesID, episodeID, true)
+	s.clearEpisodePositionMemory(seriesID, episodeID, false, true)
 }
 
-func (s *HistoryStore) clearEpisodePositionMemory(seriesID, episodeID string, async bool) bool {
+// FinishSeriesAsync is ClearEpisodePositionAsync for the series' last
+// episode played to its end: the entry is marked Finished as well.
+func (s *HistoryStore) FinishSeriesAsync(seriesID, episodeID string) {
+	s.clearEpisodePositionMemory(seriesID, episodeID, true, true)
+}
+
+func (s *HistoryStore) clearEpisodePositionMemory(seriesID, episodeID string, finish, async bool) bool {
 	if seriesID == "" || episodeID == "" {
 		return false
 	}
@@ -161,6 +173,10 @@ func (s *HistoryStore) clearEpisodePositionMemory(seriesID, episodeID string, as
 	}
 	if entry.EpisodeID == episodeID && entry.Position != 0 {
 		entry.Position = 0
+		changed = true
+	}
+	if finish && entry.EpisodeID == episodeID && !entry.Finished {
+		entry.Finished = true
 		changed = true
 	}
 	if !changed {
