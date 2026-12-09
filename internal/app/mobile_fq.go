@@ -39,6 +39,7 @@ type mobFQState struct {
 	mallScroll ui.ScrollState
 	shelf      []fq.ShelfItem
 	shelfErr   string
+	shelfEdit  bool // 管理: a tap on a shelf card takes the book out
 }
 
 // mobFQBookPage is the book page the phone pushes over its frame.
@@ -226,6 +227,17 @@ func (a *app) mobileFQShelf(c *ui.Context) {
 			desc = entry.LastTitle
 			badge = "看到第 " + strconv.Itoa(max(1, entry.LastOrder)) + " 章"
 		}
+		open := func() {
+			a.mobileFQRead(entry.SourceID, entry.BookID, entry.LastItemID, entry.Title, entry.CoverURL)
+		}
+		// 管理: a tap takes the book out of the shelf (the way the book
+		// page's 移出 does), instead of opening it.
+		if mobFQ.shelfEdit {
+			desc, open = "点按移出书架", func() {
+				svc.RemoveFromShelf(entry.SourceID, entry.BookID)
+				a.redraw()
+			}
+		}
 		items = append(items, mobileItem{
 			key:    "fq-shelf-" + fqNormSource(entry.SourceID) + "-" + entry.BookID,
 			cover:  entry.CoverURL,
@@ -233,11 +245,20 @@ func (a *app) mobileFQShelf(c *ui.Context) {
 			desc:   desc,
 			badge:  badge,
 			author: entry.Author,
-			open: func() {
-				a.mobileFQRead(entry.SourceID, entry.BookID, entry.LastItemID, entry.Title, entry.CoverURL)
-			},
+			open:   open,
 		})
 	}
+	ui.Row(c).Width(mob.w).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Grow(1)
+		ui.Row(c.Key("mob-fq-shelf-edit")).Height(mobS(30)).Padding(0, mobS(14)).
+			Radius(mobS(15)).AlignItems(ui.Center).Background(pal.raised).
+			OnClick(func() {
+				mobFQ.shelfEdit = !mobFQ.shelfEdit
+				a.redraw()
+			}).Children(func() {
+			ui.Text(c, onOff(mobFQ.shelfEdit, "完成", "管理")).FontSize(mobS(12.5)).TextColor(pal.strong)
+		})
+	})
 	mobileGrid(c, items, im, nil, mobCovers34)
 }
 
