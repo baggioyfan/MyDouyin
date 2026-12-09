@@ -2,15 +2,19 @@ package core
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"douyin/internal/fq"
 	"douyin/internal/hub"
+	"douyin/internal/tiktok"
 )
 
 func init() { constructors[ModeFanqie] = newFanqieMode }
@@ -29,18 +33,177 @@ type fanqieMode struct {
 
 	books *adaptCache[fq.BookDetail]
 	dirs  *adaptCache[fq.Directory]
+
+	syncMu        sync.Mutex
+	lastCloudSync time.Time
 }
+
+const fqCloudSyncCooldown = 60 * time.Second
 
 func newFanqieMode(e *env) (adapter, error) {
 	dir := ""
 	if e.profileDir != "" {
 		dir = filepath.Join(e.profileDir, "fanqie")
 	}
-	svc, err := newFQService(fq.DefaultConfig(dir))
+	cfg := fq.DefaultConfig(dir)
+	if dir != "" {
+		cfg.Secrets = fq.NewFileSecretStore(filepath.Join(dir, "fanqie-session.json"))
+	}
+	svc, err := newFQService(cfg)
 	if err != nil {
 		return nil, err
 	}
 	return &fanqieMode{e: e, svc: svc, books: newAdaptCache[fq.BookDetail](16), dirs: newAdaptCache[fq.Directory](8)}, nil
+}
+
+func (f *fanqieMode) Info(ctx context.Context) ModeInfo {
+	return ModeInfo{Ready: true, SignedIn: f.Auth(ctx).SignedIn}
+}
+
+func (f *fanqieMode) Auth(context.Context) AuthState {
+	st := f.svc.AuthStatus()
+	signedIn := st.Authenticated && !st.Expired
+	account := ""
+	if signedIn {
+		account = firstNonEmptyString(st.Nickname, st.UserID)
+	}
+	return AuthState{
+		SignedIn:  signedIn,
+		Account:   account,
+		CanQR:     false,
+		CanImport: true,
+	}
+}
+
+func (f *fanqieMode) QRStart(context.Context) (QRStart, error) {
+	return QRStart{}, ErrUnsupported("番茄小说不支持直接扫码登录，请用手机扫码助手导入 Cookie，或在左侧「桌面伴侣」一键同步电脑登录")
+}
+
+// ImportAuth accepts a JSON cookie array, wrapped {"cookie"/"cookies"} object,
+// flat name->value JSON object, Netscape cookies.txt / cURL, or raw Cookie header.
+func (f *fanqieMode) ImportAuth(ctx context.Context, raw []byte) (AuthState, error) {
+	cookies, err := parseFanqieImportCookies(raw)
+	if err != nil {
+		return AuthState{}, errBadRequest(err.Error())
+	}
+	st, err := f.svc.SetAuthCookies(cookies)
+	if err != nil {
+		return AuthState{}, errBadRequest("Cookie 格式不对或不含番茄小说登录凭证：" + err.Error())
+	}
+	if !st.Authenticated {
+		_ = f.svc.ClearAuth()
+		return AuthState{}, errBadRequest("这份 Cookie 里没有有效的番茄小说登录凭证，请确认已登录后再导出")
+	}
+	if _, verr := f.svc.VerifyWebSession(ctx); errors.Is(verr, fq.ErrSessionExpired) {
+		_ = f.svc.ClearAuth()
+		return AuthState{}, ErrNeedLogin("这份番茄小说 Cookie 已失效，请重新登录后再导入")
+	}
+	f.Trim()
+	f.syncCloudShelf(ctx, true)
+	return f.Auth(ctx), nil
+}
+
+func (f *fanqieMode) Logout(context.Context) error {
+	f.syncMu.Lock()
+	f.lastCloudSync = time.Time{}
+	f.syncMu.Unlock()
+	f.Trim()
+	return f.svc.ClearAuth()
+}
+
+func (f *fanqieMode) syncCloudShelf(ctx context.Context, force bool) {
+	st := f.svc.AuthStatus()
+	if !st.Authenticated || st.Expired {
+		return
+	}
+	f.syncMu.Lock()
+	if !force && !f.lastCloudSync.IsZero() && time.Since(f.lastCloudSync) < fqCloudSyncCooldown {
+		f.syncMu.Unlock()
+		return
+	}
+	f.syncMu.Unlock()
+
+	sctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	if _, err := f.svc.SyncCloudShelf(sctx); err == nil {
+		f.syncMu.Lock()
+		f.lastCloudSync = time.Now()
+		f.syncMu.Unlock()
+	}
+}
+
+func parseFanqieImportCookies(raw []byte) (map[string]string, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return nil, errors.New("缺少登录凭证")
+	}
+	type jsonCookie struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}
+	collectList := func(list []jsonCookie) map[string]string {
+		out := make(map[string]string, len(list))
+		for _, c := range list {
+			k, v := strings.TrimSpace(c.Name), strings.TrimSpace(c.Value)
+			if k != "" && v != "" {
+				out[k] = v
+			}
+		}
+		return out
+	}
+
+	if strings.HasPrefix(trimmed, "[") {
+		var list []jsonCookie
+		if err := json.Unmarshal([]byte(trimmed), &list); err != nil {
+			return nil, fmt.Errorf("Cookie JSON 格式不对：%w", err)
+		}
+		if out := collectList(list); len(out) > 0 {
+			return out, nil
+		}
+		return nil, errors.New("Cookie JSON 数组为空")
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(trimmed), &obj); err == nil && len(obj) > 0 {
+			if rawStr, ok := obj["cookie"]; ok {
+				var s string
+				if json.Unmarshal(rawStr, &s) == nil && strings.TrimSpace(s) != "" {
+					return parseFanqieImportCookies([]byte(s))
+				}
+			}
+			if rawCookies, ok := obj["cookies"]; ok {
+				if out, err := parseFanqieImportCookies(rawCookies); err == nil {
+					return out, nil
+				}
+			}
+			out := make(map[string]string, len(obj))
+			for k, v := range obj {
+				var s string
+				if json.Unmarshal(v, &s) == nil && strings.TrimSpace(s) != "" {
+					out[strings.TrimSpace(k)] = strings.TrimSpace(s)
+				}
+			}
+			if len(out) > 0 {
+				return out, nil
+			}
+		}
+	}
+	if parsed, err := fq.ParseCookieString(trimmed); err == nil && len(parsed) > 0 {
+		return parsed, nil
+	}
+	if cs, err := tiktok.ParseImportedCookies(trimmed); err == nil && len(cs) > 0 {
+		out := make(map[string]string, len(cs))
+		for _, c := range cs {
+			k, v := strings.TrimSpace(c.Name), strings.TrimSpace(c.Value)
+			if k != "" && v != "" {
+				out[k] = v
+			}
+		}
+		if len(out) > 0 {
+			return out, nil
+		}
+	}
+	return nil, errors.New("未识别到有效的番茄小说 Cookie")
 }
 
 func (f *fanqieMode) Close() { _ = f.svc.Close() }
@@ -71,6 +234,7 @@ func (f *fanqieMode) Channels(context.Context) ([]ChannelTab, error) {
 func (f *fanqieMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	switch q.Channel {
 	case fqChShelf:
+		f.syncCloudShelf(ctx, false)
 		return FeedPage{Items: f.shelfCards(f.svc.ListShelf())}, nil
 	case fqChRecent:
 		return FeedPage{Items: f.shelfCards(f.svc.ListRecent(60))}, nil
@@ -145,6 +309,8 @@ func (f *fanqieMode) shelfCards(items []fq.ShelfItem) []MediaCard {
 		}
 		if it.LastTitle != "" {
 			c.Subtitle = "读到 " + it.LastTitle
+		} else if it.LastOrder > 0 {
+			c.Subtitle = fmt.Sprintf("读到 第%d章", it.LastOrder)
 		}
 		if !it.LastReadAt.IsZero() {
 			t := it.LastReadAt
@@ -396,6 +562,20 @@ func (f *fanqieMode) SaveProgress(ctx context.Context, p ReadProgress) error {
 	}
 	if _, err := f.svc.SetProgress(item); err != nil {
 		return err
+	}
+	if st := f.svc.AuthStatus(); st.Authenticated && !st.Expired {
+		f.svc.UploadCloudProgressAsync(fq.CloudProgressUpload{
+			SourceID:       fq.BuiltinSourceID,
+			BookID:         p.BookID,
+			BookTitle:      item.Title,
+			CoverURL:       item.CoverURL,
+			ItemID:         p.ItemID,
+			ChapterTitle:   item.LastTitle,
+			ChapterOrder:   item.LastOrder,
+			ChapterTotal:   item.ChapterTotal,
+			ParagraphIndex: item.ParagraphIndex,
+			ReadAt:         time.Now().UTC(),
+		}, 10*time.Second, nil)
 	}
 	// As the desktop records it (fqRecordHubProgress), so 继续观看 lists the book on both.
 	ref, _ := strconv.ParseInt(p.ItemID, 10, 64)

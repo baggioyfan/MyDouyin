@@ -61,6 +61,7 @@ import dev.margbug.mydouyin.tv.remote.ModalKind
 import dev.margbug.mydouyin.tv.remote.OpenAction
 import dev.margbug.mydouyin.tv.remote.RemoteMachine
 import dev.margbug.mydouyin.tv.remote.RemoteState
+import dev.margbug.mydouyin.tv.remote.ShortPhase
 import dev.margbug.mydouyin.tv.remote.Transition
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.remote.openActionFor
@@ -104,6 +105,8 @@ data class FeedState(
     val filter: Map<String, String> = emptyMap(),
     val loadingMore: Boolean = false,
 )
+
+enum class ShortDrawerTab(val label: String) { EPISODES("选集"), RELATED("相关作品"), COMMENTS("评论") }
 
 data class DetailUi(val card: MediaCard, val load: Load<Detail> = Load.Loading, val routeId: String = "", val group: Int = 0)
 
@@ -291,6 +294,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefetched = HashMap<String, PlaySession>()
     var comments by mutableStateOf<Load<List<Comment>>?>(null)
         private set
+    var shortDrawerTab by mutableStateOf(ShortDrawerTab.EPISODES)
+        private set
+    var relatedWorks by mutableStateOf<Load<List<MediaCard>>?>(null)
+        private set
+    private var relatedWorksForId: String? = null
+    private var relatedWorksJob: Job? = null
 
     // --- other panes ---
     var search by mutableStateOf(SearchUi())
@@ -368,6 +377,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return if (card.cover.isBlank()) "" else c.imageUrl(card.cover, card.source)
     }
 
+    fun sessionCoverUrl(session: PlaySession?): String {
+        val raw = session?.cover?.takeIf { it.isNotBlank() }
+            ?: playOrigin?.takeIf { session == null || (it.source == session.source && it.id == session.id) }?.cover.orEmpty()
+                .ifBlank {
+                    val detCard = detail?.load?.valueOrNull?.card ?: detail?.card
+                    detCard?.takeIf { session == null || (it.source == session.source && it.id == session.id) }?.cover.orEmpty()
+                }
+        if (raw.isBlank()) return ""
+        val src = session?.source ?: playOrigin?.source ?: mode
+        return client?.imageUrl(raw, src) ?: raw
+    }
+
     // ---------------------------------------------------------------- remote control
 
     var playerInputTick by mutableIntStateOf(0)
@@ -424,10 +445,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             Effect.ClosePlayer -> {
                 resolveJob?.cancel()
+                relatedWorksJob?.cancel()
                 playback.close()
                 playbackQueue = null
                 liveList = null
                 comments = null
+                relatedWorks = null
+                relatedWorksForId = null
+                shortDrawerTab = ShortDrawerTab.EPISODES
+                playOrigin = null
                 prefetched.clear()
             }
             Effect.TogglePlayPause -> playback.togglePlayPause()
@@ -483,6 +509,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 modes = modes.map { if (it.id == event.mode) it.copy(signedIn = event.signedIn, needsLogin = !event.signedIn && it.needsLogin) else it }
                 if (event.signedIn) showToast("${event.mode.fallbackLabel} 已登录 ${event.account}")
                 if (login?.mode == event.mode && event.signedIn) closeLogin()
+                if (phoneRemoteLoginMode == event.mode && event.signedIn) closeModal()
                 viewModelScope.launch { refreshAuth() }
                 invalidateMode(event.mode)
             }
@@ -667,6 +694,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (m == mode && page == Page.FEED) channelId?.let { ensureFeed(m, it) }
     }
 
+    private fun invalidateAllModes() {
+        feeds.clear()
+        if (page == Page.FEED) channelId?.let { ensureFeed(mode, it) }
+    }
+
     /** Card focus drives the hero header after 400 ms so fast scrolling never flickers it. */
     fun onCardFocused(card: MediaCard, focusKey: String) {
         restoreFocusKey = null
@@ -713,8 +745,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun requestFor(card: MediaCard) = PlayRequest(card.source, card.id, episodeIndex = card.episodeIndex, extra = card.extra)
 
-    /** The card behind what is playing, for progress reports (hub history). */
-    private var playOrigin: MediaCard? = null
+    internal var playOrigin by mutableStateOf<MediaCard?>(null)
+        private set
 
     fun openDetail(card: MediaCard) {
         detail = DetailUi(card)
@@ -764,7 +796,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { c.interact(InteractRequest(card.source, card.id, action, target, card.authorId)) }
                 .onSuccess { a ->
                     detail = detail?.copy(load = Load.Ready(det.copy(collected = a.collected, followed = a.followed)))
-                    if (card.source == Mode.FANQIE) invalidateMode(Mode.FANQIE) // 书架 shows it at once
+                    if (card.source == Mode.FANQIE || card.source == Mode.XIMALAYA) invalidateMode(card.source)
                 }
                 .onFailure(::showError)
         }
@@ -788,11 +820,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     playback.open(s, request, startAtSec, playOrigin)
                     if (remote is RemoteState.ShortFeed) {
                         comments = null
+                        if (relatedWorksForId != s.id) {
+                            relatedWorksJob?.cancel()
+                            relatedWorks = null
+                            relatedWorksForId = null
+                            shortDrawerTab = if (s.episodes.size > 1) ShortDrawerTab.EPISODES else ShortDrawerTab.COMMENTS
+                        }
+                        if (s.source == Mode.HONGGUO && relatedWorksForId != s.id) {
+                            loadRelatedWorks()
+                        }
                         prefetchNext()
                     }
                 }
             }.onFailure { e ->
                 showError(e)
+                playback.failSwitch(errorOf(e).message)
                 if (playback.session == null) intent(UiIntent.ClosePlayer)
             }
         }
@@ -816,6 +858,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = playback.session ?: return
         val r = playback.request ?: return
         val ep = s.episodes.firstOrNull { it.index == index } ?: return
+        playback.prepareSwitch()
         resolve(r.copy(episodeIndex = ep.index, episodeId = ep.id), 0)
     }
 
@@ -847,6 +890,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun playQueuedCard() {
         val q = playbackQueue ?: return
         playOrigin = q.current
+        playback.prepareSwitch(q.current)
         resolve(queuedRequestFor(q.current))
     }
 
@@ -912,6 +956,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun selectShortDrawerTab(tab: ShortDrawerTab) {
+        shortDrawerTab = tab
+        when (tab) {
+            ShortDrawerTab.RELATED -> loadRelatedWorks()
+            ShortDrawerTab.COMMENTS -> if (comments == null || comments is Load.Failed) loadComments()
+            ShortDrawerTab.EPISODES -> Unit
+        }
+    }
+
+    fun openShortDrawer(tab: ShortDrawerTab) {
+        val st = remote as? RemoteState.ShortFeed ?: return
+        selectShortDrawerTab(tab)
+        if (st.phase == ShortPhase.SIDE_DRAWER) return
+        if (st.phase != ShortPhase.FEED_PLAYING) intent(UiIntent.PickedFromList)
+        onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP))
+    }
+
+    fun openRelatedWorksDrawer() = openShortDrawer(ShortDrawerTab.RELATED)
+
+    fun loadRelatedWorks(force: Boolean = false) {
+        val s = playback.session ?: return
+        if (!force && relatedWorksForId == s.id && (relatedWorks is Load.Ready || relatedWorks == Load.Loading)) return
+        val cachedDetail = detail?.load?.valueOrNull
+        val cachedCard = cachedDetail?.card ?: detail?.card
+        if (!force && cachedDetail != null && cachedCard?.source == s.source && cachedCard.id == s.id) {
+            relatedWorksForId = s.id
+            relatedWorks = Load.Ready(cachedDetail.related)
+            return
+        }
+        val c = client ?: return
+        relatedWorksJob?.cancel()
+        relatedWorksForId = s.id
+        relatedWorks = Load.Loading
+        relatedWorksJob = viewModelScope.launch {
+            val res = runCatching { c.detail(MediaCard(source = s.source, id = s.id)) }
+            ensureActive()
+            if (relatedWorksForId != s.id) return@launch
+            relatedWorks = res.fold({ Load.Ready(it.related) }, { Load.Failed(errorOf(it)) })
+        }
+    }
+
+    /** Switches the active vertical drama player straight to a related version/season card (#399). */
+    fun playRelatedCard(card: MediaCard) {
+        if (card.reservationOnly()) {
+            showToast("这部短剧还未上线")
+            return
+        }
+        val existing = playbackQueue?.cards.orEmpty()
+        val idx = existing.indexOfFirst { it.source == card.source && it.id == card.id }
+        playbackQueue = if (idx >= 0) playbackQueue?.copy(index = idx) else PlaybackQueue(listOf(card), 0, null)
+        playOrigin = card
+        shortDrawerTab = ShortDrawerTab.EPISODES
+        relatedWorksJob?.cancel()
+        relatedWorks = null
+        relatedWorksForId = null
+        comments = null
+        intent(UiIntent.PickedFromList)
+        playback.prepareSwitch(card)
+        resolve(queuedRequestFor(card))
+    }
+
     fun interact(action: InteractAction) {
         val s = playback.session ?: return
         val c = client ?: return
@@ -926,11 +1031,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { c.interact(InteractRequest(s.source, s.id, action, target, authorIdOf(s))) }
                 .onSuccess { a ->
                     if (playback.session?.sessionId == s.sessionId) playback.updateActions(a)
+                    detail?.load?.valueOrNull?.let { det ->
+                        val detCard = det.card ?: detail?.card
+                        if (detCard?.source == s.source && detCard.id == s.id) {
+                            detail = detail?.copy(load = Load.Ready(det.copy(collected = a.collected, followed = a.followed)))
+                        }
+                    }
                     if (s.source == Mode.LIVE && action == InteractAction.FOLLOW) {
                         invalidateMode(Mode.LIVE)
                         if (mode == Mode.LIVE) loadChannels(Mode.LIVE)
                     }
-                    showToast(actionToast(action, a))
+                    if (s.source == Mode.XIMALAYA && action == InteractAction.COLLECT) {
+                        invalidateMode(Mode.XIMALAYA)
+                    }
+                    showToast(actionToast(s.source, action, a))
                 }
                 .onFailure(::showError)
         }
@@ -939,9 +1053,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun authorIdOf(s: PlaySession): String =
         playbackQueue?.current?.takeIf { it.id == s.id }?.authorId ?: ""
 
-    private fun actionToast(action: InteractAction, a: dev.margbug.mydouyin.tv.core.PlayActions) = when (action) {
+    private fun actionToast(source: Mode, action: InteractAction, a: dev.margbug.mydouyin.tv.core.PlayActions) = when (action) {
         InteractAction.LIKE -> if (a.liked) "已点赞" else "已取消点赞"
-        InteractAction.COLLECT -> if (a.collected) "已收藏" else "已取消收藏"
+        InteractAction.COLLECT -> if (source == Mode.XIMALAYA) {
+            if (a.collected) "已订阅" else "已取消订阅"
+        } else {
+            if (a.collected) "已收藏" else "已取消收藏"
+        }
         InteractAction.FOLLOW -> if (a.followed) "已关注" else "已取消关注"
         InteractAction.COIN -> "已投币"
         InteractAction.TRIPLE -> "三连成功"
@@ -1147,6 +1265,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { c.authStatus() }.onSuccess { auth = it }
     }
 
+    fun isSignedIn(m: Mode = mode): Boolean = auth.modes[m.id]?.signedIn ?: modeInfo(m).signedIn
+
+    fun accountName(m: Mode = mode): String = auth.modes[m.id]?.account.orEmpty()
+
     fun startLogin(m: Mode = mode, preferWeb: Boolean = false) {
         val c = client ?: return
         if (webLogin?.importing == true) return
@@ -1154,6 +1276,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (site != null) {
             closeLogin()
             webLogin = WebLoginUi(site)
+            return
+        }
+        if (!modeSupportsQrLogin(m)) {
+            closeWebLogin()
+            closeLogin()
+            openPhoneRemote(m)
             return
         }
 
@@ -1264,7 +1392,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun openPhoneRemote() {
+    var phoneRemoteLoginMode by mutableStateOf<Mode?>(null)
+        private set
+
+    fun openPhoneRemote(loginMode: Mode? = null) {
+        phoneRemoteLoginMode = loginMode
         intent(UiIntent.OpenModal(ModalKind.PHONE_REMOTE))
         refreshRemoteUrl()
     }
@@ -1274,7 +1406,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c = client ?: return
         viewModelScope.launch { runCatching { c.health() }.onSuccess { if (it.remoteWebUrl.isNotEmpty()) remoteWebUrl = it.remoteWebUrl } }
     }
-    fun closeModal() = intent(UiIntent.CloseModal)
+    fun closeModal() {
+        phoneRemoteLoginMode = null
+        intent(UiIntent.CloseModal)
+    }
 
     // ---------------------------------------------------------------- companion
 
@@ -1325,7 +1460,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         showToast("已与「${r.peerName}」配对，正在同步…")
                         runCatching { c.companionSync() }
                         refreshCompanion()
+                        refreshAuth()
                         loadModes()
+                        invalidateAllModes()
                         refreshSources()
                     } else {
                         pairing = p.copy(code = "", busy = false, error = "配对码不对，请看电脑上的 6 位数字")
@@ -1341,7 +1478,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { c.companionSync() }.onSuccess {
                 showToast("已同步桌面配置、登录与观看记录")
                 refreshCompanion()
+                refreshAuth()
                 loadModes()
+                invalidateAllModes()
                 refreshSources()
             }.onFailure(::showError)
         }
@@ -1552,3 +1691,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         CoreRuntime.stop()
     }
 }
+
+/** Modes with a direct QR / device-code login flow on TV; others use phone cookie import or companion sync. */
+internal fun modeSupportsQrLogin(mode: Mode): Boolean =
+    mode != Mode.TVBOX && mode != Mode.LIVE && mode != Mode.TIKTOK && mode != Mode.FANQIE

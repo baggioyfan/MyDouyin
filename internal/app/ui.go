@@ -93,6 +93,9 @@ func (a *app) view(c *ui.Context) {
 		a.collectFolders = nil
 	}
 	a.tickPictureTap(c)
+	if a.spaceTap.held && !c.KeyDown(ui.KeySpace) {
+		a.spaceTap.held = false
+	}
 	if confirm := a.followConfirmation; confirm.slot != nil {
 		if left := confirm.until.Sub(a.clockNow()); left > 0 && a.signedIn && a.mode == modeDouyin && a.shownVideo() == confirm.slot {
 			c.After(left)
@@ -120,8 +123,13 @@ func (a *app) view(c *ui.Context) {
 		a.mainVideo.off = true
 	case modeLive:
 		a.mainVideo.off = true
+	case modeXimalaya:
+		a.mainVideo.off = true
 	default:
 		a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
+	}
+	if a.fq != nil && a.fq.reader.autoRead.active && a.mode != modeFanqie && !a.fqBeside() {
+		a.fqAutoReadStop()
 	}
 	if a.dragTrack.on && !a.split.on { // the drop zone goes over the picture, which would hide it
 		a.mainVideo.off = true
@@ -153,9 +161,10 @@ func (a *app) view(c *ui.Context) {
 	tvInputFocused := a.mode == modeTVBox && a.tv != nil && a.tv.inputFocused(c)
 	fqInputFocused := (a.mode == modeFanqie || a.fqBeside()) && a.fq != nil && a.fq.inputFocused(c)
 	mlInputFocused := a.mode == modeLive && a.ml != nil && a.ml.inputFocused(c)
+	xmInputFocused := a.mode == modeXimalaya && a.xm != nil && a.xm.inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
-	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo()
-	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput || c.Focused(a.lv.catBox) || c.Focused(a.split.picker.searchBox)
+	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo()
+	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || xmInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput || c.Focused(a.lv.catBox) || c.Focused(a.split.picker.searchBox)
 	if !modalOpen && !textFocused {
 		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
 		c.OnShortcut(ui.Cmd, ui.Key2, func() { a.switchMode(modeHongguo) })
@@ -166,6 +175,7 @@ func (a *app) view(c *ui.Context) {
 		c.OnShortcut(ui.Cmd, ui.Key7, func() { a.switchMode(modeTVBox) })
 		c.OnShortcut(ui.Cmd, ui.Key8, func() { a.switchMode(modeFanqie) })
 		c.OnShortcut(ui.Cmd, ui.Key9, func() { a.switchMode(modeLive) })
+		c.OnShortcut(ui.Cmd|ui.Shift, ui.Key0, func() { a.switchMode(modeXimalaya) })
 		for _, k := range a.bound(actCycleMode).combos {
 			if a.mode == modeLive && a.livePlaying() && k.mods == 0 && k.key == ui.KeyM {
 				continue // M mutes the focused cell while MyLive has a stream loaded
@@ -244,8 +254,12 @@ func (a *app) view(c *ui.Context) {
 		// which would take Space as a click; on the window, as nothing has
 		// the focus.
 		for _, k := range a.bound(actPlayPause).combos {
-			root.OnShortcut(k.mods, k.key, toggle)
-			c.OnShortcut(k.mods, k.key, toggle)
+			fn := toggle
+			if a.isShortVideo() && k.mods == 0 && k.key == ui.KeySpace {
+				fn = func() { a.pressSpacePlayPause(c) }
+			}
+			root.OnShortcut(k.mods, k.key, fn)
+			c.OnShortcut(k.mods, k.key, fn)
 		}
 	}
 	content := func() {
@@ -275,6 +289,10 @@ func (a *app) view(c *ui.Context) {
 		}
 		if a.mode == modeLive {
 			a.liveView(c)
+			return
+		}
+		if a.mode == modeXimalaya {
+			a.xmView(c)
 			return
 		}
 		if chat := a.liveChat; chat != nil && chat.view != nil {
@@ -471,6 +489,9 @@ func (a *app) view(c *ui.Context) {
 	if (a.mode == modeFanqie || a.fqBeside()) && a.fq != nil && c.Focused(a.fq.searchBox) {
 		a.fqSearchList(c)
 	}
+	if a.mode == modeXimalaya && a.xm != nil && c.Focused(a.xm.searchBox) {
+		a.xmSearchList(c)
+	}
 	a.brandMenu(c, a.brandMenuLeft())
 	px, _, over := root.PointerPosition()
 	// The left edge brings back the page's dock while it is away (#331),
@@ -524,6 +545,9 @@ func (a *app) view(c *ui.Context) {
 		if !a.liveModalOpen() {
 			a.loginPanel(c)
 		}
+	}
+	if a.mode == modeXimalaya {
+		a.xmDialogs(c)
 	}
 	a.hubOverlay(c) // 历史 / 全部来源搜索, over whichever mode shows
 	a.indicatorElsewhere(c)
@@ -1470,12 +1494,25 @@ type pictureTap struct {
 
 const doubleClickWait = 250 * time.Millisecond
 
-// likeHeart is where a double click on slot's picture liked it, at, as
-// the picture's box has it.
+// spaceTap tracks Space key taps on a short video so a double tap within
+// doubleClickWait likes the video at the center of the frame while keeping
+// the pre-double-tap playback state intact (#391).
+type spaceTap struct {
+	slot    *slot
+	nav     time.Time
+	at      time.Time
+	toggled bool // true when the previous Space tap toggled playback
+	held    bool // true while Space stays held down without a key release
+}
+
+// likeHeart is where a double click or double Space on slot's picture liked it,
+// at, as the picture's box has it.
 type likeHeart struct {
-	slot *slot
-	x, y float32
-	at   time.Time
+	slot     *slot
+	x, y     float32
+	at       time.Time
+	id       uint64
+	centered bool
 }
 
 const likeHeartTime = 500 * time.Millisecond
@@ -1517,7 +1554,8 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 					a.toggle()
 				}
 				a.likeOn(s)
-				a.likeHeart = likeHeart{slot: s, x: ev.X, y: ev.Y, at: ev.Time}
+				a.likeHeartSeq++
+				a.likeHeart = likeHeart{slot: s, x: ev.X, y: ev.Y, at: ev.Time, id: a.likeHeartSeq}
 				a.pictureTap = pictureTap{slot: s, nav: started.nav, at: ev.Time} // a third press likes too
 			case s == nil || s.v.Live != nil: // nothing a double click likes
 				a.toggle()
@@ -1548,9 +1586,48 @@ func (a *app) tickPictureTap(c *ui.Context) {
 	}
 }
 
-// drawLikeHeart shows, where a double click liked s, a heart that comes in
-// and goes.
-func (a *app) drawLikeHeart(c *ui.Context, s *slot) {
+// pressSpacePlayPause handles Space in short-video playback: a single tap
+// toggles play/pause immediately, while a second tap within doubleClickWait
+// restores the pre-tap playback state, likes the video (without unliking),
+// and bursts a centered heart animation (#391). Key auto-repeat while held is
+// ignored so holding Space never triggers a false double-tap like.
+func (a *app) pressSpacePlayPause(c *ui.Context) {
+	if c.ShortcutRepeated() || a.spaceTap.held {
+		return
+	}
+	held := c.KeyDown(ui.KeySpace)
+	s := a.shownVideo()
+	if s == nil || s.v.Live != nil {
+		a.toggle()
+		a.spaceTap = spaceTap{held: held}
+		return
+	}
+	now := c.Now()
+	tap := a.spaceTap
+	if tap.slot == s && tap.nav == a.lastNav && !tap.at.IsZero() && now.Sub(tap.at) <= doubleClickWait {
+		if tap.toggled {
+			a.toggle()
+		}
+		a.likeOn(s)
+		a.likeHeartSeq++
+		a.likeHeart = likeHeart{
+			slot:     s,
+			x:        a.pictureBounds.W / 2,
+			y:        a.pictureBounds.H / 2,
+			at:       now,
+			id:       a.likeHeartSeq,
+			centered: true,
+		}
+		a.spaceTap = spaceTap{slot: s, nav: a.lastNav, at: now, toggled: false, held: held}
+		return
+	}
+	a.toggle()
+	a.spaceTap = spaceTap{slot: s, nav: a.lastNav, at: now, toggled: true, held: held}
+}
+
+// drawLikeHeart shows, where a double click or double Space liked s, a heart
+// that comes in and goes.
+func (a *app) drawLikeHeart(c *ui.Context, s *slot, bounds ui.Rect) {
 	h := a.likeHeart
 	if h.slot != s {
 		return
@@ -1561,8 +1638,12 @@ func (a *app) drawLikeHeart(c *ui.Context, s *slot) {
 		return
 	}
 	c.After(left)
+	x, y := h.x, h.y
+	if h.centered && bounds.W > 0 && bounds.H > 0 {
+		x, y = bounds.W/2, bounds.H/2
+	}
 	const size = 88
-	ui.Box(c.Key(fmt.Sprint("like-heart:", h.at.UnixNano()))).Absolute().Left(h.x-size/2).Top(h.y-size/2).Size(size, size).PassThrough().
+	ui.Box(c.Key(fmt.Sprintf("like-heart:%d:%d", h.at.UnixNano(), h.id))).Absolute().Left(x-size/2).Top(y-size/2).Size(size, size).PassThrough().
 		Transition(ui.ElementTransition{Duration: 160 * time.Millisecond, Enter: &ui.Motion{Scale: 0.5}, Exit: &ui.Motion{Scale: 1.3}}).
 		Children(func() {
 			ui.Icon(c, iconHeartFill).Size(size, size).TextColor(vid.accent)
@@ -1641,6 +1722,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		s := p.list[p.idx]
 		bounds := box.Bounds()
+		if bounds.W > 0 && bounds.H > 0 {
+			a.pictureBounds = bounds
+		}
 		now := c.Now()
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && (py >= bounds.H-68 || a.overVideoRotation(px, py, bounds, onOff(s.v.Live != nil, rotationLiveBottom, rotationVODBottom)))
@@ -1690,7 +1774,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 				}
 			}
 			a.slideIn(c, s, s.v.Poster, a.img, bounds.H)
-			a.drawLikeHeart(c, s)
+			a.drawLikeHeart(c, s, bounds)
 			if a.paused && s.opened() {
 				ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Children(func() {
 					ui.Icon(c, iconPlay).Size(60, 60).TextColor(white).Opacity(0.85)
@@ -1720,6 +1804,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 				}
 				a.loadDanmaku(s, at)
 			}
+		}
+		if !a.listen && !a.pipOn {
+			a.drawSeekBuffering(c, s, at)
 		}
 		if !s.v.IsAlbum() {
 			if s.v.Live == nil {
@@ -1866,6 +1953,22 @@ const listFade = 24
 func listFoot(c *ui.Context) {
 	ui.Box(c).Absolute().Left(0).Right(barGutter).Bottom(0).Height(listFade).ZIndex(1).
 		Gradient(pal.raised.Alpha(0), pal.raised, 180).PassThrough()
+}
+
+func (a *app) drawSeekBuffering(c *ui.Context, s *slot, at time.Duration) {
+	show, wait := a.seekBuffering(s, at, a.clockNow())
+	if wait > 0 {
+		c.After(wait)
+		return
+	}
+	if !show {
+		return
+	}
+	ui.Column(c.Key("seek-buffering")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
+		ui.Row(c).Height(34).PaddingX(16).Radius(17).AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.62)).Children(func() {
+			ui.Text(c, tl("正在缓冲…")).FontSize(13).FontWeight(600).TextColor(white)
+		})
+	})
 }
 
 func (a *app) playbackStatus(c *ui.Context, s *slot) {
@@ -2270,6 +2373,8 @@ func (a *app) pipView(c *ui.Context) {
 	case a.biliLivePlaying() && a.bili.live != nil:
 		lp = a.bili.live
 	}
+	// MyLive's cell, the wheel and ↑/↓ going through the cells playing.
+	ls, lcell := a.livePipCell()
 	toggle := a.toggle
 	switch {
 	case a.mode == modeHongguo:
@@ -2278,6 +2383,8 @@ func (a *app) pipView(c *ui.Context) {
 		toggle = a.biliTogglePlay
 	case lp != nil:
 		toggle = a.biliToggleLivePlay
+	case lcell != nil:
+		toggle = func() { a.liveToggleCellPlay(ls) }
 	}
 	c.OnShortcut(0, ui.KeyEscape, func() { a.leavePip(); a.redraw() })
 	for _, k := range a.bound(actPlayPause).combos {
@@ -2398,6 +2505,28 @@ func (a *app) pipView(c *ui.Context) {
 			}
 			fly = func(w, h float32, late time.Duration) ([]dmFlying, time.Duration) {
 				return a.biliLiveFly(lp, w, h, late, dmPointer{})
+			}
+		case lcell != nil:
+			a.liveTick(nil) // as the stage does, which the minimized window builds none of
+			paused, title = lcell.paused, fmt.Sprintf("#%d %s", ls+1, lcell.displayTitle())
+			if lcell.pl.vp != nil {
+				a.pipVideo.video(c, lcell.pl.vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
+				a.fitPip(lcell.pl.vp.Size())
+			}
+			if !videoPictureReady(lcell.pl.vp) {
+				ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
+					ui.Text(c, tl(onOff(lcell.paused, "已暂停", "正在连接直播流…"))).FontSize(13).TextColor(vid.muted)
+				})
+			}
+			if len(a.ml.visibleRoomSlots()) > 1 {
+				step = a.liveStepPip
+				canPrev, canNext = true, true
+				prevLabel, nextLabel = "上一格", "下一格"
+			}
+			if a.ml.danmakuOn && lcell.danmakuOn {
+				fly = func(w, h float32, late time.Duration) ([]dmFlying, time.Duration) {
+					return a.liveCellFly(lcell, w, h, late, dmPointer{})
+				}
 			}
 		case s == nil || !s.opened():
 			box.Center().Children(func() {
@@ -2548,6 +2677,36 @@ func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) ui
 // theaterVideoW is the least the video keeps beside a panel in 网页全屏: room
 // for a bar's always-shown controls and 去黑边.
 const theaterVideoW = 360
+
+// dialogCaptionSafeTop returns the top inset a centered DialogBase backdrop
+// needs so the dialog panel (and its top-right close button) sits below native
+// top-right window caption buttons (Windows/Linux minimize/maximize/close).
+func dialogCaptionSafeTop(c *ui.Context) float32 {
+	if bar := c.TitleBar(); bar.Right > 0 {
+		return max(bar.Bottom, bar.Height, float32(36)) + 8
+	}
+	if runtime.GOOS == "windows" {
+		return topBarHeight + 8
+	}
+	return 0
+}
+
+// dialogSafeSize computes a centered DialogBase panel's size and backdrop top
+// padding so the panel stays inside compact viewports and clears native
+// top-right window caption buttons.
+func dialogSafeSize(c *ui.Context, wantW, wantH, marginX, marginY float32) (panelW, panelH, topPad float32) {
+	w, h := c.Size()
+	topPad = dialogCaptionSafeTop(c)
+	availW := max(float32(160), w-marginX)
+	panelW = min(wantW, availW)
+	bottomPad := float32(0)
+	if topPad > 0 {
+		bottomPad = 16
+	}
+	availH := max(float32(160), h-max(marginY, topPad+bottomPad))
+	panelH = min(wantH, availH)
+	return panelW, panelH, topPad
+}
 
 // panelBeside tells whether theaterSide lays a panel w wide beside the video
 // in a window winW wide, rather than over it.
@@ -2727,6 +2886,8 @@ func (a *app) showsPlayer() bool {
 		return false
 	case modeLive:
 		return a.livePlaying()
+	case modeXimalaya:
+		return false
 	}
 	return len(a.pages) > 0 && a.cur().plays()
 }
@@ -5100,49 +5261,50 @@ const (
 )
 
 var (
-	iconPlay       = fillIcon(`<path d="M7 4.6v14.8c0 .8.9 1.3 1.6.9l12-7.4c.6-.4.6-1.3 0-1.7l-12-7.4C7.9 3.3 7 3.8 7 4.6z"/>`)
-	iconPause      = fillIcon(`<rect x="5.5" y="4" width="4.5" height="16" rx="1.4"/><rect x="14" y="4" width="4.5" height="16" rx="1.4"/>`)
-	iconHeartFill  = fillIcon(heartPath)
-	iconHeart      = strokeIcon(heartPath)
-	iconStar       = fillIcon(`<path d="M12 2.8l2.8 5.7 6.3.9-4.6 4.4 1.1 6.3L12 17.1l-5.6 3 1.1-6.3L2.9 9.4l6.3-.9z"/>`)
-	iconSearch     = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>`)
-	iconLogout     = strokeIcon(`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>`)
-	iconGridDense  = strokeIcon(`<rect x="3.5" y="3.5" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="3.5" width="4.5" height="4.5" rx="1"/><rect x="16" y="3.5" width="4.5" height="4.5" rx="1"/><rect x="3.5" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="16" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="3.5" y="16" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="16" width="4.5" height="4.5" rx="1"/><rect x="16" y="16" width="4.5" height="4.5" rx="1"/>`)
-	iconGrid       = strokeIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>`)
-	iconSpark      = strokeIcon(`<path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/><path d="m6 6 2.5 2.5"/><path d="m15.5 15.5 2.5 2.5"/><path d="m6 18 2.5-2.5"/><path d="m15.5 8.5 2.5-2.5"/>`)
-	iconBack       = strokeIcon(`<path d="m15 18-6-6 6-6"/>`)
-	iconComment    = fillIcon(`<path d="M12 3C6.5 3 2 6.8 2 11.5c0 2.6 1.4 4.9 3.6 6.5L5 21.5l4-2c.9.2 1.9.3 3 .3 5.5 0 10-3.8 10-8.5S17.5 3 12 3z"/>`)
-	iconDownload   = strokeIcon(`<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>`)
-	iconCheck      = strokeIcon(`<path d="M20 6 9 17l-5-5"/>`)
-	iconMinus      = strokeIcon(`<path d="M5 12h14"/>`)
-	iconCompass    = strokeIcon(`<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>`)
-	iconFollow     = strokeIcon(`<circle cx="9" cy="8" r="4"/><path d="M2 20c0-3.5 3-6 7-6 1.3 0 2.5.3 3.5.8"/><path d="m15 17 2 2 4-4"/>`)
-	iconFriends    = strokeIcon(`<circle cx="9" cy="8" r="4"/><path d="M2 20c0-3.5 3-6 7-6s7 2.5 7 6"/><path d="M16 4.2a4 4 0 0 1 0 7.6"/><path d="M19 14.5c1.8.9 3 2.9 3 5.5"/>`)
-	iconSettings   = strokeIcon(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>`)
-	iconUser       = strokeIcon(`<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>`)
-	iconLive       = strokeIcon(`<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8"/><path d="M18.4 5.6a9 9 0 0 1 0 12.8"/>`)
-	iconDrama      = strokeIcon(`<rect x="4" y="3" width="16" height="18" rx="2"/><path d="m10 9 5 3-5 3z"/>`)
-	iconLater      = strokeIcon(`<path d="M4 6h12"/><path d="M4 12h8"/><path d="M4 18h6"/><circle cx="17" cy="16" r="4"/><path d="M17 14.5V16l1 1"/>`)
-	iconLaterOn    = strokeIcon(`<path d="M4 6h12"/><path d="M4 12h8"/><path d="M4 18h6"/><path d="m14 16 2 2 4-4"/>`)
-	iconHistory    = strokeIcon(`<path d="M3 12a9 9 0 1 0 2.7-6.4"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/>`)
-	iconPip        = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1"/>`)
-	iconPipBack    = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m15 15-6-6"/><path d="M9 13V9h4"/>`)
-	iconVolume     = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>`)
-	iconMuted      = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>`)
-	iconFillWindow = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 10V8h2"/><path d="M16 14v2h-2"/>`)
-	iconUnfill     = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 8v2H8"/><path d="M14 16v-2h2"/>`)
-	iconExpand     = strokeIcon(`<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>`)
-	iconShrink     = strokeIcon(`<path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/>`)
-	iconLayers     = strokeIcon(`<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>`)
-	iconShare      = fillIcon(`<path d="M13.5 4.5v3.6C7.2 8.8 3.6 12.7 3 19.5c2.3-3.2 5.4-4.9 10.5-5v3.9L21 11z"/>`)
-	iconHeadphones = strokeIcon(`<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>`)
-	iconMore       = fillIcon(`<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>`)
-	iconLink       = strokeIcon(`<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>`)
-	iconGlobe      = strokeIcon(`<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/>`)
-	iconChat       = strokeIcon(`<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>`)
-	iconBell       = strokeIcon(`<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>`)
-	iconClose      = strokeIcon(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`)
-	iconNext       = strokeIcon(`<path d="m9 18 6-6-6-6"/>`)
+	iconPlay        = fillIcon(`<path d="M7 4.6v14.8c0 .8.9 1.3 1.6.9l12-7.4c.6-.4.6-1.3 0-1.7l-12-7.4C7.9 3.3 7 3.8 7 4.6z"/>`)
+	iconPause       = fillIcon(`<rect x="5.5" y="4" width="4.5" height="16" rx="1.4"/><rect x="14" y="4" width="4.5" height="16" rx="1.4"/>`)
+	iconHeartFill   = fillIcon(heartPath)
+	iconHeart       = strokeIcon(heartPath)
+	iconStar        = fillIcon(`<path d="M12 2.8l2.8 5.7 6.3.9-4.6 4.4 1.1 6.3L12 17.1l-5.6 3 1.1-6.3L2.9 9.4l6.3-.9z"/>`)
+	iconSearch      = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>`)
+	iconLogout      = strokeIcon(`<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>`)
+	iconGridDense   = strokeIcon(`<rect x="3.5" y="3.5" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="3.5" width="4.5" height="4.5" rx="1"/><rect x="16" y="3.5" width="4.5" height="4.5" rx="1"/><rect x="3.5" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="16" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="3.5" y="16" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="16" width="4.5" height="4.5" rx="1"/><rect x="16" y="16" width="4.5" height="4.5" rx="1"/>`)
+	iconGrid        = strokeIcon(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>`)
+	iconSpark       = strokeIcon(`<path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/><path d="m6 6 2.5 2.5"/><path d="m15.5 15.5 2.5 2.5"/><path d="m6 18 2.5-2.5"/><path d="m15.5 8.5 2.5-2.5"/>`)
+	iconBack        = strokeIcon(`<path d="m15 18-6-6 6-6"/>`)
+	iconComment     = fillIcon(`<path d="M12 3C6.5 3 2 6.8 2 11.5c0 2.6 1.4 4.9 3.6 6.5L5 21.5l4-2c.9.2 1.9.3 3 .3 5.5 0 10-3.8 10-8.5S17.5 3 12 3z"/>`)
+	iconDownload    = strokeIcon(`<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>`)
+	iconCheck       = strokeIcon(`<path d="M20 6 9 17l-5-5"/>`)
+	iconMinus       = strokeIcon(`<path d="M5 12h14"/>`)
+	iconCompass     = strokeIcon(`<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>`)
+	iconFollow      = strokeIcon(`<circle cx="9" cy="8" r="4"/><path d="M2 20c0-3.5 3-6 7-6 1.3 0 2.5.3 3.5.8"/><path d="m15 17 2 2 4-4"/>`)
+	iconFriends     = strokeIcon(`<circle cx="9" cy="8" r="4"/><path d="M2 20c0-3.5 3-6 7-6s7 2.5 7 6"/><path d="M16 4.2a4 4 0 0 1 0 7.6"/><path d="M19 14.5c1.8.9 3 2.9 3 5.5"/>`)
+	iconSettings    = strokeIcon(`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>`)
+	iconUser        = strokeIcon(`<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>`)
+	iconLive        = strokeIcon(`<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8"/><path d="M18.4 5.6a9 9 0 0 1 0 12.8"/>`)
+	iconDrama       = strokeIcon(`<rect x="4" y="3" width="16" height="18" rx="2"/><path d="m10 9 5 3-5 3z"/>`)
+	iconLater       = strokeIcon(`<path d="M4 6h12"/><path d="M4 12h8"/><path d="M4 18h6"/><circle cx="17" cy="16" r="4"/><path d="M17 14.5V16l1 1"/>`)
+	iconLaterOn     = strokeIcon(`<path d="M4 6h12"/><path d="M4 12h8"/><path d="M4 18h6"/><path d="m14 16 2 2 4-4"/>`)
+	iconHistory     = strokeIcon(`<path d="M3 12a9 9 0 1 0 2.7-6.4"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/>`)
+	iconPip         = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1"/>`)
+	iconSwap        = strokeIcon(`<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>`)
+	iconPipBack     = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m15 15-6-6"/><path d="M9 13V9h4"/>`)
+	iconVolume      = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>`)
+	iconMuted       = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>`)
+	iconFillWindow  = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 10V8h2"/><path d="M16 14v2h-2"/>`)
+	iconUnfill      = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 8v2H8"/><path d="M14 16v-2h2"/>`)
+	iconExpand      = strokeIcon(`<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>`)
+	iconShrink      = strokeIcon(`<path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/>`)
+	iconLayers      = strokeIcon(`<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>`)
+	iconShare       = fillIcon(`<path d="M13.5 4.5v3.6C7.2 8.8 3.6 12.7 3 19.5c2.3-3.2 5.4-4.9 10.5-5v3.9L21 11z"/>`)
+	iconHeadphones  = strokeIcon(`<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>`)
+	iconMore        = fillIcon(`<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>`)
+	iconLink        = strokeIcon(`<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>`)
+	iconGlobe       = strokeIcon(`<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/>`)
+	iconChat        = strokeIcon(`<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>`)
+	iconBell        = strokeIcon(`<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>`)
+	iconClose       = strokeIcon(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`)
+	iconNext        = strokeIcon(`<path d="m9 18 6-6-6-6"/>`)
 	// iconRotate is the mark for turning the picture on its side: a handset
 	// leaning over with the arrow that took it there, the way Android draws its
 	// own rotate switch. The desktop's 全屏 corners would read as a second

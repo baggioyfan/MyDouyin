@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,6 +20,7 @@ import (
 	"douyin/internal/bili"
 	"douyin/internal/dy"
 	livepkg "douyin/internal/live"
+	"douyin/internal/live/huya"
 	"douyin/internal/tiktok"
 )
 
@@ -159,6 +162,149 @@ type liveAuthUI struct {
 	cookieBox   ui.Handle
 	errMsg      string
 	dyStarted   bool
+	huya        liveHuyaQR
+	// direct: opened for one platform (a locked quality, 去登录, the
+	// focused cell's), so it closes once that platform signs in.
+	direct bool
+}
+
+// liveHuyaQR is 虎牙's own 扫码登录 (huya.QRLogin), apart from the WebView
+// that 斗鱼's code and 网页密码登录 use.
+type liveHuyaQR struct {
+	gen     int
+	cancel  context.CancelFunc
+	bmp     *ui.Bitmap
+	loading bool
+	scanned bool
+	expired bool
+	err     string
+}
+
+// liveHuyaQRPoll is how often a shown 虎牙 code is asked after, and
+// liveHuyaQRLife how long it is shown before it counts as expired.
+const (
+	liveHuyaQRPoll = 1500 * time.Millisecond
+	liveHuyaQRLife = 3 * time.Minute
+)
+
+// liveStartHuyaQR shows a new 虎牙 code and asks after it until it is
+// confirmed, expires, or the dialog moves on.
+func (a *app) liveStartHuyaQR() {
+	l := a.ensureLive()
+	a.liveStopHuyaQR()
+	ctx, cancel := context.WithCancel(context.Background())
+	q := &l.auth.huya
+	q.gen++
+	gen := q.gen
+	q.cancel = cancel
+	q.bmp, q.loading, q.scanned, q.expired, q.err = nil, true, false, false, ""
+	login := huya.NewQRLogin("")
+	current := func() bool { return a.ml == l && l.auth.open && q.gen == gen }
+	go func() {
+		defer cancel()
+		png, err := login.Start(ctx)
+		var bmp *ui.Bitmap
+		if err == nil {
+			bmp, err = ui.DecodeBitmap(png)
+		}
+		ok := true
+		a.call(func() {
+			if ok = current(); !ok {
+				return
+			}
+			q.loading = false
+			if err != nil {
+				q.err = "没拿到虎牙二维码：" + err.Error()
+				return
+			}
+			q.bmp = bmp
+		})
+		if !ok || err != nil {
+			return
+		}
+		deadline := time.Now().Add(liveHuyaQRLife)
+		tk := time.NewTicker(liveHuyaQRPoll)
+		defer tk.Stop()
+		last := huya.QRStage(-1)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tk.C:
+			}
+			stage, cookies, err := login.Poll(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			if stage != last || err != nil {
+				last = stage
+				log.Printf("huya qr: stage %d, %d cookies, err %v", stage, len(cookies), err)
+			}
+			expired := errors.Is(err, huya.ErrQRExpired) || err == nil && stage != huya.QRConfirmed && time.Now().After(deadline)
+			done := expired || stage == huya.QRConfirmed
+			a.post(func() {
+				if !current() {
+					return
+				}
+				q.scanned = stage == huya.QRScanned
+				q.expired = expired
+				if stage == huya.QRConfirmed {
+					a.liveFinishHuyaQR(cookies)
+				}
+			})
+			if done {
+				return
+			}
+		}
+	}()
+}
+
+// liveFinishHuyaQR keeps a confirmed 虎牙 login's cookies as 粘贴 Cookie
+// and the WebView login do.
+func (a *app) liveFinishHuyaQR(cookies []*http.Cookie) {
+	l := a.ensureLive()
+	list := make([]dy.Cookie, 0, len(cookies))
+	for _, ck := range cookies {
+		d := dy.Cookie{Name: ck.Name, Value: ck.Value, Domain: firstNonEmptyStr(ck.Domain, ".huya.com"), Path: firstNonEmptyStr(ck.Path, "/"),
+			Secure: ck.Secure, HTTPOnly: ck.HttpOnly}
+		if !ck.Expires.IsZero() {
+			d.Expires = ck.Expires.Unix()
+		}
+		list = append(list, d)
+	}
+	if !hasLiveAuthCookies(livepkg.PlatformHuya, list) {
+		l.auth.huya.err = "已在手机上确认，但没拿到登录 Cookie，请改用网页密码登录或粘贴 Cookie"
+		return
+	}
+	if err := a.liveSaveCookies(livepkg.PlatformHuya, list); err != nil {
+		l.auth.huya.err = "保存 Cookie 失败：" + err.Error()
+		return
+	}
+	a.liveStopHuyaQR()
+	a.toast = livePlatformLabel(livepkg.PlatformHuya) + " 登录成功，已解锁高码率原画"
+	a.liveReloadPlatformCells(livepkg.PlatformHuya)
+	a.liveSignedIn(livepkg.PlatformHuya)
+}
+
+// liveStopHuyaQR stops asking after the 虎牙 code shown, if one is.
+func (a *app) liveStopHuyaQR() {
+	if a.ml == nil {
+		return
+	}
+	q := &a.ml.auth.huya
+	q.gen++
+	if q.cancel != nil {
+		q.cancel()
+		q.cancel = nil
+	}
+	q.loading = false
+}
+
+// liveSignedIn closes the dialog opened for platform p once p signs in.
+func (a *app) liveSignedIn(p livepkg.Platform) {
+	if l := a.ml; l != nil && l.auth.open && l.auth.direct && l.auth.platform == p {
+		a.liveCloseAuthDialog()
+	}
 }
 
 func (a *app) liveBiliQRActive() bool {
@@ -185,6 +331,9 @@ func (a *app) liveSelectAuthPlatform(p livepkg.Platform) {
 		if l.auth.platform == livepkg.PlatformDouyin {
 			a.liveStopInlineDouyinLogin()
 		}
+		if l.auth.platform == livepkg.PlatformHuya {
+			a.liveStopHuyaQR()
+		}
 		if l.auth.wvPlatform != "" && l.auth.wvPlatform != p {
 			a.liveDestroyAuthWebView()
 		}
@@ -198,7 +347,11 @@ func (a *app) liveSelectAuthPlatform(p livepkg.Platform) {
 		return
 	}
 	switch p {
-	case livepkg.PlatformHuya, livepkg.PlatformDouyu:
+	case livepkg.PlatformHuya:
+		if q := l.auth.huya; !q.loading && (q.bmp == nil || q.expired) {
+			a.liveStartHuyaQR()
+		}
+	case livepkg.PlatformDouyu:
 		if l.auth.wv == nil || l.auth.wvPlatform != p {
 			a.liveStartWebLogin(p)
 		}
@@ -217,6 +370,7 @@ func (a *app) liveSelectAuthPlatform(p livepkg.Platform) {
 
 func (a *app) liveOpenAuthDialog(p livepkg.Platform) {
 	l := a.ensureLive()
+	l.auth.direct = livepkg.IsLivePlatform(p)
 	if !livepkg.IsLivePlatform(p) {
 		// Default to the first unauthenticated platform so the user immediately gets a scannable QR code.
 		p = livepkg.PlatformHuya
@@ -237,6 +391,7 @@ func (a *app) liveCloseAuthDialog() {
 	}
 	a.liveDestroyAuthWebView()
 	a.liveStopInlineDouyinLogin()
+	a.liveStopHuyaQR()
 	if a.bili != nil && !a.bili.loginOpen && a.bili.qrCancel != nil {
 		a.bili.qrCancel()
 		a.bili.qrCancel = nil
@@ -378,6 +533,7 @@ func (a *app) liveStartWebLogin(p livepkg.Platform) {
 						a.liveDestroyAuthWebView()
 						a.toast = livePlatformLabel(p) + " 登录成功，已解锁高码率原画"
 						a.liveReloadPlatformCells(p)
+						a.liveSignedIn(p)
 					}
 				})
 				return
@@ -826,25 +982,21 @@ func (a *app) liveAuthRightPane(c *ui.Context, l *liveApp, plat livepkg.Platform
 		}
 
 	case livepkg.PlatformHuya:
-		qrBmp = l.auth.qrBmp
-		loading = qrBmp == nil && !l.auth.qrSlow && l.auth.errMsg == ""
-		expired = l.auth.qrExpired
-		scanned = l.auth.qrScanned
+		q := l.auth.huya
+		qrBmp, loading, expired, scanned = q.bmp, q.loading, q.expired, q.scanned
 		switch {
-		case l.auth.errMsg != "":
-			statusTxt = l.auth.errMsg
+		case q.err != "":
+			statusTxt = q.err
 		case scanned:
 			statusTxt = "已扫码，请在虎牙 App 上确认登录"
 		case expired:
 			statusTxt = "二维码已过期，请点击刷新"
 		case qrBmp != nil:
 			statusTxt = "打开 虎牙直播 App 扫码登录"
-		case l.auth.qrSlow:
-			statusTxt = "二维码加载较慢，可刷新或切换网页登录"
 		default:
 			statusTxt = "正在获取虎牙登录二维码…"
 		}
-		onRefresh = func() { a.liveStartWebLogin(livepkg.PlatformHuya) }
+		onRefresh = a.liveStartHuyaQR
 
 	case livepkg.PlatformDouyu:
 		qrBmp = l.auth.qrBmp
@@ -919,9 +1071,13 @@ func (a *app) liveAuthRightPane(c *ui.Context, l *liveApp, plat livepkg.Platform
 				}
 			}
 			if plat == livepkg.PlatformHuya || plat == livepkg.PlatformDouyu {
-				if l.auth.wv != nil {
+				// 虎牙's code is its own: its web page opens as this is clicked.
+				if l.auth.wv != nil || plat == livepkg.PlatformHuya {
 					if ui.Button(c.Key("auth-show-web:"+string(plat)), tl("网页密码登录")).Clicked() {
-						l.auth.showFullWeb = true
+						if l.auth.wv == nil || l.auth.wvPlatform != plat {
+							a.liveStartWebLogin(plat)
+						}
+						l.auth.showFullWeb = l.auth.wv != nil
 					}
 				}
 				if ui.Button(c.Key("auth-open-paste:"+string(plat)), tl("粘贴 Cookie")).Clicked() {

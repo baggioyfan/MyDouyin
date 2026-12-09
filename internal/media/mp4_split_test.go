@@ -264,6 +264,103 @@ func TestMP4SplitLargeFileHoldsAWindow(t *testing.T) {
 	}
 }
 
+// A mid-block CDN drop resumes from the last published byte instead of
+// truncating the 206 response and permanently failing mp4Split (#393).
+func TestMP4SplitRetriesMidBlockDrop(t *testing.T) {
+	data, _ := mp4SplitFixture("mp4a", false, mp4SplitBlock+vodHeadCacheSize)
+	blockStart := vodHeadCacheSize
+	blockEnd := blockStart + mp4SplitBlock - 1
+	cutLen := mp4SplitBlock/2 + 123
+
+	var rangeHits atomic.Int32
+	var secondFrom atomic.Int64
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rng := r.Header.Get("Range")
+		if rng == "bytes=0-" {
+			http.ServeContent(w, r, "stream.mp4", time.Time{}, bytes.NewReader(data))
+			return
+		}
+		var from, to int
+		if _, err := fmt.Sscanf(rng, "bytes=%d-%d", &from, &to); err != nil {
+			http.Error(w, "bad range", http.StatusBadRequest)
+			return
+		}
+		hit := rangeHits.Add(1)
+		if hit == 1 {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "no hijack", http.StatusInternalServerError)
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			fmt.Fprintf(rw, "HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Range: bytes %d-%d/%d\r\nContent-Length: %d\r\n\r\n",
+				from, to, len(data), to-from+1)
+			_, _ = rw.Write(data[from : from+cutLen])
+			_ = rw.Flush()
+			_ = conn.Close()
+			return
+		}
+		secondFrom.Store(int64(from))
+		http.ServeContent(w, r, "stream.mp4", time.Time{}, bytes.NewReader(data))
+	}))
+	t.Cleanup(cdn.Close)
+
+	proxyURL, route := openMP4SplitTestRoute(t, cdn)
+	route.dropHeadRest()
+	route.mp4.active.Store(true)
+	base := strings.TrimSuffix(proxyURL, "stream.mp4")
+
+	got := readMP4ProxyRange(t, base+mp4SplitVideo, blockStart, blockEnd)
+	if !bytes.Equal(got, data[blockStart:blockEnd+1]) {
+		t.Fatalf("got %d bytes that differ from expected block", len(got))
+	}
+	if route.mp4.failed.Load() {
+		t.Fatal("mp4Split marked failed despite successful mid-block resume")
+	}
+	if hits := rangeHits.Load(); hits != 2 {
+		t.Fatalf("upstream range requests = %d, want 2", hits)
+	}
+	wantResume := int64(blockStart + cutLen)
+	if gotFrom := secondFrom.Load(); gotFrom != wantResume {
+		t.Fatalf("retry requested bytes from %d, want %d", gotFrom, wantResume)
+	}
+}
+
+// Disabling mp4Split before native fallback makes stream.mp4 bypass split
+// blocks even when mp4Split.failed is still false (#393).
+func TestMP4SplitDisableRoutesStreamMP4Directly(t *testing.T) {
+	data, _ := mp4SplitFixture("mp4a", false, mp4SplitBlock+vodHeadCacheSize)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "stream.mp4", time.Time{}, bytes.NewReader(data))
+	}))
+	t.Cleanup(cdn.Close)
+
+	proxyURL, route := openMP4SplitTestRoute(t, cdn)
+	route.dropHeadRest()
+	route.mp4.active.Store(true)
+	route.mp4.disable()
+
+	if route.mp4.active.Load() {
+		t.Fatal("mp4Split remained active after disable")
+	}
+	if route.mp4.playCtx.Err() == nil {
+		t.Fatal("mp4Split playCtx remained live after disable")
+	}
+	got := get(t, proxyURL)
+	if !bytes.Equal(got, data) {
+		t.Fatal("stream.mp4 did not return unmodified source after mp4Split.disable")
+	}
+	route.mp4.mu.Lock()
+	blocks := len(route.mp4.blocks)
+	route.mp4.mu.Unlock()
+	if blocks != 0 {
+		t.Fatalf("stream.mp4 allocated %d mp4Split blocks after disable, want 0", blocks)
+	}
+}
+
 func openMP4SplitTestRoute(t *testing.T, cdn *httptest.Server) (string, *proxyRoute) {
 	t.Helper()
 	old := splitAudioSupported

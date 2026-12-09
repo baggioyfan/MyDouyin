@@ -253,14 +253,17 @@ type liveApp struct {
 	autoHighest   bool
 	danmakuOn     bool
 	chatOpen      bool
-	dmMenuOpen    bool
+	pipSlot       int // the cell 小窗 plays, -1 for none
 	cells         [4]liveCell
+
+	// A delete asked once: its button's key and when (liveConfirmBtn).
+	confirmKey string
+	confirmAt  time.Time
 
 	// Sidebar state
 	sidebarCollapsed bool
 	rawInput         string
 	inputBox         ui.Handle
-	addOptsOpen      bool
 	customName       string
 	nameBox          ui.Handle
 	inputPlatform    livepkg.Platform // "" = auto
@@ -325,6 +328,7 @@ func newLiveApp() *liveApp {
 		focusedSlot:   0,
 		maximizedSlot: -1,
 		soloSlot:      -1,
+		pipSlot:       -1,
 		autoHighest:   true,
 		danmakuOn:     true,
 		inputGroup:    liveAutoGroupValue,
@@ -615,7 +619,7 @@ func (a *app) liveSuspend() {
 	if a.ml != nil {
 		l := a.ml
 		a.liveCloseAuthDialog()
-		l.dmMenuOpen = false
+		a.liveClosePip()
 		l.modeSuspended = true
 		for i := range l.cells {
 			cell := &l.cells[i]
@@ -676,20 +680,21 @@ func (a *app) liveEscape() {
 		a.liveCloseAuthDialog()
 		return
 	}
-	if l.dmMenuOpen {
-		l.dmMenuOpen = false
-		return
-	}
 	for i := range l.cells {
 		if l.cells[i].menuOpen != "" {
 			l.cells[i].menuOpen = ""
 			return
 		}
 	}
-	if l.addingGroup || l.renamingGroup != "" || l.editingChanID != "" {
+	if l.addingGroup || l.renamingGroup != "" || l.editingChanID != "" || l.confirmKey != "" && a.clockNow().Sub(l.confirmAt) < liveConfirmFor {
 		l.addingGroup = false
 		l.renamingGroup = ""
 		l.editingChanID = ""
+		l.confirmKey = ""
+		return
+	}
+	if l.discoverOpen {
+		l.leaveDiscover()
 		return
 	}
 	if a.theater || a.fullScreen() {
@@ -739,6 +744,48 @@ func (a *app) liveKeys(c *ui.Context) {
 			a.liveRefreshStatuses()
 		}
 	})
+	if !a.livePlaying() {
+		return
+	}
+	// X opens or closes 互动 as MyBili's and 红果's side panels do; Enter
+	// opens it on the focused cell with the cursor in its 弹幕 box.
+	c.OnShortcut(0, ui.KeyX, func() {
+		if !c.ShortcutRepeated() {
+			l.chatOpen = !l.chatOpen
+		}
+	})
+	c.OnShortcut(0, ui.KeyEnter, func() {
+		if c.ShortcutRepeated() {
+			return
+		}
+		l.chatOpen = true
+		l.cells[l.focusedPlaySlot()].chatBox.RequestFocus(c)
+	})
+	c.OnShortcut(0, ui.KeyB, func() {
+		if !c.ShortcutRepeated() {
+			a.liveToggleCellDanmaku(l.focusedPlaySlot())
+		}
+	})
+	c.OnShortcut(0, ui.KeyP, func() {
+		if !c.ShortcutRepeated() {
+			a.liveTogglePip(l.focusedPlaySlot())
+		}
+	})
+	for id, d := range map[keyActionID]float64{actVolumeUp: 0.1, actVolumeDown: -0.1} {
+		for _, k := range a.bound(id).combos {
+			c.OnShortcut(k.mods, k.key, func() { a.liveNudgeCellVolume(l.focusedPlaySlot(), d) })
+		}
+	}
+}
+
+// leaveDiscover goes from 全网搜索's results back to the subscriptions, the
+// words typed for it gone, as they would filter the subscriptions to none.
+func (l *liveApp) leaveDiscover() {
+	l.discoverOpen = false
+	l.rawInput = ""
+	l.searchQuery = ""
+	l.pendingRoomID = ""
+	l.inputHint = ""
 }
 
 // --- Smart Input & Subscription Store Actions ---
@@ -1152,13 +1199,22 @@ func (a *app) liveEnrichSingleChannel(ch livepkg.Channel) {
 	}()
 }
 
-// targetPlaySlot picks the focused pane when inside visible range, or 0.
+// targetPlaySlot is the cell a room picked in the list or the search opens
+// in: the focused one, unless it plays and another on the stage is empty,
+// which takes it rather than the stream watched being replaced.
 func (l *liveApp) targetPlaySlot() int {
 	vis := l.layout.visibleCount()
-	if l.focusedSlot >= 0 && l.focusedSlot < vis {
-		return l.focusedSlot
+	if l.focusedSlot < 0 || l.focusedSlot >= vis {
+		return 0
 	}
-	return 0
+	if l.cells[l.focusedSlot].hasRoom() {
+		for i := range vis {
+			if !l.cells[i].hasRoom() {
+				return i
+			}
+		}
+	}
+	return l.focusedSlot
 }
 
 func (a *app) liveSubscribeCell(slotIdx int) {
@@ -1557,9 +1613,7 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 						ui.Text(c, tl("返回订阅")).FontSize(11.5).TextColor(pal.text).SingleLine()
 					})
 					if backBtn.Clicked() {
-						l.discoverOpen = false
-						l.pendingRoomID = ""
-						l.inputHint = ""
+						l.leaveDiscover()
 					}
 				})
 				return
@@ -1608,13 +1662,7 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 								l.renamingGroup = grp
 								l.renameGroupValue = grp
 							}
-							delBtn := ui.ButtonBase(c.Key("grp-del:"+grp)).Size(14, 14).Radius(7).Center().FocusRing(false).Label(tl("删除分组"))
-							delBtn.Children(func() {
-								ui.Icon(c, iconClose).Size(9, 9).TextColor(pal.muted)
-							})
-							if delBtn.Clicked() {
-								a.liveDeleteGroup(grp)
-							}
+							a.liveConfirmBtn(c, l, "grp-del:"+grp, iconClose, 14, "删除分组", func() { a.liveDeleteGroup(grp) })
 						}
 					})
 				}
@@ -1765,7 +1813,7 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 				ui.Text(c, tl(fmt.Sprintf("账号 %d/4", loggedCnt))).FontSize(11.5).FontWeight(500).TextColor(pal.text).SingleLine()
 			})
 			if accBtn.Clicked() {
-				a.liveOpenAuthDialog(livepkg.PlatformHuya)
+				a.liveOpenAuthDialog(a.liveAuthTarget(l))
 			}
 		})
 	})
@@ -2057,7 +2105,7 @@ func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
 				}) {
 					return
 				}
-				liveIconActionBtn(c, "chan-del:"+ch.ID, iconLiveTrash, "删除", false, func() {
+				a.liveConfirmBtn(c, l, "chan-del:"+ch.ID, iconLiveTrash, 24, "删除", func() {
 					_, _ = l.follows.Remove(ch.ID)
 				})
 			})
@@ -2112,6 +2160,41 @@ func liveFilterChip(c *ui.Context, key string, logo *ui.Bitmap, label string, ac
 	if b.Clicked() {
 		onClick()
 	}
+}
+
+// liveConfirmFor is how long a delete asked once waits for its second click.
+const liveConfirmFor = 3 * time.Second
+
+// liveConfirmBtn is a delete that asks once, against a slip: the first click
+// turns it into 确认, red, and a second one within liveConfirmFor deletes.
+func (a *app) liveConfirmBtn(c *ui.Context, l *liveApp, key string, icon *ui.SVG, size float32, label string, onConfirm func()) {
+	left := liveConfirmFor - a.clockNow().Sub(l.confirmAt)
+	armed := l.confirmKey == key && left > 0
+	b := ui.ButtonBase(c.Key(key)).Height(size).Radius(size / 2).Center().FocusRing(false)
+	if armed {
+		c.After(left)
+		b.PaddingX(7).Background(douyinAccent).Label(tl("确认删除")).Tooltip(tl("再点一次确认删除"))
+		b.Children(func() {
+			ui.Text(c, tl("确认")).FontSize(10.5).FontWeight(700).TextColor(white).SingleLine()
+		})
+	} else {
+		b.Width(size).Label(tl(label)).Tooltip(tl(label))
+		if b.Hovered() {
+			b.Background(pal.pillHoverBg)
+		}
+		b.Children(func() {
+			ui.Icon(c, icon).Size(size*0.52, size*0.52).TextColor(pal.muted)
+		})
+	}
+	if !b.Clicked() {
+		return
+	}
+	if armed {
+		l.confirmKey = ""
+		onConfirm()
+		return
+	}
+	l.confirmKey, l.confirmAt = key, a.clockNow()
 }
 
 func liveIconActionBtn(c *ui.Context, key string, icon *ui.SVG, label string, active bool, onClick func()) bool {

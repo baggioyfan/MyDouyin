@@ -381,3 +381,13 @@ func buildLiveLogoPNG() []byte {
 	}
 	return buf.Bytes()
 }
+
+// ximalaya_logo.png is the MyXimalaya rounded-square badge at 128 pixels, drawn
+// from resources/ximalaya-icon.svg.
+//
+//go:embed ximalaya_logo.png
+var ximalayaLogoPNG []byte
+
+// ximalayaLogo is the MyXimalaya mode icon, shown in the top-left brand
+// switcher, edge dock, and brand menu.
+var ximalayaLogo = mustDecodeBitmap(ximalayaLogoPNG)

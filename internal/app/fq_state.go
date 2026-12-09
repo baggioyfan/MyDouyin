@@ -664,12 +664,13 @@ type fqApp struct {
 	rank *fqRankState
 
 	// Wave 3 sub-states (types defined in fq_seams.go and owned by fq_reader.go / fq_auth.go / fq_hg_link.go)
-	reader    fqReaderState
-	authUI    fqAuthUIState
-	hgLink    fqHGLinkState
-	tts       fqTTSState
-	shelfSync fqShelfSyncState
-	batch     fqBatchState
+	reader       fqReaderState
+	authUI       fqAuthUIState
+	hgLink       fqHGLinkState
+	tts          fqTTSState
+	shelfSync    fqShelfSyncState
+	progressSync fqProgressSyncState
+	batch        fqBatchState
 }
 
 func newFQApp(cfg fq.Config) *fqApp {
@@ -852,6 +853,7 @@ func (f *fqApp) fqNeighborChapters(sourceID, bookID, itemID string, ch *fq.Chapt
 func (a *app) fqSelectRoot(root fqRootKind) {
 	f := a.ensureFQ()
 	if top := f.top(); top != nil && top.kind == fqPageReader {
+		a.fqAutoReadStop()
 		a.fqTTSStop()
 		a.fqReaderCheckpoint()
 	}
@@ -885,6 +887,7 @@ func (a *app) fqPop() {
 		return
 	}
 	if f.stack[len(f.stack)-1].kind == fqPageReader {
+		a.fqAutoReadStop()
 		a.fqTTSStop()
 		a.fqReaderCheckpoint()
 	}
@@ -1643,6 +1646,9 @@ func (a *app) fqLoadDetail(d *fqDetailState, refreshDir bool) {
 			d.applyVolumes(dir.Volumes, dir.Chapters)
 			if f.svc != nil {
 				f.cacheStats = f.svc.CacheStats()
+			}
+			if top := f.top(); top != nil && top.kind == fqPageReader && f.reader.bookID == bookID && f.reader.sourceID == srcID {
+				a.fqProgressEvaluateActive(f)
 			}
 		})
 	}()

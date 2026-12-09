@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -57,6 +58,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
@@ -141,6 +143,28 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                     ) {
                         vm.selectChannel(tab)
                         if (!isTv) contentSelected()
+                    }
+                }
+            }
+            if (vm.mode != Mode.TVBOX) {
+                val info = vm.modeInfo()
+                val signedIn = vm.isSignedIn(vm.mode)
+                val account = vm.accountName(vm.mode)
+                val label = when {
+                    signedIn -> account.ifBlank { "${info.label} · 已登录" }
+                    vm.mode == Mode.LIVE -> "导入直播账号"
+                    else -> "登录 ${info.label}"
+                }
+                RailItem(
+                    icon = Icons.Outlined.Person,
+                    label = label,
+                    expanded = expanded,
+                    dot = if (signedIn) TvColors.ok else null,
+                ) {
+                    when {
+                        signedIn -> vm.openAccount(vm.mode)
+                        vm.mode == Mode.LIVE -> vm.openPhoneRemote()
+                        else -> vm.startLogin(vm.mode, preferWeb = !isTv)
                     }
                 }
             }

@@ -60,6 +60,7 @@ func (a *app) fqSyncAuthTransition(f *fqApp) {
 	if f == nil || f.authUI.authBusy {
 		return
 	}
+	a.fqProgressSyncAuth(f)
 	st := &f.shelfSync
 	auth := f.authStatus
 	switch {
@@ -174,6 +175,9 @@ func (a *app) fqSyncCloudShelf(manual bool) {
 			st.lastSyncAt = fqShelfNow(f)
 			if len(res.Warnings) > 0 {
 				st.warning = strings.Join(res.Warnings, "；")
+			}
+			if top := f.top(); top != nil && top.kind == fqPageReader && f.reader.bookID != "" {
+				a.fqProgressEvaluateActive(f)
 			}
 			if st.writeGen != writeGen {
 				if st.inFlightWrite > 0 {

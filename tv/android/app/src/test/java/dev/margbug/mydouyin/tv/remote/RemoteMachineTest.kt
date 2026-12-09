@@ -252,6 +252,8 @@ class RemoteMachineTest {
         assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.TVBOX)))
         assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.RENREN)))
         assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.FANQIE)))
+        assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.XIMALAYA)))
+        assertEquals(OpenAction.DETAIL, openActionFor(card(Mode.XIMALAYA, episodes = 240)))
     }
 
     @Test

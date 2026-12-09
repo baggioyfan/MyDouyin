@@ -552,6 +552,15 @@ func (s *Service) syncCloudShelf(ctx context.Context) (CloudShelfSyncResult, err
 	if err != nil {
 		return CloudShelfSyncResult{}, err
 	}
+	if progress, perr := s.web.fetchCloudProgress(ctx); perr != nil {
+		if ctx.Err() == nil {
+			warnings = append(warnings, fmt.Sprintf("read_history: %v", perr))
+		}
+	} else if len(progress) > 0 {
+		if _, merr := s.store.MergeCloudProgress(progress); merr != nil {
+			warnings = append(warnings, fmt.Sprintf("read_history: %v", merr))
+		}
+	}
 	return CloudShelfSyncResult{
 		Added:    added,
 		Removed:  removed,

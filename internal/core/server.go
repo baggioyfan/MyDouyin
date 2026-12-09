@@ -613,6 +613,11 @@ func (c *Core) itemCard(it hub.Item) MediaCard {
 		if it.Episode > 0 {
 			card.Subtitle = "读到第 " + strconv.Itoa(it.Episode) + " 章"
 		}
+	case ModeXimalaya:
+		card.Aspect = Aspect3x4
+		if it.Episode > 0 {
+			card.Subtitle = "听到第 " + strconv.Itoa(it.Episode) + " 集"
+		}
 	}
 	if !it.WatchedAt.IsZero() {
 		at := it.WatchedAt.UTC()

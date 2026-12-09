@@ -40,7 +40,8 @@ enum class Mode(
     @SerialName("douyin") DOUYIN("MyDouyin", "抖音", 0xFFFE2C55, true, R.drawable.mode_douyin),
     @SerialName("tiktok") TIKTOK("MyTikTok", "TikTok", 0xFF25F4EE, true, R.drawable.mode_tiktok),
     @SerialName("live") LIVE("MyLive", "聚合直播", 0xFF10B981, false, R.drawable.mode_live),
-    @SerialName("fanqie") FANQIE("MyFanqie", "番茄小说", 0xFFFA541C, false, R.drawable.mode_fanqie);
+    @SerialName("fanqie") FANQIE("MyFanqie", "番茄小说", 0xFFFA541C, false, R.drawable.mode_fanqie),
+    @SerialName("ximalaya") XIMALAYA("MyXimalaya", "喜马拉雅", 0xFFF86442, false, R.drawable.mode_ximalaya);
 
     /** The id used in URL paths, identical to the serial name. */
     val id: String get() = name.lowercase()
@@ -282,7 +283,7 @@ data class PlaySession(
         get() = when (streamType.lowercase()) {
             "hls", "m3u8" -> StreamType.HLS
             "dash", "mpd" -> StreamType.DASH
-            "mp4", "progressive", "flv", "mkv", "ts" -> StreamType.PROGRESSIVE
+            "mp4", "progressive", "flv", "mkv", "ts", "m4a", "mp3", "aac" -> StreamType.PROGRESSIVE
             else -> {
                 val path = streamUrl.substringBefore('?').lowercase()
                 when {

@@ -47,6 +47,9 @@ type liveChatDrawerSpec struct {
 	Items               []liveChatItem
 	EmptyOnlineText     string
 	EmptyConnectingText string
+	// SubHeader, when set, is a row under the header: MyLive's #1–#4, which
+	// put the chat on another cell.
+	SubHeader func()
 
 	// Bottom composer bar: active when OnSend != nil, Draft != nil, and
 	// (CanSend == nil || CanSend()). When inactive, renders ReadOnlyHint if
@@ -58,6 +61,10 @@ type liveChatDrawerSpec struct {
 	Sending      bool
 	Placeholder  string
 	ReadOnlyHint string
+	// ReadOnlyAction, with its label, is a button at the read-only hint's
+	// right: 去登录 where signing in lets the chat send.
+	ReadOnlyAction      func()
+	ReadOnlyActionLabel string
 }
 
 func liveChatRGB(rgb uint32, fallback ui.Color) ui.Color {
@@ -112,6 +119,9 @@ func (a *app) liveChatDrawer(c *ui.Context, spec liveChatDrawerSpec) {
 					}
 				}
 			})
+		}
+		if spec.SubHeader != nil {
+			spec.SubHeader()
 		}
 		ui.Box(c).Height(1).Background(pal.hairline)
 
@@ -178,8 +188,14 @@ func (a *app) liveChatDrawer(c *ui.Context, spec liveChatDrawerSpec) {
 			})
 		case spec.ReadOnlyHint != "":
 			ui.Box(c).Height(1).Background(pal.hairline)
-			ui.Row(c.Key(key + "-readonly")).Height(42).PaddingX(14).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tl(spec.ReadOnlyHint)).FontSize(12).TextColor(pal.faint).SingleLine()
+			ui.Row(c.Key(key + "-readonly")).Height(42).PaddingX(14).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tl(spec.ReadOnlyHint)).FontSize(12).TextColor(pal.faint).SingleLine().Shrink(1).MinWidth(0)
+				if spec.ReadOnlyAction != nil {
+					ui.Spacer(c)
+					if ui.Button(c.Key(key+"-readonly-act"), tl(spec.ReadOnlyActionLabel)).Clicked() {
+						spec.ReadOnlyAction()
+					}
+				}
 			})
 		}
 	})

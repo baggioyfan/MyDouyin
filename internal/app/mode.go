@@ -17,6 +17,7 @@ import (
 	"douyin/internal/hg"
 	"douyin/internal/rr"
 	"douyin/internal/tvbox"
+	"douyin/internal/xm"
 	"douyin/internal/yt"
 )
 
@@ -35,6 +36,7 @@ const (
 	modeTVBox
 	modeFanqie
 	modeLive
+	modeXimalaya
 )
 
 func (m appMode) String() string {
@@ -55,6 +57,8 @@ func (m appMode) String() string {
 		return "fanqie"
 	case modeLive:
 		return "live"
+	case modeXimalaya:
+		return "ximalaya"
 	}
 	return "douyin"
 }
@@ -77,6 +81,8 @@ func parseAppMode(s string) appMode {
 		return modeFanqie
 	case "live", "mylive", "livehub":
 		return modeLive
+	case "ximalaya", "xmly", "xm", "myximalaya":
+		return modeXimalaya
 	}
 	return modeDouyin
 }
@@ -110,6 +116,8 @@ func modeTitle(m appMode) string {
 		return "MyFanqie"
 	case modeLive:
 		return "MyLive"
+	case modeXimalaya:
+		return "MyXimalaya"
 	}
 	return "MyDouyin"
 }
@@ -132,6 +140,8 @@ func modeLogo(m appMode) *ui.Bitmap {
 		return fanqieLogo
 	case modeLive:
 		return liveLogo
+	case modeXimalaya:
+		return ximalayaLogo
 	}
 	return logo
 }
@@ -648,6 +658,54 @@ func (a *app) fqClose() {
 	a.fq = nil
 }
 
+func (a *app) xmConfig() xm.Config {
+	return xm.Config{
+		ProfileDir: a.hgDir(),
+	}
+}
+
+func (a *app) ensureXM() *xmApp {
+	if a.xm != nil {
+		return a.xm
+	}
+	cfg := a.xmConfig()
+	newSvc := a.newXMService
+	if newSvc == nil {
+		newSvc = func(c xm.Config) xm.Service { return xm.New(c) }
+	}
+	x := newXMApp(cfg, newSvc(cfg))
+	x.initImages(a)
+	a.xm = x
+	return x
+}
+
+func (a *app) xmSuspend() {
+	if a.xm != nil {
+		a.xmCloseLogin()
+		a.xm.accountOpen = false
+		a.xm.manuscriptOpen = false
+		a.xm.commentsOpen = false
+		a.xmCheckpoint(true)
+		a.xmSuspendAudio()
+		a.xmClearNowPlaying(a.xm)
+		if a.xm.img != nil {
+			a.xm.img.clear()
+		}
+		if a.xm.svc != nil {
+			a.xm.svc.Trim()
+		}
+	}
+	a.dropPicture(modeXimalaya)
+}
+
+func (a *app) xmClose() {
+	a.xmSuspend()
+	if a.xm != nil && a.xm.svc != nil {
+		_ = a.xm.svc.Close()
+	}
+	a.xm = nil
+}
+
 // switchMode transitions cleanly between MyDouyin, MyHongguo, MyTikTok, MyBili,
 // MyYouTube, and MyRenren, releasing active media from the outgoing mode and
 // lazily initializing the target mode.
@@ -714,7 +772,7 @@ func (a *app) switchMode(next appMode) {
 	a.redraw()
 }
 
-const modeCount = int(modeLive) + 1
+const modeCount = int(modeXimalaya) + 1
 
 // modeLayout is the order the modes are listed in and the ones the lists
 // leave out (#197), which the brand menu, the edge dock and 循环切换模式 go
@@ -882,6 +940,8 @@ func (a *app) suspendMode(m appMode) {
 		a.fqSuspend()
 	case modeLive:
 		a.liveSuspend()
+	case modeXimalaya:
+		a.xmSuspend()
 	}
 }
 
@@ -911,6 +971,9 @@ func (a *app) enterMode(m appMode) {
 	case modeLive:
 		a.ensureLive()
 		a.liveEnsureActiveLoaded()
+	case modeXimalaya:
+		a.ensureXM()
+		a.xmEnsureActiveLoaded()
 	case modeTikTok:
 		if a.win != nil && (!a.signedIn || a.me.ID == "") {
 			a.startTikTokLogin()
@@ -976,20 +1039,22 @@ func (a *app) brandSwitcher(c *ui.Context) {
 // modeAbout is what the brand menu says under each mode's name, and the
 // short name the edge dock gives it.
 var modeAbout = [modeCount]struct{ short, sub string }{
-	modeDouyin:  {"抖音", "刷抖音 · 直播 · 精选"},
-	modeHongguo: {"红果", "免费短剧 · 漫剧 · 榜单"},
-	modeTikTok:  {"TikTok", "For You · 字幕翻译 · 直播"},
-	modeBili:    {"B站", "B站首页 · 热门 · 弹幕"},
-	modeYouTube: {"YouTube", "YouTube · 双语字幕 · 订阅"},
-	modeRenren:  {"人人", "人人视频 · 美剧韩剧 · 弹幕"},
-	modeTVBox:   {"MyTV", "TVBox 订阅 · T4 / CMS · 直播"},
-	modeFanqie:  {"番茄", "番茄小说 · 书架 · 阅读"},
-	modeLive:    {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音"},
+	modeDouyin:   {"抖音", "刷抖音 · 直播 · 精选"},
+	modeHongguo:  {"红果", "免费短剧 · 漫剧 · 榜单"},
+	modeTikTok:   {"TikTok", "For You · 字幕翻译 · 直播"},
+	modeBili:     {"B站", "B站首页 · 热门 · 弹幕"},
+	modeYouTube:  {"YouTube", "YouTube · 双语字幕 · 订阅"},
+	modeRenren:   {"人人", "人人视频 · 美剧韩剧 · 弹幕"},
+	modeTVBox:    {"MyTV", "TVBox 订阅 · T4 / CMS · 直播"},
+	modeFanqie:   {"番茄", "番茄小说 · 书架 · 阅读"},
+	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音"},
+	modeXimalaya: {"喜马拉雅", "喜马拉雅 · 有声书 · 播客 · 榜单"},
 }
 
-// modeKeyName is the window key that switches to m, ⌘1 to ⌘8 in appMode's
-// order whatever order the lists have.
 func modeKeyName(m appMode) string {
+	if m == modeXimalaya {
+		return onOff(runtime.GOOS == "darwin", "⌘⇧0", "Ctrl+Shift+0")
+	}
 	return onOff(runtime.GOOS == "darwin", "⌘", "Ctrl+") + strconv.Itoa(int(m)+1)
 }
 

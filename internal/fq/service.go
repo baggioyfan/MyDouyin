@@ -64,6 +64,10 @@ type Service struct {
 
 	sidecarMu sync.RWMutex
 	sidecar   *SidecarClient
+
+	progressMu            sync.Mutex
+	progressCooldownUntil time.Time
+	progressUploadWG      sync.WaitGroup
 }
 
 // NewService creates a Service from cfg. Call DefaultConfig(dir) to start with
@@ -160,8 +164,10 @@ func NewService(cfg Config) (*Service, error) {
 	}, nil
 }
 
-// Close releases idle connections held by underlying HTTP transports.
+// Close waits briefly for in-flight cloud progress uploads and releases idle
+// connections held by underlying HTTP transports.
 func (s *Service) Close() error {
+	s.waitProgressUploads(1500 * time.Millisecond)
 	if s.httpClient != nil {
 		s.httpClient.CloseIdleConnections()
 	}
@@ -178,6 +184,20 @@ func (s *Service) Close() error {
 		sc.CloseIdleConnections()
 	}
 	return nil
+}
+
+func (s *Service) waitProgressUploads(timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		s.progressUploadWG.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 func (s *Service) getSidecar() *SidecarClient {
@@ -690,6 +710,52 @@ func (s *Service) AddCloudShelf(ctx context.Context, bookID string) error {
 
 func (s *Service) RemoveCloudShelf(ctx context.Context, bookID string) error {
 	return s.web.removeCloudShelf(ctx, bookID)
+}
+
+func (s *Service) FetchCloudProgress(ctx context.Context) ([]CloudProgress, error) {
+	return s.web.fetchCloudProgress(ctx)
+}
+
+func (s *Service) SyncCloudProgress(ctx context.Context) (int, error) {
+	entries, err := s.web.fetchCloudProgress(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return s.store.MergeCloudProgress(entries)
+}
+
+func (s *Service) UploadCloudProgress(ctx context.Context, req CloudProgressUpload) error {
+	return s.uploadCloudProgress(ctx, req)
+}
+
+// UploadCloudProgressAsync dispatches a tracked best-effort cloud progress
+// upload so Close() can wait briefly for it before tearing down HTTP pools.
+func (s *Service) UploadCloudProgressAsync(req CloudProgressUpload, timeout time.Duration, onDone func(error)) {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	s.progressUploadWG.Add(1)
+	go func() {
+		defer s.progressUploadWG.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		err := s.uploadCloudProgress(ctx, req)
+		if onDone != nil {
+			onDone(err)
+		}
+	}()
+}
+
+func (s *Service) ApplyCloudProgress(bookID string, cp CloudProgress) (ShelfItem, error) {
+	return s.store.ApplyCloudProgress(bookID, cp)
+}
+
+func (s *Service) AutoSyncCloudProgress() bool {
+	return s.store.AutoSyncCloudProgress()
+}
+
+func (s *Service) SetAutoSyncCloudProgress(enabled bool) error {
+	return s.store.SetAutoSyncCloudProgress(enabled)
 }
 
 // --- Web Session Auth ---

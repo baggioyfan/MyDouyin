@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"douyin/internal/companion"
+	"douyin/internal/fq"
 	"douyin/internal/tvbox"
 )
 
@@ -81,5 +82,79 @@ func TestTVSendToLivingRoomEpisode(t *testing.T) {
 				t.Fatalf("handoff = %+v, want item episode %d and playback index %d at 42s", h, tc.wantNumber, tc.wantIndex)
 			}
 		})
+	}
+}
+
+func TestCompanionAddressNote(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		addrs []string
+		port  int
+		want  string
+	}{
+		{"single LAN IP", []string{"192.168.31.88"}, 54321, "地址 192.168.31.88:54321"},
+		{"multiple capped at 3", []string{"192.168.31.88", "10.0.0.5", "172.16.1.9", "172.16.2.9"}, 54321, "地址 192.168.31.88:54321 / 10.0.0.5:54321 / 172.16.1.9:54321"},
+		{"fallback to port when no LAN IP", nil, 54321, "端口 54321"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := companionAddressNote(tc.addrs, tc.port); got != tc.want {
+				t.Fatalf("companionAddressNote(%v, %d) = %q, want %q", tc.addrs, tc.port, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCompanionExportIncludesFanqieSessionAndShelf(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	root, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	shelfPath := filepath.Join(root, "Douyin", "fanqie", "fanqie-shelf.json")
+	if err := os.MkdirAll(filepath.Dir(shelfPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wantShelf := `{"version":1,"items":[{"book_id":"7100000001","source_id":"fanqie","title":"桌面书架书","in_shelf":true}]}`
+	if err := os.WriteFile(shelfPath, []byte(wantShelf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	wantSession := `{"cookies":{"sessionid":"desk-fq-sess"},"user_id":"42","nickname":"桌面番茄"}`
+	oldFn := companionFanqieSessionFn
+	companionFanqieSessionFn = func() (string, error) { return wantSession, nil }
+	t.Cleanup(func() { companionFanqieSessionFn = oldFn })
+
+	exp, err := companionExport(context.Background(), []string{companion.PartConfig, companion.PartSessions})
+	if err != nil {
+		t.Fatalf("companionExport: %v", err)
+	}
+	files := make(map[string][]byte, len(exp.Files))
+	for _, f := range exp.Files {
+		files[f.Path] = f.Data
+	}
+	if string(files["Douyin/fanqie/fanqie-shelf.json"]) != wantShelf {
+		t.Fatalf("exported shelf = %q, want %q", string(files["Douyin/fanqie/fanqie-shelf.json"]), wantShelf)
+	}
+	sessData, ok := files[companionFanqieSessionPath]
+	if !ok {
+		t.Fatalf("missing %s in export: %v", companionFanqieSessionPath, exp.Files)
+	}
+	// Verify exported session bytes are directly readable by TV's fq.FileSecretStore & AuthManager.
+	tvSessPath := filepath.Join(t.TempDir(), "fanqie-session.json")
+	if err := os.WriteFile(tvSessPath, sessData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	am, err := fq.NewAuthManager(fq.NewFileSecretStore(tvSessPath), nil, nil, "", "", nil)
+	if err != nil {
+		t.Fatalf("NewAuthManager from exported session: %v", err)
+	}
+	st := am.Status()
+	if !st.Authenticated || st.Nickname != "桌面番茄" || st.UserID != "42" {
+		t.Fatalf("restored auth status = %+v", st)
 	}
 }

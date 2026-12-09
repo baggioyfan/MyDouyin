@@ -125,14 +125,15 @@ var (
 )
 
 var (
-	douyinAccent  = ui.Hex("#fe2c55")
-	hongguoAccent = ui.Hex("#ff4d3d")
-	biliAccent    = ui.Hex("#fb7299")
-	youtubeAccent = ui.Hex("#ff0033")
-	renrenAccent  = ui.Hex("#0a84ff")
-	tvboxAccent   = ui.Hex("#7c5cff")
-	fanqieAccent  = ui.Hex("#fa541c")
-	liveAccent    = ui.Hex("#10b981")
+	douyinAccent   = ui.Hex("#fe2c55")
+	hongguoAccent  = ui.Hex("#ff4d3d")
+	biliAccent     = ui.Hex("#fb7299")
+	youtubeAccent  = ui.Hex("#ff0033")
+	renrenAccent   = ui.Hex("#0a84ff")
+	tvboxAccent    = ui.Hex("#7c5cff")
+	fanqieAccent   = ui.Hex("#fa541c")
+	liveAccent     = ui.Hex("#10b981")
+	ximalayaAccent = ui.Hex("#f86442")
 )
 
 // paletteFor returns the window palette for the given appearance and app mode
@@ -156,6 +157,8 @@ func paletteFor(dark bool, mode appMode) palette {
 		p.accent = fanqieAccent
 	case modeLive:
 		p.accent = liveAccent
+	case modeXimalaya:
+		p.accent = ximalayaAccent
 	default:
 		p.accent = douyinAccent
 	}

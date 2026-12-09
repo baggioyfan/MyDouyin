@@ -35,6 +35,8 @@ func (a *app) hubEnsure(src hub.Source) {
 		a.ensureFQ()
 	case hub.Live:
 		a.ensureLive()
+	case hub.Ximalaya:
+		a.ensureXM()
 	}
 }
 
@@ -68,6 +70,9 @@ func (a *app) hubProviders() []hub.Provider {
 	}
 	if a.ml != nil && a.ml.service() != nil {
 		ps = append(ps, liveHubProvider{a: a, l: a.ml})
+	}
+	if a.xm != nil && a.xm.svc != nil {
+		ps = append(ps, xmHubProvider{x: a.xm})
 	}
 	return ps
 }
@@ -535,6 +540,66 @@ func (p liveHubProvider) Search(ctx context.Context, q string) ([]hub.Item, erro
 				Live:   true,
 			})
 		}
+	}
+	return out, nil
+}
+
+type xmHubProvider struct {
+	x *xmApp
+}
+
+func (p xmHubProvider) Source() hub.Source { return hub.Ximalaya }
+
+func (p xmHubProvider) Recent(ctx context.Context) ([]hub.Item, error) {
+	if p.x == nil || p.x.svc == nil {
+		return nil, nil
+	}
+	entries, err := p.x.svc.History(ctx, 1, 50)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]hub.Item, 0, len(entries))
+	for _, e := range entries {
+		if e.AlbumID == "" {
+			continue
+		}
+		ref, _ := strconv.ParseInt(strings.TrimSpace(e.TrackID), 10, 64)
+		out = append(out, hub.Item{
+			Source:    hub.Ximalaya,
+			ID:        e.AlbumID,
+			Episode:   e.OrderNo,
+			Ref:       ref,
+			Title:     xmFirstNonEmpty(e.AlbumTitle, e.TrackTitle),
+			Author:    e.Author,
+			Cover:     e.CoverURL,
+			Duration:  time.Duration(e.DurationSec) * time.Second,
+			Progress:  time.Duration(e.PositionSec) * time.Second,
+			WatchedAt: e.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (p xmHubProvider) Search(ctx context.Context, q string) ([]hub.Item, error) {
+	if p.x == nil || p.x.svc == nil {
+		return nil, nil
+	}
+	res, err := p.x.svc.SearchAlbums(ctx, q, 1, hubSearchPerSource)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]hub.Item, 0, len(res.Items))
+	for _, al := range res.Items {
+		if al.ID == "" {
+			continue
+		}
+		out = append(out, hub.Item{
+			Source: hub.Ximalaya,
+			ID:     al.ID,
+			Title:  al.Title,
+			Author: al.Author,
+			Cover:  al.CoverURL,
+		})
 	}
 	return out, nil
 }

@@ -76,7 +76,7 @@ fun DetailScreen(vm: AppViewModel, blocked: Boolean) {
                     Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(card.title, style = MaterialTheme.typography.displaySmall, color = TvColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val meta = listOfNotNull(
-                            card.author.takeIf { card.source == Mode.FANQIE && it.isNotEmpty() },
+                            card.author.takeIf { (card.source == Mode.FANQIE || card.source == Mode.XIMALAYA) && it.isNotEmpty() },
                             card.score.takeIf { it.isNotEmpty() }?.let { "★ $it" },
                             det?.year?.takeIf { it.isNotEmpty() },
                             det?.area?.takeIf { it.isNotEmpty() },
@@ -87,7 +87,8 @@ fun DetailScreen(vm: AppViewModel, blocked: Boolean) {
                             Text(det.description, style = MaterialTheme.typography.bodyMedium, color = TvColors.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         }
                         if (det != null && det.actors.isNotEmpty()) {
-                            Text("主演：" + det.actors.take(6).joinToString(" / "), style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1)
+                            val roleLabel = if (card.source == Mode.XIMALAYA) "主播：" else "主演："
+                            Text(roleLabel + det.actors.take(6).joinToString(" / "), style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1)
                         }
                     }
                 }
@@ -111,17 +112,20 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
     val route = det.routes.firstOrNull { it.id == ui.routeId } ?: det.routes.firstOrNull()
     val episodes = route?.episodes.orEmpty()
     val resumeEp = episodes.firstOrNull { it.index == det.resumeEpisodeIndex }
+    val source = (det.card ?: ui.card).source
     // A book (MyFanqie) reads its chapters; it has been read when the core names a resume route.
-    val book = (det.card ?: ui.card).source == Mode.FANQIE
+    val book = source == Mode.FANQIE
+    val audio = source == Mode.XIMALAYA
     val canResume = resumeEp != null && if (book) det.resumeRouteId.isNotEmpty() else det.resumePositionSec > 0
     item("actions") {
         val modifier = if (LocalIsTv.current) Modifier.focusRestorer() else Modifier.horizontalScroll(rememberScrollState())
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = modifier) {
             PillButton(
                 when {
-                    book && canResume -> "继续阅读 ${resumeEp!!.title}"
+                    book && canResume -> "继续阅读 ${resumeEp.title}"
                     book -> "开始阅读"
-                    canResume -> "继续播放 ${resumeEp!!.title.ifEmpty { "第${resumeEp.index + 1}集" }} ${formatTime(det.resumePositionSec.toLong())}"
+                    canResume -> "继续播放 ${resumeEp.title.ifEmpty { "第${resumeEp.index + 1}集" }} ${formatTime(det.resumePositionSec.toLong())}"
+                    audio && resumeEp != null && det.resumeEpisodeIndex > 0 -> "播放 ${resumeEp.title.ifEmpty { "第${resumeEp.index + 1}集" }}"
                     else -> "播放"
                 },
                 { vm.playFromDetail(resumeEp?.index ?: episodes.firstOrNull()?.index ?: 0, resume = canResume) },
@@ -131,11 +135,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
             )
             if (canResume) PillButton(if (book) "从第一章读" else "从头播放", { vm.playFromDetail(episodes.firstOrNull()?.index ?: 0, resume = false) })
             if (det.canCollect) {
-                val label = if (book) (if (det.collected) "已在书架" else "加入书架") else (if (det.collected) "已收藏" else "收藏")
+                val label = when {
+                    book -> if (det.collected) "已在书架" else "加入书架"
+                    audio -> if (det.collected) "已订阅" else "订阅"
+                    else -> if (det.collected) "已收藏" else "收藏"
+                }
                 PillButton(label, { vm.toggleDetailAction(InteractAction.COLLECT) }, selected = det.collected, leading = if (det.collected) "★" else "☆")
             }
             if (det.canFollow) {
-                val followText = if ((det.card ?: ui.card).source == Mode.LIVE) {
+                val followText = if (source == Mode.LIVE) {
                     if (det.followed) "已关注" else "关注主播"
                 } else {
                     if (det.followed) "已追" else "追剧"
@@ -147,7 +155,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
     if (det.routes.size > 1) {
         item("routes") {
             Column {
-                SectionTitle("线路")
+                SectionTitle(if (audio) "选集区间" else "线路")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = Modifier.focusRestorer()) {
                     items(det.routes, key = { it.id }) { r ->
                         PillButton("${r.name.ifEmpty { r.id }} (${r.episodes.size})", { vm.selectRoute(r.id) }, selected = r.id == route?.id)
@@ -187,7 +195,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(vm: AppVie
     if (det.related.isNotEmpty()) {
         item("related") {
             Column {
-                SectionTitle("相关推荐")
+                SectionTitle(if (source == Mode.HONGGUO) "相关作品" else "相关推荐")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(vertical = 10.dp, horizontal = 6.dp), modifier = Modifier.focusRestorer()) {
                     items(det.related, key = { "${it.source.id}:${it.id}" }) { c ->
                         MediaCardView(c, if (c.aspect == Aspect.LANDSCAPE) Aspect.LANDSCAPE else Aspect.POSTER, onClick = { vm.openDetail(c) })

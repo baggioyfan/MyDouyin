@@ -154,7 +154,7 @@ textarea{min-height:96px;resize:vertical}
     <select id="cmode">
       <option value="douyin">抖音</option><option value="tiktok">TikTok</option><option value="bili">B站</option>
       <option value="live:huya">聚合直播 · 虎牙</option><option value="live:douyu">聚合直播 · 斗鱼</option>
-      <option value="youtube">YouTube</option><option value="renren">人人视频</option><option value="hongguo">红果短剧</option>
+      <option value="youtube">YouTube</option><option value="renren">人人视频</option><option value="hongguo">红果短剧</option><option value="fanqie">番茄小说</option><option value="ximalaya">喜马拉雅</option>
     </select>
     <label>Cookie JSON（浏览器插件导出的数组）或 Cookie 字符串</label>
     <textarea id="cjson" placeholder='[{"name":"sessionid","value":"...","domain":".douyin.com"}]'></textarea>
@@ -213,7 +213,7 @@ textarea{min-height:96px;resize:vertical}
     [].forEach.call(document.querySelectorAll('section'), function(s){ s.classList.toggle('on', s.id === b.dataset.t); });
   });
   // search
-  var modes = [['all','全部'],['tvbox','影视'],['live','聚合直播'],['bili','B站'],['hongguo','红果'],['renren','人人'],['youtube','YouTube'],['douyin','抖音'],['tiktok','TikTok']];
+  var modes = [['all','全部'],['tvbox','影视'],['live','聚合直播'],['bili','B站'],['hongguo','红果'],['renren','人人'],['youtube','YouTube'],['douyin','抖音'],['tiktok','TikTok'],['fanqie','番茄小说'],['ximalaya','喜马拉雅']];
   var mode = 'all';
   modes.forEach(function(m){
     var b = document.createElement('button'); b.textContent = m[1]; b.dataset.m = m[0];

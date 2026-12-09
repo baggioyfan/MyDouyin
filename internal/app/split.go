@@ -574,7 +574,7 @@ func (a *app) sidePane(c *ui.Context, sp sidePlay, playing bool, sideW float32) 
 	// with one (a login, YouTube's verification) would show the video in its
 	// place (#339). Each modal check is false unless its mode is the main one.
 	surface.off = a.settingsOpen || a.upd.dialogOpen || a.hubUI.open || a.picViewer.open || a.loginOpen ||
-		a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveAuthShowsWebView() ||
+		a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.xmModalOpen() || a.liveAuthShowsWebView() ||
 		a.mode == modeYouTube && a.yt != nil && a.yt.verify != nil
 	side := a.split.side
 	book := side == modeFanqie // no player: the pane reads, opaque over no picture

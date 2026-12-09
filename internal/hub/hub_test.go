@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -686,8 +687,8 @@ func TestFanqieSourceAndMerge(t *testing.T) {
 
 func TestLiveSourceAndMerge(t *testing.T) {
 	srcs := Sources()
-	if len(srcs) == 0 || srcs[len(srcs)-1] != Live {
-		t.Fatalf("Sources() should end with Live: %v", srcs)
+	if !slices.Contains(srcs, Live) {
+		t.Fatalf("Sources() missing Live: %v", srcs)
 	}
 	if got := Live.Label(); got != "直播" {
 		t.Fatalf("Live.Label() = %q, want %q", got, "直播")
@@ -719,5 +720,48 @@ func TestLiveSourceAndMerge(t *testing.T) {
 	}
 	if got.Finished() || got.Unfinished() {
 		t.Fatalf("Live item must not report Finished or Unfinished: %+v", got)
+	}
+}
+
+func TestXimalayaSourceAndMerge(t *testing.T) {
+	srcs := Sources()
+	if len(srcs) == 0 || srcs[len(srcs)-1] != Ximalaya {
+		t.Fatalf("Sources() should end with Ximalaya: %v", srcs)
+	}
+	if got := Ximalaya.Label(); got != "喜马拉雅" {
+		t.Fatalf("Ximalaya.Label() = %q, want %q", got, "喜马拉雅")
+	}
+
+	older := Item{
+		Source:    Ximalaya,
+		ID:        "12580785",
+		Episode:   1,
+		Ref:       98765431,
+		Title:     "三体（全集）",
+		Author:    "729声工场",
+		Cover:     "https://imagev2.xmcdn.com/group1/c.jpg",
+		Duration:  20 * time.Minute,
+		Progress:  5 * time.Minute,
+		WatchedAt: at(2),
+	}
+	newer := Item{
+		Source:    Ximalaya,
+		ID:        "12580785",
+		Episode:   2,
+		Ref:       98765432,
+		Duration:  22 * time.Minute,
+		Progress:  8 * time.Minute,
+		WatchedAt: at(7),
+	}
+	merged := Merge([]Item{older}, []Item{newer})
+	if len(merged) != 1 {
+		t.Fatalf("want 1 merged Ximalaya item, got %d: %+v", len(merged), merged)
+	}
+	got := merged[0]
+	if got.Episode != 2 || got.Ref != 98765432 || got.Progress != 8*time.Minute {
+		t.Fatalf("track progress not advanced: %+v", got)
+	}
+	if got.Title != "三体（全集）" || got.Author != "729声工场" || !got.Unfinished() {
+		t.Fatalf("unexpected merged Ximalaya item: %+v", got)
 	}
 }

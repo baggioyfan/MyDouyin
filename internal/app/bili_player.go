@@ -31,6 +31,7 @@ const (
 	biliDrawerTabDanmaku  = 2
 	biliDrawerTabRelated  = 3
 	biliDrawerTabDetail   = 4 // 详情, the immersive side panel's alone (#295)
+	biliDrawerTabPlaylist = 5 // 播放列表, Watch Later / Fav folder queue (#397)
 )
 
 type biliReplyThread struct {
@@ -147,9 +148,10 @@ func (f *biliCommentFeed) find(rpid int64) *bili.Comment {
 // biliPlayer manages active 16:9 video playback, multi-P / UGC season
 // switching, protobuf danmaku, read-only comments, and related videos.
 type biliPlayer struct {
-	video   bili.Video
-	detail  bili.VideoDetail
-	partIdx int
+	video    bili.Video
+	detail   bili.VideoDetail
+	partIdx  int
+	playlist *biliPlaylist
 
 	// Optional Bangumi / PGC season state when playing PGC episodes.
 	pgc         *bili.PGCSeason
@@ -295,6 +297,10 @@ func (bp *biliPlayer) hasCollection() bool {
 	return len(bp.detail.Pages) > 1 || (bp.detail.Season != nil && len(bp.detail.Season.Episodes) > 1)
 }
 
+func (bp *biliPlayer) hasPlaylist() bool {
+	return bp != nil && bp.playlist != nil && len(bp.playlist.queue) > 0
+}
+
 // seasonEpIndex returns the active episode's index in bp.detail.Season.Episodes,
 // or -1 when there is no multi-episode UGC season (including 0- or 1-episode
 // seasons) or the current video is not found in it (#283).
@@ -338,6 +344,15 @@ func (bp *biliPlayer) episodeNav() (hasPrev, hasNext, hasMulti bool) {
 			hasPrev = true
 		}
 		if idx+1 < len(bp.detail.Season.Episodes) {
+			hasNext = true
+		}
+	}
+	if bp.hasPlaylist() {
+		hasMulti = true
+		if bp.playlist.hasPrev() {
+			hasPrev = true
+		}
+		if bp.playlist.hasNext() {
 			hasNext = true
 		}
 	}
@@ -624,10 +639,28 @@ func (a *app) biliOpenVideo(v bili.Video) {
 // biliOpenVideoAt opens v at resume; at 0, where this machine last left it
 // (#360), with 已为您定位到上次播放 over the picture.
 func (a *app) biliOpenVideoAt(v bili.Video, resume time.Duration) {
+	a.biliOpenVideoWithPlaylist(v, resume, nil, false)
+}
+
+func (a *app) biliOpenVideoWithPlaylist(v bili.Video, resume time.Duration, pl *biliPlaylist, initialPlaylist bool) {
 	if strings.TrimSpace(v.BVID) == "" {
 		return
 	}
 	b := a.ensureBili()
+	var (
+		keepDrawer     bool
+		prevDrawerInit bool
+		prevDrawerOpen bool
+		prevDrawerTab  int
+		prevDrawerFull theaterDrawer
+	)
+	if !initialPlaylist && pl != nil && b.player != nil && b.player.playlist == pl {
+		keepDrawer = true
+		prevDrawerInit = b.player.drawerInit
+		prevDrawerOpen = b.player.drawerOpen
+		prevDrawerTab = b.player.drawerTab
+		prevDrawerFull = b.player.drawerFull
+	}
 	a.biliReleasePlayer() // records where the video playing stopped, which may be v
 	a.biliReleaseLive()
 	var hint biliResumeHint
@@ -640,14 +673,25 @@ func (a *app) biliOpenVideoAt(v bili.Video, resume time.Duration) {
 		}
 	}
 
+	drawerTab := biliDrawerTabComments
+	if pl != nil {
+		drawerTab = biliDrawerTabPlaylist
+	}
 	bp := &biliPlayer{
 		video:        v,
 		detail:       bili.VideoDetail{Video: v},
-		drawerTab:    biliDrawerTabComments,
+		playlist:     pl,
+		drawerTab:    drawerTab,
 		activeSubIdx: -1,
 		resume:       max(0, resume),
 		resumeHint:   hint,
 		comments:     newBiliCommentFeed(v.AID),
+	}
+	if keepDrawer {
+		bp.drawerInit = prevDrawerInit
+		bp.drawerOpen = prevDrawerOpen
+		bp.drawerTab = prevDrawerTab
+		bp.drawerFull = prevDrawerFull
 	}
 	p := &biliPage{
 		kind:  biliPagePlayer,
@@ -869,6 +913,10 @@ func (a *app) biliStepPart(delta int) {
 			a.biliPlayPart(next)
 			return
 		}
+	}
+	if bp.hasPlaylist() {
+		a.biliStepPlaylist(delta)
+		return
 	}
 	if idx := bp.seasonEpIndex(); idx >= 0 {
 		next := idx + delta
@@ -1115,7 +1163,7 @@ func (a *app) biliEnsurePlayerResumed() {
 		return
 	}
 	bp := b.player
-	if bp.pl.vp != nil || bp.loading || bp.detailLoading || bp.errMsg != "" || bp.finished {
+	if bp.pl.vp != nil || bp.loading || bp.detailLoading || bp.errMsg != "" || bp.finished || (bp.pgc != nil && !bp.pgcStarted) {
 		return
 	}
 	if cid := bp.currentCID(); cid > 0 {
@@ -1438,6 +1486,14 @@ func (a *app) biliFinish(bp *biliPlayer, at, dur time.Duration) {
 		a.post(func() {
 			if a.bili == b && b.player == bp && bp.partIdx+1 == nextIdx {
 				a.biliPlayPart(nextIdx)
+			}
+		})
+	} else if bp.hasPlaylist() && bp.playlist.hasNext() {
+		pl := bp.playlist
+		nextPos := pl.pos + 1
+		a.post(func() {
+			if a.bili == b && b.player == bp && bp.playlist == pl && pl.pos+1 == nextPos {
+				a.biliPlayPlaylistAt(pl, nextPos)
 			}
 		})
 	} else if idx := bp.seasonEpIndex(); idx >= 0 && idx+1 < len(bp.detail.Season.Episodes) {
@@ -2175,13 +2231,17 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 				a.biliTogglePlay()
 			}
 			if hasMulti && show[biliBarNav] {
-				prev := iconButton(c.Key("bili-prev-p"), iconBack, 15, onOff(hasPrev, white, vid.faint), "上一集")
+				prevLabel, nextLabel := "上一集", "下一集"
+				if !bp.hasCollection() && bp.hasPlaylist() {
+					prevLabel, nextLabel = "上一条", "下一条"
+				}
+				prev := iconButton(c.Key("bili-prev-p"), iconBack, 15, onOff(hasPrev, white, vid.faint), prevLabel)
 				if !hasPrev {
 					prev.Disabled(true)
 				} else if prev.Clicked() {
 					a.biliStepPart(-1)
 				}
-				next := iconButton(c.Key("bili-next-p"), iconNext, 15, onOff(hasNext, white, vid.faint), "下一集")
+				next := iconButton(c.Key("bili-next-p"), iconNext, 15, onOff(hasNext, white, vid.faint), nextLabel)
 				if !hasNext {
 					next.Disabled(true)
 				} else if next.Clicked() {
@@ -2431,7 +2491,8 @@ func (a *app) biliPickQuality(opt bili.QualityOption) {
 		a.biliOpenLogin()
 		return
 	}
-	if opt.NeedVIP && (a.bili == nil || !a.bili.account.IsVIP()) {
+	hasVIP := a.bili != nil && (a.bili.account.IsVIP() || (a.bili.player != nil && a.bili.player.pb.VIPProviderName != ""))
+	if opt.NeedVIP && !hasVIP {
 		a.toast = "该清晰度需 B 站大会员账号"
 		return
 	}
@@ -2448,7 +2509,18 @@ func (a *app) biliQualityMenu(c *ui.Context, bp *biliPlayer) {
 			bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false
 		}
 	}
-	barMenu(c, "bili-quality-menu", btn, &bp.qualityOpen, 154, func() {
+	menuW := float32(154)
+	if bp.pb.VIPProviderName != "" {
+		menuW = 248
+	}
+	barMenu(c, "bili-quality-menu", btn, &bp.qualityOpen, menuW, func() {
+		if bp.pb.VIPProviderName != "" {
+			ui.Column(c.Key("bili-quality-vip-hint")).FillWidth().Padding(6, 10, 8, 10).Gap(6).Children(func() {
+				ui.Text(c, tl("正在使用大会员账号 "+bp.pb.VIPProviderName+" 的清晰度")).
+					FontSize(11.5).FontWeight(600).TextColor(pal.accent).MaxLines(2)
+				ui.Box(c).Height(1).Background(pal.hairline)
+			})
+		}
 		for _, opt := range bp.qualityOptions() {
 			if choice(c, biliQualityText(opt), opt.QN == bp.pb.Quality).Clicked() {
 				bp.qualityOpen = false
@@ -2705,6 +2777,11 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 			if immersive {
 				tabs = append(tabs, tabSpec{idx: biliDrawerTabDetail, key: "detail", label: "详情"})
 			}
+			if bp.hasPlaylist() {
+				tabs = append(tabs, tabSpec{idx: biliDrawerTabPlaylist, key: "playlist", label: "播放列表"})
+			} else if bp.drawerTab == biliDrawerTabPlaylist {
+				bp.drawerTab = biliDrawerTabComments
+			}
 			if bp.hasCollection() {
 				partsLbl := "选集"
 				if bp.pgc != nil && len(bp.pgc.Episodes) > 0 {
@@ -2762,6 +2839,8 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 			switch bp.drawerTab {
 			case biliDrawerTabDetail:
 				a.biliDetailDrawerBody(c, b, bp)
+			case biliDrawerTabPlaylist:
+				a.biliPlaylistDrawerBody(c, b, bp)
 			case biliDrawerTabParts:
 				a.biliPartsDrawerBody(c, b, bp)
 			case biliDrawerTabRelated:
@@ -3276,6 +3355,97 @@ func (a *app) biliToggleDrawer() {
 	case a.biliLivePlaying() && a.bili.live != nil:
 		a.bili.live.drawerOpen = !a.bili.live.drawerOpen
 	}
+}
+
+func (a *app) biliVideoInteractPlayer() *biliPlayer {
+	if !a.biliPlaying() || a.bili == nil || a.bili.player == nil {
+		return nil
+	}
+	bp := a.bili.player
+	if bp.pgc != nil && (bp.video.AID <= 0 || !strings.HasPrefix(bp.video.BVID, "BV")) {
+		return nil
+	}
+	return bp
+}
+
+func (a *app) biliShortcutLike() {
+	if bp := a.biliVideoInteractPlayer(); bp != nil {
+		a.biliToggleLike(bp)
+	}
+}
+
+func (a *app) biliShortcutTriple() {
+	bp := a.biliVideoInteractPlayer()
+	if bp == nil {
+		return
+	}
+	if bp.rel.Liked && bp.rel.Coins >= 2 && bp.rel.Favorited {
+		a.toast = "已三连"
+		return
+	}
+	a.biliTripleVideo(bp)
+}
+
+func (a *app) biliShortcutCoin() {
+	bp := a.biliVideoInteractPlayer()
+	if bp == nil {
+		return
+	}
+	if !a.biliRequireLogin("请先扫码登录 B 站账号") {
+		return
+	}
+	if bp.rel.Coins >= 2 {
+		a.toast = "已达到本视频投币上限（2 币）"
+		return
+	}
+	a.biliCoinVideo(bp, 1)
+}
+
+func (a *app) biliShortcutFav() {
+	if bp := a.biliVideoInteractPlayer(); bp != nil {
+		a.biliOpenFavDialog(bp)
+	}
+}
+
+func (a *app) biliShortcutLater() {
+	if bp := a.biliVideoInteractPlayer(); bp != nil {
+		a.biliAddWatchLater(bp.video.BVID)
+	}
+}
+
+func (a *app) biliShortcutFollow() {
+	switch {
+	case a.biliPlaying() && a.bili != nil && a.bili.player != nil:
+		a.biliToggleFollow(a.bili.player)
+	case a.biliLivePlaying() && a.bili != nil && a.bili.live != nil:
+		a.biliToggleLiveFollow(a.bili.live)
+	}
+}
+
+func (a *app) biliShortcutDanmaku() {
+	a.dmOff = !a.dmOff
+	if a.biliPlaying() && a.bili != nil && a.bili.player != nil {
+		a.biliEnsureDanmaku(a.bili.player)
+	}
+	a.indicate(onOff(a.dmOff, "已关闭弹幕", "已开启弹幕"), "")
+}
+
+func (a *app) biliShortcutMute() {
+	if !a.muted && a.volume == 0 {
+		a.volume = 0.5
+	}
+	a.setVolume(a.volume, !a.muted)
+	a.indicate(onOff(a.muted, "已静音", "取消静音"), "")
+}
+
+func (a *app) biliNavigateBack() {
+	if a.mode != modeBili || a.bili == nil || a.bili.top() == nil {
+		return
+	}
+	if a.theater || a.fullScreen() {
+		a.setFullScreen(false)
+	}
+	a.biliPop()
 }
 
 // toggleComments opens the side panel on 评论, or closes it showing them.

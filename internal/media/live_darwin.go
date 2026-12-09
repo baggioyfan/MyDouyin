@@ -87,17 +87,18 @@ type Live struct {
 	release           func()
 	subtitleInput     subtitleLocation
 
-	mu       sync.Mutex // Close against a Next on the player's goroutine
-	closed   bool
-	last     float64 // the host time of the last picture handed out
-	vod      bool
-	tuned    bool // the buffer suits the length and size, known once the item is ready
-	paused   bool
-	speed    float32
-	capped   bool // playing at maxRateUnready until the item is ready and shown
-	layered  bool // an AVPlayerLayer shows the video
-	seekDone *atomic.Bool
-	frame    *image.RGBA
+	mu        sync.Mutex // Close against a Next on the player's goroutine
+	closed    bool
+	last      float64 // the host time of the last picture handed out
+	vod       bool
+	tuned     bool // the buffer suits the length and size, known once the item is ready
+	paused    bool
+	speed     float32
+	capped    bool // playing at maxRateUnready until the item is ready and shown
+	layered   bool // an AVPlayerLayer shows the video
+	audioOnly bool
+	seekDone  *atomic.Bool
+	frame     *image.RGBA
 
 	// Loudness levelling (loudness_darwin.go): the tap on a progressive
 	// stream's audio, or the leveler on the player's volume until it runs.
@@ -336,7 +337,7 @@ func (l *Live) Play() {
 // raise once both hold.
 func (l *Live) setRateLocked() {
 	rate := l.speed
-	l.capped = rate > maxRateUnready && (objc.Send[int](l.item, sel("status")) != 1 || l.out == 0 && !l.layered)
+	l.capped = rate > maxRateUnready && (objc.Send[int](l.item, sel("status")) != 1 || !l.audioOnly && l.out == 0 && !l.layered)
 	if l.capped {
 		rate = maxRateUnready
 	}
@@ -577,7 +578,7 @@ func (l *Live) poll(deadline *time.Time) (ui.VideoFrame, error, bool) {
 			l.setRateLocked()
 		}
 	}
-	if l.capped && status == 1 && (l.out != 0 || l.layered) && !l.paused && l.seekDone == nil {
+	if l.capped && status == 1 && (l.audioOnly || l.out != 0 || l.layered) && !l.paused && l.seekDone == nil {
 		l.setRateLocked()
 	}
 	at := objc.Send[cmTime](l.player, sel("currentTime"))

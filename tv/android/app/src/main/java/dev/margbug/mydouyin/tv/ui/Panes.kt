@@ -418,21 +418,24 @@ fun SettingsPane(vm: AppViewModel) {
             item { SettingRow("TikTok 地区", s.tiktokRegion) { set { it.copy(tiktokRegion = cycle(listOf("US", "JP", "GB", "SG", "TW", "KR", "DE"), it.tiktokRegion)) } } }
             item { SettingRow("默认启动平台", vm.modeInfo(s.defaultMode).label) { set { it.copy(defaultMode = cycle(Mode.entries, it.defaultMode)) } } }
             item { SettingsHeader("账号") }
-            items(Mode.entries.filter { it != Mode.TVBOX && it != Mode.FANQIE }, key = { "acct-${it.id}" }) { m -> // MyTV and MyFanqie have no account
+            items(accountSettingsModes(), key = { "acct-${it.id}" }) { m -> // MyTV has no account
                 val st = vm.auth.modes[m.id]
                 val info = vm.modeInfo(m)
                 val signedIn = st?.signedIn ?: info.signedIn
                 val action = when {
                     signedIn -> listOfNotNull("已登录", st?.account?.takeIf { it.isNotBlank() }, "管理").joinToString(" · ")
                     m == Mode.LIVE -> "未导入 · 用手机导入虎牙/斗鱼 Cookie"
+                    !isTv && WebLoginSite.forMode(m) != null -> "未登录 · 网页登录"
+                    !modeSupportsQrLogin(m) -> "未登录 · 手机导入 / 桌面伴侣"
                     isTv -> "未登录 · OK 扫码"
-                    WebLoginSite.forMode(m) != null -> "未登录 · 网页登录"
                     else -> "未登录 · 扫码登录"
                 }
                 SettingRow(info.label, action) {
                     when {
                         signedIn -> vm.openAccount(m)
                         m == Mode.LIVE -> vm.openPhoneRemote()
+                        !isTv && WebLoginSite.forMode(m) != null -> vm.startLogin(m, preferWeb = true)
+                        !modeSupportsQrLogin(m) -> vm.openPhoneRemote(m)
                         else -> vm.startLogin(m, preferWeb = !isTv)
                     }
                 }
@@ -527,6 +530,8 @@ private fun ReleaseNotes(notes: String) {
 
 private fun onOff(v: Boolean) = if (v) "开" else "关"
 
+internal fun accountSettingsModes(): List<Mode> = Mode.entries.filter { it != Mode.TVBOX }
+
 @Composable
 private fun SettingsHeader(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, color = LocalAccent.current, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
@@ -548,7 +553,17 @@ private fun SettingRow(label: String, value: String, onClick: () -> Unit) {
 fun CompanionPane(vm: AppViewModel) {
     val c = vm.companion
     val pairing = vm.pairing
-    Column(Modifier.fillMaxSize().padding(top = 8.dp, end = if (LocalIsTv.current) 80.dp else 0.dp).focusRestorer(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    var manualOpen by remember { mutableStateOf(false) }
+    var manualInput by remember { mutableStateOf("") }
+    var manualError by remember { mutableStateOf("") }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(top = 8.dp, end = if (LocalIsTv.current) 80.dp else 0.dp, bottom = 24.dp)
+            .focusRestorer(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
         Text("桌面 / NAS 伴侣", style = MaterialTheme.typography.headlineSmall, color = TvColors.text)
         Text(
             "电脑上的 MyDouyin 打开「客厅伴侣服务」后，电视可以一键同步订阅、登录与观看记录，并把 YouTube 签名、抖音/TikTok 签名和 MyTV 引擎交给电脑来跑。电脑关机时电视照常单机使用。",
@@ -584,12 +599,49 @@ fun CompanionPane(vm: AppViewModel) {
             PairingPad(vm, pairing)
             return@Column
         }
-        PillButton(if (vm.peers == Load.Loading) "正在搜索局域网…" else "搜索局域网里的电脑", vm::discoverCompanions, leading = "⌕")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PillButton(
+                if (vm.peers == Load.Loading) "正在搜索局域网…" else "搜索局域网里的电脑",
+                {
+                    manualOpen = false
+                    vm.discoverCompanions()
+                },
+                leading = "⌕",
+            )
+            PillButton(
+                "手动输入地址",
+                {
+                    manualError = ""
+                    manualOpen = !manualOpen
+                },
+                selected = manualOpen,
+            )
+        }
+        if (manualOpen) {
+            ManualCompanionPad(
+                value = manualInput,
+                onValueChange = { manualInput = it },
+                error = manualError,
+                onError = { manualError = it },
+                onConfirm = { peer ->
+                    manualOpen = false
+                    vm.beginPairing(peer)
+                },
+                onCancel = {
+                    manualError = ""
+                    manualOpen = false
+                },
+            )
+        }
         when (val p = vm.peers) {
             null, Load.Loading -> Unit
             is Load.Failed -> Text(p.error.message, color = TvColors.danger)
             is Load.Ready -> if (p.value.isEmpty()) {
-                Text("没找到。确认电脑和电视在同一个 Wi-Fi，并已开启「客厅伴侣服务」。", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+                Text(
+                    "没找到。确认电脑和电视在同一个 Wi-Fi 且已开启「客厅伴侣服务」；若 5G Wi-Fi 下搜不到，点「手动输入地址」填写电脑显示的 IP:端口。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TvColors.textDim,
+                )
             } else {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(4.dp)) {
                     items(p.value, key = { "${it.host}:${it.port}" }) { peer ->

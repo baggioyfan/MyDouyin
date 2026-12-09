@@ -1,13 +1,23 @@
 package core
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"douyin/internal/companion"
 	"douyin/internal/fq"
 )
 
@@ -83,5 +93,320 @@ func TestFanqieReaderResumesWhereItWasLeft(t *testing.T) {
 	call(t, c, "GET", "/api/v1/hub/history", nil, &h)
 	if len(h.Items) != 1 || h.Items[0].Source != ModeFanqie || h.Items[0].ID != book || h.Items[0].Subtitle != "读到第 2 章" {
 		t.Fatalf("继续观看 = %+v", h.Items)
+	}
+}
+
+func TestFanqieAuthImportCloudShelfProgressAndRemote(t *testing.T) {
+	const (
+		bookID = "7200000000000000001"
+		ch1    = "7200000000000000101"
+		ch2    = "7200000000000000102"
+	)
+	var progressUploads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("x-tt-agw-login", "1")
+		cookie := r.Header.Get("Cookie")
+		switch r.URL.Path {
+		case "/api/reader/user/info":
+			if strings.Contains(cookie, "expired-sess") {
+				_, _ = io.WriteString(w, `{"code":401,"message":"not logged in","data":{"is_login":false}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"code":0,"message":"success","data":{"id":"889900","name":"番茄书友"}}`)
+		case "/reading/bookapi/bookshelf/info/v:version/":
+			_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{"book_shelf_info":[{"book_id":"`+bookID+`","book_type":0,"add_shelf_time":1796600000}]}}`)
+		case "/api/bookshelf/multidetail":
+			_, _ = io.WriteString(w, `{"code":0,"message":"success","data":{"detail_list":[{"book_id":"`+bookID+`","book_name":"云端好书","author":"测试作者","serial_count":"120"}]}}`)
+		case "/api/book/simple/info":
+			_, _ = io.WriteString(w, `{"code":0,"message":"success","data":{"bookList":[]}}`)
+		case "/reading/bookapi/read_history/list/v:version/":
+			if r.URL.Query().Get("offset") == "0" {
+				_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{"has_more":false,"data_list":[{"book_id_str":"`+bookID+`","book_type":0,"item_id_str":"`+ch2+`","real_chapter_order":2,"chapter_name":"第二章 云端续读","progress_rate":"0.5","para_index":1,"read_timestamp_ms":1796601000000}]}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{"has_more":false,"data_list":[]}}`)
+		case "/reading/bookapi/read_history/update/v:version/", "/reading/bookapi/read_progress/upload/v1/":
+			progressUploads.Add(1)
+			_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{}}`)
+		case "/api/reader/directory/detail":
+			_, _ = io.WriteString(w, `{"code":0,"data":{"chapterListWithVolume":[[{"itemId":"`+ch1+`","title":"第一章","needPay":0},{"itemId":"`+ch2+`","title":"第二章 云端续读","needPay":0}]]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	old := newFQService
+	newFQService = func(cfg fq.Config) (*fq.Service, error) {
+		cfg.DisableOHG = true
+		cfg.DisableAppChannel = true
+		cfg.QPS, cfg.Burst = 1000, 1000
+		cfg.WebBaseURL, cfg.SearchBaseURL = srv.URL, srv.URL
+		cfg.HTTPClient = srv.Client()
+		return fq.NewService(cfg)
+	}
+	t.Cleanup(func() { newFQService = old })
+
+	c := startCore(t, Config{EnableRemoteWeb: true})
+
+	// 1. Signed-out initial status.
+	var authResp struct {
+		Modes map[Mode]AuthState `json:"modes"`
+	}
+	if st := call(t, c, "GET", "/api/v1/auth/status", nil, &authResp); st != http.StatusOK {
+		t.Fatalf("initial auth/status: HTTP %d", st)
+	}
+	if authResp.Modes[ModeFanqie].SignedIn {
+		t.Fatalf("expected signed out initially, got %+v", authResp.Modes[ModeFanqie])
+	}
+
+	// 2. Expired cookie is rejected and does not leave a session file behind.
+	if st := call(t, c, "POST", "/api/v1/auth/fanqie/import", []map[string]string{{"name": "sessionid", "value": "expired-sess"}}, nil); st != http.StatusUnauthorized {
+		t.Fatalf("expired cookie import = HTTP %d, want 401", st)
+	}
+	sessFile := filepath.Join(c.env.profileDir, "fanqie", "fanqie-session.json")
+	if _, err := os.Stat(sessFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired import left session file behind: %v", err)
+	}
+
+	// 3. Valid WebLoginSite JSON cookie array logs in, persists 0600 file, and syncs cloud shelf.
+	var imported AuthState
+	if st := call(t, c, "POST", "/api/v1/auth/fanqie/import", []map[string]string{
+		{"name": "ttwid", "value": "guest-ttwid"},
+		{"name": "sessionid", "value": "valid-sess"},
+	}, &imported); st != http.StatusOK {
+		t.Fatalf("valid JSON array import: HTTP %d", st)
+	}
+	if !imported.SignedIn || imported.Account != "番茄书友" || imported.CanQR || !imported.CanImport {
+		t.Fatalf("imported auth = %+v", imported)
+	}
+	info, err := os.Stat(sessFile)
+	if err != nil {
+		t.Fatalf("session file missing after import: %v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("session file perm = %04o, want 0600", info.Mode().Perm())
+	}
+
+	// 4. Both /api/v1/auth/status and /api/v1/modes report fanqie signedIn.
+	call(t, c, "GET", "/api/v1/auth/status", nil, &authResp)
+	if !authResp.Modes[ModeFanqie].SignedIn || authResp.Modes[ModeFanqie].Account != "番茄书友" {
+		t.Fatalf("auth/status after import = %+v", authResp.Modes[ModeFanqie])
+	}
+	var modesResp struct {
+		Modes []ModeInfo `json:"modes"`
+	}
+	call(t, c, "GET", "/api/v1/modes", nil, &modesResp)
+	foundSignedIn := false
+	for _, m := range modesResp.Modes {
+		if m.ID == ModeFanqie {
+			foundSignedIn = m.SignedIn
+		}
+	}
+	if !foundSignedIn {
+		t.Fatalf("/api/v1/modes did not mark fanqie signedIn: %+v", modesResp.Modes)
+	}
+
+	// 5. Shelf feed exposes cloud bookshelf & cloud reading progress.
+	var shelf FeedPage
+	if st := call(t, c, "GET", "/api/v1/modes/fanqie/feed?channel=shelf", nil, &shelf); st != http.StatusOK {
+		t.Fatalf("shelf feed: HTTP %d", st)
+	}
+	if len(shelf.Items) != 1 || shelf.Items[0].ID != bookID || shelf.Items[0].Title != "云端好书" || shelf.Items[0].Subtitle != "读到 第二章 云端续读" {
+		t.Fatalf("cloud shelf items = %+v", shelf.Items)
+	}
+
+	// 6. Saving progress while signed in uploads cloud progress asynchronously.
+	if st := call(t, c, "POST", "/api/v1/fanqie/progress", ReadProgress{BookID: bookID, ItemID: ch2, Paragraph: 2}, nil); st != http.StatusOK {
+		t.Fatalf("save progress: HTTP %d", st)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for progressUploads.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if progressUploads.Load() == 0 {
+		t.Fatal("expected SaveProgress to trigger cloud progress upload while signed in")
+	}
+
+	// 7. Logout clears session and removes fanqie-session.json.
+	if st := call(t, c, "POST", "/api/v1/auth/fanqie/logout", nil, nil); st != http.StatusOK {
+		t.Fatalf("logout: HTTP %d", st)
+	}
+	call(t, c, "GET", "/api/v1/auth/status", nil, &authResp)
+	if authResp.Modes[ModeFanqie].SignedIn {
+		t.Fatalf("still signed in after logout: %+v", authResp.Modes[ModeFanqie])
+	}
+	if _, err := os.Stat(sessFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("session file should be removed after logout, err=%v", err)
+	}
+
+	// 8. Phone remote /remote/api/cookie imports raw Cookie string for fanqie.
+	remoteBase, remoteKey, ok := strings.Cut(c.Info().RemoteWebURL, "/remote?k=")
+	if !ok || remoteBase == "" || remoteKey == "" {
+		t.Fatalf("unexpected RemoteWebURL: %q", c.Info().RemoteWebURL)
+	}
+	reqBody, _ := json.Marshal(map[string]any{"mode": "fanqie", "data": "sessionid=remote-sess; ttwid=remote-ttwid"})
+	req, _ := http.NewRequest("POST", remoteBase+"/remote/api/cookie", bytes.NewReader(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Remote-Key", remoteKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /remote/api/cookie: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("/remote/api/cookie fanqie HTTP %d: %s", resp.StatusCode, b)
+	}
+	var remoteAuth AuthState
+	if err := json.NewDecoder(resp.Body).Decode(&remoteAuth); err != nil {
+		t.Fatalf("decode remote auth: %v", err)
+	}
+	if !remoteAuth.SignedIn || remoteAuth.Account != "番茄书友" {
+		t.Fatalf("remote fanqie import = %+v", remoteAuth)
+	}
+
+	// 9. Remote page lists fanqie and parseOpen recognizes fanqienovel.com/page/<id>.
+	if !strings.Contains(string(remoteHTML), `<option value="fanqie">番茄小说</option>`) ||
+		!strings.Contains(string(remoteHTML), `['fanqie','番茄小说']`) {
+		t.Fatal("remote.html missing fanqie cookie option or search chip")
+	}
+	if target, ok := parseOpen("https://fanqienovel.com/page/" + bookID); !ok || target.Source != ModeFanqie || target.ID != bookID {
+		t.Fatalf("parseOpen fanqie page = %+v, %v", target, ok)
+	}
+}
+
+func TestCompanionSyncFanqieSessionAndLosslessShelfMerge(t *testing.T) {
+	tOlder := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	tNewer := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	// Prepare desktop-exported Fanqie session and shelf files.
+	deskSessionJSON, err := fq.EncodeFileSecret(
+		fq.AuthSecretKey,
+		`{"cookies":{"sessionid":"desk-sess"},"user_id":"1001","nickname":"电脑书友"}`,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deskStore, err := fq.NewStore("", func() time.Time { return tOlder })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deskStore.AddToShelf(fq.ShelfItem{BookID: "7300000001", SourceID: fq.BuiltinSourceID, Title: "共享书"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deskStore.SetProgress(fq.ShelfItem{
+		BookID:     "7300000001",
+		SourceID:   fq.BuiltinSourceID,
+		Title:      "共享书",
+		LastItemID: "item-old",
+		LastTitle:  "第1章 桌面旧进度",
+		LastOrder:  1,
+		LastReadAt: tOlder,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := deskStore.AddToShelf(fq.ShelfItem{BookID: "7300000002", SourceID: fq.BuiltinSourceID, Title: "桌面独有书"}); err != nil {
+		t.Fatal(err)
+	}
+	deskShelfJSON, err := deskStore.ExportJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Fake Fanqie backend fails cloud shelf so test strictly verifies local lossless merge.
+	srvFQ := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "offline", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srvFQ.Close)
+	old := newFQService
+	newFQService = func(cfg fq.Config) (*fq.Service, error) {
+		cfg.DisableOHG = true
+		cfg.DisableAppChannel = true
+		cfg.QPS, cfg.Burst = 1000, 1000
+		cfg.WebBaseURL, cfg.SearchBaseURL = srvFQ.URL, srvFQ.URL
+		cfg.HTTPClient = srvFQ.Client()
+		return fq.NewService(cfg)
+	}
+	t.Cleanup(func() { newFQService = old })
+
+	compSrv := companion.NewServer(companion.ServerConfig{StateDir: t.TempDir(), Name: "Desktop"}, companion.Handlers{
+		Export: func(context.Context, []string) (companion.Export, error) {
+			return companion.Export{Files: []companion.File{
+				{Path: "Douyin/fanqie/fanqie-session.json", Data: deskSessionJSON},
+				{Path: "Douyin/fanqie/fanqie-shelf.json", Data: deskShelfJSON},
+			}}, nil
+		},
+	})
+	if err := compSrv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer compSrv.Close()
+
+	c := startCore(t, Config{DeviceID: "tv-fq", DeviceName: "客厅电视"})
+
+	// Seed TV-local shelf with newer progress on 7300000001 and a TV-only book 7300000003.
+	tvStore, err := fq.NewStore(filepath.Join(c.env.profileDir, "fanqie"), func() time.Time { return tNewer })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tvStore.AddToShelf(fq.ShelfItem{BookID: "7300000001", SourceID: fq.BuiltinSourceID, Title: "共享书"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tvStore.SetProgress(fq.ShelfItem{
+		BookID:     "7300000001",
+		SourceID:   fq.BuiltinSourceID,
+		Title:      "共享书",
+		LastItemID: "item-new",
+		LastTitle:  "第8章 电视新进度",
+		LastOrder:  8,
+		LastReadAt: tNewer,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tvStore.AddToShelf(fq.ShelfItem{BookID: "7300000003", SourceID: fq.BuiltinSourceID, Title: "电视独有书"}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _ := compSrv.NewCode()
+	if st := call(t, c, "POST", "/api/v1/companion/pair", map[string]any{"host": "127.0.0.1", "port": compSrv.Port(), "code": code}, nil); st != http.StatusOK {
+		t.Fatalf("pair: HTTP %d", st)
+	}
+	if st := call(t, c, "POST", "/api/v1/companion/sync", nil, nil); st != http.StatusOK {
+		t.Fatalf("sync: HTTP %d", st)
+	}
+
+	// Verify TV immediately reports Fanqie signed in (without entering Fanqie first).
+	var authResp struct {
+		Modes map[Mode]AuthState `json:"modes"`
+	}
+	call(t, c, "GET", "/api/v1/auth/status", nil, &authResp)
+	if !authResp.Modes[ModeFanqie].SignedIn || authResp.Modes[ModeFanqie].Account != "电脑书友" {
+		t.Fatalf("fanqie auth after companion sync = %+v", authResp.Modes[ModeFanqie])
+	}
+	sessInfo, err := os.Stat(filepath.Join(c.env.profileDir, "fanqie", "fanqie-session.json"))
+	if err != nil {
+		t.Fatalf("synced fanqie-session.json missing: %v", err)
+	}
+	if runtime.GOOS != "windows" && sessInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("synced session perm = %04o, want 0600", sessInfo.Mode().Perm())
+	}
+
+	// Verify lossless shelf merge: desktop-only book added, TV-only book kept, TV newer progress preserved.
+	var shelf FeedPage
+	call(t, c, "GET", "/api/v1/modes/fanqie/feed?channel=shelf", nil, &shelf)
+	byID := make(map[string]MediaCard, len(shelf.Items))
+	for _, it := range shelf.Items {
+		byID[it.ID] = it
+	}
+	if len(byID) != 3 {
+		t.Fatalf("merged shelf count = %d, items = %+v", len(byID), shelf.Items)
+	}
+	if byID["7300000001"].Subtitle != "读到 第8章 电视新进度" {
+		t.Fatalf("TV newer progress overwritten: %+v", byID["7300000001"])
+	}
+	if byID["7300000002"].Title != "桌面独有书" || byID["7300000003"].Title != "电视独有书" {
+		t.Fatalf("missing merged books: %+v", byID)
 	}
 }

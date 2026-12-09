@@ -295,6 +295,15 @@ func TestEnglishModes(t *testing.T) {
 		a.switchMode(modeLive)
 		look(t, a, tt, 4)
 	})
+	t.Run("myximalaya", func(t *testing.T) {
+		a, tt, _, _ := newXMTestApp(t, &fakeXMService{})
+		a.switchMode(modeXimalaya)
+		look(t, a, tt, 4)
+		for _, r := range []xmRootKind{xmRootCategory, xmRootRank, xmRootSub} {
+			a.xmSelectRoot(r)
+			look(t, a, tt, 3)
+		}
+	})
 	t.Run("hub", func(t *testing.T) {
 		a := newHubApp(t) // loads settings, Chinese in them
 		setUILang(langEnglish)

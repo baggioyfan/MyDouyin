@@ -25,19 +25,21 @@ const (
 )
 
 type shelfDiskState struct {
-	Version   int         `json:"version"`
-	Items     []ShelfItem `json:"items"`
-	Bookmarks []Bookmark  `json:"bookmarks,omitempty"`
+	Version               int         `json:"version"`
+	AutoSyncCloudProgress bool        `json:"auto_sync_cloud_progress,omitempty"`
+	Items                 []ShelfItem `json:"items"`
+	Bookmarks             []Bookmark  `json:"bookmarks,omitempty"`
 }
 
 // Store persists bookshelf membership, reading progress, and bookmarks to
 // fanqie-shelf.json (or stays purely in memory when dir is empty).
 type Store struct {
-	mu        sync.RWMutex
-	path      string
-	now       func() time.Time
-	items     map[string]ShelfItem
-	bookmarks map[string]Bookmark
+	mu                    sync.RWMutex
+	path                  string
+	now                   func() time.Time
+	autoSyncCloudProgress bool
+	items                 map[string]ShelfItem
+	bookmarks             map[string]Bookmark
 }
 
 // NewStore opens or initializes a Store under dir (memory-only if dir == "").
@@ -82,13 +84,14 @@ func (s *Store) load() error {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return fmt.Errorf("fq: parse shelf: %w", err)
 	}
+	s.autoSyncCloudProgress = st.AutoSyncCloudProgress
 	for _, it := range st.Items {
 		it.BookID = strings.TrimSpace(it.BookID)
 		if it.BookID == "" {
 			continue
 		}
 		it.SourceID = normalizeSourceID(it.SourceID)
-		s.items[shelfBookKey(it.SourceID, it.BookID)] = it
+		s.items[shelfBookKey(it.SourceID, it.BookID)] = cloneShelfItem(it)
 	}
 	for _, bm := range st.Bookmarks {
 		bm.ID = strings.TrimSpace(bm.ID)
@@ -108,9 +111,10 @@ func (s *Store) saveLocked() error {
 		return nil
 	}
 	st := shelfDiskState{
-		Version:   shelfSchemaVersion,
-		Items:     s.snapshotItemsLocked(),
-		Bookmarks: s.snapshotBookmarksLocked(""),
+		Version:               shelfSchemaVersion,
+		AutoSyncCloudProgress: s.autoSyncCloudProgress,
+		Items:                 s.snapshotItemsLocked(),
+		Bookmarks:             s.snapshotBookmarksLocked(""),
 	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
@@ -119,10 +123,23 @@ func (s *Store) saveLocked() error {
 	return writeFileAtomic(s.path, data, 0o600)
 }
 
+func cloneCloudProgress(cp *CloudProgress) *CloudProgress {
+	if cp == nil {
+		return nil
+	}
+	copyVal := *cp
+	return &copyVal
+}
+
+func cloneShelfItem(it ShelfItem) ShelfItem {
+	it.CloudProgress = cloneCloudProgress(it.CloudProgress)
+	return it
+}
+
 func (s *Store) snapshotItemsLocked() []ShelfItem {
 	out := make([]ShelfItem, 0, len(s.items))
 	for _, it := range s.items {
-		out = append(out, it)
+		out = append(out, cloneShelfItem(it))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
@@ -373,6 +390,22 @@ func (s *Store) MergeCloudShelf(cloud []ShelfItem) (added, removed, kept int, er
 	return added, removed, kept, nil
 }
 
+func cloudProgressEqual(a, b *CloudProgress) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.BookID == b.BookID &&
+		a.ItemID == b.ItemID &&
+		a.ChapterTitle == b.ChapterTitle &&
+		a.ChapterOrder == b.ChapterOrder &&
+		a.ProgressRate == b.ProgressRate &&
+		a.ParagraphIndex == b.ParagraphIndex &&
+		a.UpdatedAt.Equal(b.UpdatedAt)
+}
+
 func shelfItemEqual(a, b ShelfItem) bool {
 	return a.BookID == b.BookID &&
 		a.SourceID == b.SourceID &&
@@ -389,7 +422,178 @@ func shelfItemEqual(a, b ShelfItem) bool {
 		a.InShelf == b.InShelf &&
 		a.AddedAt.Equal(b.AddedAt) &&
 		a.UpdatedAt.Equal(b.UpdatedAt) &&
-		a.LastReadAt.Equal(b.LastReadAt)
+		a.LastReadAt.Equal(b.LastReadAt) &&
+		a.LocalReadAt.Equal(b.LocalReadAt) &&
+		cloudProgressEqual(a.CloudProgress, b.CloudProgress)
+}
+
+func hasLocalReadingProgress(it ShelfItem) bool {
+	return it.LastItemID != "" ||
+		it.LastTitle != "" ||
+		it.LastOrder > 0 ||
+		it.ParagraphIndex > 0 ||
+		it.ScrollOffset != 0 ||
+		!it.LocalReadAt.IsZero() ||
+		!it.LastReadAt.IsZero()
+}
+
+func (s *Store) AutoSyncCloudProgress() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.autoSyncCloudProgress
+}
+
+func (s *Store) SetAutoSyncCloudProgress(enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.autoSyncCloudProgress == enabled {
+		return nil
+	}
+	prev := s.autoSyncCloudProgress
+	s.autoSyncCloudProgress = enabled
+	if err := s.saveLocked(); err != nil {
+		s.autoSyncCloudProgress = prev
+		return err
+	}
+	return nil
+}
+
+// MergeCloudProgress records cloud reading progress for built-in Fanqie books.
+// Unread local books adopt the cloud position immediately so shelf cards and
+// resume actions reflect cross-device progress; books with existing local
+// reading history keep their local position untouched and persist only the
+// CloudProgress snapshot for reader-side comparison.
+func (s *Store) MergeCloudProgress(entries []CloudProgress) (int, error) {
+	if len(entries) == 0 {
+		return 0, nil
+	}
+	byBook := make(map[string]CloudProgress, len(entries))
+	for _, raw := range entries {
+		cp, ok := normalizeCloudProgress(raw)
+		if !ok {
+			continue
+		}
+		if prev, dup := byBook[cp.BookID]; dup {
+			if shouldPreferCloudProgress(cp, prev) {
+				byBook[cp.BookID] = cp
+			}
+		} else {
+			byBook[cp.BookID] = cp
+		}
+	}
+	if len(byBook) == 0 {
+		return 0, nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	prevItems := make(map[string]ShelfItem, len(s.items))
+	for k, v := range s.items {
+		prevItems[k] = cloneShelfItem(v)
+	}
+
+	now := s.now().UTC()
+	updated := 0
+	for bookID, cp := range byBook {
+		key := shelfBookKey(BuiltinSourceID, bookID)
+		existing, exists := s.items[key]
+		if !exists || normalizeSourceID(existing.SourceID) != BuiltinSourceID {
+			continue
+		}
+		next := cloneShelfItem(existing)
+		cpCopy := cp
+		if next.CloudProgress == nil || !cloudProgressEqual(next.CloudProgress, &cpCopy) {
+			next.CloudProgress = &cpCopy
+		}
+		if !hasLocalReadingProgress(existing) {
+			next.LastItemID = cp.ItemID
+			next.LastTitle = cp.ChapterTitle
+			next.LastOrder = cp.ChapterOrder
+			next.ParagraphIndex = max(0, cp.ParagraphIndex)
+			next.ScrollOffset = clampProgressRate(cp.ProgressRate)
+			readAt := cp.UpdatedAt
+			if readAt.IsZero() {
+				readAt = now
+			}
+			next.LastReadAt = readAt.UTC()
+			next.LocalReadAt = readAt.UTC()
+			if readAt.After(next.UpdatedAt) {
+				next.UpdatedAt = readAt.UTC()
+			}
+		}
+		if !shelfItemEqual(existing, next) {
+			s.items[key] = next
+			updated++
+		}
+	}
+	if updated > 0 {
+		if err := s.saveLocked(); err != nil {
+			s.items = prevItems
+			return 0, err
+		}
+	}
+	return updated, nil
+}
+
+// ApplyCloudProgress commits a chosen cloud progress snapshot as the book's
+// active local reading position for a built-in Fanqie book.
+func (s *Store) ApplyCloudProgress(bookID string, raw CloudProgress) (ShelfItem, error) {
+	id, err := validateCloudBookID(bookID)
+	if err != nil {
+		return ShelfItem{}, err
+	}
+	raw.BookID = id
+	cp, ok := normalizeCloudProgress(raw)
+	if !ok {
+		return ShelfItem{}, ErrInvalidID
+	}
+	key := shelfBookKey(BuiltinSourceID, id)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.now().UTC()
+	existing, exists := s.items[key]
+	next := cloneShelfItem(existing)
+	if !exists {
+		next = ShelfItem{
+			BookID:   id,
+			SourceID: BuiltinSourceID,
+		}
+	}
+	next.SourceID = BuiltinSourceID
+	if cp.ItemID != "" {
+		next.LastItemID = cp.ItemID
+	}
+	if cp.ChapterTitle != "" {
+		next.LastTitle = cp.ChapterTitle
+	}
+	if cp.ChapterOrder > 0 {
+		next.LastOrder = cp.ChapterOrder
+	}
+	next.ParagraphIndex = max(0, cp.ParagraphIndex)
+	next.ScrollOffset = clampProgressRate(cp.ProgressRate)
+	readAt := now
+	if cp.UpdatedAt.After(readAt) {
+		readAt = cp.UpdatedAt.UTC()
+	}
+	next.LastReadAt = readAt
+	next.LocalReadAt = readAt
+	next.UpdatedAt = now
+	cpCopy := cp
+	next.CloudProgress = &cpCopy
+
+	s.items[key] = next
+	if err := s.saveLocked(); err != nil {
+		if exists {
+			s.items[key] = existing
+		} else {
+			delete(s.items, key)
+		}
+		return ShelfItem{}, err
+	}
+	return cloneShelfItem(next), nil
 }
 
 // SetProgress updates a book's reading position and recent-read timestamp.
@@ -428,9 +632,19 @@ func (s *Store) SetProgress(item ShelfItem) (ShelfItem, error) {
 	} else {
 		merged.LastReadAt = item.LastReadAt.UTC()
 	}
+	if !item.LocalReadAt.IsZero() {
+		merged.LocalReadAt = item.LocalReadAt.UTC()
+	} else {
+		merged.LocalReadAt = merged.LastReadAt
+	}
+	if item.CloudProgress != nil {
+		merged.CloudProgress = cloneCloudProgress(item.CloudProgress)
+	} else if exists {
+		merged.CloudProgress = cloneCloudProgress(existing.CloudProgress)
+	}
 	merged.UpdatedAt = now
 
-	s.items[key] = merged
+	s.items[key] = cloneShelfItem(merged)
 	if err := s.saveLocked(); err != nil {
 		if exists {
 			s.items[key] = existing
@@ -439,11 +653,11 @@ func (s *Store) SetProgress(item ShelfItem) (ShelfItem, error) {
 		}
 		return ShelfItem{}, err
 	}
-	return merged, nil
+	return cloneShelfItem(merged), nil
 }
 
 func mergeShelfMetadata(base, patch ShelfItem) ShelfItem {
-	out := base
+	out := cloneShelfItem(base)
 	if patch.Title != "" {
 		out.Title = patch.Title
 	}
@@ -471,6 +685,12 @@ func mergeShelfMetadata(base, patch ShelfItem) ShelfItem {
 	if !patch.LastReadAt.IsZero() && patch.LastReadAt.After(out.LastReadAt) {
 		out.LastReadAt = patch.LastReadAt
 	}
+	if !patch.LocalReadAt.IsZero() && patch.LocalReadAt.After(out.LocalReadAt) {
+		out.LocalReadAt = patch.LocalReadAt
+	}
+	if patch.CloudProgress != nil {
+		out.CloudProgress = cloneCloudProgress(patch.CloudProgress)
+	}
 	if !patch.AddedAt.IsZero() && (out.AddedAt.IsZero() || patch.AddedAt.Before(out.AddedAt)) {
 		out.AddedAt = patch.AddedAt
 	}
@@ -482,7 +702,10 @@ func (s *Store) GetShelfItem(sourceID, bookID string) (ShelfItem, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	it, ok := s.items[shelfBookKey(sourceID, bookID)]
-	return it, ok
+	if !ok {
+		return ShelfItem{}, false
+	}
+	return cloneShelfItem(it), true
 }
 
 // ListShelf returns all books currently on the bookshelf, newest updated first.
@@ -492,7 +715,7 @@ func (s *Store) ListShelf() []ShelfItem {
 	out := make([]ShelfItem, 0, len(s.items))
 	for _, it := range s.items {
 		if it.InShelf {
-			out = append(out, it)
+			out = append(out, cloneShelfItem(it))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -514,7 +737,7 @@ func (s *Store) ListRecent(limit int) []ShelfItem {
 	out := make([]ShelfItem, 0, len(s.items))
 	for _, it := range s.items {
 		if !it.LastReadAt.IsZero() {
-			out = append(out, it)
+			out = append(out, cloneShelfItem(it))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -719,6 +942,9 @@ func latestShelfTime(it ShelfItem) time.Time {
 	best := it.UpdatedAt
 	if it.LastReadAt.After(best) {
 		best = it.LastReadAt
+	}
+	if it.LocalReadAt.After(best) {
+		best = it.LocalReadAt
 	}
 	if it.AddedAt.After(best) {
 		best = it.AddedAt
