@@ -23,8 +23,7 @@ import (
 // the way they see the desktop's own.
 
 const (
-	mobFQDirPage = 80   // 目录 rows a page shows
-	mobFQReadDef = 18.0 // the reader's first font size, DIP
+	mobFQDirPage = 80 // 目录 rows a page shows
 )
 
 var (
@@ -64,8 +63,9 @@ type mobFQReadPage struct {
 	itemID              string
 	content             *fq.ChapterContent
 	loading, err        string
-	font                float32
 	dirOpen             bool
+	typesetOpen         bool // the 排版 sheet: size, line height, paper, indent
+	indentOff           bool // the typography's no-indent option, session-local
 	dirFrom             int
 	scroll              ui.ScrollState
 	dirSC               ui.ScrollState // the sheet's chapter list: swipes here, buttons stay put
@@ -591,7 +591,6 @@ func (a *app) mobileFQRead(sourceID, bookID, itemID, title, cover string) {
 		bookID:   bookID,
 		title:    strings.TrimSpace(title),
 		covr:     strings.TrimSpace(cover),
-		font:     mobFQReadDef,
 	}
 	mobFQRead = r
 	a.mobileFQLoadChapters(r)
@@ -826,10 +825,33 @@ func (r *mobFQReadPage) currentParagraphIndex() int {
 // words and opens the 目录.
 func (a *app) mobileFQReadView(c *ui.Context) {
 	r := mobFQRead
-	paper := ui.RGBA(0xF7, 0xF5, 0xF0, 1)
-	ink := ui.RGBA(0x30, 0x30, 0x30, 1)
-	dim := ui.RGBA(0x8A, 0x86, 0x7E, 1)
-	line := ui.RGBA(0, 0, 0, 0.08)
+	// The reader's colors follow the paper theme the desktop keeps: 跟随
+	// stands on the phone's own paper, the other four are the desktop's
+	// swatches verbatim, so a theme picked at the desk reads the same here.
+	base := palette{
+		bg:       ui.RGBA(0xF7, 0xF5, 0xF0, 1),
+		raised:   ui.RGBA(0xF2, 0xEF, 0xE9, 1),
+		popover:  ui.RGBA(0xFC, 0xFB, 0xF8, 1),
+		text:     ui.RGBA(0x30, 0x30, 0x30, 1),
+		strong:   ui.RGBA(0x16, 0x14, 0x12, 1),
+		muted:    ui.RGBA(0x8A, 0x86, 0x7E, 1),
+		faint:    ui.RGBA(0x96, 0x8F, 0x86, 1),
+		hairline: ui.RGBA(0, 0, 0, 0.08),
+	}
+	rp := fqReaderPaletteFor(a.fqPaperThemeValue(), base)
+	paper, ink, dim, line := rp.bg, rp.text, rp.muted, rp.hairline
+	// The typography the desktop reader keeps: its size and line height, so
+	// a book set up on the desk reads the same on the bus.
+	fontSize := mobS(float32(a.fqFontSizeValue()))
+	lineH := a.fqLineHeightFloat()
+	// The listen session's clock: errors surface, a chapter's end walks on,
+	// and the running voice asks for its next frame -- the xm view's loop.
+	if mobFQL.on {
+		a.mobileFQListenTick()
+		if mobileFQListenPlaying() || mobFQL.loading {
+			c.After(250 * time.Millisecond)
+		}
+	}
 	ui.Column(c.Key("mob-fq-read")).Width(mob.w).Grow(1).Background(paper).Children(func() {
 		// A pending restore applies once the scroll has laid out: the saved
 		// ratio first, the measured paragraph's Y when the frame has one, and
@@ -904,14 +926,23 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 				ui.Text(c, title).FontSize(mobS(13)).FontWeight(600).TextColor(ink).MaxLines(1)
 			})
 		})
-		// The page's middle: the chapter's paragraphs, or the 目录 when it is
-		// open -- the sheet takes the body's slot rather than stacking under
-		// the bar, so one back-ish tap (关闭) returns to the page.
-		if r.dirOpen {
+		// The page's middle: the chapter's paragraphs, or the 目录 / 排版 /
+		// 听书 sheet when one is open -- the sheets take the body's slot
+		// rather than stacking under the bar, so one back-ish tap returns.
+		switch {
+		case mobFQL.on && mobFQL.open:
+			ui.Box(c.Key("mob-fq-listen-slot")).Width(mob.w).Grow(1).Children(func() {
+				a.mobileFQListenView(c, ink, dim)
+			})
+		case r.dirOpen:
 			ui.Box(c.Key("mob-fq-dir-slot")).Width(mob.w).Grow(1).Children(func() {
 				a.mobileFQDirSheet(c, r, ink, dim)
 			})
-		} else {
+		case r.typesetOpen:
+			ui.Box(c.Key("mob-fq-typeset-slot")).Width(mob.w).Grow(1).Children(func() {
+				a.mobileFQTypesetSheet(c, r, rp, ink, dim)
+			})
+		default:
 			sc := ui.Scroll(c.Key("mob-fq-read-body")).Width(mob.w).Grow(1).TrackScroll(&r.scroll).
 				Padding(mobS(8), mobS(22), mobS(30), mobS(22)).Gap(mobS(14))
 			var scrollTop float32
@@ -952,8 +983,14 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 						if strings.TrimSpace(p) == "" {
 							continue
 						}
-						t := ui.Text(c.Key("mob-fq-p-"+strconv.Itoa(i)), p).FontSize(mobS(r.font)).
-							TextColor(ink)
+						body := p
+						// The desktop reader's CJK indent: paragraphs open with
+						// two ideographic spaces unless the sheet turns it off.
+						if !r.indentOff && fqNeedsIndent(p) {
+							body = "　　" + p
+						}
+						t := ui.Text(c.Key("mob-fq-p-"+strconv.Itoa(i)), body).FontSize(fontSize).
+							LineHeight(lineH).TextColor(ink)
 						if hasTop {
 							if pb := t.Bounds(); pb.H > 0 {
 								r.paraY[i] = pb.Y - scrollTop + r.prevScrollY
@@ -982,6 +1019,7 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 					// before any swipe.
 					if !r.dirOpen {
 						r.dirOpen = true
+						r.typesetOpen = false
 						r.dirFrom = (r.cur / mobFQDirPage) * mobFQDirPage
 						r.dirSC.Y = 0
 					} else {
@@ -991,19 +1029,35 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 				}).Children(func() {
 				ui.Text(c, "目录").FontSize(mobS(13)).TextColor(ink)
 			})
-			ui.Row(c).Height(mobS(44)).Width(mobS(40)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
-				OnClick(func() { r.font = max(14, r.font-1); a.redraw() }).Children(func() {
-				ui.Text(c, "A-").FontSize(mobS(13)).TextColor(ink)
+			// The 排版 mark: the desktop typography's sheet -- size, line
+			// height, paper theme, indent -- over the page.
+			ui.Row(c).Height(mobS(44)).Width(mobS(46)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+				OnClick(func() {
+					r.typesetOpen = !r.typesetOpen
+					if r.typesetOpen {
+						r.dirOpen = false
+					}
+					a.redraw()
+				}).Children(func() {
+				ui.Text(c, "排版").FontSize(mobS(13)).TextColor(onOff(r.typesetOpen, ui.Hex("#C8554A"), ink))
 			})
-			ui.Row(c).Height(mobS(44)).Width(mobS(40)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
-				OnClick(func() { r.font = min(26, r.font+1); a.redraw() }).Children(func() {
-				ui.Text(c, "A+").FontSize(mobS(13)).TextColor(ink)
+			// The 听书 mark: the chapter the reader sits on starts speaking.
+			ui.Row(c).Height(mobS(44)).Width(mobS(46)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+				OnClick(func() { a.mobileFQListenStart() }).Children(func() {
+				ui.Row(c).Gap(mobS(3)).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, xmIconHeadphones).Size(mobS(12), mobS(12)).
+						TextColor(onOff(mobFQL.on, ui.Hex("#C8554A"), ink))
+					ui.Text(c, "听书").FontSize(mobS(13)).
+						TextColor(onOff(mobFQL.on, ui.Hex("#C8554A"), ink))
+				})
 			})
 			ui.Row(c).Height(mobS(44)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
 				OnClick(func() { a.mobileFQStep(1) }).Children(func() {
 				ui.Text(c, "下一章").FontSize(mobS(13)).TextColor(onOff(r.cur < len(r.chapters)-1, ink, dim))
 			})
 		})
+		// The voice's strip: the chapter on it, and its run mark.
+		a.mobileFQListenMiniBar(c, ink, dim)
 	})
 }
 
@@ -1092,4 +1146,105 @@ func fqWordCount(n int64) string {
 	default:
 		return strconv.FormatInt(n, 10) + " 字"
 	}
+}
+
+// mobileFQTypesetSheet is the reader's 排版 sheet, the desktop typography
+// popover's phone shape: the size stepper, the line-height slider, the five
+// paper swatches and the indent toggle. Every change writes the desktop's
+// own settings fields and saves them, so desk and phone read the same book
+// dressed alike.
+func (a *app) mobileFQTypesetSheet(c *ui.Context, r *mobFQReadPage, rp fqReaderPalette, ink, dim ui.Color) {
+	size := a.fqFontSizeValue()
+	linePct := a.fqLineHeightPctValue()
+	theme := a.fqPaperThemeValue()
+	ui.Column(c.Key("mob-fq-typeset")).Width(mob.w).Grow(1).Padding(mobS(12), mobS(18), mobS(16), mobS(18)).
+		Gap(mobS(16)).Background(rp.bg).Children(func() {
+		ui.Row(c.Key("mob-fq-ts-head")).Width(mob.w - mobS(36)).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "排版").FontSize(mobS(15)).FontWeight(700).TextColor(ink)
+			ui.Spacer(c)
+			ui.Row(c.Key("mob-fq-ts-close")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(15)).
+				AlignItems(ui.Center).Background(rp.hairline).OnClick(func() {
+				r.typesetOpen = false
+				a.redraw()
+			}).Children(func() {
+				ui.Text(c, "关闭").FontSize(mobS(12.5)).TextColor(dim)
+			})
+		})
+		// The size stepper, the desktop's own bounds.
+		ui.Row(c.Key("mob-fq-ts-size")).Width(mob.w - mobS(36)).Gap(mobS(10)).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "字号").FontSize(mobS(13)).TextColor(ink).Grow(1)
+			ui.Row(c.Key("mob-fq-ts-minus")).Size(mobS(34), mobS(34)).Radius(mobS(17)).AlignItems(ui.Center).
+				Justify(ui.Center).Background(rp.hairline).OnClick(func() {
+				a.fqFontSize = clampFQFontSize(size - fqFontStep)
+				a.saveSettings()
+				a.redraw()
+			}).Children(func() {
+				ui.Text(c, "A-").FontSize(mobS(13)).TextColor(ink)
+			})
+			ui.Text(c, strconv.Itoa(size)).FontSize(mobS(14)).FontWeight(600).TextColor(ink).Width(mobS(30)).
+				TextAlign(ui.Center)
+			ui.Row(c.Key("mob-fq-ts-plus")).Size(mobS(34), mobS(34)).Radius(mobS(17)).AlignItems(ui.Center).
+				Justify(ui.Center).Background(rp.hairline).OnClick(func() {
+				a.fqFontSize = clampFQFontSize(size + fqFontStep)
+				a.saveSettings()
+				a.redraw()
+			}).Children(func() {
+				ui.Text(c, "A+").FontSize(mobS(13)).TextColor(ink)
+			})
+		})
+		// The line-height slider, the desktop's 1.30..2.40 range.
+		ui.Column(c.Key("mob-fq-ts-line")).Width(mob.w - mobS(36)).Gap(mobS(6)).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "行距").FontSize(mobS(13)).TextColor(ink).Grow(1)
+				ui.Text(c, fmt.Sprintf("%.2f", float64(linePct)/100)).FontSize(mobS(12.5)).TextColor(dim)
+			})
+			v := float64(linePct)
+			if ui.Slider(c.Key("mob-fq-ts-line-bar"), &v, fqMinLineHeightPct, fqMaxLineHeightPct).
+				Step(5).FillWidth().Label("阅读行距").Changed() {
+				a.fqLineHeightPct = clampFQLineHeightPct(int(math.Round(v)))
+				a.saveSettings()
+				a.redraw()
+			}
+		})
+		// The paper swatches, the desktop's five.
+		ui.Column(c.Key("mob-fq-ts-paper")).Width(mob.w - mobS(36)).Gap(mobS(8)).Children(func() {
+			ui.Text(c, "纸张主题").FontSize(mobS(13)).TextColor(ink)
+			ui.Row(c).Gap(mobS(10)).Children(func() {
+				for _, sw := range fqReaderThemeSwatches {
+					sw := sw
+					on := normalizeFQPaperTheme(theme) == sw.value
+					ui.Column(c.Key("mob-fq-ts-sw-" + sw.value)).Width(mobS(52)).Gap(mobS(4)).AlignItems(ui.Center).
+						OnClick(func() {
+							a.fqPaperTheme = sw.value
+							a.saveSettings()
+							a.redraw()
+						}).Children(func() {
+						ui.Box(c).Size(mobS(44), mobS(30)).Radius(mobS(8)).
+							Background(sw.swatch).Border(1, onOff(on, ui.Hex("#C8554A"), ui.Color{})).Children(func() {
+							ui.Text(c, "字").FontSize(mobS(11)).TextColor(sw.ink)
+						})
+						ui.Text(c, sw.label).FontSize(mobS(10.5)).
+							TextColor(onOff(on, ui.Hex("#C8554A"), dim))
+					})
+				}
+			})
+		})
+		// The indent toggle, the desktop's own paragraph habit.
+		ui.Row(c.Key("mob-fq-ts-indent")).Width(mob.w - mobS(36)).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Gap(mobS(1)).Children(func() {
+				ui.Text(c, "段落缩进").FontSize(mobS(13)).TextColor(ink)
+				ui.Text(c, "中文段落开头空两格").FontSize(mobS(11)).TextColor(dim)
+			})
+			on := !r.indentOff
+			ui.Box(c.Key("mob-fq-ts-indent-sw")).Size(mobS(44), mobS(24)).Radius(mobS(12)).
+				Background(onOff(on, ui.Hex("#C8554A"), rp.hairline)).OnClick(func() {
+				r.indentOff = !r.indentOff
+				a.redraw()
+			}).Children(func() {
+				ui.Row(c.Key("mob-fq-ts-indent-knob")).Size(mobS(18), mobS(18)).Radius(mobS(9)).
+					Absolute().Top(mobS(3)).Left(onOff(on, mobS(23), mobS(3))).
+					Background(ui.RGBA(255, 255, 255, 0.95))
+			})
+		})
+	})
 }

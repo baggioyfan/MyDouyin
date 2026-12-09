@@ -139,10 +139,9 @@ func TestMobileFQReadViewPinsTheReader(t *testing.T) {
 			BookName:   "夜的命名术",
 			Paragraphs: []string{"夜色落下来。", "他抬起手。"},
 		},
-		font: mobFQReadDef,
 	}
 	tt := fqDraw(a, func(c *ui.Context) { a.mobileFQReadView(c) }, 414, 800)
-	for _, want := range []string{"夜的命名术", "第二章", "夜色落下来。", "他抬起手。", "上一章", "下一章", "目录", "A+", "A-"} {
+	for _, want := range []string{"夜的命名术", "第二章", "夜色落下来。", "他抬起手。", "上一章", "下一章", "目录", "排版", "听书"} {
 		if !mobileTextHas(tt, want) {
 			t.Fatalf("reader is missing %q: %v", want, tt.Texts())
 		}
@@ -276,7 +275,7 @@ func TestMobileFQReaderRestoresPendingOnFrame(t *testing.T) {
 	})
 	r := &mobFQReadPage{
 		sourceID: fq.BuiltinSourceID, bookID: "b1", itemID: "c1",
-		title: "书名", font: mobFQReadDef,
+		title:   "书名",
 		content: &fq.ChapterContent{ItemID: "c1", Title: "第一章", Order: 1, Paragraphs: mobFQTestParas(30)},
 	}
 	mobFQRead = r
