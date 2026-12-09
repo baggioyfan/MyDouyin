@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/audio"
-	"github.com/egoist/mygo/ui/video"
 )
 
 // mp4Sound tracks this decoder's errors. The audio mixer's Err is for the
@@ -116,7 +115,7 @@ func openProxiedVideo(ctx context.Context, original string, release func(), vod 
 		// native: the same playlist, its segments served whole once the
 		// split sound fails (restoreNative, #259)
 		l.split = &splitAudio{split: route.split, base: base + "audio.ts", native: original}
-		video.OnUnseen(vp, func() { l.onVideoUnseen(vp) })
+		// // fork mygo (12-05) lacks 0.2.99's video.OnUnseen; restore when the fork carries it (see go.mod note)
 	}
 	return l, nil
 }
@@ -147,7 +146,7 @@ func openMP4Split(original, base string, release func(), opts StreamOptions, s *
 	l.split = &splitAudio{mp4: d, p: audio.NewPlayer(d), native: original}
 	l.split.p.SetPreservesPitch(true)
 	l.split.attachEnd(l)
-	video.OnUnseen(vp, func() { l.onVideoUnseen(vp) })
+	// // fork mygo (12-05) lacks 0.2.99's video.OnUnseen; restore when the fork carries it (see go.mod note)
 	vp.SetVolume(l.volumeLocked()) // l is not shared yet
 	return l
 }

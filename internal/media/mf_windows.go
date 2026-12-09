@@ -365,7 +365,7 @@ func (l *Live) Sync() {
 	if l.restoreNative(vp, err) {
 		return // the next frame syncs the player it opened
 	}
-	unseen := video.Unseen(vp)
+	unseen := false // // fork mygo (12-05) lacks 0.2.99's video.Unseen; restore when the fork carries it (see go.mod note)
 	ready := pending && (vp.Ready() || vp.Duration() > 0)
 	var (
 		pos         time.Duration
@@ -803,7 +803,7 @@ func (l *Live) UntilEnd() time.Duration {
 	return max(0, dur-pos)
 }
 
-func mfDirectProxyCalls() uint64 { return video.DirectProxyCalls() }
+func mfDirectProxyCalls() uint64 { return 0 } // // fork mygo (12-05) lacks 0.2.99's video.DirectProxyCalls; restore when the fork carries it (see go.mod note)
 
 func (l *Live) UsePixels() error { return nil }
 
