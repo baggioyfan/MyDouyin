@@ -393,6 +393,13 @@ func binaryLE32(b []byte) uint32 {
 }
 
 func (c *appClient) get(ctx context.Context, path string, extraPairs [][2]string) (json.RawMessage, error) {
+	return c.getOrigin(ctx, c.apiOrigin, path, extraPairs)
+}
+
+// getOrigin is get against another signed bookapi host. The audio endpoints
+// answer on the sinfonlineb origin while the text reader lives on
+// sinfonlinea; the signing family and device pairs are identical.
+func (c *appClient) getOrigin(ctx context.Context, origin, path string, extraPairs [][2]string) (json.RawMessage, error) {
 	p, err := c.ensureGuest(ctx)
 	if err != nil {
 		return nil, err
@@ -400,7 +407,7 @@ func (c *appClient) get(ctx context.Context, path string, extraPairs [][2]string
 	ticket := c.now().UnixMilli()
 	pairs := append(c.deviceQueryPairs(p), extraPairs...)
 	signed := fqsign.SignGET(pairs, ticket, p.DeviceID, appVersionName, nil)
-	endpoint := c.apiOrigin + path + "?" + signed.Query
+	endpoint := origin + path + "?" + signed.Query
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
