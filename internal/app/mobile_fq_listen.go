@@ -25,7 +25,7 @@ import (
 )
 
 // fqListenSpeedPresets is the player's speed row, the xm player's shape.
-var fqListenSpeedPresets = []float64{0.75, 1.0, 1.25, 1.5, 2.0}
+var fqListenSpeedPresets = []float64{0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0}
 
 // mobFQL is the one listen session; the reader's player page covers it.
 var mobFQL struct {
