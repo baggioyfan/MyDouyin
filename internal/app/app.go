@@ -89,6 +89,9 @@ type slot struct {
 	descTrans       string
 	descShowTrans   bool
 	descTranslating bool
+	descOpen        bool
+	descScroll      ui.ScrollState
+	descMeasured    string
 }
 
 // players are what plays a video once it is opened: vp shows it, ap plays
@@ -334,6 +337,7 @@ type app struct {
 	slide               *slide    // the step to the video shown, sliding in over the last, or nil
 	slides              int       // steps so far, each slide's own
 	swipeAt             time.Time // the last trackpad scroll of the swipe on the stage
+	descScrollHit       bool      // current wheel event hit an unfolded caption scroll box (#424)
 	picturePress        picturePress
 	pictureTap          pictureTap
 	spaceTap            spaceTap
@@ -4061,6 +4065,10 @@ func (a *app) moveVideo(p *page, i, d int, now time.Time) {
 		prev = p.sheetAway
 	}
 	p.sheetAway = nil
+	if p.idx < len(p.list) {
+		p.list[p.idx].descOpen = false
+		p.list[p.idx].descScroll = ui.ScrollState{}
+	}
 	if p.idx < len(p.list) && i < len(p.list) {
 		a.slides++
 		a.slide = &slide{n: a.slides, from: p.list[p.idx].v.Poster, to: p.list[i], dir: d}
