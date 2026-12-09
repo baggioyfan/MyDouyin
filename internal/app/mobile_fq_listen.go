@@ -14,7 +14,7 @@ package app
 
 import (
 	"context"
-	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -24,8 +24,12 @@ import (
 	"douyin/internal/media"
 )
 
-// fqListenSpeedPresets is the player's speed row, the xm player's shape.
-var fqListenSpeedPresets = []float64{0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0}
+// fqListenSpeedMin/Max bound the player's linear speed slider; the mygo
+// engine stretches time without shifting pitch, so any step reads fine.
+const (
+	fqListenSpeedMin = 0.75
+	fqListenSpeedMax = 4.0
+)
 
 // mobFQL is the one listen session; the reader's player page covers it.
 var mobFQL struct {
@@ -405,17 +409,18 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 					TextColor(onOff(nextOn, ink, dim))
 			})
 		})
-		ui.Row(c.Key("mob-fq-listen-speeds")).Width(mob.w - mobS(32)).Gap(mobS(8)).Children(func() {
-			for _, rate := range fqListenSpeedPresets {
-				r := rate
-				on := mobFQL.speed == r
-				ui.Box(c.Key(fmt.Sprintf("mob-fq-lspd-%.2f", r))).Grow(1).Height(mobS(32)).Radius(mobS(16)).
-					AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
-					a.mobileFQListenSetSpeed(r)
-				}).Background(onOff(on, ui.Hex("#C8554A").Alpha(0.15), line)).Children(func() {
-					ui.Text(c, xmFormatSpeed(r)).FontSize(mobS(12)).FontWeight(onOff(on, 700, 500)).
-						TextColor(onOff(on, ui.Hex("#C8554A"), ink)).SingleLine()
-				})
+		// The speed line: a linear slider, not fixed steps, so the rate
+		// lands wherever the ear wants it between 0.75x and 4x.
+		ui.Column(c.Key("mob-fq-listen-speed")).Width(mob.w - mobS(32)).Gap(mobS(4)).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "倍速").FontSize(mobS(13)).TextColor(dim).Grow(1)
+				ui.Text(c, xmFormatSpeed(mobFQL.speed)).FontSize(mobS(13)).FontWeight(700).
+					TextColor(ui.Hex("#C8554A")).SingleLine()
+			})
+			v := mobFQL.speed
+			if ui.Slider(c.Key("mob-fq-listen-speed-bar"), &v, fqListenSpeedMin, fqListenSpeedMax).
+				Step(0.05).FillWidth().Label("听书倍速").Changed() {
+				a.mobileFQListenSetSpeed(math.Round(v*20) / 20)
 			}
 		})
 	})
