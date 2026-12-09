@@ -8,6 +8,8 @@ github.com/baggioyfan/mygo v0.11.2-0.20261204140057-730c47ade7b3 h1:8ikdUfIS6niL
 github.com/baggioyfan/mygo v0.11.2-0.20261204140057-730c47ade7b3/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
 github.com/baggioyfan/mygo v0.11.2-0.20261205052657-55d0e8671242 h1:qx2pAESebsQdRHGv30VSoQfGQbNq7E2IgHwVSLysuK4=
 github.com/baggioyfan/mygo v0.11.2-0.20261205052657-55d0e8671242/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
+github.com/baggioyfan/mygo v0.11.2-0.20261209103746-ec153d6832d0 h1:aA1VGDKx9YR2RoFQtBegHp1UkEh9VdDKnpFZDUAo1ao=
+github.com/baggioyfan/mygo v0.11.2-0.20261209103746-ec153d6832d0/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
 github.com/cloudflare/circl v1.6.2 h1:hL7VBpHHKzrV5WTfHCaBsgx/HGbBYlgrwvNXEVDYYsQ=
 github.com/cloudflare/circl v1.6.2/go.mod h1:2eXP6Qfat4O/Yhh8BznvKnJ+uzEoTQ6jVKJRn81BiS4=
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
