@@ -201,6 +201,14 @@ func (r *httpRangeReader) probeSize() error {
 
 // OpenAudio plays a sound-only stream on a phone: the bytes stream in over
 // Range reads, mygo/audio decodes them, and AudioTrack plays the PCM.
+// OpenMusic is a 图文 post's scored slideshow. The desktop trims a segment
+// out of the file; a phone keeps to the whole-stream player below and gives
+// the slideshow nothing -- the same silent answer the stub made before the
+// real AudioTrack backend existed.
+func OpenMusic(context.Context, string, StreamOptions, time.Duration, time.Duration) (*Music, error) {
+	return nil, ErrNoSystemPlayer
+}
+
 func OpenAudio(ctx context.Context, source string, opts StreamOptions) (*Music, error) {
 	if source == "" {
 		return nil, errors.New("media: empty music address")

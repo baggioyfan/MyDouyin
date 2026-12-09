@@ -88,6 +88,11 @@ func (l *Live) Next() (ui.VideoFrame, error)   { return ui.VideoFrame{}, ErrNoSy
 func (l *Live) Snapshot() (*image.RGBA, error) { return nil, ErrNoSystemPlayer }
 func (l *Live) Close() error                   { return nil }
 
+// MKVSubtitleAt answers no: the stub player never decodes an MKV's embedded
+// tracks, so tv_player's provider finds no text. The real players take the
+// method from mkv_live.go.
+func (l *Live) MKVSubtitleAt(uint64, time.Duration) string { return "" }
+
 // Loudness levelling (issue #21) is driven by the desktop engine that plays the
 // sound. On a phone the URL goes to MediaPlayer, which mixes its own audio, so
 // there is nothing here to level -- the calls are taken and ignored.
