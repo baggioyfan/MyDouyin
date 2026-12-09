@@ -165,6 +165,11 @@ func (a *app) mobileAuthOf(mode appMode) mobileAuth {
 			name: "网盘",
 			note: "网盘登录要在桌面端的设置里添加",
 		}
+	case modeLive:
+		return mobileAuth{
+			name: "直播",
+			note: "匿名就能看；虎牙、斗鱼的登录要扫二维码，去桌面端的聚合直播里做，登录后清晰度更高",
+		}
 	}
 	return mobileAuth{name: "账号"}
 }

@@ -125,6 +125,11 @@ var mobileSources = []struct {
 		{"mall", iconCompass, "书城"},
 		{"me", iconUser, "我的"},
 	}},
+	{modeLive, "直播", []mobileRoot{
+		{"discover", iconCompass, "发现"},
+		{"follow", iconFollow, "关注"},
+		{"me", iconUser, "我的"},
+	}},
 }
 
 // The frame's fixed measures in DIPs: the source row, the bottom bar, and the
@@ -569,6 +574,8 @@ func (a *app) mobileBody(c *ui.Context) {
 			a.mobileTVRoot(c, root.key)
 		case modeFanqie:
 			a.mobileFQRoot(c, root.key)
+		case modeLive:
+			a.mobileLIVERoot(c, root.key)
 		default:
 			a.mobilePlaceholder(c, src.label+" · "+root.label, "待接 "+src.mode.String()+"/"+root.key)
 		}

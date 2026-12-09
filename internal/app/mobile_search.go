@@ -174,6 +174,19 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 	mode := mobSearch.mode
 	return func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
 		switch mode {
+		case modeLive:
+			l := a.ensureLive()
+			if l == nil || l.hub == nil {
+				return nil, "", false, fmt.Errorf("直播还没就绪")
+			}
+			// The rooms answer in one page: a search across four platforms has
+			// no cursor, and a re-run is what refreshes it.
+			res, err := l.hub.Search(ctx, q, "")
+			if err != nil && len(res) == 0 {
+				return nil, "", false, err
+			}
+			return a.mobileLIVEItems(res), "", false, nil
+
 		case modeDouyin:
 			if a.c == nil {
 				return nil, "", false, fmt.Errorf("抖音客户端未就绪")
@@ -280,7 +293,7 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 // at once, which mobileTVSearchStart does.
 func mobileSearchable(mode appMode) bool {
 	switch mode {
-	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren, modeTVBox, modeFanqie:
+	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren, modeTVBox, modeFanqie, modeLive:
 		return true
 	}
 	return false
