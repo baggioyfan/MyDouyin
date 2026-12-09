@@ -85,18 +85,20 @@ private class AndroidSpeaker : Speaker {
             current = done
             val chunks = chunk(text)
             val run = {
-                val t = tts ?: return@synchronized
-                t.setSpeechRate(rate.toFloat())
-                if (chunks.isEmpty()) {
-                    current = null
-                    done(false, "")
-                } else {
-                    for ((i, c) in chunks.withIndex()) {
-                        val id = if (i == chunks.size - 1) LAST else i.toString()
-                        if (t.speak(c, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) {
-                            current = null
-                            done(true, "朗读没能开始")
-                            return@synchronized
+                val t = tts
+                if (t != null) {
+                    t.setSpeechRate(rate.toFloat())
+                    if (chunks.isEmpty()) {
+                        current = null
+                        done(false, "")
+                    } else {
+                        for ((i, c) in chunks.withIndex()) {
+                            val id = if (i == chunks.size - 1) LAST else i.toString()
+                            if (t.speak(c, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) {
+                                current = null
+                                done(true, "朗读没能开始")
+                                break
+                            }
                         }
                     }
                 }
