@@ -174,6 +174,9 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 	mode := mobSearch.mode
 	return func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
 		switch mode {
+		case modeXimalaya:
+			return a.mobileXmSearchInGlobal(ctx, q)
+
 		case modeLive:
 			l := a.ensureLive()
 			if l == nil || l.hub == nil {
@@ -293,7 +296,7 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 // at once, which mobileTVSearchStart does.
 func mobileSearchable(mode appMode) bool {
 	switch mode {
-	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren, modeTVBox, modeFanqie, modeLive:
+	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren, modeTVBox, modeFanqie, modeLive, modeXimalaya:
 		return true
 	}
 	return false

@@ -130,6 +130,11 @@ var mobileSources = []struct {
 		{"follow", iconFollow, "关注"},
 		{"me", iconUser, "我的"},
 	}},
+	{modeXimalaya, "喜马拉雅", []mobileRoot{
+		{"home", iconCompass, "首页"},
+		{"discover", iconGrid, "发现"},
+		{"mine", iconUser, "我的"},
+	}},
 }
 
 // The frame's fixed measures in DIPs: the source row, the bottom bar, and the
@@ -434,6 +439,13 @@ func (a *app) mobilePop(c *ui.Context) {
 		mobPlay.mu.Unlock()
 	case mobPlay.open:
 		a.mobilePlayClose()
+	case a.mode == modeXimalaya && a.xm != nil && mobXm.playerOpen:
+		// The player stands over the roots: back puts it away before the
+		// page under it moves.
+		mobXm.playerOpen = false
+	case a.mode == modeXimalaya && a.xm != nil && a.xmPop():
+		// A search or an album page sits on the desktop's own stack; xmPop
+		// takes the top off and loads what is under it.
 	case mobFQRead != nil:
 		// The reader closes over the book page: the spot it read -- paragraph
 		// and scroll ratio -- lands in the shelf first, where the desktop's
@@ -576,6 +588,8 @@ func (a *app) mobileBody(c *ui.Context) {
 			a.mobileFQRoot(c, root.key)
 		case modeLive:
 			a.mobileLIVERoot(c, root.key)
+		case modeXimalaya:
+			a.mobileXmRoot(c, root.key)
 		default:
 			a.mobilePlaceholder(c, src.label+" · "+root.label, "待接 "+src.mode.String()+"/"+root.key)
 		}

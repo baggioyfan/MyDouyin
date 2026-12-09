@@ -146,6 +146,8 @@ func mobileHistorySource(src hub.Source) string {
 		return "TVBox"
 	case hub.Fanqie:
 		return "番茄"
+	case hub.Ximalaya:
+		return "喜马拉雅"
 	}
 	return "抖音"
 }
@@ -221,6 +223,14 @@ func (a *app) mobileHistoryTap(it hub.Item) func() {
 				a.switchMode(modeFanqie)
 			}
 			a.mobileFQOpenBookPage(sourceID, bookID, it.Title, it.Cover)
+		}
+	case hub.Ximalaya:
+		return func() {
+			if a.mode != modeXimalaya {
+				a.switchMode(modeXimalaya)
+			}
+			a.xmHubOpen(it)
+			a.redraw()
 		}
 	case hub.TVBox:
 		return func() {

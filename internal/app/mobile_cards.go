@@ -639,6 +639,10 @@ func (a *app) mobileImages() *images {
 		if a.fq != nil {
 			return a.fq.img
 		}
+	case modeXimalaya:
+		if x := a.ensureXM(); x != nil {
+			return x.img
+		}
 	}
 	return a.img
 }

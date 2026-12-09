@@ -170,6 +170,29 @@ func (a *app) mobileAuthOf(mode appMode) mobileAuth {
 			name: "直播",
 			note: "匿名就能看；虎牙、斗鱼的登录要扫二维码，去桌面端的聚合直播里做，登录后清晰度更高",
 		}
+	case modeXimalaya:
+		au := mobileAuth{
+			open:  a.xmOpenLogin,
+			close: a.xmCloseLogin,
+			name:  "喜马拉雅",
+			note:  "登录后收听历史和订阅跟着账号走，免费内容不登录也能听",
+		}
+		if x := a.xm; x != nil && x.svc != nil {
+			au.signedIn = x.svc.LoggedIn()
+			if au.signedIn {
+				sess := x.svc.CurrentSession()
+				au.name = "喜马拉雅"
+				au.detail = firstNonEmptyStr(sess.Nickname, "已登录")
+				au.avatar = sess.AvatarURL
+				if sess.IsVIP {
+					au.detail += " · VIP"
+				}
+			}
+			if x.auth.open {
+				au.qr, au.status = x.auth.qrBmp, firstNonEmptyStr(x.auth.qrMsg, x.auth.qrErr, "等待扫码…")
+			}
+		}
+		return au
 	}
 	return mobileAuth{name: "账号"}
 }
@@ -262,6 +285,8 @@ func (a *app) mobileLoginOn() bool {
 		return a.bili != nil && a.bili.loginOpen
 	case modeRenren:
 		return a.rr != nil && a.rr.loginOpen
+	case modeXimalaya:
+		return a.xm != nil && a.xm.auth.open
 	}
 	return false
 }
