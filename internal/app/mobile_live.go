@@ -23,9 +23,9 @@ import (
 // a follow page, and a room that plays through the same player every other
 // phone source uses.
 //
-// Rooms are anonymous: huya and douyu let a stranger watch, and the cookie
-// logins that lift their quality caps live in the desktop's MyLive, whose
-// login needs a browser a phone does not have. The account page says so.
+// Rooms are anonymous, but the logins that lift huya's and douyu's quality
+// caps are not: 我的 opens the same four platforms the desktop's dialog holds,
+// each with its own code or page (mobile_live_auth.go, 2026-12-09).
 //
 // A room is not a video: the timeline records nothing for it, the way the
 // phone's douyin and bili live rooms already do.
@@ -50,6 +50,10 @@ var mobLive struct {
 	adding    bool
 	msg       string    // the last follow-page feedback
 	msgAt     time.Time // shown for a few seconds after it landed
+
+	// The account sheet: which platform's login covers the frame, if one is.
+	authOpen bool
+	authPlat livepkg.Platform
 }
 
 // mobileLivePlatforms is the pill row under the search field, index 0 being

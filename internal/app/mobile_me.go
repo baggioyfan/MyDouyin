@@ -166,10 +166,9 @@ func (a *app) mobileAuthOf(mode appMode) mobileAuth {
 			note: "网盘登录要在桌面端的设置里添加",
 		}
 	case modeLive:
-		return mobileAuth{
-			name: "直播",
-			note: "匿名就能看；虎牙、斗鱼的登录要扫二维码，去桌面端的聚合直播里做，登录后清晰度更高",
-		}
+		// Four platforms, not one account: mobileAccountPage hands this mode
+		// to mobileLIVEMe, and the login it opens is mobileLIVEAuthSheet.
+		return mobileAuth{name: "直播"}
 	case modeXimalaya:
 		au := mobileAuth{
 			open:  a.xmOpenLogin,
@@ -200,6 +199,12 @@ func (a *app) mobileAuthOf(mode appMode) mobileAuth {
 // mobileAccountPage is 我的: the account of the source in use, the way in, and
 // the 追剧 the phone keeps for 红果.
 func (a *app) mobileAccountPage(c *ui.Context) {
+	// 直播 is not one account but four: the desktop's 直播平台账号管理, folded
+	// into the page every source shares.
+	if a.mode == modeLive {
+		a.mobileLIVEMe(c)
+		return
+	}
 	au := a.mobileAuthOf(a.mode)
 	ui.Scroll(c.Key("mob-me")).Grow(1).Padding(mobS(18), mobS(64)).Gap(mobS(16)).Children(func() {
 		ui.Row(c).Gap(mobS(14)).AlignItems(ui.Center).Children(func() {
@@ -287,18 +292,30 @@ func (a *app) mobileLoginOn() bool {
 		return a.rr != nil && a.rr.loginOpen
 	case modeXimalaya:
 		return a.xm != nil && a.xm.auth.open
+	case modeLive:
+		return mobLive.authOpen
 	}
 	return false
 }
 
 // mobileLoginOff drops it, the way the sheet's own close mark does.
 func (a *app) mobileLoginOff() {
+	if a.mode == modeLive {
+		a.mobileLIVEAuthClose()
+		return
+	}
 	if au := a.mobileAuthOf(a.mode); au.close != nil {
 		au.close()
 	}
 }
 
 func (a *app) mobileLoginSheet(c *ui.Context) {
+	if a.mode == modeLive {
+		if mobLive.authOpen {
+			a.mobileLIVEAuthSheet(c)
+		}
+		return
+	}
 	au := a.mobileAuthOf(a.mode)
 	if au.open == nil {
 		return

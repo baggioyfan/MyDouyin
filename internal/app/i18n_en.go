@@ -3383,6 +3383,8 @@ var enText = map[string]string{
 	"已登录番茄小说网页账号":                               "Signed in to Fanqie Novel web account",
 	"正在导入并验证登录凭证…":                              "Importing and verifying credentials…",
 	"读取网页 Cookie 失败":                            "Couldn't read web cookies",
+	"登录页面还没打开":                                  "The login page is not open yet",
+	"登录页面没有回答 cookie":                           "The login page answered no cookies",
 	"暂未读取到登录 Cookie，请先在网页中完成登录":                 "No sign-in cookies found yet; please finish signing in on the page first",
 	"Cookie 已失效或未登录，请在网页重新登录":                   "Cookies expired or signed out; please sign in again on the page",
 	"凭证已保存，但验证失败":                               "Credentials saved, but verification failed",

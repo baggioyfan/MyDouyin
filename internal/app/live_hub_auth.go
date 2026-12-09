@@ -515,7 +515,7 @@ func (a *app) liveStartWebLogin(p livepkg.Platform) {
 					return
 				}
 				page = l.auth.wv.Page()
-				cs, cerr := sessionCookies(mygo.DefaultSession(), domain)
+				cs, cerr := liveAuthCookies(page, domain)
 				if cerr == nil {
 					list = cs
 				}
@@ -583,7 +583,11 @@ func (a *app) liveFinishWebLoginNow(p livepkg.Platform) {
 	if domain == "" {
 		return
 	}
-	list, err := sessionCookies(mygo.DefaultSession(), domain)
+	var page *mygo.Page
+	if l.auth.wv != nil {
+		page = l.auth.wv.Page()
+	}
+	list, err := liveAuthCookies(page, domain)
 	if err != nil {
 		l.auth.errMsg = "读取网页 Cookie 失败：" + err.Error()
 		return
@@ -945,80 +949,9 @@ func (a *app) liveAuthRightPane(c *ui.Context, l *liveApp, plat livepkg.Platform
 	}
 
 	// 4. Direct Scannable QR Card (Default for ALL 4 Platforms!)
-	var (
-		qrBmp     *ui.Bitmap
-		loading   bool
-		expired   bool
-		scanned   bool
-		statusTxt string
-		onRefresh func()
-	)
-	switch plat {
-	case livepkg.PlatformBili:
-		b := a.ensureBili()
-		qrBmp = b.qrBmp
-		loading = b.qrLoading
-		expired = b.qrStatus == bili.QRExpired
-		scanned = b.qrStatus == bili.QRScanned
-		statusTxt = firstNonEmptyStr(b.qrErr, b.qrMsg, "打开 哔哩哔哩 App 扫码登录")
-		onRefresh = func() { a.biliStartQR() }
-
-	case livepkg.PlatformDouyin:
-		qrBmp = a.login.qr
-		loading = qrBmp == nil && !a.login.qrSlow
-		scanned = strings.HasPrefix(a.login.status, "已扫码")
-		expired = strings.Contains(a.login.status, "过期")
-		statusTxt = firstNonEmptyStr(a.login.status, "打开 抖音 App 扫码登录")
-		onRefresh = func() {
-			if a.win == nil {
-				return
-			}
-			if a.loginOpen {
-				a.reloadLogin()
-			} else {
-				l.auth.dyStarted = true
-				a.openLogin()
-			}
-		}
-
-	case livepkg.PlatformHuya:
-		q := l.auth.huya
-		qrBmp, loading, expired, scanned = q.bmp, q.loading, q.expired, q.scanned
-		switch {
-		case q.err != "":
-			statusTxt = q.err
-		case scanned:
-			statusTxt = "已扫码，请在虎牙 App 上确认登录"
-		case expired:
-			statusTxt = "二维码已过期，请点击刷新"
-		case qrBmp != nil:
-			statusTxt = "打开 虎牙直播 App 扫码登录"
-		default:
-			statusTxt = "正在获取虎牙登录二维码…"
-		}
-		onRefresh = a.liveStartHuyaQR
-
-	case livepkg.PlatformDouyu:
-		qrBmp = l.auth.qrBmp
-		loading = qrBmp == nil && !l.auth.qrSlow && l.auth.errMsg == ""
-		expired = l.auth.qrExpired
-		scanned = l.auth.qrScanned
-		switch {
-		case l.auth.errMsg != "":
-			statusTxt = l.auth.errMsg
-		case scanned:
-			statusTxt = "已扫码，请在斗鱼 App 上确认登录"
-		case expired:
-			statusTxt = "二维码已过期，请点击刷新"
-		case qrBmp != nil:
-			statusTxt = "打开 斗鱼 App 扫码登录"
-		case l.auth.qrSlow:
-			statusTxt = "二维码加载较慢，可刷新或切换网页登录"
-		default:
-			statusTxt = "正在获取斗鱼登录二维码…"
-		}
-		onRefresh = func() { a.liveStartWebLogin(livepkg.PlatformDouyu) }
-	}
+	v := a.liveLoginViewOf(l, plat)
+	qrBmp, loading, expired, scanned := v.bmp, v.loading, v.expired, v.scanned
+	statusTxt, onRefresh := v.status, v.refresh
 
 	ui.Column(c.Key("auth-qr-card:" + string(plat))).Fill().Center().Padding(20).Gap(12).Children(func() {
 		// Header pill with official platform icon
@@ -1087,4 +1020,127 @@ func (a *app) liveAuthRightPane(c *ui.Context, l *liveApp, plat livepkg.Platform
 			}
 		})
 	})
+}
+
+// liveLoginView is one platform's login as a card draws it: the code, whether
+// it is scanned or stale, the line under it, and the tap that asks for
+// another. The desktop's dialog and the phone's sheet read the same view, so
+// the two can never disagree about what a platform is waiting for.
+type liveLoginView struct {
+	bmp     *ui.Bitmap
+	loading bool
+	expired bool
+	scanned bool
+	status  string
+	err     string
+	refresh func()
+}
+
+// liveLoginViewOf reads platform p's login out of the state its flow keeps.
+func (a *app) liveLoginViewOf(l *liveApp, plat livepkg.Platform) liveLoginView {
+	v := liveLoginView{}
+	switch plat {
+	case livepkg.PlatformBili:
+		b := a.ensureBili()
+		v.bmp, v.loading = b.qrBmp, b.qrLoading
+		v.expired = b.qrStatus == bili.QRExpired
+		v.scanned = b.qrStatus == bili.QRScanned
+		v.err = b.qrErr
+		v.status = firstNonEmptyStr(b.qrErr, b.qrMsg, "打开 哔哩哔哩 App 扫码登录")
+		v.refresh = func() { a.biliStartQR() }
+
+	case livepkg.PlatformDouyin:
+		v.bmp = a.login.qr
+		v.loading = v.bmp == nil && !a.login.qrSlow
+		v.scanned = strings.HasPrefix(a.login.status, "已扫码")
+		v.expired = strings.Contains(a.login.status, "过期")
+		v.status = firstNonEmptyStr(a.login.status, "打开 抖音 App 扫码登录")
+		v.refresh = func() {
+			if a.win == nil {
+				return
+			}
+			if a.loginOpen {
+				a.reloadLogin()
+				return
+			}
+			l.auth.dyStarted = true
+			a.openLogin()
+		}
+
+	case livepkg.PlatformHuya:
+		q := l.auth.huya
+		v.bmp, v.loading, v.expired, v.scanned, v.err = q.bmp, q.loading, q.expired, q.scanned, q.err
+		switch {
+		case q.err != "":
+			v.status = q.err
+		case v.scanned:
+			v.status = "已扫码，请在虎牙 App 上确认登录"
+		case v.expired:
+			v.status = "二维码已过期，请点击刷新"
+		case v.bmp != nil:
+			v.status = "打开 虎牙直播 App 扫码登录"
+		default:
+			v.status = "正在获取虎牙登录二维码…"
+		}
+		v.refresh = a.liveStartHuyaQR
+
+	case livepkg.PlatformDouyu:
+		v.bmp = l.auth.qrBmp
+		v.loading = v.bmp == nil && !l.auth.qrSlow && l.auth.errMsg == ""
+		v.expired, v.scanned, v.err = l.auth.qrExpired, l.auth.qrScanned, l.auth.errMsg
+		switch {
+		case l.auth.errMsg != "":
+			v.status = l.auth.errMsg
+		case v.scanned:
+			v.status = "已扫码，请在斗鱼 App 上确认登录"
+		case v.expired:
+			v.status = "二维码已过期，请点击刷新"
+		case v.bmp != nil:
+			v.status = "打开 斗鱼 App 扫码登录"
+		case l.auth.qrSlow:
+			v.status = "二维码加载较慢，可刷新或切换网页登录"
+		default:
+			v.status = "正在获取斗鱼登录二维码…"
+		}
+		v.refresh = func() { a.liveStartWebLogin(livepkg.PlatformDouyu) }
+	}
+	return v
+}
+
+// liveAuthCookies reads the login page's cookies for domain: the store's, on a
+// desktop, and the page's own bridge on a phone. Android's WebView keeps its
+// cookies in the system store, which mygo.Cookies lists not at all -- the
+// same hole web.pageCookies fills for Douyin -- so a 斗鱼 or 虎牙 login done in
+// the web view was never seen to have happened (2026-12-09).
+func liveAuthCookies(page *mygo.Page, domain string) ([]mygo.Cookie, error) {
+	if runtime.GOOS != "android" {
+		return sessionCookies(mygo.DefaultSession(), domain)
+	}
+	if page == nil {
+		return nil, errors.New("登录页面还没打开")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	js := `JSON.stringify(await (async () => mygoAndroid.cookies("https://www.` + domain + `"))())`
+	v, err := page.EvalContext(ctx, js)
+	if err != nil {
+		return nil, err
+	}
+	raw, ok := v.(string)
+	if !ok {
+		return nil, errors.New("登录页面没有回答 cookie")
+	}
+	var header string
+	if json.Unmarshal([]byte(raw), &header) != nil {
+		return nil, errors.New("登录页面没有回答 cookie")
+	}
+	var out []mygo.Cookie
+	for _, part := range strings.Split(header, ";") {
+		name, val, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok || strings.TrimSpace(name) == "" {
+			continue
+		}
+		out = append(out, mygo.Cookie{Name: strings.TrimSpace(name), Value: val, Domain: domain, Path: "/"})
+	}
+	return out, nil
 }

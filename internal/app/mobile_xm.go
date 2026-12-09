@@ -132,20 +132,42 @@ func mobileXmAlbumMeta(al xm.Album) string {
 	return strings.Join(parts, " · ")
 }
 
-// mobileXmAlbumGrid lays albums out two to a row, the phone grid's own shape
-// for cover art that is taller than it is wide.
+// mobileXmGridCols is how many albums one row holds: two on a phone, and as
+// many more as the width buys. Covers keep their size instead of stretching --
+// two to a tablet's row were posters, and everything under them was pushed off
+// the page (2026-12-09).
+func mobileXmGridCols() int {
+	gap := mobS(12)
+	target := mobS(150)
+	n := int((mob.w - mobS(32) + gap) / (target + gap))
+	if n < 2 {
+		n = 2
+	}
+	if n > 8 {
+		n = 8
+	}
+	return n
+}
+
+// mobileXmAlbumGrid lays albums out as many to a row as the screen holds, the
+// shape a grid of covers wants: taller than wide, and never wider than a
+// phone's two.
 func (a *app) mobileXmAlbumGrid(c *ui.Context, x *xmApp, key string, items []xm.Album) {
 	if len(items) == 0 {
 		return
 	}
 	gap := mobS(12)
-	w := (mob.w - mobS(32) - gap) / 2
-	for row := 0; row*2 < len(items); row++ {
-		i, j := row*2, row*2+1
-		ui.Row(c.Key(fmt.Sprintf("%s-r%d", key, row))).Width(mob.w - mobS(32)).Gap(gap).Children(func() {
-			a.mobileXmAlbumCard(c, x, fmt.Sprintf("%s-a%d", key, i), items[i], w)
-			if j < len(items) {
-				a.mobileXmAlbumCard(c, x, fmt.Sprintf("%s-a%d", key, j), items[j], w)
+	cols := mobileXmGridCols()
+	w := (mob.w - mobS(32) - gap*float32(cols-1)) / float32(cols)
+	for row := 0; row*cols < len(items); row++ {
+		at := row
+		ui.Row(c.Key(fmt.Sprintf("%s-r%d", key, at))).Width(mob.w - mobS(32)).Gap(gap).Children(func() {
+			for k := 0; k < cols; k++ {
+				i := at*cols + k
+				if i >= len(items) {
+					return
+				}
+				a.mobileXmAlbumCard(c, x, fmt.Sprintf("%s-a%d", key, i), items[i], w)
 			}
 		})
 	}
@@ -248,10 +270,34 @@ func (a *app) mobileXmHome(c *ui.Context, x *xmApp) {
 	})
 }
 
+// mobileXmShelfCardW is a shelf card's width: three and a bit across a phone,
+// and wider with the screen, up to the size a cover stops reading as a card.
+func mobileXmShelfCardW() float32 {
+	w := (mob.w - mobS(32)) / 3.4
+	if w < mobS(96) {
+		w = mobS(96)
+	}
+	if w > mobS(160) {
+		w = mobS(160)
+	}
+	return w
+}
+
+// mobileXmShelfH is a strip's height: the cover plus every line the card draws
+// under it, two title lines included, so the 看专辑 button at its foot is
+// drawn rather than cut in half -- the strip used to budget 74 for a foot that
+// needs a hundred and twenty (2026-12-09).
+func mobileXmShelfH(cardW float32) float32 {
+	const line = 1.18 // what mygo gives a line of text, per point of font size
+	return cardW*1.33 + mobS(6) +
+		mobS(13)*line*2 + mobS(6) + mobS(11)*line + mobS(6) + mobS(10.5)*line +
+		mobS(6) + mobS(30)
+}
+
 // mobileXmShelfRow is a shelf's albums as one sideways strip.
 func (a *app) mobileXmShelfRow(c *ui.Context, x *xmApp, sh xm.Shelf) {
-	cardW := mobS(108)
-	ui.Scroll(c.Key("mob-xm-shelf:" + sh.ID)).Width(mob.w - mobS(32)).Height(cardW*1.33 + mobS(74)).
+	cardW := mobileXmShelfCardW()
+	ui.Scroll(c.Key("mob-xm-shelf:" + sh.ID)).Width(mob.w - mobS(32)).Height(mobileXmShelfH(cardW)).
 		Gap(mobS(10)).Children(func() {
 		ui.Row(c).Gap(mobS(10)).Children(func() {
 			for i, al := range sh.Items {
@@ -593,7 +639,8 @@ func (a *app) mobileXmAlbum(c *ui.Context, x *xmApp, d *xmDetailState) {
 	ui.Scroll(c.Key("mob-xm-alb")).Grow(1).Padding(mobS(12), mobS(16), mobS(20), mobS(16)).
 		Gap(mobS(12)).TrackScroll(&mobXm.pageSC).Children(func() {
 		ui.Row(c.Key("mob-xm-alb-hero")).Width(mob.w - mobS(32)).Gap(mobS(12)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("mob-xm-alb-cv")).Size(mobS(96), mobS(96)).Radius(mobS(12)).Clip().
+			hero := max(mobS(96), min(mob.w*0.12, mobS(170)))
+			ui.Box(c.Key("mob-xm-alb-cv")).Size(hero, hero).Radius(mobS(12)).Clip().
 				Background(ui.RGBA(255, 255, 255, 0.06)).Shrink(0).Children(func() {
 				a.xmCoverImage(c, x, al.CoverURL, al.Title, thumbEdge)
 			})
@@ -608,8 +655,12 @@ func (a *app) mobileXmAlbum(c *ui.Context, x *xmApp, d *xmDetailState) {
 				}
 			})
 		})
-		ui.Row(c.Key("mob-xm-alb-ops")).Width(mob.w - mobS(32)).Gap(mobS(10)).Children(func() {
-			playW := (mob.w - mobS(32) - mobS(10)) * 2 / 3
+		// 播放 and 订阅 keep a phone's measure even when the screen is a
+		// tablet's: two buttons across 1350 points read as banners, not taps
+		// (2026-12-09).
+		opsW := min(mob.w-mobS(32), mobS(520))
+		ui.Row(c.Key("mob-xm-alb-ops")).Width(opsW).Gap(mobS(10)).Children(func() {
+			playW := (opsW - mobS(10)) * 2 / 3
 			ui.Box(c.Key("mob-xm-alb-play")).Width(playW).Height(mobS(38)).Radius(mobS(19)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.xmStartOrResumeDetail(d)
@@ -775,7 +826,18 @@ func (a *app) mobileXmPlayer(c *ui.Context, x *xmApp) {
 			ui.Text(c, "正在播放").FontSize(mobS(13)).TextColor(mobDim).Grow(1).TextAlign(ui.Center).SingleLine()
 			ui.Box(c).Size(mobS(34), mobS(34))
 		})
-		ui.Box(c.Key("mob-xm-player-cv")).Size(mob.w-mobS(64), mob.w-mobS(64)).Radius(mobS(18)).Clip().
+		// The cover is square and as wide as the frame allows -- except on a
+		// screen wider than it is tall, where the width alone would push the
+		// controls under the page. There it gives way to the height left over
+		// (2026-12-09).
+		side := mob.w - mobS(64)
+		if byHeight := (mob.h - mobS(340)) * 0.92; byHeight < side {
+			side = byHeight
+		}
+		if side < mobS(120) {
+			side = mobS(120)
+		}
+		ui.Box(c.Key("mob-xm-player-cv")).Size(side, side).Radius(mobS(18)).Clip().
 			AlignItems(ui.Center).Justify(ui.Center).Background(ui.RGBA(255, 255, 255, 0.05)).Children(func() {
 			a.xmCoverImage(c, x, firstNonEmptyStr(pl.track.CoverURL, pl.album.CoverURL), pl.album.Title, 600)
 		})
