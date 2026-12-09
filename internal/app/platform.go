@@ -331,7 +331,11 @@ func (a *app) refreshMe() {
 		fetch = a.c.Self
 	}
 	g := &a.accountSync().me
-	if fetch == nil || a.me.ID == "" || !g.start() {
+	// signedIn with no account read yet (the login was restored, its profile
+	// read failed once -- a phone's first moments offline) is exactly the case
+	// to retry here; the page showing 已登录 with nothing under it otherwise
+	// never fills (2026-12-09).
+	if fetch == nil || !a.signedIn && a.me.ID == "" || !g.start() {
 		return
 	}
 	tiktok := a.isTikTok()
@@ -354,7 +358,9 @@ func (a *app) refreshMe() {
 				}
 				cur = &snap.me
 			}
-			if cur.ID == me.ID {
+			// An account not read yet keeps whatever came: the client's own
+			// login is the one this read answers.
+			if cur.ID == "" || cur.ID == me.ID {
 				*cur = me
 			}
 		})

@@ -142,19 +142,24 @@ func (a *app) mobileAuthOf(mode appMode) mobileAuth {
 			note: "红果不用账号：这台设备本身就是一个匿名身份，看得见的都能看",
 		}
 	case modeFanqie:
+		// The account page reads what the service already verified: nickname,
+		// picture, VIP -- the same the desktop's MyFanqie shows. The login
+		// itself stays a desktop affair, so open is nil either way.
+		au := mobileAuth{name: "番茄"}
 		note := "未登录：免费章节直接读，登录后可读书架同步和付费章节"
 		if f := a.fq; f != nil && f.svc != nil {
 			if st := f.svc.AuthStatus(); st.Authenticated {
-				note = "已登录" + onOff(st.Expired, "（会话过期，去桌面端重新登录）", "")
-				if st.Nickname != "" {
-					note = "已登录 · " + st.Nickname
+				au.signedIn = true
+				au.name = mobileFirst(st.Nickname, "番茄用户")
+				au.avatar = st.AvatarURL
+				if st.IsVIP {
+					au.detail = "会员"
 				}
+				note = "已登录" + onOff(st.Expired, "（会话过期，去桌面端重新登录）", "")
 			}
 		}
-		return mobileAuth{
-			name: "番茄",
-			note: note + "；番茄的网页登录在桌面端的 MyFanqie 里做",
-		}
+		au.note = note + "；番茄的网页登录在桌面端的 MyFanqie 里做"
+		return au
 	case modeYouTube:
 		return mobileAuth{
 			name: "YouTube",
@@ -204,6 +209,14 @@ func (a *app) mobileAccountPage(c *ui.Context) {
 	if a.mode == modeLive {
 		a.mobileLIVEMe(c)
 		return
+	}
+	// The desktop asks for the account anew as its card opens (accountCard's
+	// hover); a phone's 我的 page is the card, so it asks as it draws. The
+	// gate keeps it to one fetch per cooldown: a login whose profile read
+	// failed once -- a phone's first moments offline -- fills here instead of
+	// standing 已登录 with no name and no avatar (2026-12-09).
+	if (a.mode == modeDouyin || a.mode == modeTikTok) && a.signedIn {
+		a.refreshMe()
 	}
 	au := a.mobileAuthOf(a.mode)
 	ui.Scroll(c.Key("mob-me")).Grow(1).Padding(mobS(18), mobS(64)).Gap(mobS(16)).Children(func() {
