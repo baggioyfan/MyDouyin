@@ -88,9 +88,12 @@ func (l *Live) Next() (ui.VideoFrame, error)   { return ui.VideoFrame{}, ErrNoSy
 func (l *Live) Snapshot() (*image.RGBA, error) { return nil, ErrNoSystemPlayer }
 func (l *Live) Close() error                   { return nil }
 
-// MKVSubtitleAt answers no: the stub player never decodes an MKV's embedded
-// tracks, so tv_player's provider finds no text. The real players take the
-// method from mkv_live.go.
+// MKVTracks and MKVSubtitleAt answer empty: the stub player never decodes an
+// MKV's embedded tracks, so tv_player's provider finds neither a track list
+// nor subtitle text. The real players take the pair from mkv_live.go /
+// mkv_tracks.go.
+func (l *Live) MKVTracks() ([]AudioTrack, uint64, []SubtitleTrack) { return nil, 0, nil }
+
 func (l *Live) MKVSubtitleAt(uint64, time.Duration) string { return "" }
 
 // Loudness levelling (issue #21) is driven by the desktop engine that plays the
