@@ -67,12 +67,14 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.remote.openActionFor
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -204,11 +206,50 @@ const val NEED_SOURCE = "need_source"
 /** [AppViewModel.restoreFocusKey] value asking the page's first card to take focus once it exists. */
 const val FOCUS_FIRST = "\u0000first"
 
-internal fun startupMode(lastModeId: String?, defaultMode: Mode, modes: List<ModeInfo>): Mode {
-    val available = modes.map { it.id }
+internal fun startupMode(
+    lastModeId: String?,
+    defaultMode: Mode,
+    modes: List<ModeInfo>,
+    hiddenModes: Set<Mode> = emptySet(),
+): Mode {
+    val available = modes.map { it.id }.filter { it !in hiddenModes }.ifEmpty { modes.map { it.id } }
     return Mode.fromId(lastModeId.orEmpty())?.takeIf { it in available }
         ?: defaultMode.takeIf { it in available }
+        ?: available.firstOrNull()
         ?: Mode.TVBOX
+}
+
+internal data class ModeVisibilityUpdate(
+    val settings: TvSettings,
+    val fallbackActiveMode: Mode? = null,
+    val blockedLastVisible: Boolean = false,
+)
+
+/**
+ * Toggles [target] in [settings.hiddenModes], keeping at least one platform visible and moving
+ * `defaultMode` / [activeMode] to the first remaining visible platform when hidden.
+ */
+internal fun toggleModeVisibility(
+    settings: TvSettings,
+    activeMode: Mode,
+    target: Mode,
+): ModeVisibilityUpdate {
+    val hidden = settings.hiddenModes.toMutableList()
+    if (target in hidden) {
+        hidden.removeAll { it == target }
+        return ModeVisibilityUpdate(settings = settings.copy(hiddenModes = hidden))
+    }
+    val nextHidden = (hidden + target).distinct()
+    val visible = ModeGroup.visibleModes(nextHidden.toSet())
+    if (visible.isEmpty()) {
+        return ModeVisibilityUpdate(settings = settings, blockedLastVisible = true)
+    }
+    val nextDefault = if (settings.defaultMode in nextHidden) visible.first() else settings.defaultMode
+    val nextActive = if (activeMode in nextHidden) visible.first() else null
+    return ModeVisibilityUpdate(
+        settings = settings.copy(hiddenModes = nextHidden, defaultMode = nextDefault),
+        fallbackActiveMode = nextActive,
+    )
 }
 
 /** Builds a D-pad channel switcher list, grouping Mode.LIVE rooms by their subscription group when >1 group exists. */
@@ -264,6 +305,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var mode by mutableStateOf(Mode.TVBOX)
         private set
+    private var groupMemory by mutableStateOf(
+        ModeGroupMemory.decode(modePreferences.all["groupModes"] as? String),
+    )
     var channels by mutableStateOf<Load<List<ChannelTab>>>(Load.Loading)
         private set
     var channelId by mutableStateOf<String?>(null)
@@ -329,6 +373,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
+        viewModelScope.launch { ApkInstall.events.collect(::onInstallEvent) }
         val app = getApplication<Application>()
         // Starting again would only crash again: show why, and start on 重试.
         val dataDir = CoreRuntime.dataDir(app)
@@ -363,7 +408,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     settings = runCatching { c.settings() }.getOrDefault(TvSettings())
                     loadModes()
                     val lastModeId = modePreferences.all["lastMode"] as? String
-                    selectMode(startupMode(lastModeId, settings.defaultMode, modes))
+                    selectMode(startupMode(lastModeId, settings.defaultMode, modes, settings.hiddenModes.toSet()))
                     refreshHistory()
                     launch { refreshCompanion() }
                     refreshRemoteUrl()
@@ -554,7 +599,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun showError(e: Throwable) {
         val detail = (e as? CoreException)?.detail
         val hint = when (detail?.action) {
-            ErrorAction.LOGIN -> "（到 设置 → 账号 扫码登录）"
+            ErrorAction.LOGIN -> "（到 设置 → 平台与账号 扫码登录）"
             ErrorAction.PROXY -> if (detail.code == "youtube_verification") "" else "（需要代理：手机扫码助手里填写）"
             ErrorAction.COMPANION -> "（需要桌面伴侣在线）"
             else -> if (detail?.code == NEED_SOURCE) "（MyTV → 片源，或用手机扫码助手粘贴订阅）" else ""
@@ -572,15 +617,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { c.modes() }.onSuccess { list -> if (list.isNotEmpty()) modes = list }
     }
 
+    val hiddenModes: Set<Mode> get() = settings.hiddenModes.toSet()
+
     fun modeInfo(m: Mode = mode): ModeInfo = modes.firstOrNull { it.id == m } ?: ModeInfo(m)
 
+    fun primaryMode(group: ModeGroup): Mode = groupMemory.primaryMode(group, mode, hiddenModes)
+
     fun chooseMode(m: Mode) {
-        if (modes.none { it.id == m }) return
-        modePreferences.edit().putString("lastMode", m.id).apply()
+        if (modes.none { it.id == m } || m in hiddenModes) return
+        groupMemory = groupMemory.remember(m)
+        modePreferences.edit()
+            .putString("lastMode", m.id)
+            .putString("groupModes", groupMemory.encode())
+            .apply()
         selectMode(m)
     }
 
+    /** Switches active mode without leaving the current pane (e.g. when hiding the active mode in Settings). */
+    private fun switchActiveModeInBackground(m: Mode) {
+        if (modes.none { it.id == m }) return
+        groupMemory = groupMemory.remember(m)
+        modePreferences.edit()
+            .putString("lastMode", m.id)
+            .putString("groupModes", groupMemory.encode())
+            .apply()
+        if (m != mode) {
+            searchJob?.cancel()
+            suggestJob?.cancel()
+            search = search.copy(suggest = SuggestResponse(), submission = null)
+            mode = m
+            hero = null
+            channelId = null
+            loadChannels(m)
+        }
+    }
+
     fun selectMode(m: Mode) {
+        groupMemory = groupMemory.remember(m)
         if (m != mode) {
             searchJob?.cancel()
             suggestJob?.cancel()
@@ -604,15 +677,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ensureActive()
             channels = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
             val list = channels.valueOrNull.orEmpty()
-            if (channelId == null || list.none { it.id == channelId }) list.firstOrNull()?.let { selectChannel(it) }
+            if (channelId == null || list.none { it.id == channelId }) list.firstOrNull()?.let { selectChannel(it, showFeed = false) }
         }
     }
 
     fun currentChannel(): ChannelTab? = channels.valueOrNull?.firstOrNull { it.id == channelId }
 
-    fun selectChannel(tab: ChannelTab) {
+    fun selectChannel(tab: ChannelTab, showFeed: Boolean = true) {
         channelId = tab.id
-        page = Page.FEED
+        if (showFeed) page = Page.FEED
         hero = null
         when (tab.kind) {
             ChannelKind.SOURCES -> refreshSources()
@@ -1231,12 +1304,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens the system installer on the checked APK, or asks for the permission Android 8 wants first. */
     fun installUpdate() {
         val r = update as? UpdateUi.Ready ?: return
+        if (r.installing) return
         val app = getApplication<Application>()
-        update = when {
-            !ApkInstall.allowed(app) -> r.copy(needsPermission = true)
-            ApkInstall.start(app, File(r.path)) -> r.copy(needsPermission = false)
-            else -> UpdateUi.Failed("这台设备没有系统安装器，打不开安装包", r.update)
+        if (!ApkInstall.allowed(app)) {
+            update = r.copy(needsPermission = true, installing = false)
+            return
         }
+        update = r.copy(needsPermission = false, installing = true)
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { ApkInstall.start(app, File(r.path)) }
+            val cur = update as? UpdateUi.Ready ?: return@launch
+            update = when (result) {
+                ApkInstallResult.SessionCommitted -> cur
+                ApkInstallResult.StartedFallback -> cur.copy(installing = false)
+                is ApkInstallResult.Failed -> UpdateUi.Failed(result.message, cur.update)
+            }
+        }
+    }
+
+    private fun onInstallEvent(event: ApkInstallEvent) {
+        val (next, notice) = applyInstallEvent(update, event)
+        update = next
+        if (notice != null) showToast(notice)
     }
 
     fun allowInstalls() {
@@ -1246,18 +1336,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Back from the system page that grants the install permission: carry on installing. */
     fun onResumed() {
         val r = update as? UpdateUi.Ready ?: return
-        if (r.needsPermission && ApkInstall.allowed(getApplication())) installUpdate()
+        when {
+            r.needsPermission && ApkInstall.allowed(getApplication()) -> installUpdate()
+            r.installing && updateJob?.isActive != true -> update = r.copy(installing = false)
+        }
     }
 
     // ---------------------------------------------------------------- settings & accounts
 
     fun updateSettings(transform: (TvSettings) -> TvSettings) {
         val c = client ?: return
-        val next = transform(settings)
+        val prev = settings
+        val next = transform(prev)
         settings = next
         viewModelScope.launch {
-            runCatching { c.saveSettings(next) }.onSuccess { settings = it }.onFailure(::showError)
+            runCatching { c.saveSettings(next) }
+                .onSuccess { settings = it }
+                .onFailure {
+                    if (settings == next) settings = prev
+                    showError(it)
+                }
         }
+    }
+
+    fun toggleModeVisibility(target: Mode) {
+        val update = toggleModeVisibility(settings, mode, target)
+        if (update.blockedLastVisible) {
+            showToast("至少保留一个启用的平台", ToastLevel.WARN)
+            return
+        }
+        updateSettings { update.settings }
+        update.fallbackActiveMode?.let(::switchActiveModeInBackground)
     }
 
     private suspend fun refreshAuth() {

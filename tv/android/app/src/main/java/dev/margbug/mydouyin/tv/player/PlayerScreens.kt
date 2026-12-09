@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -449,13 +450,21 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
     var lock by rememberSaveable { mutableStateOf(TouchLock.OPEN) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (audio == null) {
-            TouchPlayerSurface(pb, Modifier.matchParentSize().safeDrawingPadding())
+            TouchPlayerSurface(pb, Modifier.matchParentSize())
         } else {
             AudioPlayerStage(audio, vm.settings.oledPureBlack, Modifier.matchParentSize())
         }
-        DanmakuLayer(pb, vm.settings, state.live, Modifier.align(Alignment.TopCenter))
-        SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()
-            .padding(bottom = if (showPanel) 180.dp else if (chrome) 132.dp else 16.dp, start = 16.dp, end = 16.dp))
+        DanmakuLayer(
+            pb, vm.settings, state.live,
+            Modifier.align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+        )
+        SubtitleLayer(
+            pb, vm.settings,
+            Modifier.align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                .padding(bottom = if (showPanel) 180.dp else if (chrome) 132.dp else 16.dp, start = 16.dp, end = 16.dp),
+        )
         if (!showPanel && vm.remote is RemoteState.LongPlayer && !lock.locked) {
             // On live, a swipe up or down changes channel as ↑↓ do (#352).
             val swipe = if (state.live) Modifier.verticalSwipeSteps(session?.sessionId) { step ->
@@ -583,6 +592,7 @@ private fun AudioPlayerStage(info: AudioStageInfo, oledPureBlack: Boolean, modif
             val artSize = minOf(188.dp, maxHeight * 0.36f).coerceAtLeast(112.dp)
             Row(
                 Modifier.align(Alignment.Center)
+                    .then(if (LocalIsTv.current) Modifier else Modifier.safeDrawingPadding())
                     .padding(horizontal = if (LocalIsTv.current) TvDims.overscanH + 24.dp else 32.dp)
                     .widthIn(max = 760.dp),
                 horizontalArrangement = Arrangement.spacedBy(28.dp),
@@ -1102,11 +1112,10 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             Cover(coverUrl, Modifier.matchParentSize().blur(48.dp), alpha = 0.32f)
             Box(Modifier.matchParentSize().background(Color(0x66000000)))
         }
-        BoxWithConstraints(Modifier.matchParentSize().safeDrawingPadding()) {
-            val stage = if (portrait) Modifier.matchParentSize()
-            else Modifier.align(Alignment.Center).size(fittedVideoSize(maxWidth, maxHeight, pb.videoAspect))
-            ShortVideoStage(vm, coverUrl, stage, raisedSubtitles = showControls)
-        }
+        val stage = if (portrait) Modifier.matchParentSize()
+        else Modifier.align(Alignment.Center).size(fittedVideoSize(maxWidth, maxHeight, pb.videoAspect))
+        val touchScale = if (portrait) touchShortVideoScale(maxWidth, maxHeight, pb.videoAspect) else TouchVideoScale.FIT
+        ShortVideoStage(vm, coverUrl, stage, raisedSubtitles = showControls, touchScale = touchScale)
         if (state.phase == ShortPhase.FEED_PLAYING && vm.remote is RemoteState.ShortFeed && !lock.locked) {
             Box(Modifier.matchParentSize().shortFeedTouchGestures(
                 pb, session?.sessionId,
@@ -1202,6 +1211,7 @@ private fun ShortVideoStage(
     coverUrl: String,
     modifier: Modifier,
     raisedSubtitles: Boolean = false,
+    touchScale: TouchVideoScale = TouchVideoScale.FIT,
 ) {
     val isTv = LocalIsTv.current
     val pb = vm.playback
@@ -1209,17 +1219,30 @@ private fun ShortVideoStage(
     val card = vm.playbackQueue?.current
     val overlay = shortStageOverlay(session, card?.id, pb.switching, pb.renderedFirstFrame, pb.error != null)
     Box(modifier) {
-        if (isTv) PlayerSurface(pb, Modifier.fillMaxSize()) else TouchPlayerSurface(pb, Modifier.matchParentSize())
-        val danmakuInset = if (isTv) TvDims.overscanV else 0.dp
-        DanmakuLayer(pb, vm.settings, session?.isLive == true, Modifier.align(Alignment.TopCenter).padding(top = danmakuInset))
+        if (isTv) PlayerSurface(pb, Modifier.fillMaxSize()) else TouchPlayerSurface(pb, Modifier.matchParentSize(), touchScale)
+        val danmakuModifier = if (isTv) {
+            Modifier.align(Alignment.TopCenter).padding(top = TvDims.overscanV)
+        } else {
+            Modifier.align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+        }
+        DanmakuLayer(pb, vm.settings, session?.isLive == true, danmakuModifier)
         val subtitleInset = if (isTv) 56.dp else if (raisedSubtitles) 144.dp else 24.dp
-        SubtitleLayer(pb, vm.settings, Modifier.align(Alignment.BottomCenter)
-            .then(if (isTv) Modifier else Modifier.safeDrawingPadding()).padding(bottom = subtitleInset, start = 12.dp, end = 12.dp))
+        SubtitleLayer(
+            pb, vm.settings,
+            Modifier.align(Alignment.BottomCenter)
+                .then(
+                    if (isTv) Modifier
+                    else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
+                )
+                .padding(bottom = subtitleInset, start = 12.dp, end = 12.dp),
+        )
         if (overlay != ShortStageOverlay.NONE) {
             // Solid black + full-opacity cover blocks stale frames from the previous video until the new
             // video renders its first frame; removing it forces a redraw even in clean-screen mode (#265).
             Box(Modifier.fillMaxSize().background(Color.Black)) {
-                if (coverUrl.isNotEmpty()) Cover(coverUrl, Modifier.fillMaxSize(), alpha = 1f)
+                val coverScale = if (!isTv && touchScale == TouchVideoScale.FIT) ContentScale.Fit else ContentScale.Crop
+                if (coverUrl.isNotEmpty()) Cover(coverUrl, Modifier.fillMaxSize(), contentScale = coverScale, alpha = 1f)
                 if (overlay == ShortStageOverlay.ERROR) {
                     Box(Modifier.fillMaxSize().background(Color(0x88000000)))
                 } else {
@@ -1238,7 +1261,11 @@ private fun ShortVideoStage(
                 "▶▶ 2× 倍速中",
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.White,
-                modifier = Modifier.align(Alignment.TopCenter).then(if (isTv) Modifier else Modifier.safeDrawingPadding())
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .then(
+                        if (isTv) Modifier
+                        else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+                    )
                     .padding(top = if (isTv) 40.dp else 64.dp).background(Color(0x99000000), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 6.dp),
             )
         }

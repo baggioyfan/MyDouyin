@@ -198,6 +198,7 @@ type Live struct {
 	heldCheck     bool
 	seekPictures  uint64
 	subtitleInput subtitleLocation
+	route         *proxyRoute // loopback proxy route for upstream byte-progress tracking (#408)
 	diagRoute     *proxyRoute // cleared after logging an asynchronous Media Engine failure
 
 	// pins counts the calls on a player under way with mu unlocked
@@ -340,6 +341,18 @@ func openStreamOptions(ctx context.Context, source string, opts StreamOptions, v
 		return nil, err
 	}
 	return openProxiedVideo(ctx, proxyURL, rel, vod, opts)
+}
+
+// BytesProgress returns total upstream bytes received on this stream's
+// loopback proxy route and the timestamp of the last received chunk (#408).
+func (l *Live) BytesProgress() (int64, time.Time) {
+	if l == nil {
+		return 0, time.Time{}
+	}
+	l.mu.Lock()
+	r := l.route
+	l.mu.Unlock()
+	return r.progress()
 }
 
 // Player returns the underlying mygo/ui/video player so ui.Video presents the
@@ -891,7 +904,7 @@ func (l *Live) Close() error {
 	l.syncMeterLocked()
 	// Detach under mu so concurrent setup/control calls immediately become no-ops.
 	vp, split, rel := l.vp, l.split, l.release
-	l.vp, l.split, l.release, l.diagRoute = nil, nil, nil, nil
+	l.vp, l.split, l.release, l.route, l.diagRoute = nil, nil, nil, nil, nil
 	// The engine shuts down on the thread of the last call on it: this one,
 	// the UI thread for a player it showed, unless a call is still under way
 	// (unlockPinned). mygo's VideoPlayer has no lock, and the frame after this

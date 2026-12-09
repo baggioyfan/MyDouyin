@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/fq"
 	"douyin/internal/hub"
+	"douyin/internal/tiktok"
 	"douyin/internal/yt"
 )
 
@@ -64,7 +66,7 @@ func (a *app) setCompanion(on, byUser bool) {
 		dir = filepath.Dir(a.settingsFile)
 	}
 	name, _ := os.Hostname()
-	srv := companion.NewServer(companion.ServerConfig{StateDir: dir, Name: name}, a.companionHandlers())
+	srv := companion.NewServer(companion.ServerConfig{StateDir: dir, Name: name, Port: companionPortOverride()}, a.companionHandlers())
 	if err := srv.Start(); err != nil {
 		a.comp.err = "客厅伴侣服务没能启动：" + err.Error()
 		return
@@ -150,11 +152,13 @@ var companionFiles = map[string][]string{
 		"Douyin/huya-cookies.json",
 		"Douyin/douyu-cookies.json",
 		"Douyin/cookies.json",
-		"TikTok/cookies.json",
 	},
 }
 
-const companionFanqieSessionPath = "Douyin/fanqie/fanqie-session.json"
+const (
+	companionFanqieSessionPath = "Douyin/fanqie/fanqie-session.json"
+	companionTikTokCookiesPath = "TikTok/cookies.json"
+)
 
 // companionFanqieSessionFn reads the desktop's persisted Fanqie web session
 // JSON for companion export. Swapped in tests so unit tests never trigger OS
@@ -182,11 +186,18 @@ func companionExport(_ context.Context, parts []string) (companion.Export, error
 			}
 			out.Files = append(out.Files, companion.File{Path: rel, Data: b})
 		}
-		if part == companion.PartSessions && companionFanqieSessionFn != nil {
-			if raw, err := companionFanqieSessionFn(); err == nil && strings.TrimSpace(raw) != "" {
-				if encoded, err := fq.EncodeFileSecret(fq.AuthSecretKey, raw); err == nil {
-					out.Files = append(out.Files, companion.File{Path: companionFanqieSessionPath, Data: encoded})
+		if part == companion.PartSessions {
+			if companionFanqieSessionFn != nil {
+				if raw, err := companionFanqieSessionFn(); err == nil && strings.TrimSpace(raw) != "" {
+					if encoded, err := fq.EncodeFileSecret(fq.AuthSecretKey, raw); err == nil {
+						out.Files = append(out.Files, companion.File{Path: companionFanqieSessionPath, Data: encoded})
+					}
 				}
+			}
+			if raw, err := tiktok.ExportPersistedCookiesJSON(); err == nil && len(raw) > 0 {
+				out.Files = append(out.Files, companion.File{Path: companionTikTokCookiesPath, Data: raw})
+			} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.Printf("companion: export tiktok cookies: %v", err)
 			}
 		}
 	}
@@ -366,6 +377,18 @@ func (a *app) companionAddrNote(port int) string {
 		a.comp.lanAddrsAt = time.Now()
 	}
 	return companionAddressNote(a.comp.lanAddrs, port)
+}
+
+func companionPortOverride() int {
+	raw := strings.TrimSpace(os.Getenv("MYDOUYIN_COMPANION_PORT"))
+	if raw == "" {
+		return 0
+	}
+	p, err := strconv.Atoi(raw)
+	if err != nil || p < 1 || p > 65535 {
+		return 0
+	}
+	return p
 }
 
 func companionAddressNote(addrs []string, port int) string {

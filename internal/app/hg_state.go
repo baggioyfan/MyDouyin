@@ -83,14 +83,16 @@ const (
 )
 
 type hgDetailCacheEntry struct {
-	series      hg.Series
-	episodes    []hg.Episode
-	seasons     []hg.Season
-	recommends  []hg.Series
-	isComic     bool
-	recFallback bool
-	epLoaded    bool
-	savedAt     time.Time
+	series        hg.Series
+	episodes      []hg.Episode
+	seasons       []hg.Season
+	recommends    []hg.Series
+	related       hg.RelatedWorks
+	relatedLoaded bool
+	isComic       bool
+	recFallback   bool
+	epLoaded      bool
+	savedAt       time.Time
 }
 
 // hgSeriesList stores a paginated, deduplicated list of series for a grid view.
@@ -167,6 +169,10 @@ type hgPage struct {
 	episodes       []hg.Episode
 	seasons        []hg.Season
 	recommends     []hg.Series
+	related        hg.RelatedWorks
+	relatedLoaded  bool
+	relatedLoading bool
+	relatedGen     int
 	isComic        bool
 	recFallback    bool
 	recGen         int
@@ -427,6 +433,10 @@ func (h *hgApp) saveDetailCache(p *hgPage) {
 	}
 	if len(p.recommends) > 0 {
 		e.recommends = slices.Clone(p.recommends)
+	}
+	if p.relatedLoaded {
+		e.related = p.related.Clone()
+		e.relatedLoaded = true
 	}
 	e.isComic = p.isComic
 	e.recFallback = p.recFallback
@@ -1349,6 +1359,10 @@ func (a *app) hgOpenDetail(seed hg.Series) {
 			p.recommends = slices.Clone(cached.recommends)
 			p.recFallback = cached.recFallback
 		}
+		if cached.relatedLoaded {
+			p.related = cached.related.Clone()
+			p.relatedLoaded = true
+		}
 	}
 	h.stack = append(h.stack, p)
 	if len(p.episodes) > 0 {
@@ -1385,6 +1399,16 @@ func (a *app) hgSwitchSeason(p *hgPage, s hg.Season) {
 	p.epLoaded = false
 	p.recommends = nil
 	p.recFallback = false
+	p.related = hg.RelatedWorks{}
+	p.relatedLoaded = false
+	p.relatedLoading = false
+	p.relatedGen++
+	if a.hg != nil {
+		if cached := a.hg.detailCache[s.SeriesID]; cached != nil && cached.relatedLoaded && time.Since(cached.savedAt) < hgDetailCacheTTL {
+			p.related = cached.related.Clone()
+			p.relatedLoaded = true
+		}
+	}
 	p.reviews = newHGCommentFeed(s.SeriesID, "")
 	p.epGroup = 0
 	a.hgLoadDetail(p)
@@ -1508,6 +1532,7 @@ func (a *app) hgLoadDetail(p *hgPage) {
 	p.epLoaded = false
 	p.seasonsLoading = true
 	p.recLoading = true
+	p.relatedLoading = true
 	p.err = hg.ErrorInfo{}
 	p.epErr = hg.ErrorInfo{}
 	gen, id, svc := p.gen, p.seriesID, h.svc
@@ -1522,6 +1547,7 @@ func (a *app) hgLoadDetail(p *hgPage) {
 			}
 			p.loading = false
 			if err != nil {
+				p.relatedLoading = false
 				p.err = hg.ClassifyError(err)
 				return
 			}
@@ -1545,6 +1571,7 @@ func (a *app) hgLoadDetail(p *hgPage) {
 				a.hgFetchDetailEpisodes(p, gen, id)
 			}
 			h.saveDetailCache(p)
+			a.hgLoadDetailRelated(p, gen, id)
 		})
 	}()
 

@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"net/http"
 	"path/filepath"
 	"runtime"
@@ -586,6 +587,17 @@ func (f *fakeXMService) Maintain(context.Context) (xm.MaintainReport, error) {
 
 func (f *fakeXMService) MaintainDue() bool { return false }
 
+func (f *fakeXMService) HistoryEntryFor(_ context.Context, albumID string) (xm.HistoryEntry, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, h := range f.history {
+		if h.AlbumID == albumID {
+			return h, true, nil
+		}
+	}
+	return xm.HistoryEntry{}, false, nil
+}
+
 func (f *fakeXMService) ReportListen(_ context.Context, seconds int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -660,15 +672,18 @@ func TestMyXimalayaModeRegistrationAndTenthShortcut(t *testing.T) {
 		t.Fatal("paletteFor(modeXimalaya) did not apply ximalayaAccent")
 	}
 
-	wantKey := "Ctrl+Shift+0"
+	wantKey := "Ctrl+6"
 	if runtime.GOOS == "darwin" {
-		wantKey = "⌘⇧0"
+		wantKey = "⌘6"
 	}
 	if got := modeKeyName(modeXimalaya); got != wantKey {
 		t.Fatalf("modeKeyName(modeXimalaya) = %q, want %q", got, wantKey)
 	}
-	if what, ok := reservedKey(keyCombo{ui.Cmd | ui.Shift, ui.Key0}); !ok || what != "窗口快捷键" {
-		t.Fatalf("Cmd+Shift+0 reserved = (%q, %v), want 窗口快捷键", what, ok)
+	if what, ok := reservedKey(keyCombo{ui.Cmd, ui.Key6}); !ok || what != "窗口快捷键" {
+		t.Fatalf("Cmd+6 reserved = (%q, %v), want 窗口快捷键", what, ok)
+	}
+	if what, ok := reservedKey(keyCombo{ui.Cmd | ui.Shift, ui.Key0}); ok {
+		t.Fatalf("Cmd+Shift+0 should no longer be reserved, got %q", what)
 	}
 
 	a, tt, _, _ := newXMTestApp(t, nil)
@@ -683,7 +698,10 @@ func TestMyXimalayaModeRegistrationAndTenthShortcut(t *testing.T) {
 		t.Fatalf("Cmd+0: mode=%v uiScale=%v, want modeDouyin and zoom reset to 1", a.mode, a.uiScale)
 	}
 
-	tt.Key(ui.Cmd|ui.Shift, ui.Key0)
+	// Cmd+6 enters Read & Audio (MyFanqie), pressing Cmd+6 again flips to MyXimalaya.
+	tt.Key(ui.Cmd, ui.Key6)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.Key6)
 	waitXM(t, a, tt, "home feed loaded", func() bool {
 		return a.mode == modeXimalaya && a.xm != nil && a.xm.feedLoaded
 	})
@@ -1053,7 +1071,7 @@ func TestMyXimalayaListenQuotaMetering(t *testing.T) {
 		for i := 0; i < 5; i++ {
 			xmTickAged(a, agedStep)
 		}
-		if gained := pl.listenAcc - before; gained != 50 {
+		if gained := pl.listenAcc - before; math.Abs(gained-50) > 1e-6 {
 			t.Fatalf("2x listenAcc gain = %v over 25 wall seconds, want 50 content seconds", gained)
 		}
 		xmTickAged(a, agedStep)
@@ -1189,5 +1207,160 @@ func drainXMPosts(a *app) {
 		default:
 			return
 		}
+	}
+}
+
+func TestMyXimalayaCrossDeviceResume(t *testing.T) {
+	t.Run("newer cloud position for same track overrides local resume", func(t *testing.T) {
+		svc := newFakeXMService()
+		svc.mu.Lock()
+		svc.playSources["90001"] = xm.PlaySource{TrackID: "90001", URL: "https://aod.cos.tx.xmcdn.com/90001.m4a", DurationSec: 600}
+		svc.history = []xm.HistoryEntry{{
+			AlbumID:     "1001",
+			TrackID:     "90001",
+			PositionSec: 320,
+			UpdatedAt:   time.Now(), // phone played it just now
+		}}
+		svc.mu.Unlock()
+
+		a, tt, _, tracker := newXMTestApp(t, svc)
+		a.switchMode(modeXimalaya)
+		// Local resume exists but is older than the cloud entry.
+		a.xm.hist = []xm.HistoryEntry{{
+			AlbumID:     "1001",
+			TrackID:     "90001",
+			PositionSec: 40,
+			UpdatedAt:   time.Now().Add(-time.Hour),
+		}}
+		aud := startXMQuotaPlayback(t, a, tt, svc, tracker, "90001")
+		if got := aud.Position(); got != 320*time.Second {
+			t.Fatalf("resume position = %v, want 320s from the newer cloud entry", got)
+		}
+	})
+
+	t.Run("stale cloud entry keeps the local resume", func(t *testing.T) {
+		svc := newFakeXMService()
+		svc.mu.Lock()
+		svc.playSources["90001"] = xm.PlaySource{TrackID: "90001", URL: "https://aod.cos.tx.xmcdn.com/90001.m4a", DurationSec: 600}
+		svc.history = []xm.HistoryEntry{{
+			AlbumID:     "1001",
+			TrackID:     "90001",
+			PositionSec: 320,
+			UpdatedAt:   time.Now().Add(-time.Hour), // cloud is older
+		}}
+		svc.mu.Unlock()
+
+		a, tt, _, tracker := newXMTestApp(t, svc)
+		a.switchMode(modeXimalaya)
+		a.xm.hist = []xm.HistoryEntry{{
+			AlbumID:     "1001",
+			TrackID:     "90001",
+			PositionSec: 40,
+			UpdatedAt:   time.Now(), // local is newer
+		}}
+		a.xmOpenTrackStream(xm.Album{ID: "1001"}, xm.Track{ID: "90001", AlbumID: "1001", Title: "第N集"}, 40*time.Second, false)
+		waitXM(t, a, tt, "track playing", func() bool {
+			return a.xm.player.audio != nil && !a.xm.player.loading && a.xm.player.track.ID == "90001"
+		})
+		aud := tracker.last()
+		if got := aud.Position(); got != 40*time.Second {
+			t.Fatalf("resume position = %v, want local 40s to win over stale cloud", got)
+		}
+	})
+
+	t.Run("cloud entry for a different track does not hijack the pick", func(t *testing.T) {
+		svc := newFakeXMService()
+		svc.mu.Lock()
+		svc.playSources["90001"] = xm.PlaySource{TrackID: "90001", URL: "https://aod.cos.tx.xmcdn.com/90001.m4a", DurationSec: 600}
+		svc.history = []xm.HistoryEntry{{
+			AlbumID:     "1001",
+			TrackID:     "90999", // phone listened to ANOTHER episode
+			PositionSec: 500,
+			UpdatedAt:   time.Now(),
+		}}
+		svc.mu.Unlock()
+
+		a, tt, _, tracker := newXMTestApp(t, svc)
+		a.switchMode(modeXimalaya)
+		// The user explicitly clicked episode 90001 at 30s; the phone's
+		// episode 90999 must not override that.
+		a.xmOpenTrackStream(xm.Album{ID: "1001"}, xm.Track{ID: "90001", AlbumID: "1001", Title: "第N集"}, 30*time.Second, false)
+		waitXM(t, a, tt, "picked track playing", func() bool {
+			return a.xm.player.audio != nil && !a.xm.player.loading && a.xm.player.track.ID == "90001"
+		})
+		aud := tracker.last()
+		if got := aud.Position(); got != 30*time.Second {
+			t.Fatalf("resume position = %v, want the explicit 30s pick, not cloud 500s", got)
+		}
+	})
+}
+
+func TestMyXimalayaMineAndHistoryDockNavigation(t *testing.T) {
+	svc := newFakeXMService()
+	svc.mu.Lock()
+	svc.session = xm.Session{UID: "88001", Token: "88001&sec", Nickname: "听友"}
+	svc.subs = []xm.Album{svc.albums["1002"]}
+	svc.history = []xm.HistoryEntry{{
+		AlbumID:     "1001",
+		AlbumTitle:  "三体全集有声剧",
+		CoverURL:    svc.albums["1001"].CoverURL,
+		TrackID:     "90201",
+		TrackTitle:  "第201集 黑暗森林法则",
+		OrderNo:     201,
+		PositionSec: 185,
+		DurationSec: 620,
+		UpdatedAt:   time.Now(),
+	}}
+	svc.mu.Unlock()
+
+	a, tt, _, tracker := newXMTestApp(t, svc)
+	a.switchMode(modeXimalaya)
+	waitXM(t, a, tt, "recommend feed loaded", func() bool { return a.xm != nil && a.xm.feedLoaded })
+
+	if _, ok := tt.Find("我的"); !ok {
+		t.Fatalf("left rail missing 我的 entry; texts=%q", tt.Texts())
+	}
+	if _, ok := tt.Find("历史"); !ok {
+		t.Fatalf("left rail missing 历史 entry; texts=%q", tt.Texts())
+	}
+
+	// Clicking 历史 on the left rail navigates straight to 收听历史 with cloud items.
+	if err := tt.Click("历史"); err != nil {
+		t.Fatalf("click 历史: %v", err)
+	}
+	waitXM(t, a, tt, "history loaded via dock", func() bool {
+		return a.xm.root == xmRootSub && a.xm.subTab == xmSubHistory && a.xm.histLoaded
+	})
+	if !tt.HasText("收听历史") || !tt.HasText("三体全集有声剧") || !tt.HasText("第201集 黑暗森林法则") {
+		t.Fatalf("history view missing cloud history entry; texts=%q", tt.Texts())
+	}
+	if tt.HasText("深夜播客电台") {
+		t.Fatalf("历史 tab should show only listening history, not subscriptions; texts=%q", tt.Texts())
+	}
+
+	// Clicking 我的 on the left rail switches to the combined 我的 view (subscriptions + history).
+	if err := tt.Click("我的"); err != nil {
+		t.Fatalf("click 我的: %v", err)
+	}
+	waitXM(t, a, tt, "mine view shows both subs and history", func() bool {
+		return a.xm.root == xmRootSub && a.xm.subTab == xmSubAll && a.xm.subsLoaded && a.xm.histLoaded
+	})
+	if !tt.HasText("深夜播客电台") || !tt.HasText("三体全集有声剧") {
+		t.Fatalf("我的 view should show both subscribed albums and history; texts=%q", tt.Texts())
+	}
+
+	// Clicking 历史 again and clicking the history row resumes playback at 185s.
+	if err := tt.Click("历史"); err != nil {
+		t.Fatalf("click 历史 again: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("三体全集有声剧"); err != nil {
+		t.Fatalf("click history row: %v", err)
+	}
+	waitXM(t, a, tt, "history row resumed track 90201", func() bool {
+		return a.xm.player.audio != nil && !a.xm.player.loading && a.xm.player.track.ID == "90201"
+	})
+	if got := tracker.last().Position(); got != 185*time.Second {
+		t.Fatalf("resumed position = %v, want 185s", got)
 	}
 }

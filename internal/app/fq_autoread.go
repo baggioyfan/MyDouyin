@@ -16,12 +16,13 @@ import (
 const (
 	fqAutoReadDefaultWPM         = 120
 	fqAutoReadMinWPM             = 50
-	fqAutoReadMaxWPM             = 300
+	fqAutoReadMaxWPM             = 2000
 	fqAutoReadStepWPM            = 10
-	fqAutoReadSlowWPM            = 80
-	fqAutoReadMediumWPM          = 120
-	fqAutoReadFastWPM            = 200
-	fqAutoReadMinPageSecs        = 1.5
+	fqAutoReadSlowWPM            = 100
+	fqAutoReadMediumWPM          = 200
+	fqAutoReadFastWPM            = 450
+	fqAutoReadTurboWPM           = 900
+	fqAutoReadMinPageSecs        = 0.35
 	fqAutoReadMaxDtSecs          = 5.0
 	fqAutoReadChapterEndHoldSecs = 0.8
 )
@@ -36,6 +37,7 @@ var (
 		{"慢", fqAutoReadSlowWPM},
 		{"中", fqAutoReadMediumWPM},
 		{"快", fqAutoReadFastWPM},
+		{"极速", fqAutoReadTurboWPM},
 	}
 )
 
@@ -65,6 +67,45 @@ func clampFQAutoReadWPM(v int) int {
 		return fqAutoReadDefaultWPM
 	}
 	return max(fqAutoReadMinWPM, min(fqAutoReadMaxWPM, v))
+}
+
+// fqAutoReadStepWPMDelta steps WPM up (dir > 0) or down (dir < 0) using
+// adaptive increments: 10 for <200, 25 for 200..500, 50 for 500..1000, and
+// 100 for >=1000, snapping cleanly onto band boundaries.
+func fqAutoReadStepWPMDelta(wpm, dir int) int {
+	cur := clampFQAutoReadWPM(wpm)
+	if dir == 0 {
+		return cur
+	}
+	var step int
+	if dir > 0 {
+		switch {
+		case cur < 200:
+			step = 10
+		case cur < 500:
+			step = 25
+		case cur < 1000:
+			step = 50
+		default:
+			step = 100
+		}
+		return clampFQAutoReadWPM(((cur / step) + 1) * step)
+	}
+	switch {
+	case cur <= 200:
+		step = 10
+	case cur <= 500:
+		step = 25
+	case cur <= 1000:
+		step = 50
+	default:
+		step = 100
+	}
+	return clampFQAutoReadWPM(((cur - 1) / step) * step)
+}
+
+func fqAutoReadPageDuration(words float64, wpm int) float64 {
+	return max(fqAutoReadMinPageSecs, max(1, words)/(float64(clampFQAutoReadWPM(wpm))/60.0))
 }
 
 func (ar *fqAutoReadState) speedWPM() int {
@@ -159,7 +200,7 @@ func (a *app) fqAutoReadTogglePause() {
 	ar.chapterEndHold = 0
 }
 
-// fqAutoReadSetWPM updates the reading speed (50..300 字/分) in place without
+// fqAutoReadSetWPM updates the reading speed (50..2000 字/分) in place without
 // resetting the current scroll position or page index.
 func (a *app) fqAutoReadSetWPM(wpm int) {
 	if a.fq == nil {
@@ -172,7 +213,7 @@ func (a *app) fqAutoReadSetWPM(wpm int) {
 	ar.wpm = clamped
 	if ar.pageDuration > 0 && oldWPM > 0 && clamped != oldWPM {
 		ratio := min(1, max(0, ar.pageElapsed/ar.pageDuration))
-		newDur := max(fqAutoReadMinPageSecs, fqAutoReadPageWords(rd)/(float64(clamped)/60.0))
+		newDur := fqAutoReadPageDuration(fqAutoReadPageWords(rd), clamped)
 		ar.pageDuration = newDur
 		ar.pageElapsed = ratio * newDur
 	}
@@ -347,7 +388,7 @@ func (a *app) fqAutoReadTick(c *ui.Context, f *fqApp, rd *fqReaderState, nb fqNe
 		ar.pageTrackItem = rd.itemID
 		ar.pageTrackIdx = rd.pageIdx
 		if paged {
-			ar.pageDuration = max(fqAutoReadMinPageSecs, fqAutoReadPageWords(rd)/(float64(ar.speedWPM())/60.0))
+			ar.pageDuration = fqAutoReadPageDuration(fqAutoReadPageWords(rd), ar.speedWPM())
 		}
 		c.AnimationFrame()
 		return
@@ -369,7 +410,7 @@ func (a *app) fqAutoReadTick(c *ui.Context, f *fqApp, rd *fqReaderState, nb fqNe
 			ar.pageTrackIdx = rd.pageIdx
 			ar.pageElapsed = 0
 		}
-		ar.pageDuration = max(fqAutoReadMinPageSecs, fqAutoReadPageWords(rd)/(float64(ar.speedWPM())/60.0))
+		ar.pageDuration = fqAutoReadPageDuration(fqAutoReadPageWords(rd), ar.speedWPM())
 		ar.pageElapsed += dt
 		if ar.pageElapsed >= ar.pageDuration {
 			if rd.pageIdx+1 < max(1, rd.totalPages) {
@@ -381,7 +422,11 @@ func (a *app) fqAutoReadTick(c *ui.Context, f *fqApp, rd *fqReaderState, nb fqNe
 			}
 		}
 		if ar.active && !ar.paused {
-			c.After(100 * time.Millisecond)
+			tick := 100 * time.Millisecond
+			if ar.pageDuration < 1.5 {
+				tick = 50 * time.Millisecond
+			}
+			c.After(tick)
 		}
 		return
 	}
@@ -396,7 +441,7 @@ func (a *app) fqAutoReadTick(c *ui.Context, f *fqApp, rd *fqReaderState, nb fqNe
 
 	if rd.scroll.MaxY <= 0.5 {
 		// Entire chapter fits within a single viewport: time it like a single page.
-		dur := max(fqAutoReadMinPageSecs, float64(max(1, fqAutoReadChapterWords(rd)))/(float64(ar.speedWPM())/60.0))
+		dur := fqAutoReadPageDuration(float64(max(1, fqAutoReadChapterWords(rd))), ar.speedWPM())
 		ar.pageDuration = dur
 		ar.pageElapsed += dt
 		if ar.pageElapsed >= dur {
@@ -514,7 +559,7 @@ func (a *app) fqAutoReadBarButton(c *ui.Context, _ *fqApp, rd *fqReaderState, rp
 func (a *app) fqReaderAutoReadPopover(c *ui.Context, rd *fqReaderState, rp fqReaderPalette, winW, rightInset float32) {
 	ar := &rd.autoRead
 	wpm := ar.speedWPM()
-	popW := min(float32(296), max(float32(236), winW-24))
+	popW := min(float32(328), max(float32(256), winW-24))
 
 	ui.Column(c.Key("fq-rd-autoread-pop")).Absolute().Top(topBarHeight+6).Right(rightInset).Width(popW).
 		Padding(14, 16).Gap(12).Radius(14).ZIndex(50).
@@ -550,18 +595,40 @@ func (a *app) fqReaderAutoReadPopover(c *ui.Context, rd *fqReaderState, rp fqRea
 			}
 		})
 
-		// Speed slider (50..300 字/分)
+		// Speed slider + adaptive +/- step buttons (50..2000 字/分)
 		ui.Column(c).Gap(6).FillWidth().Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tl("阅读速度")).FontSize(12).TextColor(rp.muted).Grow(1).SingleLine()
 				ui.Text(c, tl(fmt.Sprintf("%d 字/分", wpm))).FontSize(12.5).FontWeight(600).TextColor(rp.strong).SingleLine()
 			})
-			speedF := float64(wpm)
-			if ui.Slider(c.Key("fq-ar-speed"), &speedF, fqAutoReadMinWPM, fqAutoReadMaxWPM).
-				Step(fqAutoReadStepWPM).FillWidth().Label(tl("自动阅读速度")).Changed() {
-				a.fqAutoReadSetWPM(int(math.Round(speedF)))
-			}
-			// Presets: 慢 (80) / 中 (120) / 快 (200)
+			ui.Row(c).Gap(6).AlignItems(ui.Center).FillWidth().Children(func() {
+				decBtn := ui.ButtonBase(c.Key("fq-ar-dec")).Size(26, 26).Radius(7).Center().FocusRing(false).
+					Border(1, rp.hairline).Label(tl("减速")).Tooltip(tl("减速"))
+				decBtn.Background(onOff(decBtn.Hovered(), rp.hover, rp.chrome))
+				decBtn.Children(func() {
+					rawText(c, "−").FontSize(14).FontWeight(600).TextColor(onOff(wpm <= fqAutoReadMinWPM, rp.faint, rp.strong)).SingleLine()
+				})
+				if decBtn.Clicked() && wpm > fqAutoReadMinWPM {
+					a.fqAutoReadSetWPM(fqAutoReadStepWPMDelta(wpm, -1))
+				}
+
+				speedF := float64(wpm)
+				if ui.Slider(c.Key("fq-ar-speed"), &speedF, fqAutoReadMinWPM, fqAutoReadMaxWPM).
+					Step(fqAutoReadStepWPM).Grow(1).Label(tl("自动阅读速度")).Changed() {
+					a.fqAutoReadSetWPM(int(math.Round(speedF)))
+				}
+
+				incBtn := ui.ButtonBase(c.Key("fq-ar-inc")).Size(26, 26).Radius(7).Center().FocusRing(false).
+					Border(1, rp.hairline).Label(tl("加速")).Tooltip(tl("加速"))
+				incBtn.Background(onOff(incBtn.Hovered(), rp.hover, rp.chrome))
+				incBtn.Children(func() {
+					rawText(c, "+").FontSize(14).FontWeight(600).TextColor(onOff(wpm >= fqAutoReadMaxWPM, rp.faint, rp.strong)).SingleLine()
+				})
+				if incBtn.Clicked() && wpm < fqAutoReadMaxWPM {
+					a.fqAutoReadSetWPM(fqAutoReadStepWPMDelta(wpm, +1))
+				}
+			})
+			// Presets: 慢 (100) / 中 (200) / 快 (450) / 极速 (900)
 			ui.Row(c).Gap(6).FillWidth().Children(func() {
 				for _, p := range fqAutoReadPresets {
 					on := wpm == p.wpm
@@ -576,7 +643,7 @@ func (a *app) fqReaderAutoReadPopover(c *ui.Context, rd *fqReaderState, rp fqRea
 						pb.Background(rp.chrome).Border(1, rp.hairline)
 					}
 					pb.Children(func() {
-						ui.Text(c, fmt.Sprintf("%s · %d", tl(p.label), p.wpm)).FontSize(11.5).
+						ui.Text(c, fmt.Sprintf("%s %d", tl(p.label), p.wpm)).FontSize(11).
 							FontWeight(onOff(on, 600, 500)).TextColor(onOff(on, rp.accent, rp.text)).SingleLine()
 					})
 					if pb.Clicked() {

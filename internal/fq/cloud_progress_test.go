@@ -23,9 +23,11 @@ func TestSyncCloudShelfMergesCloudProgressAndIsolatesCustomSources(t *testing.T)
 	cloudUnreadTS := base.Add(-10 * time.Minute)
 	cloudReadTS := base.Add(-2 * time.Minute)
 	localReadTS := base.Add(-30 * time.Minute)
+	fresherLocalTS := base.Add(-1 * time.Minute)
 
 	var historyOffsets []string
 	var historyFirstLoads []string
+	var historyFullFields []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("x-tt-agw-login", "1")
@@ -33,12 +35,14 @@ func TestSyncCloudShelfMergesCloudProgressAndIsolatesCustomSources(t *testing.T)
 		case "/reading/bookapi/bookshelf/info/v:version/":
 			_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{"book_shelf_info":[`+
 				`{"book_id":"7100000001","book_type":0,"add_shelf_time":1796600000},`+
-				`{"book_id":"7100000002","book_type":0,"add_shelf_time":1796600001}`+
+				`{"book_id":"7100000002","book_type":0,"add_shelf_time":1796600001},`+
+				`{"book_id":"7100000003","book_type":0,"add_shelf_time":1796600002}`+
 				`]}}`)
 		case "/api/bookshelf/multidetail":
 			_, _ = io.WriteString(w, `{"code":0,"message":"success","data":{"detail_list":[`+
 				`{"book_id":"7100000001","book_name":"未读新书","serial_count":"200"},`+
-				`{"book_id":"7100000002","book_name":"在读老书","serial_count":"300"}`+
+				`{"book_id":"7100000002","book_name":"在读老书","serial_count":"300"},`+
+				`{"book_id":"7100000003","book_name":"本地较新书","serial_count":"400"}`+
 				`]}}`)
 		case "/api/book/simple/info":
 			_, _ = io.WriteString(w, `{"code":0,"message":"success","data":{"bookList":[]}}`)
@@ -49,20 +53,32 @@ func TestSyncCloudShelfMergesCloudProgressAndIsolatesCustomSources(t *testing.T)
 			}
 			historyOffsets = append(historyOffsets, q.Get("offset"))
 			historyFirstLoads = append(historyFirstLoads, q.Get("is_first_load"))
-			if q.Get("offset") == "0" {
+			historyFullFields = append(historyFullFields, q.Get("full_field"))
+			switch q.Get("offset") {
+			case "0":
 				_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{`+
-					`"has_more":true,"next_offset":50,"total":60,`+
+					`"has_more":true,"next_offset":50,"total":300,`+
 					`"data_list":[`+
 					`{"book_id_str":"7100000001","book_type":0,"item_id_str":"item-12","real_chapter_order":12,"chapter_name":"第十二章 迷雾","progress_rate":"0.45","para_index":8,"read_timestamp_ms":`+strconv.FormatInt(cloudUnreadTS.UnixMilli(), 10)+`},`+
 					`{"book_id":"7100000099","book_type":2,"vid":"999","vid_index":5,"read_timestamp_ms":`+strconv.FormatInt(cloudUnreadTS.UnixMilli(), 10)+`}`+
 					`]}}`)
-				return
+			case "50":
+				_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{`+
+					`"has_more":true,"next_offset":100,"total":300,`+
+					`"data_list":[`+
+					`{"book_id":7100000002,"book_type":0,"last_chapter_item_id":"item-55","chapter_index":55,"item_title":"第五十五章 决战","read_progress":72.5,"read_timestamp_ms":`+strconv.FormatInt(cloudReadTS.UnixMilli(), 10)+`}`+
+					`]}}`)
+			case "100":
+				_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{`+
+					`"has_more":true,"next_offset":150,"total":300,`+
+					`"data_list":[`+
+					`{"book_id_str":"7100000003","book_type":0,"group_id_str":"item-30","serial_index":30,"read_chapter_title":"第三十章 旧云端","read_timestamp_ms":`+strconv.FormatInt(cloudUnreadTS.UnixMilli(), 10)+`}`+
+					`]}}`)
+			default:
+				_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{`+
+					`"has_more":true,"next_offset":200,"total":300,`+
+					`"data_list":[{"book_id_str":"7100000088","book_type":0,"item_id_str":"item-1","real_chapter_order":1,"read_timestamp_ms":`+strconv.FormatInt(cloudUnreadTS.UnixMilli(), 10)+`}]}}`)
 			}
-			_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{`+
-				`"has_more":true,"next_offset":100,"total":200,`+
-				`"data_list":[`+
-				`{"book_id":7100000002,"book_type":0,"last_chapter_item_id":"item-55","chapter_index":55,"item_title":"第五十五章 决战","read_progress":72.5,"read_timestamp_ms":`+strconv.FormatInt(cloudReadTS.UnixMilli(), 10)+`}`+
-				`]}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -73,7 +89,8 @@ func TestSyncCloudShelfMergesCloudProgressAndIsolatesCustomSources(t *testing.T)
 	if _, err := svc.SetAuthCookieString("sessionid=sess-ok"); err != nil {
 		t.Fatal(err)
 	}
-	// Pre-populate book 2 with older local progress and a third-party book with the same numeric ID.
+	// Pre-populate book 2 with older local progress, book 3 with fresher local progress,
+	// and a third-party book with the same numeric ID.
 	if _, err := svc.AddToShelf(ShelfItem{BookID: "7100000002", SourceID: BuiltinSourceID, Title: "在读老书"}); err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +104,22 @@ func TestSyncCloudShelfMergesCloudProgressAndIsolatesCustomSources(t *testing.T)
 		ScrollOffset:   0.2,
 		LastReadAt:     localReadTS,
 		LocalReadAt:    localReadTS,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddToShelf(ShelfItem{BookID: "7100000003", SourceID: BuiltinSourceID, Title: "本地较新书"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetProgress(ShelfItem{
+		BookID:         "7100000003",
+		SourceID:       BuiltinSourceID,
+		LastItemID:     "item-80",
+		LastTitle:      "第八十章 本地最新",
+		LastOrder:      80,
+		ParagraphIndex: 9,
+		ScrollOffset:   0.6,
+		LastReadAt:     fresherLocalTS,
+		LocalReadAt:    fresherLocalTS,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -105,12 +138,17 @@ func TestSyncCloudShelfMergesCloudProgressAndIsolatesCustomSources(t *testing.T)
 	if len(res.Warnings) != 0 {
 		t.Fatalf("unexpected warnings: %v", res.Warnings)
 	}
-	// Must fetch at most 2 pages even though server advertises has_more=true on page 2.
-	if len(historyOffsets) != 2 || historyOffsets[0] != "0" || historyOffsets[1] != "50" {
-		t.Fatalf("history offsets = %v, want [0 50]", historyOffsets)
+	// Must fetch at most cloudProgressMaxPages (4) pages with full_field=true even when server advertises has_more=true.
+	if len(historyOffsets) != 4 || historyOffsets[0] != "0" || historyOffsets[1] != "50" || historyOffsets[2] != "100" || historyOffsets[3] != "150" {
+		t.Fatalf("history offsets = %v, want [0 50 100 150]", historyOffsets)
 	}
-	if historyFirstLoads[0] != "true" || historyFirstLoads[1] != "false" {
-		t.Fatalf("is_first_load = %v, want [true false]", historyFirstLoads)
+	if historyFirstLoads[0] != "true" || historyFirstLoads[1] != "false" || historyFirstLoads[2] != "false" || historyFirstLoads[3] != "false" {
+		t.Fatalf("is_first_load = %v, want [true false false false]", historyFirstLoads)
+	}
+	for i, ff := range historyFullFields {
+		if ff != "true" {
+			t.Fatalf("page %d full_field = %q, want true", i, ff)
+		}
 	}
 
 	// Book 1 was unread locally -> cloud progress lands directly as initial progress.
@@ -125,22 +163,159 @@ func TestSyncCloudShelfMergesCloudProgressAndIsolatesCustomSources(t *testing.T)
 		t.Fatalf("book 1 CloudProgress = %+v", b1.CloudProgress)
 	}
 
-	// Book 2 had local progress -> local progress stays intact, CloudProgress snapshot is recorded.
+	// Book 2 had older local progress -> under default AutoSyncCloudProgress=true,
+	// newer cloud progress advances the active reading position and shelf display.
 	b2, ok := svc.GetShelfItem(BuiltinSourceID, "7100000002")
 	if !ok {
 		t.Fatal("book 2 missing")
 	}
-	if b2.LastItemID != "item-10" || b2.LastOrder != 10 || b2.ParagraphIndex != 4 || !b2.LocalReadAt.Equal(localReadTS) {
-		t.Fatalf("book 2 local progress was overwritten: %+v", b2)
+	if b2.LastItemID != "item-55" || b2.LastOrder != 55 || b2.LastTitle != "第五十五章 决战" || b2.ScrollOffset != 0.725 || !b2.LocalReadAt.Equal(cloudReadTS) {
+		t.Fatalf("book 2 did not advance to newer cloud progress: %+v", b2)
 	}
 	if b2.CloudProgress == nil || b2.CloudProgress.ItemID != "item-55" || b2.CloudProgress.ChapterOrder != 55 || b2.CloudProgress.ProgressRate != 0.725 {
 		t.Fatalf("book 2 CloudProgress = %+v", b2.CloudProgress)
+	}
+
+	// Book 3 had fresher local progress -> local progress stays intact, CloudProgress records snapshot.
+	b3, ok := svc.GetShelfItem(BuiltinSourceID, "7100000003")
+	if !ok {
+		t.Fatal("book 3 missing")
+	}
+	if b3.LastItemID != "item-80" || b3.LastOrder != 80 || b3.ParagraphIndex != 9 || !b3.LocalReadAt.Equal(fresherLocalTS) {
+		t.Fatalf("book 3 fresher local progress was overwritten: %+v", b3)
+	}
+	if b3.CloudProgress == nil || b3.CloudProgress.ItemID != "item-30" || b3.CloudProgress.ChapterOrder != 30 {
+		t.Fatalf("book 3 CloudProgress = %+v", b3.CloudProgress)
+	}
+
+	// When AutoSyncCloudProgress is explicitly disabled, older local progress is preserved
+	// and only CloudProgress is updated for reader-side prompting.
+	if err := svc.SetAutoSyncCloudProgress(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetProgress(ShelfItem{
+		BookID:      "7100000002",
+		SourceID:    BuiltinSourceID,
+		LastItemID:  "item-10",
+		LastTitle:   "第十章 起程",
+		LastOrder:   10,
+		LastReadAt:  localReadTS,
+		LocalReadAt: localReadTS,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SyncCloudProgress(context.Background()); err != nil {
+		t.Fatalf("SyncCloudProgress opt-out: %v", err)
+	}
+	b2OptOut, ok := svc.GetShelfItem(BuiltinSourceID, "7100000002")
+	if !ok || b2OptOut.LastItemID != "item-10" || b2OptOut.LastOrder != 10 {
+		t.Fatalf("opt-out book 2 local progress should stay untouched: %+v", b2OptOut)
+	}
+	if b2OptOut.CloudProgress == nil || b2OptOut.CloudProgress.ItemID != "item-55" || b2OptOut.CloudProgress.ChapterOrder != 55 {
+		t.Fatalf("opt-out book 2 CloudProgress = %+v", b2OptOut.CloudProgress)
 	}
 
 	// Custom source book with identical BookID must remain completely untouched.
 	custom, ok := svc.GetShelfItem("custom-src", "7100000001")
 	if !ok || custom.LastItemID != "" || custom.LastOrder != 0 || custom.CloudProgress != nil {
 		t.Fatalf("custom source book was polluted: %+v", custom)
+	}
+}
+
+func TestSyncCloudShelfExtractsShelfAndMultiDetailProgressAndHydratesTOC(t *testing.T) {
+	base := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	localTS := base.Add(-2 * time.Hour)
+	mobileTS := base.Add(-5 * time.Minute)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("x-tt-agw-login", "1")
+		switch r.URL.Path {
+		case "/reading/bookapi/bookshelf/info/v:version/":
+			_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{"book_shelf_info":[`+
+				`{"book_id":"7100000011","book_type":0,"add_shelf_time":1796600000,"read_chapter_id":"ch-405","serial_index":405,"read_timestamp_ms":`+strconv.FormatInt(mobileTS.UnixMilli(), 10)+`},`+
+				`{"book_id":"7100000012","book_type":0,"add_shelf_time":1796600001},`+
+				`{"book_id":"7100000013","book_type":0,"add_shelf_time":1796600002}`+
+				`]}}`)
+		case "/api/bookshelf/multidetail":
+			_, _ = io.WriteString(w, `{"code":0,"message":"success","data":{"detail_list":[`+
+				`{"book_id":"7100000011","book_name":"书架自带进度书","serial_count":"500","item_id":"ch-1","order":"1","title":"第一章 预览不覆盖"},`+
+				`{"book_id":"7100000012","book_name":"详情带进度书","serial_count":"600","item_id":"ch-1","order":"1","title":"第一章 预览不覆盖","last_read_item_id":"ch-412","read_chapter_order":412,"read_chapter_title":"第412章 突破","read_timestamp_ms":`+strconv.FormatInt(mobileTS.UnixMilli(), 10)+`},`+
+				`{"book_id":"7100000013","book_name":"仅ItemID需目录回填","serial_count":"500"}`+
+				`]}}`)
+		case "/api/book/simple/info":
+			_, _ = io.WriteString(w, `{"code":0,"message":"success","data":{"bookList":[]}}`)
+		case "/reading/bookapi/read_history/list/v:version/":
+			// Only book 13 appears here and only with item_id (no chapter_order/title).
+			_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{"has_more":false,"data_list":[`+
+				`{"book_id_str":"7100000013","book_type":0,"item_id_str":"ch-420","read_timestamp_ms":`+strconv.FormatInt(mobileTS.UnixMilli(), 10)+`}`+
+				`]}}`)
+		case "/api/reader/directory/detail":
+			var chRows []string
+			for i := 1; i <= 420; i++ {
+				id := "ch-" + strconv.Itoa(i)
+				title := "第" + strconv.Itoa(i) + "章"
+				if i == 420 {
+					title = "第420章 破局"
+				}
+				chRows = append(chRows, `{"itemId":"`+id+`","title":"`+title+`","needPay":0,"realChapterOrder":`+strconv.Itoa(i)+`}`)
+			}
+			_, _ = io.WriteString(w, `{"code":0,"data":{"chapterListWithVolume":[[`+strings.Join(chRows, ",")+`]]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc := newTestCloudService(t, srv, func() time.Time { return base })
+	if _, err := svc.SetAuthCookieString("sessionid=sess-ok"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"7100000011", "7100000012", "7100000013"} {
+		if _, err := svc.AddToShelf(ShelfItem{BookID: id, SourceID: BuiltinSourceID}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.SetProgress(ShelfItem{
+			BookID:      id,
+			SourceID:    BuiltinSourceID,
+			LastItemID:  "ch-298",
+			LastTitle:   "第298章 旧章",
+			LastOrder:   298,
+			LastReadAt:  localTS,
+			LocalReadAt: localTS,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := svc.SyncCloudShelf(context.Background()); err != nil {
+		t.Fatalf("SyncCloudShelf: %v", err)
+	}
+
+	b11, _ := svc.GetShelfItem(BuiltinSourceID, "7100000011")
+	if b11.LastItemID != "ch-405" || b11.LastOrder != 405 {
+		t.Fatalf("book_shelf_info progress did not advance book 11: %+v", b11)
+	}
+	b12, _ := svc.GetShelfItem(BuiltinSourceID, "7100000012")
+	if b12.LastItemID != "ch-412" || b12.LastOrder != 412 || b12.LastTitle != "第412章 突破" {
+		t.Fatalf("multidetail explicit read progress did not advance book 12: %+v", b12)
+	}
+	b13, _ := svc.GetShelfItem(BuiltinSourceID, "7100000013")
+	if b13.LastItemID != "ch-420" || b13.LastOrder != 0 {
+		t.Fatalf("book 13 should adopt ch-420 and clear stale 298 order before TOC hydration: %+v", b13)
+	}
+
+	// Loading the book directory hydrates the missing ChapterOrder and ChapterTitle
+	// without overwriting LocalReadAt.
+	if _, err := svc.Directory(context.Background(), BuiltinSourceID, "7100000013", true); err != nil {
+		t.Fatalf("Directory: %v", err)
+	}
+	b13Hydrated, _ := svc.GetShelfItem(BuiltinSourceID, "7100000013")
+	if b13Hydrated.LastItemID != "ch-420" || b13Hydrated.LastOrder != 420 || b13Hydrated.LastTitle != "第420章 破局" {
+		t.Fatalf("book 13 did not hydrate from Directory: %+v", b13Hydrated)
+	}
+	if !b13Hydrated.LocalReadAt.Equal(mobileTS) {
+		t.Fatalf("Directory hydration altered LocalReadAt: got %v, want %v", b13Hydrated.LocalReadAt, mobileTS)
 	}
 }
 
@@ -375,16 +550,16 @@ func TestCompareCloudProgressRulesAndStorePersistence(t *testing.T) {
 		t.Fatalf("large in-chapter drift should prompt: %+v", cmpLarge)
 	}
 
-	// 5. AutoSyncCloudProgress preference & CloudProgress persist across Store reload.
+	// 5. AutoSyncCloudProgress defaults to true and opt-out/opt-in & CloudProgress persist across Store reload.
 	dir := t.TempDir()
 	st, err := NewStore(dir, func() time.Time { return t1 })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.AutoSyncCloudProgress() {
-		t.Fatal("AutoSyncCloudProgress should default to false")
+	if !st.AutoSyncCloudProgress() {
+		t.Fatal("AutoSyncCloudProgress should default to true")
 	}
-	if err := st.SetAutoSyncCloudProgress(true); err != nil {
+	if err := st.SetAutoSyncCloudProgress(false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.AddToShelf(ShelfItem{BookID: "7100000005", SourceID: BuiltinSourceID, Title: "持久化测试"}); err != nil {
@@ -404,10 +579,20 @@ func TestCompareCloudProgressRulesAndStorePersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reloaded.AutoSyncCloudProgress() {
-		t.Fatal("AutoSyncCloudProgress did not persist")
+	if reloaded.AutoSyncCloudProgress() {
+		t.Fatal("AutoSyncCloudProgress=false did not persist")
 	}
-	got, ok := reloaded.GetShelfItem(BuiltinSourceID, "7100000005")
+	if err := reloaded.SetAutoSyncCloudProgress(true); err != nil {
+		t.Fatal(err)
+	}
+	reloaded2, err := NewStore(dir, func() time.Time { return t1 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded2.AutoSyncCloudProgress() {
+		t.Fatal("AutoSyncCloudProgress=true did not persist")
+	}
+	got, ok := reloaded2.GetShelfItem(BuiltinSourceID, "7100000005")
 	if !ok || got.LastItemID != "c9" || got.LastOrder != 9 || got.ScrollOffset != 0.52 || got.CloudProgress == nil || got.CloudProgress.ItemID != "c9" {
 		t.Fatalf("reloaded shelf item mismatch: ok=%v %+v", ok, got)
 	}

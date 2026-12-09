@@ -48,6 +48,7 @@ type fqProgressSyncState struct {
 	openBaselineBookID         string
 	openBaseline               fq.LocalProgressSnapshot
 	openBaselineValid          bool
+	openReopenedUnchanged      bool
 	pendingAutoJump            bool
 	suppressOutgoingCheckpoint bool
 	fetching                   bool
@@ -113,6 +114,7 @@ func (a *app) fqProgressSyncAuth(f *fqApp) {
 	st.lastUploaded = nil
 	st.openBaselineBookID = ""
 	st.openBaselineValid = false
+	st.openReopenedUnchanged = false
 	st.pendingAutoJump = false
 	st.fetching = false
 	st.fetchGen++
@@ -173,6 +175,7 @@ func (a *app) fqProgressOnOpenBook(f *fqApp, srcID, bookID, itemID string, order
 	st.banner = fqCloudProgressBanner{}
 	st.openBaselineBookID = ""
 	st.openBaselineValid = false
+	st.openReopenedUnchanged = false
 	st.pendingAutoJump = false
 	st.idleDirty = false
 
@@ -198,6 +201,7 @@ func (a *app) fqProgressOnOpenBook(f *fqApp, srcID, bookID, itemID string, order
 	st.openBaselineBookID = bookID
 	st.openBaseline = baseline
 	st.openBaselineValid = true
+	st.openReopenedUnchanged = hasSaved && saved.LastItemID != "" && saved.LastItemID == itemID
 
 	// Evaluate cached CloudProgress before opening the local chapter so
 	// auto-sync can jump directly without fetching the stale chapter first.
@@ -220,6 +224,7 @@ func (a *app) fqProgressOnOpenBook(f *fqApp, srcID, bookID, itemID string, order
 					if _, err := f.svc.ApplyCloudProgress(bookID, cp); err == nil {
 						f.reloadLocal()
 						st.openBaselineValid = false
+						st.openReopenedUnchanged = false
 						st.recordUploaded(bookID, fqUploadedProgress{
 							itemID:  cp.ItemID,
 							order:   cp.ChapterOrder,
@@ -363,6 +368,16 @@ func (a *app) fqProgressEvaluateActive(f *fqApp) {
 	}
 
 	cmp, cp, ord, title := a.fqCompareBookCloudProgress(f, rd.bookID, local, *saved.CloudProgress)
+	autoSync := f.svc.AutoSyncCloudProgress()
+	if !cmp.ShouldPrompt && autoSync &&
+		saved.LastItemID != "" && saved.LastItemID != rd.itemID &&
+		saved.LastItemID == cp.ItemID && !st.isDismissed(rd.bookID, cp) {
+		// MergeCloudProgress already promoted a newer cloud chapter into the
+		// store while the reader was still displaying the previous chapter.
+		cmp.CloudNewer = true
+		cmp.Differs = true
+		cmp.ShouldPrompt = true
+	}
 	if !cmp.ShouldPrompt || st.isDismissed(rd.bookID, cp) {
 		if st.banner.visible && st.banner.bookID == rd.bookID {
 			st.banner = fqCloudProgressBanner{}
@@ -378,7 +393,7 @@ func (a *app) fqProgressEvaluateActive(f *fqApp) {
 		resolvedOrder: ord,
 		resolvedTitle: title,
 	}
-	if f.svc.AutoSyncCloudProgress() || st.pendingAutoJump {
+	if autoSync || st.pendingAutoJump {
 		a.fqProgressJumpToCloud(true)
 	}
 }
@@ -467,6 +482,7 @@ func (a *app) fqProgressJumpToCloud(auto bool) {
 
 	st.banner = fqCloudProgressBanner{}
 	st.openBaselineValid = false
+	st.openReopenedUnchanged = false
 	st.pendingAutoJump = false
 	st.idleDirty = false
 
@@ -527,8 +543,15 @@ func (a *app) fqProgressUploadCurrent(f *fqApp, rd *fqReaderState) {
 		return
 	}
 	st := &f.progressSync
-	// Never overwrite a newer unresolved cloud position with a stale local one.
+	// Never overwrite a newer unresolved cloud position with a stale local one,
+	// and never re-upload an unchanged reopened chapter or race an in-flight sync.
 	if st.banner.visible && st.banner.bookID == rd.bookID {
+		return
+	}
+	if st.openReopenedUnchanged && st.openBaselineBookID == rd.bookID {
+		return
+	}
+	if (st.fetching || f.shelfSync.syncing) && st.openBaselineValid && st.openBaselineBookID == rd.bookID {
 		return
 	}
 

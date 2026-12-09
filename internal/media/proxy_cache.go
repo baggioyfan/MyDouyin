@@ -37,6 +37,7 @@ type vodRouteCache struct {
 	chunks  map[int64]*vodCacheEntry
 	lruHead *vodCacheEntry
 	lruTail *vodCacheEntry
+	onBytes func(int)
 }
 
 type vodCacheEntry struct {
@@ -494,6 +495,9 @@ type vodTeeReadCloser struct {
 func (r *vodTeeReadCloser) Read(p []byte) (int, error) {
 	n, err := r.rc.Read(p)
 	if n > 0 {
+		if r.cache.onBytes != nil {
+			r.cache.onBytes(n)
+		}
 		r.cache.put(r.offset, p[:n])
 		r.offset += int64(n)
 	}
@@ -537,6 +541,9 @@ func (r *vodHybridReader) Read(p []byte) (int, error) {
 			maxRead := min(int64(len(p)), r.upEnd-r.pos+1)
 			n, err := r.upBody.Read(p[:maxRead])
 			if n > 0 {
+				if r.cache.onBytes != nil {
+					r.cache.onBytes(n)
+				}
 				r.cache.put(r.pos, p[:n])
 				r.pos += int64(n)
 				if r.pos > r.upEnd {

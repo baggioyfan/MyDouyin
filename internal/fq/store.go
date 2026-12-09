@@ -26,7 +26,7 @@ const (
 
 type shelfDiskState struct {
 	Version               int         `json:"version"`
-	AutoSyncCloudProgress bool        `json:"auto_sync_cloud_progress,omitempty"`
+	AutoSyncCloudProgress *bool       `json:"auto_sync_cloud_progress,omitempty"`
 	Items                 []ShelfItem `json:"items"`
 	Bookmarks             []Bookmark  `json:"bookmarks,omitempty"`
 }
@@ -48,9 +48,10 @@ func NewStore(dir string, now func() time.Time) (*Store, error) {
 		now = time.Now
 	}
 	s := &Store{
-		now:       now,
-		items:     make(map[string]ShelfItem),
-		bookmarks: make(map[string]Bookmark),
+		now:                   now,
+		autoSyncCloudProgress: true,
+		items:                 make(map[string]ShelfItem),
+		bookmarks:             make(map[string]Bookmark),
 	}
 	dir = strings.TrimSpace(dir)
 	if dir != "" {
@@ -84,7 +85,11 @@ func (s *Store) load() error {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return fmt.Errorf("fq: parse shelf: %w", err)
 	}
-	s.autoSyncCloudProgress = st.AutoSyncCloudProgress
+	if st.AutoSyncCloudProgress != nil {
+		s.autoSyncCloudProgress = *st.AutoSyncCloudProgress
+	} else {
+		s.autoSyncCloudProgress = true
+	}
 	for _, it := range st.Items {
 		it.BookID = strings.TrimSpace(it.BookID)
 		if it.BookID == "" {
@@ -110,9 +115,10 @@ func (s *Store) saveLocked() error {
 	if s.path == "" {
 		return nil
 	}
+	autoSync := s.autoSyncCloudProgress
 	st := shelfDiskState{
 		Version:               shelfSchemaVersion,
-		AutoSyncCloudProgress: s.autoSyncCloudProgress,
+		AutoSyncCloudProgress: &autoSync,
 		Items:                 s.snapshotItemsLocked(),
 		Bookmarks:             s.snapshotBookmarksLocked(""),
 	}
@@ -459,10 +465,12 @@ func (s *Store) SetAutoSyncCloudProgress(enabled bool) error {
 }
 
 // MergeCloudProgress records cloud reading progress for built-in Fanqie books.
-// Unread local books adopt the cloud position immediately so shelf cards and
-// resume actions reflect cross-device progress; books with existing local
-// reading history keep their local position untouched and persist only the
-// CloudProgress snapshot for reader-side comparison.
+// Unread local books always adopt the cloud position immediately. For books
+// with existing local reading history, newer cloud progress advances the active
+// reading position automatically when AutoSyncCloudProgress is enabled (the
+// default) while preserving fresher local progress; when AutoSyncCloudProgress
+// is explicitly disabled, only the CloudProgress snapshot is recorded so the
+// reader can prompt the user before jumping.
 func (s *Store) MergeCloudProgress(entries []CloudProgress) (int, error) {
 	if len(entries) == 0 {
 		return 0, nil
@@ -474,9 +482,7 @@ func (s *Store) MergeCloudProgress(entries []CloudProgress) (int, error) {
 			continue
 		}
 		if prev, dup := byBook[cp.BookID]; dup {
-			if shouldPreferCloudProgress(cp, prev) {
-				byBook[cp.BookID] = cp
-			}
+			byBook[cp.BookID] = mergeCloudProgressEntry(prev, cp)
 		} else {
 			byBook[cp.BookID] = cp
 		}
@@ -501,15 +507,48 @@ func (s *Store) MergeCloudProgress(entries []CloudProgress) (int, error) {
 		if !exists || normalizeSourceID(existing.SourceID) != BuiltinSourceID {
 			continue
 		}
+		if existing.CloudProgress != nil && existing.CloudProgress.ItemID != "" && existing.CloudProgress.ItemID == cp.ItemID {
+			if cp.ChapterOrder <= 0 && existing.CloudProgress.ChapterOrder > 0 {
+				cp.ChapterOrder = existing.CloudProgress.ChapterOrder
+			}
+			if cp.ChapterTitle == "" && existing.CloudProgress.ChapterTitle != "" {
+				cp.ChapterTitle = existing.CloudProgress.ChapterTitle
+			}
+		}
 		next := cloneShelfItem(existing)
 		cpCopy := cp
 		if next.CloudProgress == nil || !cloudProgressEqual(next.CloudProgress, &cpCopy) {
 			next.CloudProgress = &cpCopy
 		}
-		if !hasLocalReadingProgress(existing) {
-			next.LastItemID = cp.ItemID
-			next.LastTitle = cp.ChapterTitle
-			next.LastOrder = cp.ChapterOrder
+		adopt := !hasLocalReadingProgress(existing)
+		var cmp CloudProgressComparison
+		if !adopt && s.autoSyncCloudProgress {
+			localSnap := LocalProgressSnapshot{
+				ItemID:         existing.LastItemID,
+				ChapterOrder:   existing.LastOrder,
+				ParagraphIndex: existing.ParagraphIndex,
+				ScrollRatio:    existing.ScrollOffset,
+				ReadAt:         LocalReadTime(existing),
+			}
+			cmp = CompareCloudProgress(localSnap, cp, nil)
+			adopt = cmp.CloudNewer && cmp.Differs
+		}
+		if adopt {
+			chapterChanged := cp.ItemID != "" && existing.LastItemID != "" && cp.ItemID != existing.LastItemID
+			if cp.ItemID != "" {
+				next.LastItemID = cp.ItemID
+			}
+			if chapterChanged {
+				next.LastTitle = cp.ChapterTitle
+				next.LastOrder = cp.ChapterOrder
+			} else {
+				if cp.ChapterTitle != "" {
+					next.LastTitle = cp.ChapterTitle
+				}
+				if cp.ChapterOrder > 0 {
+					next.LastOrder = cp.ChapterOrder
+				}
+			}
 			next.ParagraphIndex = max(0, cp.ParagraphIndex)
 			next.ScrollOffset = clampProgressRate(cp.ProgressRate)
 			readAt := cp.UpdatedAt
@@ -520,6 +559,16 @@ func (s *Store) MergeCloudProgress(entries []CloudProgress) (int, error) {
 			next.LocalReadAt = readAt.UTC()
 			if readAt.After(next.UpdatedAt) {
 				next.UpdatedAt = readAt.UTC()
+			}
+		} else if s.autoSyncCloudProgress && cmp.CloudNewer && cmp.SameChapter {
+			if next.LastItemID == "" && cp.ItemID != "" {
+				next.LastItemID = cp.ItemID
+			}
+			if next.LastOrder <= 0 && cp.ChapterOrder > 0 {
+				next.LastOrder = cp.ChapterOrder
+			}
+			if next.LastTitle == "" && cp.ChapterTitle != "" {
+				next.LastTitle = cp.ChapterTitle
 			}
 		}
 		if !shelfItemEqual(existing, next) {
@@ -534,6 +583,75 @@ func (s *Store) MergeCloudProgress(entries []CloudProgress) (int, error) {
 		}
 	}
 	return updated, nil
+}
+
+// HydrateProgressFromDirectory fills missing chapter order or title on a stored
+// built-in book's local or cloud progress using a resolved TOC without altering
+// reading timestamps.
+func (s *Store) HydrateProgressFromDirectory(bookID string, dir *Directory) bool {
+	bookID = strings.TrimSpace(bookID)
+	if bookID == "" || dir == nil || len(dir.Chapters) == 0 {
+		return false
+	}
+	key := shelfBookKey(BuiltinSourceID, bookID)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	existing, exists := s.items[key]
+	if !exists || normalizeSourceID(existing.SourceID) != BuiltinSourceID {
+		return false
+	}
+	next := cloneShelfItem(existing)
+	if next.LastItemID != "" && (next.LastOrder <= 0 || next.LastTitle == "") {
+		if ord, title, ok := lookupDirectoryChapter(dir, next.LastItemID); ok {
+			if next.LastOrder <= 0 && ord > 0 {
+				next.LastOrder = ord
+			}
+			if next.LastTitle == "" && title != "" {
+				next.LastTitle = title
+			}
+		}
+	}
+	if next.CloudProgress != nil && next.CloudProgress.ItemID != "" &&
+		(next.CloudProgress.ChapterOrder <= 0 || next.CloudProgress.ChapterTitle == "") {
+		if ord, title, ok := lookupDirectoryChapter(dir, next.CloudProgress.ItemID); ok {
+			if next.CloudProgress.ChapterOrder <= 0 && ord > 0 {
+				next.CloudProgress.ChapterOrder = ord
+			}
+			if next.CloudProgress.ChapterTitle == "" && title != "" {
+				next.CloudProgress.ChapterTitle = title
+			}
+		}
+	}
+	if shelfItemEqual(existing, next) {
+		return false
+	}
+	s.items[key] = next
+	if err := s.saveLocked(); err != nil {
+		s.items[key] = existing
+		return false
+	}
+	return true
+}
+
+func lookupDirectoryChapter(dir *Directory, itemID string) (order int, title string, ok bool) {
+	if dir == nil || itemID == "" {
+		return 0, "", false
+	}
+	for i, ch := range dir.Chapters {
+		if ch.ItemID == itemID {
+			ord := ch.Order
+			if ord <= 0 {
+				ord = ch.RealOrder
+			}
+			if ord <= 0 {
+				ord = i + 1
+			}
+			return ord, ch.Title, true
+		}
+	}
+	return 0, "", false
 }
 
 // ApplyCloudProgress commits a chosen cloud progress snapshot as the book's

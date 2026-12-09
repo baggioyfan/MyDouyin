@@ -17,7 +17,7 @@ import (
 
 const (
 	cloudProgressPageSize          = 50
-	cloudProgressMaxPages          = 2
+	cloudProgressMaxPages          = 4
 	cloudProgressCodeBan           = 100
 	cloudProgressCooldownMin       = 15 * time.Second
 	cloudProgressCooldownDef       = 2 * time.Minute
@@ -309,6 +309,67 @@ func rowPositiveInt(row map[string]any, keys ...string) int {
 	return 0
 }
 
+func mergeCloudProgressEntry(current, candidate CloudProgress) CloudProgress {
+	if shouldPreferCloudProgress(candidate, current) {
+		out := candidate
+		if out.ItemID != "" && out.ItemID == current.ItemID {
+			if out.ChapterOrder <= 0 {
+				out.ChapterOrder = current.ChapterOrder
+			}
+			if out.ChapterTitle == "" {
+				out.ChapterTitle = current.ChapterTitle
+			}
+			if out.ProgressRate <= 0 {
+				out.ProgressRate = current.ProgressRate
+			}
+			if out.ParagraphIndex <= 0 {
+				out.ParagraphIndex = current.ParagraphIndex
+			}
+		}
+		return out
+	}
+	out := current
+	if out.ItemID != "" && out.ItemID == candidate.ItemID {
+		if out.ChapterOrder <= 0 {
+			out.ChapterOrder = candidate.ChapterOrder
+		}
+		if out.ChapterTitle == "" {
+			out.ChapterTitle = candidate.ChapterTitle
+		}
+		if out.ProgressRate <= 0 {
+			out.ProgressRate = candidate.ProgressRate
+		}
+		if out.ParagraphIndex <= 0 {
+			out.ParagraphIndex = candidate.ParagraphIndex
+		}
+	}
+	return out
+}
+
+func mergeCloudProgressSlices(groups ...[]CloudProgress) []CloudProgress {
+	byBook := make(map[string]CloudProgress)
+	order := make([]string, 0)
+	for _, entries := range groups {
+		for _, raw := range entries {
+			cp, ok := normalizeCloudProgress(raw)
+			if !ok {
+				continue
+			}
+			if prev, exists := byBook[cp.BookID]; exists {
+				byBook[cp.BookID] = mergeCloudProgressEntry(prev, cp)
+			} else {
+				byBook[cp.BookID] = cp
+				order = append(order, cp.BookID)
+			}
+		}
+	}
+	out := make([]CloudProgress, 0, len(order))
+	for _, id := range order {
+		out = append(out, byBook[id])
+	}
+	return out
+}
+
 func parseCloudProgressRow(row map[string]any) (CloudProgress, bool) {
 	if row == nil {
 		return CloudProgress{}, false
@@ -320,9 +381,20 @@ func parseCloudProgressRow(row map[string]any) (CloudProgress, bool) {
 	if _, err := validateCloudBookID(bookID); err != nil {
 		return CloudProgress{}, false
 	}
-	itemID := rowString(row, "item_id_str", "item_id", "last_chapter_item_id", "group_id", "vid")
-	order := rowPositiveInt(row, "real_chapter_order", "chapter_index", "vid_index", "chapter_order", "order")
-	title := StripHTMLText(rowString(row, "chapter_name", "item_title", "chapter_title", "last_chapter_title"))
+	itemID := rowString(row,
+		"item_id_str", "item_id",
+		"last_chapter_item_id", "read_chapter_id", "last_read_item_id", "read_item_id",
+		"group_id_str", "group_id", "vid", "chapter_id",
+	)
+	order := rowPositiveInt(row,
+		"real_chapter_order", "chapter_index", "serial_index",
+		"read_chapter_order", "read_chapter_index",
+		"vid_index", "chapter_order", "order",
+	)
+	title := StripHTMLText(rowString(row,
+		"chapter_name", "item_title", "chapter_title",
+		"last_chapter_title", "read_chapter_title", "read_chapter_name", "group_title",
+	))
 
 	var rate float64
 	if f, ok := rowFloat64(row, "progress_rate", "read_progress", "progress"); ok && f > 0 {
@@ -334,13 +406,56 @@ func parseCloudProgressRow(row map[string]any) (CloudProgress, bool) {
 	}
 
 	var updatedAt time.Time
-	for _, k := range []string{"read_timestamp_ms", "update_timestamp_ms", "read_time", "last_read_time"} {
+	for _, k := range []string{
+		"read_timestamp_ms", "update_timestamp_ms", "read_timestamp",
+		"read_time", "last_read_time", "update_time", "last_operate_time", "modify_time",
+	} {
 		if ts, ok := rowInt64(row, k); ok && ts > 0 {
 			updatedAt = cloudUnixTime(ts)
 			break
 		}
 	}
 
+	return normalizeCloudProgress(CloudProgress{
+		BookID:         bookID,
+		ItemID:         itemID,
+		ChapterTitle:   title,
+		ChapterOrder:   order,
+		ProgressRate:   rate,
+		ParagraphIndex: paraIdx,
+		UpdatedAt:      updatedAt,
+	})
+}
+
+// parseMultiDetailCloudProgressRow extracts only explicit user reading-progress
+// fields from /api/bookshelf/multidetail rows so chapter-1 preview fields
+// (item_id/order/title) returned for item_id="0" requests never leak as progress.
+func parseMultiDetailCloudProgressRow(row map[string]any) (CloudProgress, bool) {
+	if row == nil {
+		return CloudProgress{}, false
+	}
+	bookID := rowString(row, "book_id_str", "book_id")
+	if _, err := validateCloudBookID(bookID); err != nil {
+		return CloudProgress{}, false
+	}
+	itemID := rowString(row, "read_chapter_id", "last_read_item_id", "read_item_id")
+	order := rowPositiveInt(row, "read_chapter_order", "read_chapter_index", "real_chapter_order", "chapter_index", "serial_index")
+	if itemID == "" && order <= 0 {
+		return CloudProgress{}, false
+	}
+	title := StripHTMLText(rowString(row, "read_chapter_title", "read_chapter_name", "chapter_name"))
+	var rate float64
+	if f, ok := rowFloat64(row, "progress_rate", "read_progress"); ok && f > 0 {
+		rate = f
+	}
+	paraIdx := rowPositiveInt(row, "para_index", "paragraph_index")
+	var updatedAt time.Time
+	for _, k := range []string{"read_timestamp_ms", "update_timestamp_ms", "read_timestamp", "read_time", "last_read_time"} {
+		if ts, ok := rowInt64(row, k); ok && ts > 0 {
+			updatedAt = cloudUnixTime(ts)
+			break
+		}
+	}
 	return normalizeCloudProgress(CloudProgress{
 		BookID:         bookID,
 		ItemID:         itemID,
@@ -402,7 +517,7 @@ func (w *webClient) fetchCloudProgress(ctx context.Context) ([]CloudProgress, er
 
 	for page := 0; page < cloudProgressMaxPages; page++ {
 		endpoint := fmt.Sprintf(
-			"%s/reading/bookapi/read_history/list/v:version/?%s&book_type=%d&offset=%d&limit=%d&query_soft_deleted=false&is_first_load=%s&last_min_read_timestamp_ms=0&full_field=false",
+			"%s/reading/bookapi/read_history/list/v:version/?%s&book_type=%d&offset=%d&limit=%d&query_soft_deleted=false&is_first_load=%s&last_min_read_timestamp_ms=0&full_field=true",
 			w.webBaseURL,
 			cloudShelfCommonQuery,
 			cloudBookTypeRead,
@@ -470,9 +585,7 @@ func (w *webClient) fetchCloudProgress(ctx context.Context) ([]CloudProgress, er
 				continue
 			}
 			if prev, exists := byBook[cp.BookID]; exists {
-				if shouldPreferCloudProgress(cp, prev) {
-					byBook[cp.BookID] = cp
-				}
+				byBook[cp.BookID] = mergeCloudProgressEntry(prev, cp)
 			} else {
 				byBook[cp.BookID] = cp
 				order = append(order, cp.BookID)

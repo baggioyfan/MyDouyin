@@ -394,11 +394,11 @@ func TestMyLiveEightModeSettingsMigrationAndShortcut(t *testing.T) {
 	if modeLive.String() != "live" || modeTitle(modeLive) != "MyLive" || modeLogo(modeLive) != liveLogo {
 		t.Fatalf("modeLive identity mismatch: str=%q title=%q", modeLive.String(), modeTitle(modeLive))
 	}
-	if !strings.HasSuffix(modeKeyName(modeLive), "9") {
-		t.Fatalf("modeKeyName(modeLive) = %q, want Cmd/Ctrl+9", modeKeyName(modeLive))
+	if !strings.HasSuffix(modeKeyName(modeLive), "5") {
+		t.Fatalf("modeKeyName(modeLive) = %q, want Cmd/Ctrl+5", modeKeyName(modeLive))
 	}
-	if what, ok := reservedKey(keyCombo{ui.Cmd, ui.Key9}); !ok || what != "窗口快捷键" {
-		t.Fatalf("Cmd+9 reserved = (%q, %v), want window shortcut", what, ok)
+	if what, ok := reservedKey(keyCombo{ui.Cmd, ui.Key5}); !ok || what != "窗口快捷键" {
+		t.Fatalf("Cmd+5 reserved = (%q, %v), want window shortcut", what, ok)
 	}
 	if paletteFor(true, modeLive).accent != liveAccent || paletteFor(false, modeLive).accent != liveAccent {
 		t.Fatal("paletteFor(modeLive) did not apply liveAccent")
@@ -408,10 +408,10 @@ func TestMyLiveEightModeSettingsMigrationAndShortcut(t *testing.T) {
 	if env.a.ml != nil {
 		t.Fatal("MyLive must stay lazily nil before entering modeLive")
 	}
-	env.tt.Key(ui.Cmd, ui.Key9)
+	env.tt.Key(ui.Cmd, ui.Key5)
 	env.settle()
 	if env.a.mode != modeLive || env.a.ml == nil || env.a.ml.hub == nil {
-		t.Fatalf("Cmd+9 did not switch to modeLive and initialize liveApp: mode=%v ml=%v", env.a.mode, env.a.ml)
+		t.Fatalf("Cmd+5 did not switch to modeLive and initialize liveApp: mode=%v ml=%v", env.a.mode, env.a.ml)
 	}
 }
 

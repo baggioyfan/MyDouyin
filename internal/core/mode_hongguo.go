@@ -10,13 +10,11 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"douyin/internal/hg"
 	"douyin/internal/hub"
@@ -450,235 +448,39 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 		}
 		d.ResumePositionSec = int(e.Position.Seconds())
 	}
-	rctx, cancel := context.WithTimeout(ctx, hgRelatedTimeout)
-	defer cancel()
-	d.Related = h.relatedWorks(rctx, s)
+	d.Related = h.relatedWorks(ctx, s)
 	return d, nil
 }
 
-const (
-	hgRelatedTimeout       = 4 * time.Second
-	hgVersionMaxCandidates = 8
-)
-
-var (
-	hgBracketTagRe  = regexp.MustCompile(`[\(（\[【][^\)）\]】]{1,20}[\)）\]】]`)
-	hgSeasonTailRe  = regexp.MustCompile(`(?s)\s*(第\s*[0-9一二三四五六七八九十百]+\s*[季部期]|[0-9]+)\s*$`)
-	hgVersionTailRe = regexp.MustCompile(`\s*(短剧版|漫剧版|动态漫版|动漫版|真人版|新版|旧版|完整版|精编版|特别篇|番外篇?)\s*$`)
-)
-
-// hgCoreTitle strips book quotes, parenthetical version tags, and trailing
-// season markers so adaptations of the same story share one searchable title.
-func hgCoreTitle(raw string) string {
-	t := strings.TrimSpace(raw)
-	if t == "" {
-		return ""
-	}
-	t = strings.Trim(t, "《》\"'“”‘’")
-	for {
-		prev := t
-		t = strings.TrimSpace(hgBracketTagRe.ReplaceAllString(t, ""))
-		if loc := hgSeasonTailRe.FindStringIndex(t); loc != nil && loc[0] > 0 {
-			t = strings.TrimSpace(t[:loc[0]])
-		}
-		if loc := hgVersionTailRe.FindStringIndex(t); loc != nil && loc[0] > 0 {
-			t = strings.TrimSpace(t[:loc[0]])
-		}
-		t = strings.Trim(t, "《》\"'“”‘’-:：·— ")
-		if t == prev {
-			break
-		}
-	}
-	return t
-}
-
-func hgNormTitleKey(raw string) string {
-	core := hgCoreTitle(raw)
-	var b strings.Builder
-	for _, r := range core {
-		if unicode.IsLetter(r) || unicode.IsNumber(r) {
-			b.WriteRune(unicode.ToLower(r))
-		}
-	}
-	return b.String()
-}
-
-func hgSameWorkMatch(candTitle string, wantKeys []string) bool {
-	ck := hgNormTitleKey(candTitle)
-	if ck == "" {
-		return false
-	}
-	cRunes := len([]rune(ck))
-	for _, wk := range wantKeys {
-		if wk == "" {
-			continue
-		}
-		if ck == wk {
-			return true
-		}
-		wRunes := len([]rune(wk))
-		if min(cRunes, wRunes) >= 3 && (strings.Contains(ck, wk) || strings.Contains(wk, ck)) {
-			return true
-		}
-	}
-	return false
-}
-
-// hgSafeOptional calls an optional enrichment RPC and swallows nil-interface
-// panics from minimal test fakes that embed hg.Service without every method.
-func hgSafeOptional[T any](fn func() (T, error)) (val T, err error) {
-	defer func() {
-		if recover() != nil {
-			var zero T
-			val, err = zero, nil
-		}
-	}()
-	return fn()
-}
-
 func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) []MediaCard {
-	var (
-		seasons    []hg.Season
-		searchHits []hg.Series
-		recommends []hg.Series
-		wg         sync.WaitGroup
-	)
-
-	var (
-		searchQuery   string
-		novelBookID   string
-		novelTitleKey string
-		matchKeys     []string
-	)
-	if s.RelatedNovel != nil {
-		novelBookID = strings.TrimSpace(s.RelatedNovel.BookID)
-		for _, nt := range []string{s.RelatedNovel.ShortTitle, s.RelatedNovel.Title} {
-			if c := hgCoreTitle(nt); len([]rune(c)) >= 2 {
-				if searchQuery == "" {
-					searchQuery = c
-				}
-				if k := hgNormTitleKey(c); k != "" && !slices.Contains(matchKeys, k) {
-					if novelTitleKey == "" {
-						novelTitleKey = k
-					}
-					matchKeys = append(matchKeys, k)
-				}
-			}
-		}
-	}
-	if core := hgCoreTitle(s.Title); len([]rune(core)) >= 2 {
-		if searchQuery == "" {
-			searchQuery = core
-		}
-		if k := hgNormTitleKey(core); k != "" && !slices.Contains(matchKeys, k) {
-			matchKeys = append(matchKeys, k)
-		}
-	}
-
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		if got, err := hgSafeOptional(func() ([]hg.Season, error) {
-			return h.svc.Seasons(ctx, s.ID)
-		}); err == nil {
-			seasons = got
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		if got, err := h.svc.SeriesRecommend(ctx, s.ID); err == nil {
-			recommends = got
-		}
-	}()
-	if searchQuery != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if page, err := h.svc.Search(ctx, searchQuery, "", hg.SearchAll); err == nil {
-				searchHits = page.Items
-			}
-		}()
-	}
-	wg.Wait()
-
-	seen := map[string]bool{s.ID: true}
+	rel := hg.ResolveRelated(ctx, h.svc, s, hg.RelatedOptions{
+		Timeout: hg.DefaultRelatedTimeout,
+	})
 	var out []MediaCard
-
-	// 1. Same-IP multi-season entries first.
-	for _, sn := range seasons {
-		if sn.SeriesID == "" || seen[sn.SeriesID] {
-			continue
-		}
-		seen[sn.SeriesID] = true
-		out = append(out, h.seasonCard(sn))
-	}
-
-	// 2. Same-novel / same-title different adaptations, hydrated with actors & heat.
-	var candidates []hg.Series
-	for _, item := range searchHits {
-		if item.ID == "" || seen[item.ID] || len(candidates) >= hgVersionMaxCandidates {
-			continue
-		}
-		if !hgSameWorkMatch(item.Title, matchKeys) {
-			continue
-		}
-		seen[item.ID] = true
-		candidates = append(candidates, item)
-	}
-	if len(candidates) > 0 {
-		ids := make([]string, len(candidates))
-		for i, c := range candidates {
-			ids[i] = c.ID
-		}
-		byID := map[string]hg.Series{}
-		if ctx.Err() == nil {
-			if details, err := hgSafeOptional(func() ([]hg.Series, error) {
-				return h.svc.GetSeriesBatch(ctx, ids)
-			}); err == nil {
-				for _, det := range details {
-					if det.ID != "" {
-						byID[det.ID] = det
-					}
-				}
-			}
-		}
-		for _, cand := range candidates {
-			if det, ok := byID[cand.ID]; ok {
-				cand = hgMergeRelatedSeries(cand, det)
-			}
-			out = append(out, h.versionCard(cand, novelBookID, novelTitleKey))
+	for _, ad := range rel.OtherAdaptations() {
+		if ad.Kind == hg.AdaptationSeason {
+			out = append(out, h.seasonAdaptationCard(ad))
+		} else {
+			out = append(out, h.versionAdaptationCard(ad))
 		}
 	}
-
-	// 3. General related recommendations last.
-	for _, rec := range recommends {
-		if rec.ID == "" || seen[rec.ID] {
-			continue
-		}
-		seen[rec.ID] = true
+	for _, rec := range rel.Recommends {
 		out = append(out, h.card(rec))
 	}
 	return out
 }
 
-func (h *hongguoMode) seasonCard(sn hg.Season) MediaCard {
-	series := hg.Series{
-		ID:            sn.SeriesID,
-		Title:         adaptFirst(sn.Title, sn.Label),
-		CoverURL:      sn.CoverURL,
-		EpisodeCount:  sn.EpisodeCount,
-		ReleaseStatus: sn.ReleaseStatus,
-		StatusText:    sn.StatusText,
-	}
+func (h *hongguoMode) seasonAdaptationCard(ad hg.Adaptation) MediaCard {
+	series := ad.Series
 	c := h.card(series)
-	c.Badge = adaptFirst(sn.Label, "同系列")
-	if sn.IsUpcoming() {
+	c.Badge = adaptFirst(ad.SeasonLabel, "同系列")
+	if series.IsUpcoming() {
 		c.Badge = "待上线"
 		c.Extra["reservationOnly"] = true
 	}
 	status := series.DisplayStatus()
 	switch {
-	case status != "" && sn.Label != "" && !strings.Contains(status, "同系列"):
+	case status != "" && ad.SeasonLabel != "" && !strings.Contains(status, "同系列"):
 		c.Subtitle = "同系列 · " + status
 	case status != "":
 		c.Subtitle = status
@@ -688,13 +490,10 @@ func (h *hongguoMode) seasonCard(sn hg.Season) MediaCard {
 	return c
 }
 
-func (h *hongguoMode) versionCard(s hg.Series, novelBookID, novelTitleKey string) MediaCard {
+func (h *hongguoMode) versionAdaptationCard(ad hg.Adaptation) MediaCard {
+	s := ad.Series
 	c := h.card(s)
-	sameNovel := novelBookID != "" && s.RelatedNovel != nil && strings.TrimSpace(s.RelatedNovel.BookID) == novelBookID
-	if !sameNovel && novelTitleKey != "" && hgSameWorkMatch(s.Title, []string{novelTitleKey}) {
-		sameNovel = true
-	}
-	if sameNovel {
+	if ad.Kind == hg.AdaptationSameNovel {
 		c.Badge = "同原著不同版"
 	} else {
 		c.Badge = "同名不同版"
@@ -709,41 +508,6 @@ func (h *hongguoMode) versionCard(s hg.Series, novelBookID, novelTitleKey string
 		}
 	}
 	return c
-}
-
-func hgMergeRelatedSeries(base, detail hg.Series) hg.Series {
-	out := base
-	if detail.Title != "" {
-		out.Title = detail.Title
-	}
-	if detail.CoverURL != "" {
-		out.CoverURL = detail.CoverURL
-	}
-	if detail.Score != "" {
-		out.Score = detail.Score
-	}
-	if detail.EpisodeCount > 0 {
-		out.EpisodeCount = detail.EpisodeCount
-	}
-	if detail.StatusText != "" {
-		out.StatusText = detail.StatusText
-	}
-	if detail.ReleaseStatus != hg.ReleaseUnknown {
-		out.ReleaseStatus = detail.ReleaseStatus
-	}
-	if detail.Category != "" {
-		out.Category = detail.Category
-	}
-	if len(detail.Actors) > 0 {
-		out.Actors = detail.Actors
-	}
-	if len(detail.Tags) > 0 {
-		out.Tags = detail.Tags
-	}
-	if detail.RelatedNovel != nil {
-		out.RelatedNovel = detail.RelatedNovel
-	}
-	return out
 }
 
 func (h *hongguoMode) Comments(ctx context.Context, id, cursor string) (CommentPage, error) {

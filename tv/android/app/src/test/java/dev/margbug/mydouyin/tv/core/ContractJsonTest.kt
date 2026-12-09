@@ -262,6 +262,9 @@ class ContractJsonTest {
         assertEquals(listOf("剧透"), s.danmakuBlock)
         assertEquals(Mode.TVBOX, s.defaultMode)
         assertEquals("1080P", s.preferredQuality)
+        assertEquals(listOf(Mode.TIKTOK), s.hiddenModes)
+        assertTrue(s.newModesDisabled)
+        assertEquals(Mode.entries, s.knownModes)
         val back = CoreJson.parseToJsonElement(CoreJson.encodeToString(TvSettings.serializer(), s)) as JsonObject
         assertEquals(core.keys, back.keys)
         core.forEach { (k, v) ->
@@ -269,6 +272,13 @@ class ContractJsonTest {
             val b = (back[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
             if (a != null && b != null) assertEquals(k, a, b, 1e-6) else assertEquals(k, v, back[k])
         }
+
+        // Legacy JSON without #414 visibility fields still decodes cleanly to defaults.
+        val legacy = CoreJson.decodeFromString(TvSettings.serializer(), """{"theme":"dark","defaultMode":"bili"}""")
+        assertEquals(Mode.BILI, legacy.defaultMode)
+        assertTrue(legacy.hiddenModes.isEmpty())
+        assertFalse(legacy.newModesDisabled)
+        assertTrue(legacy.knownModes.isEmpty())
     }
 
     /** The core decodes `card.watchedAt` as Go `*time.Time`: an empty string would fail the whole report. */

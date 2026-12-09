@@ -196,15 +196,15 @@ func TestHGCoreTitleAndMatching(t *testing.T) {
 		"引她入室【真人版】第3部":   "引她入室",
 		"废土黑作坊：从造一级弹开始3": "废土黑作坊：从造一级弹开始",
 	} {
-		if got := hgCoreTitle(raw); got != want {
-			t.Errorf("hgCoreTitle(%q) = %q, want %q", raw, got, want)
+		if got := hg.CoreTitle(raw); got != want {
+			t.Errorf("hg.CoreTitle(%q) = %q, want %q", raw, got, want)
 		}
 	}
-	keys := []string{hgNormTitleKey("好一个乖乖女")}
-	if !hgSameWorkMatch("好一个乖乖女（男频版）", keys) {
+	keys := []string{hg.NormTitleKey("好一个乖乖女")}
+	if !hg.SameWorkMatch("好一个乖乖女（男频版）", keys) {
 		t.Fatal("expected bracketed adaptation to match")
 	}
-	if hgSameWorkMatch("完全不同的短剧", keys) {
+	if hg.SameWorkMatch("完全不同的短剧", keys) {
 		t.Fatal("unexpected match for unrelated title")
 	}
 }

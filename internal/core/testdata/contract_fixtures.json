@@ -535,7 +535,23 @@
     "skipIntroOutro": true,
     "tiktokRegion": "US",
     "defaultMode": "tvbox",
-    "preferredQuality": "1080P"
+    "preferredQuality": "1080P",
+    "hiddenModes": [
+      "tiktok"
+    ],
+    "newModesDisabled": true,
+    "knownModes": [
+      "tvbox",
+      "bili",
+      "hongguo",
+      "renren",
+      "youtube",
+      "douyin",
+      "tiktok",
+      "live",
+      "fanqie",
+      "ximalaya"
+    ]
   },
   "startCoreConfig": {
     "deviceId": "android-tv-uuid",

@@ -85,11 +85,13 @@ var xmRoots = []struct {
 	icon  *ui.SVG
 	label string
 	root  xmRootKind
+	tab   xmSubTab
 }{
 	{key: "rec", icon: iconCompass, label: "推荐", root: xmRootRecommend},
 	{key: "cat", icon: iconGrid, label: "分类", root: xmRootCategory},
 	{key: "rank", icon: iconTrend, label: "榜单", root: xmRootRank},
-	{key: "sub", icon: iconStar, label: "订阅", root: xmRootSub},
+	{key: "sub", icon: iconUser, label: "我的", root: xmRootSub, tab: xmSubAll},
+	{key: "hist", icon: iconHistory, label: "历史", root: xmRootSub, tab: xmSubHistory},
 }
 
 type xmSubTab uint8
@@ -614,6 +616,22 @@ func (a *app) xmSelectRoot(root xmRootKind) {
 		case xmRootSub:
 			a.xmEnsureSubLoaded(true)
 		}
+		return
+	}
+	a.xmEnsureActiveLoaded()
+}
+
+func (a *app) xmSelectSubTab(tab xmSubTab) {
+	x := a.ensureXM()
+	same := len(x.stack) == 0 && x.root == xmRootSub && x.subTab == tab
+	x.stack = nil
+	x.root = xmRootSub
+	if x.subTab != tab {
+		x.subTab = tab
+		x.subList = ui.ListState{}
+	}
+	if same {
+		a.xmEnsureSubLoaded(true)
 		return
 	}
 	a.xmEnsureActiveLoaded()
@@ -1726,6 +1744,16 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 	}
 	normOn := a.loudnessNorm
 
+	// Snapshot the local resume clock for the cloud comparison: the cloud
+	// entry may only override what the user did HERE when it is newer.
+	var localHistAt time.Time
+	for _, h := range x.hist {
+		if h.AlbumID == al.ID {
+			localHistAt = h.UpdatedAt
+			break
+		}
+	}
+
 	go func() {
 		rctx, rcancel := context.WithTimeout(ctx, xmRequestTimeout)
 		needInfo := strings.TrimSpace(tr.Title) == ""
@@ -1733,11 +1761,28 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 		if needInfo {
 			freshInfo, _ = svc.TrackInfo(rctx, tr.ID)
 		}
+		// Cross-device resume: the cloud lookup runs inside the resolve's
+		// dead time, so a fresh phone-side position costs nothing. A newer
+		// cloud entry for the SAME track overrides the local resume; a
+		// different track does not hijack the user's explicit pick.
+		var cloudEntry xm.HistoryEntry
+		cloudDone := make(chan struct{})
+		go func() {
+			defer close(cloudDone)
+			entry, found, err := svc.HistoryEntryFor(rctx, al.ID)
+			if err == nil && found {
+				cloudEntry = entry
+			}
+		}()
 		src, err := svc.ResolvePlay(rctx, tr.ID)
+		<-cloudDone
 		rcancel()
 		if ctx.Err() != nil {
 			return
 		}
+		useCloud := cloudEntry.TrackID == tr.ID &&
+			cloudEntry.PositionSec > 0 &&
+			cloudEntry.UpdatedAt.After(localHistAt)
 		if err != nil {
 			a.post(func() {
 				if a.xm != x || pl.loadGen != gen {
@@ -1806,6 +1851,10 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 			aud.SetMuted(muted)
 			aud.SetVolume(gain)
 			aud.SetSpeed(a.rateOf(modeXimalaya))
+			if useCloud {
+				pl.resume = time.Duration(cloudEntry.PositionSec) * time.Second
+				pl.lastPos = pl.resume
+			}
 			if pl.resume > 0 {
 				if dur := pl.duration(); dur <= 0 || pl.resume < dur-2*time.Second {
 					aud.Seek(pl.resume)
@@ -2426,8 +2475,19 @@ func (a *app) xmDock(c *ui.Context, x *xmApp, winH float32) {
 	dock.Children(func() {
 		for _, it := range xmRoots {
 			on := len(x.stack) == 0 && x.root == it.root
+			if on && it.root == xmRootSub {
+				if it.tab == xmSubHistory {
+					on = x.subTab == xmSubHistory
+				} else {
+					on = x.subTab != xmSubHistory
+				}
+			}
 			if dockRow(c, "xm-dock:"+it.key, it.icon, it.label, on, pal.accent, look, "") {
-				a.xmSelectRoot(it.root)
+				if it.root == xmRootSub {
+					a.xmSelectSubTab(it.tab)
+				} else {
+					a.xmSelectRoot(it.root)
+				}
 			}
 		}
 	})
@@ -2825,8 +2885,9 @@ func (a *app) xmSubView(c *ui.Context, x *xmApp) {
 	cols := xmAlbumCols(winW, inset)
 
 	ui.Row(c.Key("xm-sub-hdr")).Padding(10, inset+barGutter, 8, inset).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tl("我的订阅")).FontSize(20).FontWeight(700).TextColor(pal.strong).SingleLine()
-		if len(x.subs) > 0 {
+		hdrTitle := onOff(x.subTab == xmSubHistory, "收听历史", "我的")
+		ui.Text(c, tl(hdrTitle)).FontSize(20).FontWeight(700).TextColor(pal.strong).SingleLine()
+		if x.subTab != xmSubHistory && len(x.subs) > 0 {
 			ui.Row(c).Height(22).PaddingX(8).Radius(11).AlignItems(ui.Center).Background(pal.hover).Children(func() {
 				ui.Text(c, tl(fmt.Sprintf("%d 张专辑", len(x.subs)))).FontSize(11.5).FontWeight(600).TextColor(pal.muted).SingleLine()
 			})

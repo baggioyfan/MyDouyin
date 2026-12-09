@@ -1,5 +1,6 @@
 package dev.margbug.mydouyin.tv.ui
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -37,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -53,6 +55,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -128,7 +131,12 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
                 afterPointerClick = ::leaveRailAfterPointerClick) { openPage(Page.SEARCH) }
             RailItem(Icons.Outlined.History, "继续观看", expanded, selected = vm.page == Page.HISTORY,
                 afterPointerClick = ::leaveRailAfterPointerClick) { openPage(Page.HISTORY) }
-            ModeCapsule(vm, expanded)
+            ModeCapsule(
+                vm = vm,
+                expanded = expanded,
+                afterPointerClick = ::leaveRailAfterPointerClick,
+                onModeSwitched = { if (!isTv) contentSelected() },
+            )
             Box(Modifier.padding(vertical = 4.dp, horizontal = 12.dp).fillMaxWidth().height(1.dp).background(Color(0x22FFFFFF)))
             val channels = vm.channels.valueOrNull.orEmpty()
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -192,7 +200,12 @@ fun Rail(vm: AppViewModel, requester: FocusRequester, content: FocusRequester, m
 }
 
 @Composable
-private fun ModeCapsule(vm: AppViewModel, expanded: Boolean) {
+private fun ModeCapsule(
+    vm: AppViewModel,
+    expanded: Boolean,
+    afterPointerClick: () -> Unit,
+    onModeSwitched: () -> Unit,
+) {
     val info = vm.modeInfo()
     RailItem(
         icon = Icons.Outlined.ViewModule,
@@ -200,16 +213,31 @@ private fun ModeCapsule(vm: AppViewModel, expanded: Boolean) {
         expanded = expanded,
         dot = LocalAccent.current,
     ) { vm.intent(UiIntent.OpenModePicker) }
+    val sibling = ModeGroup.of(vm.mode).siblingOf(vm.mode, vm.hiddenModes)
+    if (sibling != null) {
+        val siblingInfo = vm.modeInfo(sibling)
+        RailItem(
+            icon = null,
+            iconRes = sibling.icon,
+            label = "切换到 ${siblingInfo.label}",
+            expanded = expanded,
+            afterPointerClick = afterPointerClick,
+        ) {
+            vm.chooseMode(sibling)
+            onModeSwitched()
+        }
+    }
 }
 
 @Composable
 private fun RailItem(
-    icon: ImageVector,
+    icon: ImageVector?,
     label: String,
     expanded: Boolean,
     selected: Boolean = false,
     dot: Color? = null,
     glyph: String? = null,
+    @DrawableRes iconRes: Int? = null,
     afterPointerClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -231,10 +259,14 @@ private fun RailItem(
     ) {
         Row(Modifier.padding(horizontal = if (isTv) 10.dp else 20.dp).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                if (glyph != null) {
-                    Text(glyph, style = MaterialTheme.typography.labelLarge, color = if (selected) accent else TvColors.text)
-                } else {
-                    Image(icon, null, colorFilter = ColorFilter.tint(if (selected) accent else TvColors.text), modifier = Modifier.size(22.dp))
+                when {
+                    iconRes != null -> Image(
+                        painterResource(iconRes),
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)),
+                    )
+                    glyph != null -> Text(glyph, style = MaterialTheme.typography.labelLarge, color = if (selected) accent else TvColors.text)
+                    icon != null -> Image(icon, null, colorFilter = ColorFilter.tint(if (selected) accent else TvColors.text), modifier = Modifier.size(22.dp))
                 }
                 if (dot != null) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(dot, CircleShape))
             }

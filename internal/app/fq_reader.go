@@ -351,6 +351,7 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 	} else if !sameChapter {
 		f.progressSync.banner = fqCloudProgressBanner{}
 		f.progressSync.openBaselineValid = false
+		f.progressSync.openReopenedUnchanged = false
 		f.progressSync.pendingAutoJump = false
 		f.progressSync.idleDirty = false
 	}
@@ -528,7 +529,7 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 			}
 			if a.fqRecordHistoryEnabled() && rd.bookID != "" {
 				if !(f.progressSync.banner.visible && f.progressSync.banner.bookID == rd.bookID) {
-					a.fqRecordReadProgress(srcID, rd.bookID, itemID, ch.Title, effOrder, initPara, initRatio)
+					a.fqRecordReadProgressOnOpen(srcID, rd.bookID, itemID, ch.Title, effOrder, initPara, initRatio, !sameBook)
 				}
 			}
 			rd.lastSavedPara = initPara
@@ -555,7 +556,7 @@ func (a *app) fqOpenChapterAt(sourceID, bookID, itemID string, order, targetPara
 					}
 				}
 			}
-			if rd.tocOpen && (rd.toc == nil || len(rd.toc.chapters) == 0) {
+			if (rd.tocOpen || f.progressSync.pendingAutoJump) && (rd.toc == nil || len(rd.toc.chapters) == 0) {
 				a.fqReaderEnsureTOC(false)
 			}
 			a.fqReaderPrefetchNext(f, ch)
@@ -654,6 +655,7 @@ func (a *app) fqReaderEnsureTOC(refresh bool) {
 				}
 			}
 			if f.svc != nil {
+				f.reloadLocal()
 				f.cacheStats = f.svc.CacheStats()
 			}
 			a.fqProgressEvaluateActive(f)
@@ -1606,8 +1608,11 @@ func (a *app) fqReaderView(c *ui.Context) {
 			rd.dirtyProgress = true
 			f.progressSync.idleDirty = true
 			f.progressSync.idleMoveAt = now
-			if f.progressSync.openBaselineValid && f.progressSync.openBaselineBookID == rd.bookID && !f.progressSync.banner.visible {
-				f.progressSync.openBaselineValid = false
+			if f.progressSync.openBaselineBookID == rd.bookID {
+				f.progressSync.openReopenedUnchanged = false
+				if f.progressSync.openBaselineValid && !f.progressSync.banner.visible {
+					f.progressSync.openBaselineValid = false
+				}
 			}
 		}
 		if rd.dirtyProgress {

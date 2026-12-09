@@ -141,6 +141,10 @@ func TestFQProgressSyncReaderConflictBannerJumpIgnoreAndAutoSync(t *testing.T) {
 	if _, err := f.svc.SetAuthCookieString("sessionid=sess-ok"); err != nil {
 		t.Fatal(err)
 	}
+	// Explicitly opt out of default auto-sync to exercise manual conflict banner UX.
+	if err := f.svc.SetAutoSyncCloudProgress(false); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.svc.AddToShelf(fq.ShelfItem{BookID: bookID, SourceID: fq.BuiltinSourceID, Title: "冲突测试书"}); err != nil {
 		t.Fatal(err)
 	}
@@ -566,6 +570,9 @@ func TestFQProgressSyncBackgroundOpenRefreshAndSameChapterPagedJump(t *testing.T
 	if _, err := f.svc.SetAuthCookieString("sessionid=sess-ok"); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.svc.SetAutoSyncCloudProgress(false); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.svc.AddToShelf(fq.ShelfItem{BookID: bookID, SourceID: fq.BuiltinSourceID, Title: "翻页书"}); err != nil {
 		t.Fatal(err)
 	}
@@ -614,5 +621,174 @@ func TestFQProgressSyncBackgroundOpenRefreshAndSameChapterPagedJump(t *testing.T
 	}
 	if gotRatio := rd.currentScrollRatio(); math.Abs(gotRatio-0.75) > 0.15 {
 		t.Fatalf("paged jump ratio = %.3f, want ~0.75", gotRatio)
+	}
+}
+
+// TestFQProgressSyncCrossDeviceShelfUpdateAndNoReopenClobber reproduces #422:
+// local bookshelf is at chapter 298 while mobile App read to chapter 405.
+func TestFQProgressSyncCrossDeviceShelfUpdateAndNoReopenClobber(t *testing.T) {
+	const (
+		bookID  = "7300000000000000422"
+		ch298ID = "7300000000000422298"
+		ch405ID = "7300000000000422405"
+	)
+	base := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	localTS := base.Add(-2 * time.Hour)
+	mobileTS := base.Add(-5 * time.Minute)
+	paras298 := makeFQParagraphs(24, "旧章二九八")
+	paras405 := makeFQParagraphs(30, "手机四零五")
+
+	var mu sync.Mutex
+	var uploadedItems []string
+	var failHistory atomic.Bool
+	historyGate := make(chan struct{})
+	var blockHistory atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/reading/bookapi/bookshelf/info/v:version/":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("x-tt-agw-login", "1")
+			_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{"book_shelf_info":[{"book_id":"`+bookID+`","book_type":0,"add_shelf_time":1796600000}]}}`)
+		case "/api/bookshelf/multidetail":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"code":0,"message":"success","data":{"detail_list":[{"book_id":"`+bookID+`","book_name":"跨端追更书","serial_count":"500"}]}}`)
+		case "/api/book/simple/info":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"code":0,"message":"success","data":{"bookList":[]}}`)
+		case "/reading/bookapi/read_history/list/v:version/":
+			if blockHistory.Load() {
+				<-historyGate
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("x-tt-agw-login", "1")
+			if failHistory.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{"has_more":false,"data_list":[`+
+				`{"book_id_str":"`+bookID+`","book_type":0,"item_id_str":"`+ch405ID+`","real_chapter_order":405,"chapter_name":"第405章 手机进度","progress_rate":"0.35","para_index":6,"read_timestamp_ms":`+strconv.FormatInt(mobileTS.UnixMilli(), 10)+`}`+
+				`]}}`)
+		case "/reading/bookapi/read_history/update/v:version/":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if arr, ok := body["update_datas"].([]any); ok && len(arr) > 0 {
+				if row, ok := arr[0].(map[string]any); ok {
+					mu.Lock()
+					uploadedItems = append(uploadedItems, fmt.Sprint(row["item_id"]))
+					mu.Unlock()
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{"update_fail_datas":[]}}`)
+		case "/reading/bookapi/read_progress/upload/v1/":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"code":0,"message":"SUCCESS","data":{}}`)
+		case "/reader/" + ch298ID:
+			fmt.Fprint(w, fqReaderHTMLChapter(bookID, ch298ID, "跨端追更书", "作者", "第298章 电脑旧进度", "", ch405ID, paras298, map[string]any{"order": 298}))
+		case "/reader/" + ch405ID:
+			fmt.Fprint(w, fqReaderHTMLChapter(bookID, ch405ID, "跨端追更书", "作者", "第405章 手机进度", ch298ID, "", paras405, map[string]any{"order": 405}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	a, tt := newFQTestApp(t, srv)
+	tt.SetSize(960, 640)
+	f := a.ensureFQ()
+	clock := base
+	f.shelfSync.now = func() time.Time { return clock }
+	f.progressSync.now = func() time.Time { return clock }
+	if _, err := f.svc.SetAuthCookieString("sessionid=sess-ok"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AddToShelf(fq.ShelfItem{BookID: bookID, SourceID: fq.BuiltinSourceID, Title: "跨端追更书"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.SetProgress(fq.ShelfItem{
+		BookID:         bookID,
+		SourceID:       fq.BuiltinSourceID,
+		LastItemID:     ch298ID,
+		LastTitle:      "第298章 电脑旧进度",
+		LastOrder:      298,
+		ParagraphIndex: 3,
+		ScrollOffset:   0.15,
+		LastReadAt:     localTS,
+		LocalReadAt:    localTS,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.reloadLocal()
+	// Prevent initial auto-sync so we first test opening ch298 while sync is in flight.
+	f.shelfSync.lastAuthKey = fqAuthSessionKey(f.authStatus)
+	f.shelfSync.lastSyncAt = base.Add(-2 * time.Minute)
+	f.shelfSync.lastAttemptAt = base
+
+	a.switchMode(modeFanqie)
+	tt.Frame()
+	if !tt.HasText("读到第 298 章") {
+		t.Fatalf("expected initial local shelf badge 读到第 298 章; texts=%q", tt.Texts())
+	}
+
+	// 1. Opening chapter 298 while cloud sync is in flight and exiting must NOT
+	// clobber LocalReadAt or upload stale chapter 298 to overwrite mobile progress.
+	blockHistory.Store(true)
+	a.fqOpenChapter(fq.BuiltinSourceID, bookID, ch298ID, 298)
+	waitFQ(t, a, tt, func() bool { return a.fq.reader.chapter != nil && a.fq.reader.itemID == ch298ID }, "open local ch298 before sync")
+	tt.Frame()
+	if saved, ok := f.svc.GetShelfItem(fq.BuiltinSourceID, bookID); !ok || !saved.LocalReadAt.Equal(localTS) {
+		t.Fatalf("merely opening saved ch298 clobbered LocalReadAt: got %v, want %v", saved.LocalReadAt, localTS)
+	}
+	a.fqPop()
+	tt.Frame()
+	mu.Lock()
+	staleUploads := append([]string(nil), uploadedItems...)
+	mu.Unlock()
+	if len(staleUploads) != 0 {
+		t.Fatalf("closing untouched reopened ch298 uploaded stale progress: %v", staleUploads)
+	}
+
+	// Unblock the open-refresh and click manual 同步 on the bookshelf -> card advances to 405 章.
+	blockHistory.Store(false)
+	close(historyGate)
+	waitFQ(t, a, tt, func() bool { return !a.fq.progressSync.fetching }, "drain open refresh")
+	if err := tt.Click("同步"); err != nil {
+		t.Fatalf("click 同步: %v", err)
+	}
+	waitFQ(t, a, tt, func() bool { return !a.fq.shelfSync.syncing && tt.HasText("读到第 405 章") }, "shelf updates to chapter 405")
+	if tt.HasText("读到第 298 章") {
+		t.Fatalf("stale 298 badge remained after manual sync; texts=%q", tt.Texts())
+	}
+
+	// 2. Clicking 继续阅读 from bookshelf opens chapter 405 directly.
+	if err := tt.Click("继续阅读"); err != nil {
+		t.Fatalf("click 继续阅读: %v", err)
+	}
+	waitFQ(t, a, tt, func() bool { return a.fq.reader.chapter != nil && a.fq.reader.itemID == ch405ID }, "open synced ch405")
+	tt.Frame()
+	if a.fq.reader.order != 405 {
+		t.Fatalf("reader order = %d, want 405", a.fq.reader.order)
+	}
+
+	// 3. When read_history fails on manual sync, bookshelf surfaces explicit progress sync warning.
+	a.fqPop()
+	a.fqPop()
+	tt.Frame()
+	failHistory.Store(true)
+	if err := tt.Click("同步"); err != nil {
+		t.Fatalf("click 同步 (history fail): %v", err)
+	}
+	waitFQ(t, a, tt, func() bool { return !a.fq.shelfSync.syncing && a.fq.shelfSync.warning != "" }, "read_history warning")
+	tt.Frame()
+	foundWarn := false
+	for _, txt := range tt.Texts() {
+		if len(txt) >= len("云端阅读进度同步失败：") && txt[:len("云端阅读进度同步失败：")] == "云端阅读进度同步失败：" {
+			foundWarn = true
+			break
+		}
+	}
+	if !foundWarn {
+		t.Fatalf("expected explicit read_history progress warning banner; texts=%q", tt.Texts())
 	}
 }

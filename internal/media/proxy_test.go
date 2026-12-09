@@ -923,3 +923,69 @@ func TestMFServerNotFoundLogIncludesURLAndListenAddr(t *testing.T) {
 		}
 	}
 }
+
+// #408: a slow VOD stream actively trickle-feeding bytes must complete
+// preflight past vodPreflightIdle and keep advancing route.progress().
+func TestStreamProxyTracksUpstreamByteProgressOnSlowStream(t *testing.T) {
+	oldIdle, oldMax := vodPreflightIdle, vodPreflightMax
+	vodPreflightIdle = 120 * time.Millisecond
+	vodPreflightMax = 3 * time.Second
+	t.Cleanup(func() {
+		vodPreflightIdle, vodPreflightMax = oldIdle, oldMax
+	})
+
+	payload := bytes.Repeat([]byte("0123456789abcdef"), (vodHeadCacheSize+32<<10)/16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start, end, partial, ok := parseSingleByteRange(r.Header.Get("Range"), int64(len(payload)))
+		if !ok {
+			http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
+		if partial {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(payload)))
+			w.WriteHeader(http.StatusPartialContent)
+		}
+		fl, _ := w.(http.Flusher)
+		const step = 32 << 10
+		for pos := start; pos <= end; pos += step {
+			hi := min(pos+step, end+1)
+			if _, err := w.Write(payload[pos:hi]); err != nil {
+				return
+			}
+			if fl != nil {
+				fl.Flush()
+			}
+			time.Sleep(35 * time.Millisecond) // 9 chunks ≈ 315 ms > 120 ms idle
+		}
+	}))
+	defer srv.Close()
+
+	pu, rel, err := localProxy.register(t.Context(), srv.URL+"/slow.mp4", nil, true)
+	if err != nil {
+		t.Fatalf("slow trickle preflight failed: %v", err)
+	}
+	defer rel()
+
+	route := localProxy.routeOf(pu)
+	b1, t1 := route.progress()
+	if b1 < int64(vodHeadCacheSize) || t1.IsZero() {
+		t.Fatalf("preflight progress = (%d, %v), want >= %d bytes", b1, t1, vodHeadCacheSize)
+	}
+
+	resp, err := http.Get(pu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("slow stream read err=%v len=%d want=%d", err, len(got), len(payload))
+	}
+	b2, t2 := route.progress()
+	if b2 <= b1 || t2.Before(t1) {
+		t.Fatalf("tail read did not advance progress: before=(%d,%v) after=(%d,%v)", b1, t1, b2, t2)
+	}
+}

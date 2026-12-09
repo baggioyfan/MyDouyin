@@ -463,6 +463,9 @@ func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refres
 		return nil, err
 	}
 	_ = s.cache.PutDirectory(srcID, bookID, dir)
+	if srcID == BuiltinSourceID && dir != nil && len(dir.Chapters) > 0 {
+		s.store.HydrateProgressFromDirectory(bookID, dir)
+	}
 	return dir, nil
 }
 
@@ -696,7 +699,7 @@ func (s *Service) ImportShelfJSON(data []byte) (importedItems, importedBookmarks
 }
 
 func (s *Service) FetchCloudShelf(ctx context.Context) ([]ShelfItem, error) {
-	items, _, err := s.web.fetchCloudShelf(ctx)
+	items, _, _, err := s.web.fetchCloudShelf(ctx)
 	return items, err
 }
 
@@ -716,12 +719,39 @@ func (s *Service) FetchCloudProgress(ctx context.Context) ([]CloudProgress, erro
 	return s.web.fetchCloudProgress(ctx)
 }
 
+func (s *Service) hydrateCloudProgress(entries []CloudProgress) []CloudProgress {
+	if len(entries) == 0 || s.cache == nil {
+		return entries
+	}
+	out := make([]CloudProgress, len(entries))
+	copy(out, entries)
+	for i := range out {
+		cp := &out[i]
+		if cp.ItemID == "" || (cp.ChapterOrder > 0 && cp.ChapterTitle != "") {
+			continue
+		}
+		dir, ok, err := s.cache.GetDirectory(BuiltinSourceID, cp.BookID)
+		if err != nil || !ok || dir == nil {
+			continue
+		}
+		if ord, title, found := lookupDirectoryChapter(dir, cp.ItemID); found {
+			if cp.ChapterOrder <= 0 && ord > 0 {
+				cp.ChapterOrder = ord
+			}
+			if cp.ChapterTitle == "" && title != "" {
+				cp.ChapterTitle = title
+			}
+		}
+	}
+	return out
+}
+
 func (s *Service) SyncCloudProgress(ctx context.Context) (int, error) {
 	entries, err := s.web.fetchCloudProgress(ctx)
 	if err != nil {
 		return 0, err
 	}
-	return s.store.MergeCloudProgress(entries)
+	return s.store.MergeCloudProgress(s.hydrateCloudProgress(entries))
 }
 
 func (s *Service) UploadCloudProgress(ctx context.Context, req CloudProgressUpload) error {

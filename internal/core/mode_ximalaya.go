@@ -822,15 +822,35 @@ func xmQualityLabel(q string) string {
 }
 
 func (x *ximalayaMode) resumePosition(ctx context.Context, albumID, trackID string) int {
+	// Cross-device resume: the local hub and the cloud each carry a resume
+	// clock; whichever is NEWER wins, so a phone-side position overtakes the
+	// box's stale local one and vice versa. The hub alone was never enough:
+	// nothing the phone plays touches it.
+	var pos int
+	var posAt time.Time
 	if x.e != nil && x.e.hub != nil {
 		if it, ok := x.e.hub.Get(hub.Ximalaya, albumID); ok && it.Ref == xmTrackRef(trackID) && it.Unfinished() {
-			return int(it.Progress.Seconds())
+			pos = int(it.Progress.Seconds())
+			posAt = it.WatchedAt
 		}
 	}
 	hctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	hist, err := x.svc.History(hctx, 1, 30)
-	if err != nil {
+	entry, found, err := x.svc.HistoryEntryFor(hctx, albumID)
+	cancel()
+	if err == nil && found && entry.TrackID == trackID && entry.PositionSec > 0 &&
+		entry.UpdatedAt.After(posAt) &&
+		(entry.DurationSec <= 0 || entry.PositionSec < entry.DurationSec-3) {
+		pos = entry.PositionSec
+	}
+	if pos > 0 {
+		return pos
+	}
+	// Signed-out or a merge the server never confirmed: fall back to the
+	// local-store scan for this album as before.
+	lctx, lcancel := context.WithTimeout(ctx, 3*time.Second)
+	hist, herr := x.svc.History(lctx, 1, 30)
+	lcancel()
+	if herr != nil {
 		return 0
 	}
 	for _, h := range hist {

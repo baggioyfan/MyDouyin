@@ -149,7 +149,7 @@ func (a *app) view(c *ui.Context) {
 
 	liveInputFocused := a.isShortVideo() && a.liveChat != nil && c.Focused(a.liveChat.input)
 	commentInputFocused := a.isShortVideo() && a.sheet != nil && a.sheet.tab == sheetTabComments && (c.Focused(a.sheet.draft.input) || a.sheet.draft.emojiOpen)
-	settingsInputFocused := c.Focused(a.hgSignerURLBox) || c.Focused(a.hgSignerTokenBox) || c.Focused(a.dmBlockBox) || c.Focused(a.ext.argsBox)
+	settingsInputFocused := c.Focused(a.settingsSearchBox) || c.Focused(a.settingsKeyBox) || c.Focused(a.hgSignerURLBox) || c.Focused(a.hgSignerTokenBox) || c.Focused(a.dmBlockBox) || c.Focused(a.ext.argsBox)
 	hgSearchFocused := a.mode == modeHongguo && a.hg != nil && c.Focused(a.hg.searchBox)
 	biliSearchFocused := a.mode == modeBili && a.bili != nil && c.Focused(a.bili.searchBox)
 	biliPlayerInputFocused := a.mode == modeBili && a.bili != nil &&
@@ -166,16 +166,11 @@ func (a *app) view(c *ui.Context) {
 	modalOpen := a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo()
 	textFocused := liveInputFocused || commentInputFocused || settingsInputFocused || hgSearchFocused || biliSearchFocused || biliPlayerInputFocused || ytSearchFocused || rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || xmInputFocused || c.Focused(a.searchBox) || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput || c.Focused(a.lv.catBox) || c.Focused(a.split.picker.searchBox)
 	if !modalOpen && !textFocused {
-		c.OnShortcut(ui.Cmd, ui.Key1, func() { a.switchMode(modeDouyin) })
-		c.OnShortcut(ui.Cmd, ui.Key2, func() { a.switchMode(modeHongguo) })
-		c.OnShortcut(ui.Cmd, ui.Key3, func() { a.switchMode(modeTikTok) })
-		c.OnShortcut(ui.Cmd, ui.Key4, func() { a.switchMode(modeBili) })
-		c.OnShortcut(ui.Cmd, ui.Key5, func() { a.switchMode(modeYouTube) })
-		c.OnShortcut(ui.Cmd, ui.Key6, func() { a.switchMode(modeRenren) })
-		c.OnShortcut(ui.Cmd, ui.Key7, func() { a.switchMode(modeTVBox) })
-		c.OnShortcut(ui.Cmd, ui.Key8, func() { a.switchMode(modeFanqie) })
-		c.OnShortcut(ui.Cmd, ui.Key9, func() { a.switchMode(modeLive) })
-		c.OnShortcut(ui.Cmd|ui.Shift, ui.Key0, func() { a.switchMode(modeXimalaya) })
+		groups := a.visibleModeGroups()
+		for idx := range min(9, len(groups)) {
+			i := idx
+			c.OnShortcut(ui.Cmd, ui.Key1+ui.Key(i), func() { a.triggerModeGroupKey(i) })
+		}
 		for _, k := range a.bound(actCycleMode).combos {
 			if a.mode == modeLive && a.livePlaying() && k.mods == 0 && k.key == ui.KeyM {
 				continue // M mutes the focused cell while MyLive has a stream loaded
@@ -493,10 +488,10 @@ func (a *app) view(c *ui.Context) {
 		a.xmSearchList(c)
 	}
 	a.brandMenu(c, a.brandMenuLeft())
-	px, _, over := root.PointerPosition()
+	px, py, over := root.PointerPosition()
 	// The left edge brings back the page's dock while it is away (#331),
 	// which 网页全屏 does not draw: the mode dock waits.
-	a.edgeDock(c, px, over, a.showsPlayer() && !modalOpen && !a.brandMenuOpen && (a.theater || !a.dockAway()))
+	a.edgeDock(c, px, py, over, a.showsPlayer() && !modalOpen && !a.brandMenuOpen && (a.theater || !a.dockAway()))
 	a.modeDropZone(c)
 	if a.dragTrack.settle() {
 		c.Invalidate()
@@ -1180,7 +1175,7 @@ func (a *app) grid(c *ui.Context, p *page) {
 	}
 	var viewport ui.Element
 	viewport = ui.List(c.Key("grid:"+p.title), &p.gridList, totalRows, func(row int) {
-		if row >= nCardRows-2 && !p.done {
+		if row >= nCardRows-2 && !p.done && p.msg == "" {
 			a.more(p)
 		}
 		if row == nCardRows {
@@ -2560,7 +2555,7 @@ func (a *app) pipView(c *ui.Context) {
 				}
 			}
 		}
-		if fly != nil && !a.clear {
+		if fly != nil && (hp != nil || !a.clear) {
 			a.danmakuLayer(c, "pip-danmaku", !paused, func(w, h float32, late time.Duration, _ dmPointer) ([]dmFlying, time.Duration) {
 				return fly(w, h, late)
 			})
@@ -4108,7 +4103,7 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 					case sh.msg != "":
 						ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, tl(sh.msg)).FontSize(12).TextColor(pal.faint)
-							if !sh.done {
+							if !sh.done && !sh.verifying {
 								if ui.Button(c.Key("retry"), tl("重试")).Clicked() {
 									a.moreComments(sh)
 								}
@@ -4384,7 +4379,7 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 				a.toggleReplies(cm)
 			}
 			return
-		case th.fetching:
+		case th.fetching || th.verifying:
 			ui.Text(c, tl("载入中…")).FontSize(cmLink).TextColor(pal.faint)
 			return
 		case !th.done && len(th.items) < cm.Replies:

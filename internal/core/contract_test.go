@@ -43,6 +43,9 @@ func contractFixtures() map[string]any {
 	settings := defaultSettings
 	settings.DanmakuBlock = []string{"剧透"}
 	settings.PreferredQuality = "1080P"
+	settings.HiddenModes = []Mode{ModeTikTok}
+	settings.NewModesDisabled = true
+	settings.KnownModes = append([]Mode(nil), AllModes...)
 	return map[string]any{
 		"startCoreConfig": Config{
 			DeviceID:        "android-tv-uuid",

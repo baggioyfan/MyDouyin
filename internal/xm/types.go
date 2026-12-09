@@ -292,6 +292,9 @@ type Service interface {
 
 	History(ctx context.Context, page, pageSize int) ([]HistoryEntry, error)
 	ReportHistory(ctx context.Context, entry HistoryEntry) error
+	// HistoryEntryFor scans the cloud play history for one album's newest
+	// entry; found is false when the album does not appear.
+	HistoryEntryFor(ctx context.Context, albumID string) (entry HistoryEntry, found bool, err error)
 
 	MediaClient() *http.Client
 	Trim()

@@ -509,6 +509,12 @@ data class TvSettings(
     val defaultMode: Mode = Mode.TVBOX,
     /** The definition Douyin and TikTok videos play in unless picked in the player; "" is 智能. */
     val preferredQuality: String = "",
+    /** Platforms hidden by the user; always leaves at least one platform visible. */
+    val hiddenModes: List<Mode> = emptyList(),
+    /** When true, future platforms not yet in [knownModes] default to hidden. */
+    val newModesDisabled: Boolean = false,
+    /** Platforms this installation has already seen, paired with [newModesDisabled]. */
+    val knownModes: List<Mode> = emptyList(),
 )
 
 @Serializable

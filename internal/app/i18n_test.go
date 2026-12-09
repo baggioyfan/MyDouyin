@@ -85,6 +85,18 @@ func TestEnglishLanguageSetting(t *testing.T) {
 		if len(left) > 0 {
 			t.Errorf("settings → %s still shows Chinese: %q", tl(name), left)
 		}
+		if name == "各模式专属" {
+			for i := range modeGroupCount {
+				lbl := tl(settingsModeGroupLabels[i])
+				if err := tt.Click(lbl); err != nil {
+					t.Fatalf("mode group %s: %v; %q", lbl, err, tt.Texts())
+				}
+				tt.Frame()
+				if left := han(tt.Texts(), keep...); len(left) > 0 {
+					t.Errorf("settings → %s → %s still shows Chinese: %q", tl(name), lbl, left)
+				}
+			}
+		}
 	}
 
 	flushTestSettings(t, a)
@@ -120,7 +132,7 @@ func TestEnglishLanguageSetting(t *testing.T) {
 func TestEnglishKeepsChoicesWorking(t *testing.T) {
 	setUILang(langEnglish)
 	defer setUILang("")
-	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, settingsOpen: true, settingsWasOpen: true})
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, settingsOpen: true, settingsWasOpen: true, settingsPage: settingsWatch})
 	tt := newTester(a)
 	tt.Frame()
 	tvClickScrolled(t, a, tt, tl("下方"))

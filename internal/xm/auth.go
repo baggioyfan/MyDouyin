@@ -789,6 +789,12 @@ func mergeHistoryEntries(local, cloud []HistoryEntry, limit int) []HistoryEntry 
 				if e.Author == "" {
 					e.Author = cur.Author
 				}
+				if e.TrackTitle == "" && e.TrackID == cur.TrackID {
+					e.TrackTitle = cur.TrackTitle
+				}
+				if e.OrderNo == 0 && e.TrackID == cur.TrackID {
+					e.OrderNo = cur.OrderNo
+				}
 				out[idx] = e
 			}
 			continue
@@ -813,6 +819,73 @@ func mergeHistoryEntries(local, cloud []HistoryEntry, limit int) []HistoryEntry 
 }
 
 func (c *Client) fetchCloudHistory(ctx context.Context, page, pageSize int) ([]HistoryEntry, error) {
+	entries, err := c.fetchNyxCloudHistory(ctx, page, pageSize)
+	if err == nil {
+		return entries, nil
+	}
+	return c.fetchLegacyCloudHistory(ctx, page, pageSize)
+}
+
+func (c *Client) fetchNyxCloudHistory(ctx context.Context, page, pageSize int) ([]HistoryEntry, error) {
+	const nyxPageSize = 100
+	need := page * pageSize
+	maxPages := max(3, (need+nyxPageSize-1)/nyxPageSize+2)
+	if maxPages > 10 {
+		maxPages = 10
+	}
+
+	byAlbum := make(map[string]int, need)
+	out := make([]HistoryEntry, 0, need)
+	for nyxPage := 1; nyxPage <= maxPages; nyxPage++ {
+		rows, hasMore, err := c.queryNyxHistoryPage(ctx, nyxPage, nyxPageSize)
+		if err != nil {
+			if nyxPage == 1 {
+				return nil, err
+			}
+			break
+		}
+		for _, row := range rows {
+			entry, ok := parseNyxHistoryRow(row)
+			if !ok {
+				continue
+			}
+			if idx, exists := byAlbum[entry.AlbumID]; exists {
+				if entry.UpdatedAt.After(out[idx].UpdatedAt) {
+					if entry.AlbumTitle == "" {
+						entry.AlbumTitle = out[idx].AlbumTitle
+					}
+					if entry.CoverURL == "" {
+						entry.CoverURL = out[idx].CoverURL
+					}
+					if entry.TrackTitle == "" && entry.TrackID == out[idx].TrackID {
+						entry.TrackTitle = out[idx].TrackTitle
+					}
+					out[idx] = entry
+				}
+				continue
+			}
+			byAlbum[entry.AlbumID] = len(out)
+			out = append(out, entry)
+		}
+		if !hasMore || len(rows) == 0 || len(out) >= need {
+			break
+		}
+	}
+
+	slices.SortStableFunc(out, func(a, b HistoryEntry) int {
+		switch {
+		case a.UpdatedAt.After(b.UpdatedAt):
+			return -1
+		case b.UpdatedAt.After(a.UpdatedAt):
+			return 1
+		default:
+			return 0
+		}
+	})
+	return sliceHistoryPage(out, page, pageSize), nil
+}
+
+func (c *Client) fetchLegacyCloudHistory(ctx context.Context, page, pageSize int) ([]HistoryEntry, error) {
 	ts := strconv.FormatInt(c.now().UnixMilli(), 10)
 	env, _, err := c.doJSON(ctx, requestSpec{
 		Host: HostMobile,
@@ -1004,4 +1077,136 @@ func numOrString(s string) any {
 		return n
 	}
 	return s
+}
+
+// HistoryEntryFor finds the newest cloud entry for one album in the nyx
+// sync store — the same store ReportHistory merges into, which the phone
+// app also writes. It is NOT the /fmobile-playhistory feed: that endpoint
+// rate-limits so hard that a few quick album opens earn minutes of 403s,
+// while nyx is built for sync traffic. Rows are newest-first and keyed per
+// album, so a hit is always the freshest state of that album.
+// Callers pass a bounded context: at play start a slow network must fall
+// back to the local resume position instead of delaying playback.
+func (c *Client) HistoryEntryFor(ctx context.Context, albumID string) (HistoryEntry, bool, error) {
+	albumID = strings.TrimSpace(albumID)
+	if albumID == "" || !c.CurrentSession().LoggedIn() {
+		return HistoryEntry{}, false, nil
+	}
+	// Flipping between episodes of one album would otherwise re-query every
+	// time; the freshest value it can answer is what the player itself will
+	// merge seconds later anyway.
+	c.mu.Lock()
+	hit := c.cloudHistLookup
+	fresh := hit.albumID == albumID && time.Since(hit.at) < 30*time.Second
+	c.mu.Unlock()
+	if fresh {
+		return hit.entry, hit.found, nil
+	}
+	entry, found, err := c.scanNyxHistoryFor(ctx, albumID)
+	c.mu.Lock()
+	c.cloudHistLookup = cloudHistLookup{albumID: albumID, entry: entry, found: found, at: time.Now()}
+	c.mu.Unlock()
+	return entry, found, err
+}
+
+type nyxHistoryRow struct {
+	Type       flexInt64  `json:"type"`
+	DeleteTime flexInt64  `json:"deleteTime"`
+	ItemID     flexString `json:"itemId"`
+	ItemTitle  string     `json:"itemTitle"`
+	ItemCover  string     `json:"itemCoverUrl"`
+	ChildID    flexString `json:"childId"`
+	ChildTitle string     `json:"childTitle"`
+	BreakSec   flexInt64  `json:"breakSecond"`
+	Length     flexInt64  `json:"length"`
+	EndedAt    flexInt64  `json:"endedAt"`
+}
+
+func (c *Client) queryNyxHistoryPage(ctx context.Context, page, pageSize int) ([]nyxHistoryRow, bool, error) {
+	sess := c.CurrentSession()
+	env, _, err := c.doJSON(ctx, requestSpec{
+		Host:   HostMobwsa,
+		Method: http.MethodGet,
+		Path:   "/nyx/v1/history/query/android",
+		Query: url.Values{
+			"pageId":    {strconv.Itoa(page)},
+			"pageSize":  {strconv.Itoa(pageSize)},
+			"syncPoint": {"0"},
+			"timeStamp": {strconv.FormatInt(c.now().UnixMilli(), 10)},
+			"uid":       {sess.UID},
+		},
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	var data struct {
+		HasMore      bool            `json:"hasMore"`
+		ListenModels []nyxHistoryRow `json:"listenModels"`
+	}
+	if err := unmarshalDataOrRoot(env, &data); err != nil {
+		return nil, false, err
+	}
+	return data.ListenModels, data.HasMore, nil
+}
+
+func parseNyxHistoryRow(row nyxHistoryRow) (HistoryEntry, bool) {
+	// XMPlus normalize(): listen records are type 1 (tracks) or 9,
+	// and a positive deleteTime means the row is tombstoned.
+	if int(row.Type) != 1 && int(row.Type) != 9 {
+		return HistoryEntry{}, false
+	}
+	if int64(row.DeleteTime) > 0 {
+		return HistoryEntry{}, false
+	}
+	aid := strings.TrimSpace(row.ItemID.String())
+	if aid == "" {
+		return HistoryEntry{}, false
+	}
+	pos := int(row.BreakSec)
+	if pos < 0 {
+		pos = 0
+	}
+	dur := int(row.Length)
+	if dur < 0 {
+		dur = 0
+	}
+	if dur > 0 && pos > dur {
+		pos = dur
+	}
+	var updated time.Time
+	if ms := int64(row.EndedAt); ms >= 1e12 {
+		updated = time.UnixMilli(ms)
+	} else if ms > 0 {
+		updated = time.Unix(ms, 0)
+	}
+	return HistoryEntry{
+		AlbumID:     aid,
+		AlbumTitle:  strings.TrimSpace(row.ItemTitle),
+		CoverURL:    NormalizeImageURL(row.ItemCover),
+		TrackID:     strings.TrimSpace(row.ChildID.String()),
+		TrackTitle:  strings.TrimSpace(row.ChildTitle),
+		PositionSec: pos,
+		DurationSec: dur,
+		UpdatedAt:   updated,
+	}, true
+}
+
+func (c *Client) scanNyxHistoryFor(ctx context.Context, albumID string) (HistoryEntry, bool, error) {
+	for page := 1; page <= 3; page++ {
+		rows, hasMore, err := c.queryNyxHistoryPage(ctx, page, 100)
+		if err != nil {
+			return HistoryEntry{}, false, err
+		}
+		for _, row := range rows {
+			entry, ok := parseNyxHistoryRow(row)
+			if !ok || entry.AlbumID != albumID {
+				continue
+			}
+			return entry, true, nil
+		}
+		if !hasMore || len(rows) == 0 {
+			break
+		}
+	}
+	return HistoryEntry{}, false, nil
 }

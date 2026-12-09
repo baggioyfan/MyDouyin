@@ -231,8 +231,13 @@ type page struct {
 	// verifyPath is the read the app's page asks to pass Douyin's
 	// verification when next is held back for it (dy.ErrVerify), a search's;
 	// verified, that it passed once: held back again, it is not asked again.
+	// verifying pauses auto-fetch while a verification modal is open;
+	// verifyHold halts auto-fetch after cancelled or post-verify held-back
+	// attempts until the user searches or refreshes again (#421).
 	verifyPath string
 	verified   bool
+	verifying  bool
+	verifyHold bool
 
 	query string // a Douyin search's keyword, which its 综合/视频 select searches anew (#358)
 }
@@ -585,46 +590,56 @@ type app struct {
 	historyWait int    // 观看历史's gen while it waits for them to be told to load (freshHistory), 0 none
 	historyFind string // what is typed in 观看历史's search field (#61)
 
-	settingsOpen        bool         // the settings dialog (settings.go)
-	settingsPage        settingsPage // the page of it shown
-	settingsKeyQuery    string       // live search query on 快捷键
-	settingsKeyBox      ui.Handle    // focus handle for 快捷键 search input
-	settingsAISubOpen   bool         // collapsible AI 实时字幕接口 panel
-	settingsChanAdvOpen bool         // collapsible 红果签名与 MyTV 引擎 panel
-	settingsExtAdvOpen  bool         // collapsible 外部播放器高级选项 panel
-	settingsCompOpen    bool         // collapsible 客厅电视伴侣 panel
-	settingsDAVOpen     bool         // collapsible WebDAV 云同步 panel
-	settingsSponsorOpen bool         // collapsible B 站空降助手 panel (#278)
-	settingsFQTTSOpen   bool         // collapsible 番茄小说听书 panel (#355)
-	sponsor             sponsorSettings
-	settingsFile        string      // where the settings are kept, "" not to keep them
-	dl                  dyDownloads // 抖音 and TikTok's 下载列表 (dy_download.go)
-	lv                  localVideos // 抖音's 本地, the videos of folders here (dy_local.go)
-	saved               settings    // latest settings queued for disk
-	settingsSave        settingsWriter
-	backup              backupState // the settings' 备份 page (#189)
+	settingsOpen          bool            // the settings dialog (settings.go)
+	settingsPage          settingsPage    // the page of it shown
+	settingsModeGroup     modeGroupID     // active group in 各模式专属
+	settingsCollapsedMode [modeCount]bool // sibling mode cards collapsed in 各模式专属
+	settingsQuery         string          // live global search query in settings nav
+	settingsSearchBox     ui.Handle       // focus handle for global settings search input
+	settingsKeyQuery      string          // live search query on 快捷键
+	settingsKeyBox        ui.Handle       // focus handle for 快捷键 search input
+	settingsKeyScope      string          // active scope filter pill on 快捷键 ("", "all", "window", "player", "short", "hongguo", "bili", "fanqie")
+	settingsAISubOpen     bool            // collapsible AI 实时字幕接口 panel
+	settingsTVAdvOpen     bool            // collapsible MyTV 高级 · TMDB 与安卓源引擎 panel
+	settingsExtAdvOpen    bool            // collapsible 外部播放器高级选项 panel
+	settingsCompOpen      bool            // collapsible 客厅电视伴侣 panel
+	settingsDAVOpen       bool            // collapsible WebDAV 云同步 panel
+	settingsSponsorOpen   bool            // collapsible B 站空降助手 panel (#278)
+	settingsFQTTSOpen     bool            // collapsible 番茄小说听书 panel (#355)
+	sponsor               sponsorSettings
+	settingsFile          string      // where the settings are kept, "" not to keep them
+	dl                    dyDownloads // 抖音 and TikTok's 下载列表 (dy_download.go)
+	lv                    localVideos // 抖音's 本地, the videos of folders here (dy_local.go)
+	saved                 settings    // latest settings queued for disk
+	settingsSave          settingsWriter
+	backup                backupState // the settings' 备份 page (#189)
 
 	hub     *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
 	hubUI   hubUIState // its 历史 / 全部来源搜索 panel
 	hubRev  int        // counts what was recorded, so the panel reloads after one
 	hubLast hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
 
-	mode          appMode
-	brandMenuOpen bool
-	modes         modeLayout    // their order and the ones hidden from the lists (#197)
-	edge          modeDock      // the mode switcher out of the window's left edge
-	dockOff       bool          // 边缘浮窗 off: the left edge brings no dock out
-	dragTrack     modeDragTrack // a mode dragged out of the menu or the dock, to go beside (split_drag.go)
-	hg            *hgApp
-	bili          *biliApp
-	yt            *ytApp
-	ytWeb         ytWeb
-	rr            *rrApp
-	tv            *tvApp
-	fq            *fqApp
-	ml            *liveApp
-	xm            *xmApp
-	guestSigner   guestLiveSigner
+	mode           appMode
+	brandMenuOpen  bool
+	brandMenuDown  bool
+	brandMenuHover [modeGroupCount]bool
+	brandHoverAt   time.Time               // last pointer hover over brand-cluster for quick sibling tab linger
+	groupLast      [modeGroupCount]appMode // last active mode remembered per mode group
+	groupLastSet   [modeGroupCount]bool
+	modes          modeLayout    // their order and the ones hidden from the lists (#197)
+	edge           modeDock      // the mode switcher out of the window's left edge
+	dockOff        bool          // 边缘浮窗 off: the left edge brings no dock out
+	dragTrack      modeDragTrack // a mode dragged out of the menu or the dock, to go beside (split_drag.go)
+	hg             *hgApp
+	bili           *biliApp
+	yt             *ytApp
+	ytWeb          ytWeb
+	rr             *rrApp
+	tv             *tvApp
+	fq             *fqApp
+	ml             *liveApp
+	xm             *xmApp
+	guestSigner    guestLiveSigner
 
 	// MyTikTok's state (platform.go, tt_web.go).
 	tt                   *tiktok.Client
@@ -1957,15 +1972,16 @@ type commentRow struct {
 
 // sheet is the comments of the current video, loaded a page at a time.
 type sheet struct {
-	total    int
-	items    []dy.Comment
-	next     dy.Pager[dy.Comment]
-	fetching bool
-	done     bool
-	msg      string
-	verified bool // Douyin's verification passed for comments once: not asked again
-	list     ui.ListState
-	rows     []commentRow
+	total     int
+	items     []dy.Comment
+	next      dy.Pager[dy.Comment]
+	fetching  bool
+	verifying bool // awaiting Douyin verification panel (#421)
+	done      bool
+	msg       string
+	verified  bool // Douyin's verification passed for comments once: not asked again
+	list      ui.ListState
+	rows      []commentRow
 
 	threads map[string]*thread       // the replies of comments, by comment ID, once asked for
 	liking  map[string]bool          // the comments, by ID, whose like is on its way
@@ -2090,6 +2106,7 @@ type thread struct {
 	next       dy.Pager[dy.Comment]
 	open       bool
 	fetching   bool
+	verifying  bool // awaiting Douyin verification panel (#421)
 	done       bool
 	msg        string
 	verified   bool // Douyin's verification passed for it once: not asked again
@@ -2271,7 +2288,7 @@ func (a *app) toggleReplies(cm dy.Comment) {
 
 // moreReplies loads the next page of th.
 func (a *app) moreReplies(th *thread) {
-	if th.fetching || th.done {
+	if th.fetching || th.verifying || th.done {
 		return
 	}
 	th.fetching = true
@@ -2296,8 +2313,18 @@ func (a *app) moreReplies(th *thread) {
 					th.verified = false
 				default:
 					th.msg += "，完成后会自动载入"
-					a.verify("/aweme/v1/web/comment/list/reply/?device_platform=webapp&aid=6383&channel=channel_pc_web&item_id="+th.video+
-						"&comment_id="+th.cid+"&cut_version=1&cursor=0&count=20&item_type=0", func() { th.verified = true; a.moreReplies(th) })
+					th.verifying = true
+					path := "/aweme/v1/web/comment/list/reply/?device_platform=webapp&aid=6383&channel=channel_pc_web&item_id=" + th.video +
+						"&comment_id=" + th.cid + "&cut_version=1&cursor=0&count=20&item_type=0"
+					if !a.verifyFor(th, path, func() {
+						th.verifying, th.verified = false, true
+						a.moreReplies(th)
+					}, func() {
+						th.verifying = false
+						th.msg = dy.ErrVerify.Error()
+					}) {
+						th.verifying = false
+					}
 				}
 				return
 			}
@@ -2385,7 +2412,14 @@ func (a *app) moreFeed(sh *sheet, t sheetTab) {
 			}
 			p.done = f.done
 			for _, v := range vs {
-				p.list = append(p.list, &slot{v: v})
+				s := &slot{v: v}
+				if v.Live != nil && (len(v.Live.Streams) > 0 || v.Live.HLS != "") {
+					// Feed entries already carry fresh live stream URLs; stamp them
+					// so prepare opens playback immediately instead of blocking up to
+					// 6 s on a redundant LiveRoom fetch (#419).
+					s.liveFreshAt = time.Now()
+				}
+				p.list = append(p.list, s)
 			}
 		})
 	}()
@@ -2431,7 +2465,7 @@ func (a *app) playSheetVideo(sh *sheet, t sheetTab, i int) {
 }
 
 func (a *app) moreComments(sh *sheet) {
-	if sh == nil || sh.fetching || sh.done {
+	if sh == nil || sh.fetching || sh.verifying || sh.done {
 		return
 	}
 	sh.fetching = true
@@ -2457,8 +2491,18 @@ func (a *app) moreComments(sh *sheet) {
 				default:
 					if a.sheet == sh {
 						sh.msg += "，完成后会自动载入"
-						a.verify("/aweme/v1/web/comment/list/?device_platform=webapp&aid=6383&channel=channel_pc_web&aweme_id="+sh.v.ID+
-							"&cursor=0&count=20&item_type=0&insert_ids=&whale_cut_token=&cut_version=1&rcFT=", func() { sh.verified = true; a.moreComments(sh) })
+						sh.verifying = true
+						path := "/aweme/v1/web/comment/list/?device_platform=webapp&aid=6383&channel=channel_pc_web&aweme_id=" + sh.v.ID +
+							"&cursor=0&count=20&item_type=0&insert_ids=&whale_cut_token=&cut_version=1&rcFT="
+						if !a.verifyFor(sh, path, func() {
+							sh.verifying, sh.verified = false, true
+							a.moreComments(sh)
+						}, func() {
+							sh.verifying = false
+							sh.msg = dy.ErrVerify.Error()
+						}) {
+							sh.verifying = false
+						}
 					}
 				}
 				return
@@ -2874,7 +2918,7 @@ func (a *app) more(p *page) {
 	if p.from != nil {
 		p = p.from
 	}
-	if p.fetching || p.done || p.next == nil || (a.filters(p) && p.emptyBatches >= maxEmptySkipBatches) {
+	if p.fetching || p.verifying || p.verifyHold || p.done || p.next == nil || (a.filters(p) && p.emptyBatches >= maxEmptySkipBatches) {
 		return
 	}
 	p.fetching = true
@@ -2897,15 +2941,28 @@ func (a *app) more(p *page) {
 				case errors.Is(err, tiktok.ErrLiveList): // asking again only repeats it: stop, keeping the reason up
 					p.done = true
 				case !errors.Is(err, dy.ErrVerify) || p.verifyPath == "":
-				case p.verified: // passed, and held back still: asking again would only flash the verification
-					p.msg, p.verified = "验证过了，抖音仍没给结果，稍后再搜一次", false
+				case p.verified: // passed, and held back still: stop auto-fetching so the panel never flashes (#421)
+					p.msg, p.verified, p.verifyHold = "验证过了，抖音仍没给结果，稍后再搜一次", false, true
 				default:
 					p.msg += "，完成后会自动载入"
-					a.verify(p.verifyPath, func() { p.verified = true; a.more(p) })
+					p.verifying = true
+					if !a.verifyFor(p, p.verifyPath, func() {
+						if gen == p.gen {
+							p.verifying, p.verified = false, true
+							a.more(p)
+						}
+					}, func() {
+						if gen == p.gen {
+							p.verifying, p.verifyHold = false, true
+							p.msg = "验证没有完成"
+						}
+					}) {
+						p.verifying, p.verifyHold = false, true
+					}
 				}
 				return
 			}
-			p.msg, p.done, p.verified = "", len(vs) == 0, false
+			p.msg, p.done, p.verified, p.verifyHold = "", len(vs) == 0, false, false
 			prevLen := len(p.list)
 			existing := make(map[string]bool, len(p.list))
 			for _, s := range p.list {
@@ -2938,7 +2995,14 @@ func (a *app) more(p *page) {
 						shown = append(shown, v.ID)
 					}
 				}
-				p.list = append(p.list, &slot{v: v})
+				s := &slot{v: v}
+				if v.Live != nil && (len(v.Live.Streams) > 0 || v.Live.HLS != "") {
+					// Feed entries already carry fresh live stream URLs; stamp them
+					// so prepare opens playback immediately instead of blocking up to
+					// 6 s on a redundant LiveRoom fetch (#419).
+					s.liveFreshAt = time.Now()
+				}
+				p.list = append(p.list, s)
 				added++
 			}
 			if len(shown) > 0 {
@@ -3198,6 +3262,9 @@ func (a *app) refresh(p *page) {
 func (a *app) empty(p *page) {
 	p.gen++
 	p.fetching = false
+	p.verifying = false
+	p.verifyHold = false
+	p.verified = false
 	p.emptyBatches = 0
 	for _, s := range p.list {
 		a.release(s)
@@ -3327,14 +3394,20 @@ func (a *app) prepare(s *slot) {
 	}
 	gen, v, quality, resume, from, cached := s.loadGen, s.v, a.quality, s.resume, s.liveFrom, s.cached
 	var fetchLive func(context.Context, string) (dy.Video, error)
+	var liveFallbackFetch func(context.Context, string) (dy.Video, error)
 	if v.Live != nil {
 		quality = a.liveQuality
 		lv := *v.Live
 		v.Live = &lv
-		if v.Live.WebRID != "" && (s.liveFreshAt.IsZero() || time.Since(s.liveFreshAt) > 2*time.Minute) {
-			fetchLive = a.fetchLiveRoom
-			if fetchLive == nil && a.c != nil {
-				fetchLive = a.c.LiveRoom
+		if v.Live.WebRID != "" {
+			fn := a.fetchLiveRoom
+			if fn == nil && a.c != nil {
+				fn = a.c.LiveRoom
+			}
+			if s.liveFreshAt.IsZero() || time.Since(s.liveFreshAt) > 2*time.Minute || len(liveCandidates(v, quality, media.PreferH264)) == 0 {
+				fetchLive = fn
+			} else {
+				liveFallbackFetch = fn
 			}
 		}
 	}
@@ -3354,24 +3427,27 @@ func (a *app) prepare(s *slot) {
 				refreshedVideo = &fv
 			}
 		}
+		postLiveEnded := func() {
+			a.post(func() {
+				if gen != s.loadGen || s.gone {
+					cancel()
+					return
+				}
+				s.loading, s.cancel = false, nil
+				cancel()
+				if s.v.Live != nil {
+					s.v.Live.Ended = true
+				}
+				s.err = dy.ErrLiveEnded
+				a.fill()
+			})
+		}
 		if fetchLive != nil {
 			rctx, rcancel := context.WithTimeout(ctx, 6*time.Second)
 			fv, ferr := fetchLive(rctx, v.Live.WebRID)
 			rcancel()
 			if errors.Is(ferr, dy.ErrLiveEnded) {
-				a.post(func() {
-					if gen != s.loadGen || s.gone {
-						cancel()
-						return
-					}
-					s.loading, s.cancel = false, nil
-					cancel()
-					if s.v.Live != nil {
-						s.v.Live.Ended = true
-					}
-					s.err = dy.ErrLiveEnded
-					a.fill()
-				})
+				postLiveEnded()
 				return
 			}
 			if ferr != nil && len(liveCandidates(v, quality, media.PreferH264)) == 0 {
@@ -3389,6 +3465,23 @@ func (a *app) prepare(s *slot) {
 		err := liveRefreshErr
 		if err == nil {
 			pl, err = a.build(ctx, v, quality, resume, from, preload)
+		}
+		if err != nil && liveFallbackFetch != nil && v.Live != nil && ctx.Err() == nil {
+			rctx, rcancel := context.WithTimeout(ctx, 6*time.Second)
+			fv, ferr := liveFallbackFetch(rctx, v.Live.WebRID)
+			rcancel()
+			if errors.Is(ferr, dy.ErrLiveEnded) {
+				postLiveEnded()
+				return
+			}
+			if ferr == nil && fv.Live != nil {
+				fresh = &fv
+				freshAt = time.Now()
+				lv := *fv.Live
+				v.Live = &lv
+				v.Qualities = fv.Qualities
+				pl, err = a.build(ctx, v, quality, resume, 0, nil)
+			}
 		}
 		if err != nil && cached && refreshedVideo == nil && v.Live == nil && v.ID != "" && a.c != nil && ctx.Err() == nil {
 			if fv, ferr := a.c.Video(v.ID); ferr == nil && fv.PlayURL != "" {

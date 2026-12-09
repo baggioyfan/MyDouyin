@@ -1048,3 +1048,182 @@ func TestResolvePlayInsufficientQuotaWithoutRewards(t *testing.T) {
 		t.Errorf("claims = %d, want 1: a reward that does not grow the balance stops the loop", claims)
 	}
 }
+
+func TestHistoryEntryForScansCloudPages(t *testing.T) {
+	var pages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/nyx/v1/history/query/android" {
+			page := r.URL.Query().Get("pageId")
+			pages = append(pages, page)
+			switch page {
+			case "1":
+				rows := make([]string, 100)
+				for i := range rows {
+					rows[i] = `{"type":1,"itemId":"111","childId":"222","breakSecond":10,"endedAt":1700000000000}`
+				}
+				_, _ = io.WriteString(w, `{"ret":0,"data":{"hasMore":true,"listenModels":[`+strings.Join(rows, ",")+`]}}`)
+			case "2":
+				_, _ = io.WriteString(w, `{"ret":0,"data":{"hasMore":false,"listenModels":[{"type":1,"itemId":"777","childId":"888","childTitle":"第88集","itemTitle":"云端专辑","breakSecond":321,"length":900,"endedAt":1700000600000},{"type":1,"itemId":"666","childId":"555","breakSecond":1,"endedAt":1700000500000,"deleteTime":1700000500001}]}}`)
+			default:
+				_, _ = io.WriteString(w, `{"ret":0,"data":{"hasMore":false,"listenModels":[]}}`)
+			}
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	c := xm.New(xm.Config{
+		ProfileDir: t.TempDir(),
+		Client:     srv.Client(),
+		BaseURLs:   allHostsMap(srv.URL),
+	})
+	if _, err := c.ImportCookie(t.Context(), `{"token":"6677&SecABC","deviceId":"Dev-UUID-Upper"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	entry, found, err := c.HistoryEntryFor(t.Context(), "777")
+	if err != nil || !found {
+		t.Fatalf("HistoryEntryFor found=%v err=%v, want a hit on page 2", found, err)
+	}
+	if entry.TrackID != "888" || entry.PositionSec != 321 || entry.DurationSec != 900 || entry.TrackTitle != "第88集" {
+		t.Fatalf("entry = %+v, want track 888 at 321/900s", entry)
+	}
+	if entry.UpdatedAt.UnixMilli() != 1700000600000 {
+		t.Fatalf("UpdatedAt = %v, want the row's endedAt clock", entry.UpdatedAt)
+	}
+	if len(pages) != 2 {
+		t.Fatalf("queried pages = %v, want the scan to stop right after the hit page", pages)
+	}
+
+	// Tombstoned rows (positive deleteTime) must not count as a hit.
+	pages = nil
+	_, found, err = c.HistoryEntryFor(t.Context(), "666")
+	if err != nil || found {
+		t.Fatalf("tombstoned row: found=%v err=%v, want a clean miss", found, err)
+	}
+}
+
+func TestHistoryReadsNyxCloudStoreAndMergesLocal(t *testing.T) {
+	var nyxPages []string
+	var legacyCalls int
+	nyxFail := false
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/revision/user/basic":
+			_, _ = io.WriteString(w, `{"ret":200,"data":{"uid":6677,"nickName":"听书用户"}}`)
+		case r.URL.Path == "/nyx/v1/history/query/android":
+			if nyxFail {
+				http.Error(w, "nyx down", http.StatusBadGateway)
+				return
+			}
+			page := r.URL.Query().Get("pageId")
+			nyxPages = append(nyxPages, page)
+			switch page {
+			case "1":
+				_, _ = io.WriteString(w, `{"ret":0,"data":{"hasMore":true,"listenModels":[
+					{"type":1,"itemId":"101","itemTitle":"手机常听剧","itemCoverUrl":"//imagev2.xmcdn.com/c101.jpg","childId":"901","childTitle":"第12集","breakSecond":245,"length":600,"endedAt":1700000900000},
+					{"type":1,"itemId":"101","itemTitle":"手机常听剧","itemCoverUrl":"//imagev2.xmcdn.com/c101.jpg","childId":"900","childTitle":"第11集","breakSecond":100,"length":600,"endedAt":1700000800000},
+					{"type":9,"itemId":"102","itemTitle":"广播电台专辑","itemCoverUrl":"group1/c102.jpg","childId":"902","childTitle":"夜话","breakSecond":950,"length":900,"endedAt":1700000700000},
+					{"type":2,"itemId":"103","itemTitle":"非听书类型","childId":"903","endedAt":1700000950000},
+					{"type":1,"itemId":"104","itemTitle":"已删除专辑","childId":"904","endedAt":1700000960000,"deleteTime":1700000960001}
+				]}}`)
+			case "2":
+				_, _ = io.WriteString(w, `{"ret":0,"data":{"hasMore":false,"listenModels":[
+					{"type":1,"itemId":"105","itemTitle":"第二页专辑","itemCoverUrl":"https://imagev2.xmcdn.com/c105.jpg","childId":"905","childTitle":"第3集","breakSecond":60,"length":300,"endedAt":1700000500000}
+				]}}`)
+			default:
+				_, _ = io.WriteString(w, `{"ret":0,"data":{"hasMore":false,"listenModels":[]}}`)
+			}
+		case strings.HasPrefix(r.URL.Path, "/fmobile-playhistory/playhistory/queryByUid/"):
+			legacyCalls++
+			if !nyxFail {
+				http.Error(w, "rate limited", http.StatusForbidden)
+				return
+			}
+			_, _ = io.WriteString(w, `{"ret":0,"data":{"list":[{"albumId":201,"albumTitle":"旧接口兜底","trackId":9201,"trackTitle":"第1集","breakSecond":30,"length":180,"endedAt":1700000400000}]}}`)
+		case r.URL.Path == "/nyx/v1/history/merge/android":
+			_, _ = io.WriteString(w, `{"ret":0,"data":{"syncPoint":1700000950000}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := xm.New(xm.Config{
+		ProfileDir: t.TempDir(),
+		Client:     srv.Client(),
+		BaseURLs:   allHostsMap(srv.URL),
+	})
+	if _, err := c.ImportCookie(t.Context(), `{"token":"6677&SecABC","deviceId":"Dev-UUID-Upper"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Newly logged-in desktop with empty local history sees mobile cloud records
+	// via nyx even though /fmobile-playhistory would 403.
+	list, err := c.History(t.Context(), 1, 10)
+	if err != nil {
+		t.Fatalf("History page 1: %v", err)
+	}
+	if legacyCalls != 0 {
+		t.Fatalf("legacy /fmobile-playhistory called %d times when nyx succeeded, want 0", legacyCalls)
+	}
+	if len(list) != 3 {
+		t.Fatalf("History len = %d (%+v), want 3 deduplicated active entries", len(list), list)
+	}
+	if list[0].AlbumID != "101" || list[0].AlbumTitle != "手机常听剧" || list[0].TrackID != "901" || list[0].TrackTitle != "第12集" || list[0].PositionSec != 245 || list[0].DurationSec != 600 || list[0].CoverURL != "https://imagev2.xmcdn.com/c101.jpg" {
+		t.Fatalf("list[0] = %+v, want newest deduplicated album 101", list[0])
+	}
+	if list[1].AlbumID != "102" || list[1].PositionSec != 900 || list[1].DurationSec != 900 || list[1].CoverURL != "https://imagev2.xmcdn.com/group1/c102.jpg" {
+		t.Fatalf("list[1] = %+v, want type-9 album 102 clamped to duration 900", list[1])
+	}
+	if list[2].AlbumID != "105" || list[2].AlbumTitle != "第二页专辑" {
+		t.Fatalf("list[2] = %+v, want page-2 album 105", list[2])
+	}
+	if len(nyxPages) != 2 {
+		t.Fatalf("nyxPages = %v, want [1 2]", nyxPages)
+	}
+
+	// Page 2 slicing returns only the second page of deduplicated cloud entries.
+	p2, err := c.History(t.Context(), 2, 2)
+	if err != nil || len(p2) != 1 || p2[0].AlbumID != "105" {
+		t.Fatalf("History page 2 (size 2) = %+v, err=%v; want [105]", p2, err)
+	}
+
+	// Local history merges cleanly with cloud history, newest UpdatedAt winning.
+	if err := c.ReportHistory(t.Context(), xm.HistoryEntry{
+		AlbumID:     "102",
+		AlbumTitle:  "广播电台专辑",
+		TrackID:     "902-local",
+		TrackTitle:  "夜话续集",
+		PositionSec: 420,
+		DurationSec: 900,
+		UpdatedAt:   time.UnixMilli(1700000950000),
+	}); err != nil {
+		t.Fatalf("ReportHistory: %v", err)
+	}
+	merged, err := c.History(t.Context(), 1, 10)
+	if err != nil || len(merged) != 3 {
+		t.Fatalf("merged History = %+v, err=%v", merged, err)
+	}
+	if merged[0].AlbumID != "102" || merged[0].TrackID != "902-local" || merged[1].AlbumID != "101" {
+		t.Fatalf("merged order/winner mismatch: %+v", merged)
+	}
+
+	// When nyx errors, fallback to legacy /fmobile-playhistory still works.
+	nyxFail = true
+	fallback, err := c.History(t.Context(), 1, 10)
+	if err != nil || legacyCalls != 1 {
+		t.Fatalf("legacy fallback: err=%v legacyCalls=%d", err, legacyCalls)
+	}
+	foundLegacy := false
+	for _, h := range fallback {
+		if h.AlbumID == "201" && h.AlbumTitle == "旧接口兜底" {
+			foundLegacy = true
+		}
+	}
+	if !foundLegacy {
+		t.Fatalf("expected legacy fallback entry 201 in %+v", fallback)
+	}
+}

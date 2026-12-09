@@ -151,6 +151,15 @@ type Client struct {
 	quotaCached  *Quota
 	quotaUID     string
 	rewardReqIDs map[string]struct{}
+
+	cloudHistLookup cloudHistLookup
+}
+
+type cloudHistLookup struct {
+	albumID string
+	entry   HistoryEntry
+	found   bool
+	at      time.Time
 }
 
 func New(cfg Config) *Client {

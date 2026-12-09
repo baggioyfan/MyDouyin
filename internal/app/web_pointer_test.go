@@ -39,11 +39,8 @@ func warm(t *testing.T, vm *goja.Runtime) int64 {
 }
 
 // A document that saw no move of the pointer gets one, once, which lets
-// Douyin's SDK send its requests (#363).
+// Douyin's SDK send its requests (#363, #421).
 func TestPointerWarmGivesOneMovePerDocument(t *testing.T) {
-	if pointerWarmJS == "" {
-		t.Skip("macOS only")
-	}
 	vm := pointerDocument(t)
 	if n := warm(t, vm); n != 1 {
 		t.Fatalf("%d moves given to a document that saw none, want 1", n)
@@ -62,9 +59,6 @@ func TestPointerWarmGivesOneMovePerDocument(t *testing.T) {
 // A document the real pointer moved over gets no move of ours: a captcha
 // there sees the user's alone.
 func TestPointerWarmLeavesRealMovesAlone(t *testing.T) {
-	if pointerWarmJS == "" {
-		t.Skip("macOS only")
-	}
 	vm := pointerDocument(t)
 	if _, err := vm.RunString("realMove()"); err != nil {
 		t.Fatal(err)

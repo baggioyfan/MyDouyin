@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -33,6 +34,58 @@ const (
 	biliDrawerTabDetail   = 4 // 详情, the immersive side panel's alone (#295)
 	biliDrawerTabPlaylist = 5 // 播放列表, Watch Later / Fav folder queue (#397)
 )
+
+// biliDASHAttemptTimeout gives low-bandwidth links enough headroom to fetch
+// DASH init+sidx before degrading to a lower-bitrate rendition (#408).
+var biliDASHAttemptTimeout = 20 * time.Second
+
+// biliPreferredQNStore remembers the user's explicit Bilibili quality choice
+// (e.g. 360P/480P/720P) across videos within a biliApp session (#408).
+var (
+	biliPreferredQNMu    sync.Mutex
+	biliPreferredQNStore = map[*biliApp]int{}
+)
+
+func biliPreferredQN(b *biliApp) int {
+	if b == nil {
+		return 0
+	}
+	biliPreferredQNMu.Lock()
+	qn := biliPreferredQNStore[b]
+	biliPreferredQNMu.Unlock()
+	return qn
+}
+
+func setBiliPreferredQN(b *biliApp, qn int) {
+	if b == nil {
+		return
+	}
+	biliPreferredQNMu.Lock()
+	if qn <= 0 {
+		delete(biliPreferredQNStore, b)
+	} else {
+		biliPreferredQNStore[b] = qn
+	}
+	biliPreferredQNMu.Unlock()
+}
+
+// biliNextLowerQN returns the highest accessible quality strictly below
+// belowQN advertised in accept, or 0 if none is available (#408).
+func biliNextLowerQN(accept []bili.QualityOption, belowQN int) int {
+	if belowQN <= 0 {
+		return 0
+	}
+	best := 0
+	for _, opt := range accept {
+		if opt.QN <= 0 || opt.QN >= belowQN || opt.NeedLogin || opt.NeedVIP {
+			continue
+		}
+		if opt.QN > best {
+			best = opt.QN
+		}
+	}
+	return best
+}
 
 type biliReplyThread struct {
 	open    bool
@@ -681,6 +734,7 @@ func (a *app) biliOpenVideoWithPlaylist(v bili.Video, resume time.Duration, pl *
 		video:        v,
 		detail:       bili.VideoDetail{Video: v},
 		playlist:     pl,
+		wantQN:       biliPreferredQN(b),
 		drawerTab:    drawerTab,
 		activeSubIdx: -1,
 		resume:       max(0, resume),
@@ -953,74 +1007,120 @@ func (a *app) biliLoadStream(bp *biliPlayer, cid int64, resume time.Duration) {
 	bp.fastRates = hlsRateCap && a.speedOf(modeBili) > 2
 	fastRates := bp.fastRates
 	bvid := bp.video.BVID
+	if bp.wantQN == 0 {
+		bp.wantQN = biliPreferredQN(b)
+	}
 	qn := bp.wantQN
 	svc := b.svc
 	native := a.win != nil && media.NativeAvailable
 	openFn := a.biliStreamOpener(bvid)
 
 	go func() {
-		rctx, rcancel := context.WithTimeout(ctx, biliRequestTimeout)
-		var (
-			pb  bili.Playback
-			err error
-		)
-		if pgcEPID > 0 {
-			pb, err = svc.PGCPlayURL(rctx, pgcEPID, cid, qn)
-		} else {
-			pb, err = svc.PlayURL(rctx, bvid, cid, qn)
+		fetchPlayURL := func(reqQN int) (bili.Playback, error) {
+			rctx, rcancel := context.WithTimeout(ctx, biliRequestTimeout)
+			defer rcancel()
+			if pgcEPID > 0 {
+				return svc.PGCPlayURL(rctx, pgcEPID, cid, reqQN)
+			}
+			return svc.PlayURL(rctx, bvid, cid, reqQN)
 		}
-		rcancel()
+		pb, err := fetchPlayURL(qn)
 
 		var pl players
 		if err == nil {
 			if pb.DASH != nil {
-				dashCandidates := make([]*bili.DASHStream, 0, 1+len(pb.FallbackDASH))
-				dashCandidates = append(dashCandidates, pb.DASH)
-				dashCandidates = append(dashCandidates, pb.FallbackDASH...)
+				tryDASH := func(cur *bili.Playback, allowLowerRetry bool) (players, error, int) {
+					dashCandidates := make([]*bili.DASHStream, 0, 1+len(cur.FallbackDASH))
+					dashCandidates = append(dashCandidates, cur.DASH)
+					dashCandidates = append(dashCandidates, cur.FallbackDASH...)
 
-				var lastErr error
-				for i, cand := range dashCandidates {
-					if ctx.Err() != nil {
-						lastErr = ctx.Err()
-						break
+					var (
+						lastErr       error
+						timedOutMaxQN int
+						minTriedQN    int
+					)
+					for i, cand := range dashCandidates {
+						if ctx.Err() != nil {
+							lastErr = ctx.Err()
+							break
+						}
+						if cand == nil || len(cand.Video.URLs) == 0 {
+							continue
+						}
+						// After a high-bitrate DASH timeout, skip same-or-higher QN
+						// alternate codecs and drop straight to a lower bitrate (#408).
+						if timedOutMaxQN > 0 && cand.Video.ID >= timedOutMaxQN {
+							continue
+						}
+						dashSrc := toMediaDASH(cand)
+						if dashSrc == nil {
+							continue
+						}
+						if minTriedQN == 0 || (cand.Video.ID > 0 && cand.Video.ID < minTriedQN) {
+							minTriedQN = cand.Video.ID
+						}
+						dashSrc.Duration = cur.Duration
+						opts := media.StreamOptions{
+							Headers:   cur.MediaHeaders,
+							Client:    svc.MediaClient(),
+							DASH:      dashSrc,
+							Loudness:  cur.Loudness,
+							FastRates: fastRates,
+						}
+						attemptCtx := ctx
+						var attemptCancel context.CancelFunc
+						hasMore := i < len(dashCandidates)-1 || cur.DurlURL != "" || (allowLowerRetry && biliNextLowerQN(cur.AcceptQualities, cand.Video.ID) > 0)
+						if hasMore {
+							// Reading whole tracks for FastRates takes longer than
+							// a stream that will not open.
+							attemptCtx, attemptCancel = context.WithTimeout(ctx, onOff(fastRates, 90*time.Second, biliDASHAttemptTimeout))
+						}
+						p, perr := openFn(attemptCtx, cand.Video.URLs[0], opts, native)
+						if attemptCancel != nil {
+							attemptCancel()
+						}
+						if perr == nil {
+							cur.DASH = cand
+							cur.FallbackDASH = append([]*bili.DASHStream(nil), dashCandidates[i+1:]...)
+							cur.Quality = cand.Video.ID
+							cur.QualityLabel = bili.QualityLabel(cand.Video.ID)
+							cur.URL = cand.Video.URLs[0]
+							// With the "dash: video … transfer=" line before it, app.log
+							// tells whether a dark picture was an HDR (PQ) tier.
+							log.Printf("bilibili: %s plays qn=%d %s", bvid, cand.Video.ID, cand.Video.Codecs)
+							return p, nil, minTriedQN
+						}
+						lastErr = perr
+						if errors.Is(perr, context.DeadlineExceeded) && cand.Video.ID > 0 && (timedOutMaxQN == 0 || cand.Video.ID < timedOutMaxQN) {
+							timedOutMaxQN = cand.Video.ID
+						}
 					}
-					dashSrc := toMediaDASH(cand)
-					if dashSrc == nil {
-						continue
+					return players{}, lastErr, minTriedQN
+				}
+
+				var (
+					lastErr    error
+					minTriedQN int
+				)
+				pl, lastErr, minTriedQN = tryDASH(&pb, true)
+				// If every high-bitrate DASH candidate timed out and the video
+				// advertises a lower quality not present in FallbackDASH,
+				// re-request PlayURL at that lower quality once (#408).
+				if lastErr != nil && errors.Is(lastErr, context.DeadlineExceeded) && ctx.Err() == nil {
+					if lowerQN := biliNextLowerQN(pb.AcceptQualities, minTriedQN); lowerQN > 0 {
+						if pb2, err2 := fetchPlayURL(lowerQN); err2 == nil && pb2.DASH != nil && pb2.DASH.Video.ID < minTriedQN {
+							if len(pb2.AcceptQualities) == 0 {
+								pb2.AcceptQualities = pb.AcceptQualities
+							}
+							if p2, errOpen, _ := tryDASH(&pb2, false); errOpen == nil {
+								pl = p2
+								pb = pb2
+								lastErr = nil
+							} else {
+								lastErr = errOpen
+							}
+						}
 					}
-					dashSrc.Duration = pb.Duration
-					opts := media.StreamOptions{
-						Headers:   pb.MediaHeaders,
-						Client:    svc.MediaClient(),
-						DASH:      dashSrc,
-						Loudness:  pb.Loudness,
-						FastRates: fastRates,
-					}
-					attemptCtx := ctx
-					var attemptCancel context.CancelFunc
-					if i < len(dashCandidates)-1 || pb.DurlURL != "" {
-						// Reading whole tracks for FastRates takes longer than
-						// a stream that will not open.
-						attemptCtx, attemptCancel = context.WithTimeout(ctx, onOff(fastRates, 90*time.Second, 12*time.Second))
-					}
-					p, perr := openFn(attemptCtx, cand.Video.URLs[0], opts, native)
-					if attemptCancel != nil {
-						attemptCancel()
-					}
-					if perr == nil {
-						pl = p
-						pb.DASH = cand
-						pb.FallbackDASH = append([]*bili.DASHStream(nil), dashCandidates[i+1:]...)
-						pb.Quality = cand.Video.ID
-						pb.QualityLabel = bili.QualityLabel(cand.Video.ID)
-						pb.URL = cand.Video.URLs[0]
-						// With the "dash: video … transfer=" line before it, app.log
-						// tells whether a dark picture was an HDR (PQ) tier.
-						log.Printf("bilibili: %s plays qn=%d %s", bvid, cand.Video.ID, cand.Video.Codecs)
-						lastErr = nil
-						break
-					}
-					lastErr = perr
 				}
 				// Last-resort fallback to single-file durl when DASH fails on all tracks.
 				if lastErr != nil && pb.DurlURL != "" && ctx.Err() == nil {
@@ -1036,7 +1136,7 @@ func (a *app) biliLoadStream(bp *biliPlayer, cid int64, resume time.Duration) {
 						attemptCtx := ctx
 						var attemptCancel context.CancelFunc
 						if i == 0 && len(pb.DurlBackupURLs) > 0 {
-							attemptCtx, attemptCancel = context.WithTimeout(ctx, 12*time.Second)
+							attemptCtx, attemptCancel = context.WithTimeout(ctx, biliDASHAttemptTimeout)
 						}
 						p, perr := openFn(attemptCtx, u, opts, native)
 						if attemptCancel != nil {
@@ -1068,7 +1168,7 @@ func (a *app) biliLoadStream(bp *biliPlayer, cid int64, resume time.Duration) {
 					attemptCtx := ctx
 					var attemptCancel context.CancelFunc
 					if i < len(candidates)-1 {
-						attemptCtx, attemptCancel = context.WithTimeout(ctx, 12*time.Second)
+						attemptCtx, attemptCancel = context.WithTimeout(ctx, biliDASHAttemptTimeout)
 					}
 					p, perr := openFn(attemptCtx, u, opts, native)
 					if attemptCancel != nil {
@@ -1278,9 +1378,11 @@ func (a *app) biliSetQuality(qn int, label string) {
 	}
 	bp := a.bili.player
 	if bp.wantQN == qn && bp.pb.Quality == qn {
+		setBiliPreferredQN(a.bili, qn)
 		return
 	}
 	bp.wantQN = qn
+	setBiliPreferredQN(a.bili, qn)
 	pos := bp.currentPos()
 	bp.releasePlayer()
 	a.toast = "清晰度：" + label
@@ -1653,6 +1755,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 		bp = &biliPlayer{
 			video:        p.video,
 			detail:       bili.VideoDetail{Video: p.video},
+			wantQN:       biliPreferredQN(b),
 			drawerTab:    biliDrawerTabComments,
 			activeSubIdx: -1,
 			comments:     newBiliCommentFeed(p.video.AID),

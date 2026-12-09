@@ -44,9 +44,8 @@ tool github.com/egoist/mygo/cmd/mygo
 replace github.com/beilunyang/openhongguo => github.com/margbug01/openhongguo v0.4.2-0.20261203031615-37a904767800
 
 // Keep the fork: it adds mygoAndroid.cookies(url) which upstream mygo
-// (even at the 0.2.99 bump, re-checked on 12-09) still lacks, and
+// (even at the 0.3.0 bump, re-checked on 12-09) still lacks, and
 // internal/app/web.go login polling depends on it. Revisit when upstream
-// ships cookies support. Upstream's 0.2.96-0.2.99 mygo work (D3D11/Wayland/
-// MF, loopback Range, GPU power save) is desktop-only and does not touch
-// the android side.
+// ships cookies support. Upstream's mygo work (D3D11/Wayland/MF, loopback
+// Range, GPU power save) is desktop-only and does not touch the android side.
 replace github.com/egoist/mygo => github.com/baggioyfan/mygo v0.11.2-0.20261205052657-55d0e8671242

@@ -238,6 +238,7 @@ type fakeCoreXMService struct {
 	quotaTracks   map[string]bool
 	listenReports []int
 	cdnBase       string
+	cloudHist     map[string]xm.HistoryEntry
 }
 
 func (f *fakeCoreXMService) HomeChannels(context.Context) ([]xm.HomeChannel, error) {
@@ -304,6 +305,10 @@ func (f *fakeCoreXMService) Maintain(context.Context) (xm.MaintainReport, error)
 	return xm.MaintainReport{Skipped: true}, nil
 }
 func (f *fakeCoreXMService) MaintainDue() bool { return false }
+func (f *fakeCoreXMService) HistoryEntryFor(_ context.Context, albumID string) (xm.HistoryEntry, bool, error) {
+	entry, found := f.cloudHist[albumID]
+	return entry, found, nil
+}
 func (f *fakeCoreXMService) listenCalls() []int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -455,5 +460,67 @@ func TestModeXimalayaListenQuotaMetering(t *testing.T) {
 	}
 	if !quota9001 || quota9002 {
 		t.Fatalf("quotaTracks: 9001=%v 9002=%v, want true/false", quota9001, quota9002)
+	}
+}
+
+func TestModeXimalayaCrossDeviceResumePosition(t *testing.T) {
+	cdn := fakeCDN(t)
+	fake := &fakeCoreXMService{
+		quotaTracks: map[string]bool{},
+		cdnBase:     cdn.URL,
+		cloudHist:   map[string]xm.HistoryEntry{},
+	}
+	swap(t, &newXMService, func(xm.Config) xm.Service { return fake })
+
+	c := startCore(t, Config{})
+	play := func() PlaySession {
+		t.Helper()
+		var sess PlaySession
+		if st := call(t, c, "POST", "/api/v1/play", PlayRequest{Source: ModeXimalaya, ID: "12580785", EpisodeIndex: 0}, &sess); st != http.StatusOK {
+			t.Fatalf("play status = %d", st)
+		}
+		return sess
+	}
+
+	// No cloud entry: resume starts at zero.
+	if sess := play(); sess.ResumePositionSec != 0 {
+		t.Fatalf("baseline resume = %d, want 0 without any history", sess.ResumePositionSec)
+	}
+
+	// The phone played the same episode a minute ago: the cloud entry wins
+	// even though the local hub knows nothing.
+	fake.cloudHist["12580785"] = xm.HistoryEntry{
+		AlbumID:     "12580785",
+		TrackID:     "9001",
+		PositionSec: 333,
+		UpdatedAt:   time.Now(),
+	}
+	if sess := play(); sess.ResumePositionSec != 333 {
+		t.Fatalf("cloud resume = %d, want the phone-side 333s", sess.ResumePositionSec)
+	}
+
+	// The box itself then played further and reported progress NOW: its
+	// local clock is newer than the cloud entry, so the local position must
+	// not be dragged backwards.
+	if st := call(t, c, "POST", "/api/v1/play/progress", ProgressReport{
+		Source:       ModeXimalaya,
+		ID:           "12580785",
+		EpisodeIndex: 0,
+		Ref:          9001,
+		PositionSec:  480,
+		DurationSec:  1200,
+	}, nil); st != http.StatusOK {
+		t.Fatalf("progress status = %d", st)
+	}
+	fake.mu.Lock()
+	fake.cloudHist["12580785"] = xm.HistoryEntry{
+		AlbumID:     "12580785",
+		TrackID:     "9001",
+		PositionSec: 333,
+		UpdatedAt:   time.Now().Add(-time.Hour), // cloud now clearly stale
+	}
+	fake.mu.Unlock()
+	if sess := play(); sess.ResumePositionSec != 480 {
+		t.Fatalf("stale-cloud resume = %d, want the fresher local 480s", sess.ResumePositionSec)
 	}
 }

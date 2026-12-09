@@ -222,7 +222,7 @@ func TestFQAutoReadPagedModeAdvancesByPageWordCount(t *testing.T) {
 	}
 
 	a.fqAutoReadStart()
-	a.fqAutoReadSetWPM(fqAutoReadMaxWPM) // 300 字/分 (5 字/秒)
+	a.fqAutoReadSetWPM(fqAutoReadMaxWPM) // 2000 字/分
 	tt.Frame()
 	if rd.autoRead.pageDuration < fqAutoReadMinPageSecs {
 		t.Fatalf("pageDuration = %v, want >= %v", rd.autoRead.pageDuration, fqAutoReadMinPageSecs)
@@ -317,5 +317,140 @@ func TestFQAutoReadTTSMutualExclusionAndLifecycleStop(t *testing.T) {
 	tt.Frame()
 	if rd.autoRead.active {
 		t.Fatal("switching out of modeFanqie must stop auto-read")
+	}
+}
+
+func TestFQAutoReadHighSpeedCeilingAndAdaptiveSteps(t *testing.T) {
+	// 1. Verify clamping up to 2000 WPM and smooth adaptive +/- step sizes across all bands.
+	if got := clampFQAutoReadWPM(2000); got != 2000 {
+		t.Fatalf("clampFQAutoReadWPM(2000) = %d, want 2000", got)
+	}
+	if got := clampFQAutoReadWPM(5000); got != 2000 {
+		t.Fatalf("clampFQAutoReadWPM(5000) = %d, want 2000", got)
+	}
+	stepCases := []struct {
+		start int
+		dir   int
+		want  int
+	}{
+		{120, +1, 130},  // <200: +10
+		{190, +1, 200},  // <200 -> boundary 200
+		{200, +1, 225},  // 200..500: +25
+		{475, +1, 500},  // -> boundary 500
+		{500, +1, 550},  // 500..1000: +50
+		{950, +1, 1000}, // -> boundary 1000
+		{1000, +1, 1100},
+		{1900, +1, 2000},
+		{2000, +1, 2000},
+		{2000, -1, 1900}, // >1000: -100
+		{1000, -1, 950},  // <=1000: -50
+		{500, -1, 475},   // <=500: -25
+		{200, -1, 190},   // <=200: -10
+		{50, -1, 50},
+	}
+	for _, tc := range stepCases {
+		if got := fqAutoReadStepWPMDelta(tc.start, tc.dir); got != tc.want {
+			t.Errorf("fqAutoReadStepWPMDelta(%d, %d) = %d, want %d", tc.start, tc.dir, got, tc.want)
+		}
+	}
+
+	// 2. Verify high-WPM scroll speed (up to 2000 WPM) and UI presets + adaptive +/- buttons.
+	const bookID = "7300000000000000420"
+	const ch1ID = "7300000000000420101"
+	const shortID = "7300000000000420102"
+	paras := makeFQParagraphs(80, "高速滚动")
+	shortParas := []string{
+		"短页测试第一段。", "短页测试第二段。", "短页测试第三段。", "短页测试第四段。",
+		"短页测试第五段。", "短页测试第六段。", "短页测试第七段。", "短页测试第八段。",
+	}
+	srv := fqAutoReadTestServer(t, bookID, map[string]string{
+		"/reader/" + ch1ID:   fqReaderHTMLChapter(bookID, ch1ID, "极速录", "墨客", "第一章 极速", "", shortID, paras, nil),
+		"/reader/" + shortID: fqReaderHTMLChapter(bookID, shortID, "极速录", "墨客", "第二章 短页", ch1ID, "", shortParas, nil),
+	})
+
+	a, tt := newFQTestApp(t, srv)
+	tt.SetSize(960, 640)
+	a.switchMode(modeFanqie)
+	a.fqOpenChapter(fq.BuiltinSourceID, bookID, ch1ID, 1)
+	waitFQ(t, a, tt, func() bool { return a.fq.reader.chapter != nil }, "chapter load")
+	tt.Frame()
+	tt.Frame()
+
+	rd := &a.fq.reader
+	a.fqAutoReadStart()
+	tt.Frame()
+
+	// Click 极速 preset (900 WPM), then 加速 (+50 -> 950) and 减速 (-50 -> 900).
+	if err := tt.Click("极速"); err != nil {
+		t.Fatalf("click 极速 preset: %v", err)
+	}
+	tt.Frame()
+	if rd.autoRead.speedWPM() != fqAutoReadTurboWPM {
+		t.Fatalf("wpm after 极速 = %d, want %d", rd.autoRead.speedWPM(), fqAutoReadTurboWPM)
+	}
+	if err := tt.Click("加速"); err != nil {
+		t.Fatalf("click 加速: %v", err)
+	}
+	tt.Frame()
+	if rd.autoRead.speedWPM() != fqAutoReadTurboWPM+50 {
+		t.Fatalf("wpm after 加速 = %d, want %d", rd.autoRead.speedWPM(), fqAutoReadTurboWPM+50)
+	}
+	if err := tt.Click("减速"); err != nil {
+		t.Fatalf("click 减速: %v", err)
+	}
+	tt.Frame()
+	if rd.autoRead.speedWPM() != fqAutoReadTurboWPM {
+		t.Fatalf("wpm after 减速 = %d, want %d", rd.autoRead.speedWPM(), fqAutoReadTurboWPM)
+	}
+
+	// Scroll rate at 2000 WPM must be roughly 2x faster than at 900 WPM.
+	y0 := rd.scroll.Y
+	for range 5 {
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+	}
+	delta900 := rd.scroll.Y - y0
+
+	a.fqAutoReadSetWPM(2000)
+	tt.Frame()
+	if rd.autoRead.speedWPM() != 2000 {
+		t.Fatalf("wpm = %d, want 2000", rd.autoRead.speedWPM())
+	}
+	y1 := rd.scroll.Y
+	for range 5 {
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+	}
+	delta2000 := rd.scroll.Y - y1
+	if delta900 <= 1 || delta2000 <= delta900*1.8 {
+		t.Fatalf("expected 2000 WPM scroll (~2.2x of 900 WPM): delta900=%v delta2000=%v", delta900, delta2000)
+	}
+
+	// 3. Paged mode at 2000 WPM must turn short pages faster than the old 1.5s cap.
+	a.fqPageMode = "paged"
+	a.fqOpenChapter(fq.BuiltinSourceID, bookID, shortID, 2)
+	waitFQ(t, a, tt, func() bool { return a.fq.reader.chapter != nil && a.fq.reader.itemID == shortID }, "short chapter load")
+	tt.SetSize(960, 260) // force multiple short pages
+	tt.Frame()
+	tt.Frame()
+	if rd.totalPages < 2 {
+		t.Fatalf("expected multi-page short chapter, got totalPages=%d", rd.totalPages)
+	}
+	a.fqAutoReadStart()
+	a.fqAutoReadSetWPM(2000)
+	tt.Frame()
+	if rd.autoRead.pageDuration >= 1.2 || rd.autoRead.pageDuration < fqAutoReadMinPageSecs {
+		t.Fatalf("pageDuration at 2000 WPM = %.3fs, want in [%.2f, 1.2)", rd.autoRead.pageDuration, fqAutoReadMinPageSecs)
+	}
+	// Turning page 0 -> page 1 completes within 1.2s (previously stalled at 1.5s).
+	for range 12 {
+		if rd.pageIdx >= 1 {
+			break
+		}
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	if rd.pageIdx < 1 {
+		t.Fatalf("high-speed paged mode stalled at pageIdx=%d (dur=%.3fs)", rd.pageIdx, rd.autoRead.pageDuration)
 	}
 }

@@ -17,4 +17,9 @@ func init() {
 	enText["已自动续读至第 %d 章"] = "Auto-resumed to Chapter %d"
 	enText["已自动续读至《%s》"] = "Auto-resumed to \"%s\""
 	enText["已自动续读至云端最新进度"] = "Auto-resumed to latest cloud progress"
+	enText["云端阅读进度同步失败：%s"] = "Cloud reading progress sync failed: %s"
+	enText["云书架及阅读进度部分同步失败：%s"] = "Cloud bookshelf and progress sync partially failed: %s"
+	enText["极速"] = "Turbo"
+	enText["减速"] = "Slower"
+	enText["加速"] = "Faster"
 }

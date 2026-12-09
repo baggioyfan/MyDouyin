@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -76,7 +77,10 @@ fun ReaderScreen(vm: AppViewModel, state: RemoteState.Reader) {
 
 @Composable
 private fun Hint(text: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.fillMaxSize().then(if (LocalIsTv.current) Modifier else Modifier.safeDrawingPadding()),
+        contentAlignment = Alignment.Center,
+    ) {
         Text(text, style = MaterialTheme.typography.bodyLarge, color = InkDim)
     }
 }
@@ -106,7 +110,12 @@ private fun ChapterPages(vm: AppViewModel, r: ReaderUi, ch: ReadChapter) {
             }
         }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 20.dp)) {
+    val isTv = LocalIsTv.current
+    Column(
+        Modifier.fillMaxSize()
+            .then(if (isTv) Modifier else Modifier.safeDrawingPadding())
+            .padding(horizontal = 48.dp, vertical = 20.dp),
+    ) {
         Text(
             listOf(r.book.title.ifEmpty { ch.bookTitle }, ch.title).filter { it.isNotEmpty() }.joinToString("  ·  "),
             style = MaterialTheme.typography.labelMedium, color = InkDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -150,7 +159,9 @@ private fun ReaderMenu(vm: AppViewModel, ch: ReadChapter?) {
     }
     Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.CenterEnd) {
         Column(
-            Modifier.fillMaxHeight().width(300.dp).background(TvColors.surface).padding(24.dp),
+            Modifier.fillMaxHeight().width(300.dp).background(TvColors.surface)
+                .then(if (LocalIsTv.current) Modifier else Modifier.safeDrawingPadding())
+                .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             SectionTitle("阅读设置")

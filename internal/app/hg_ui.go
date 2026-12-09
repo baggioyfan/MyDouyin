@@ -936,11 +936,16 @@ func hgSoftTag(c *ui.Context, tag string) {
 	})
 }
 
-// hgInfoDrawerBody is the player drawer's 简介 (#356), the 基本信息 of
-// Hongguo's detail page: score, 追剧 count and episodes, then the synopsis
-// in full, wrapping and scrolling, the tags and the cast.
-func hgInfoDrawerBody(c *ui.Context, s hg.Series) {
-	ui.Scroll(c.Key("hg-drawer-info")).Grow(1).Padding(14, hgDrawerPadX, 16, hgDrawerPadX).Gap(14).Children(func() {
+// hgInfoDrawerBody is the player drawer's 简介 (#356, #423): the 基本信息 of
+// Hongguo's detail page (score, 追剧 count, episodes, synopsis, tags, cast)
+// followed inline by the source novel, same-novel adaptations, and related
+// motion-comic / drama recommendations.
+func (a *app) hgInfoDrawerBody(c *ui.Context, h *hgApp, hp *hgPlayer) {
+	s := hp.series
+	if !hp.relatedLoaded && !hp.relatedLoading {
+		a.hgLoadPlayerRelated(hp)
+	}
+	ui.Scroll(c.Key("hg-drawer-info:"+s.ID)).Grow(1).Padding(14, hgDrawerPadX, 16, hgDrawerPadX).Gap(14).Children(func() {
 		ui.Row(c).Gap(8).Children(func() {
 			stat := func(value, label string) {
 				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Padding(10, 6).Gap(3).Radius(10).AlignItems(ui.Center).Background(pal.well).Children(func() {
@@ -964,6 +969,7 @@ func hgInfoDrawerBody(c *ui.Context, s hg.Series) {
 		if len(s.Actors) > 0 {
 			ui.Text(c, tl("主演："+strings.Join(s.Actors, "、"))).FontSize(12.5).TextColor(pal.muted)
 		}
+		a.hgInfoRelatedSection(c, h, hp)
 	})
 }
 
@@ -1118,7 +1124,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 					}
 					hgFollowCount(c, p.series.FollowCount, 13.5, pal.muted)
 
-					if rn := s.RelatedNovel; rn != nil && strings.TrimSpace(rn.BookID) != "" {
+					if rn := hgEffectiveRelatedNovel(p); rn != nil && strings.TrimSpace(rn.BookID) != "" {
 						bookID := strings.TrimSpace(rn.BookID)
 						fullTitle := hgFirstNonEmpty(rn.Title, rn.ShortTitle)
 						displayTitle := hgFirstNonEmpty(rn.ShortTitle, rn.Title)
@@ -1240,15 +1246,18 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 			}
 		})
 
+		// Related works: source novel -> adaptations & parallel same-genre comics (#423)
+		a.hgDetailRelatedSection(c, h, p)
+
 		// Series reviews section
 		a.hgDetailReviewsSection(c, h, p)
 
-		// Related recommendations
-		if len(p.recommends) > 0 {
+		// Related recommendations (excluding cards already shown above)
+		if recs := hgDetailRemainingRecommends(p); len(recs) > 0 {
 			ui.Column(c.Key("hg-recs")).Gap(12).Children(func() {
 				ui.Text(c, tl(hgDetailRecTitle(p))).FontSize(15).FontWeight(700).TextColor(pal.strong)
 				ui.ScrollHorizontal(c.Key("hg-recs-row")).Height(268+barGutter).Padding(0, 0, barGutter, 0).Gap(14).AlignItems(ui.Start).Children(func() {
-					for i, rec := range p.recommends {
+					for i, rec := range recs {
 						a.hgSeriesCard(c.Key(fmt.Sprintf("rec:%s:%d", rec.ID, i)), h, rec).Width(154)
 					}
 				})
