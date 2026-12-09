@@ -67,23 +67,24 @@ type mobFQReadPage struct {
 	dirOpen             bool
 	dirFrom             int
 	scroll              ui.ScrollState
+	dirSC               ui.ScrollState // the sheet's chapter list: swipes here, buttons stay put
 
 	// Paragraph-level progress, the desktop reader's own measures: the page
 	// rides in the same shelf entry the desktop keeps, so the two resume at
 	// each other's paragraph. paraY is each paragraph's content-space Y as
 	// the frame measured it, -1 unknown; pending is the spot a same-chapter
 	// reopen restores to before anything else saves over it.
-	paraY        []float32
-	paraMeasured bool
-	prevScrollY  float32
+	paraY               []float32
+	paraMeasured        bool
+	prevScrollY         float32
 	pendingPara         int
 	pendingRestoreRatio float64
 	pendingTries        int
-	lastObservedY  float32
-	lastMoveAt     time.Time
-	dirtyProgress  bool
-	lastSavedPara  int
-	lastSavedRatio float64
+	lastObservedY       float32
+	lastMoveAt          time.Time
+	dirtyProgress       bool
+	lastSavedPara       int
+	lastSavedRatio      float64
 }
 
 // mobileFQRoot is 番茄's root pages: the shelf, the mall and the shared 我的.
@@ -668,44 +669,44 @@ func (a *app) mobileFQLoadChapter(r *mobFQReadPage) {
 			if mobFQRead != r || itemID != r.itemID {
 				return
 			}
-		r.loading = ""
-		if err != nil {
-			r.err = err.Error()
-		} else {
-			r.content = ch
-			r.scroll = ui.ScrollState{}
-			r.paraY, r.paraMeasured, r.prevScrollY = nil, false, 0
-			r.dirtyProgress, r.lastObservedY, r.lastMoveAt = false, 0, time.Time{}
-			r.pendingPara, r.pendingRestoreRatio, r.pendingTries = -1, -1, 0
-			if ch != nil {
-				if r.title == "" {
-					r.title = ch.BookName
-				}
-				r.author = fqFirstNonEmpty(r.author, ch.Author)
-				if _, ok := svc.GetShelfItem(r.sourceID, r.bookID); !ok {
-					_, _ = svc.AddToShelf(fq.ShelfItem{
-						BookID:   r.bookID,
-						SourceID: r.sourceID,
-						Title:    fqFirstNonEmpty(r.title, ch.BookName, "未命名"),
-						Author:   fqFirstNonEmpty(r.author, ch.Author),
-						CoverURL: r.covr,
-					})
-				}
-				// A reopen of the chapter the shelf is already on restores the
-				// saved paragraph -- the spot the desktop reader keeps in the
-				// same entry. The chapter's first record carries that spot too,
-				// so a quick leave never writes the page back to its top.
-				initPara, initRatio := 0, 0.0
-				if saved, ok := svc.GetShelfItem(r.sourceID, r.bookID); ok {
-					if p, rt := mobileFQArmResume(r, saved, ch.ItemID); p > 0 || rt > 0 {
-						initPara = min(p, max(0, len(ch.Paragraphs)-1))
-						initRatio = rt
+			r.loading = ""
+			if err != nil {
+				r.err = err.Error()
+			} else {
+				r.content = ch
+				r.scroll = ui.ScrollState{}
+				r.paraY, r.paraMeasured, r.prevScrollY = nil, false, 0
+				r.dirtyProgress, r.lastObservedY, r.lastMoveAt = false, 0, time.Time{}
+				r.pendingPara, r.pendingRestoreRatio, r.pendingTries = -1, -1, 0
+				if ch != nil {
+					if r.title == "" {
+						r.title = ch.BookName
 					}
+					r.author = fqFirstNonEmpty(r.author, ch.Author)
+					if _, ok := svc.GetShelfItem(r.sourceID, r.bookID); !ok {
+						_, _ = svc.AddToShelf(fq.ShelfItem{
+							BookID:   r.bookID,
+							SourceID: r.sourceID,
+							Title:    fqFirstNonEmpty(r.title, ch.BookName, "未命名"),
+							Author:   fqFirstNonEmpty(r.author, ch.Author),
+							CoverURL: r.covr,
+						})
+					}
+					// A reopen of the chapter the shelf is already on restores the
+					// saved paragraph -- the spot the desktop reader keeps in the
+					// same entry. The chapter's first record carries that spot too,
+					// so a quick leave never writes the page back to its top.
+					initPara, initRatio := 0, 0.0
+					if saved, ok := svc.GetShelfItem(r.sourceID, r.bookID); ok {
+						if p, rt := mobileFQArmResume(r, saved, ch.ItemID); p > 0 || rt > 0 {
+							initPara = min(p, max(0, len(ch.Paragraphs)-1))
+							initRatio = rt
+						}
+					}
+					go a.fqRecordReadProgress(r.sourceID, r.bookID, ch.ItemID, ch.Title, max(1, ch.Order), initPara, initRatio)
 				}
-				go a.fqRecordReadProgress(r.sourceID, r.bookID, ch.ItemID, ch.Title, max(1, ch.Order), initPara, initRatio)
 			}
-		}
-		a.redraw()
+			a.redraw()
 		})
 	}()
 }
@@ -954,7 +955,19 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 				ui.Text(c, "上一章").FontSize(mobS(13)).TextColor(onOff(r.cur > 0, ink, dim))
 			})
 			ui.Row(c).Height(mobS(44)).Width(mobS(58)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
-				OnClick(func() { r.dirOpen = !r.dirOpen; a.redraw() }).Children(func() {
+				OnClick(func() {
+					// Opening lands on the page the current chapter lives on,
+					// with the list wound to its top: the marked row shows
+					// before any swipe.
+					if !r.dirOpen {
+						r.dirOpen = true
+						r.dirFrom = (r.cur / mobFQDirPage) * mobFQDirPage
+						r.dirSC.Y = 0
+					} else {
+						r.dirOpen = false
+					}
+					a.redraw()
+				}).Children(func() {
 				ui.Text(c, "目录").FontSize(mobS(13)).TextColor(ink)
 			})
 			ui.Row(c).Height(mobS(44)).Width(mobS(40)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
@@ -973,8 +986,10 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 	})
 }
 
-// mobileFQDirSheet is the reader's 目录: a page of the chapters, 上一页/下一页
-// under it, and the chapter being read marked.
+// mobileFQDirSheet is the reader's 目录: the header and the page buttons sit
+// fixed at the sheet's ends, and the chapter rows between them scroll -- a
+// page of eighty runs past one screen, and without a scroll of their own the
+// buttons sat below the fold, out of sight and out of reach.
 func (a *app) mobileFQDirSheet(c *ui.Context, r *mobFQReadPage, ink, dim ui.Color) {
 	n := len(r.chapters)
 	ui.Column(c.Key("mob-fq-dir-body")).Width(mob.w).Grow(1).Padding(mobS(10), mobS(16), mobS(10), mobS(16)).Gap(mobS(8)).Children(func() {
@@ -993,34 +1008,38 @@ func (a *app) mobileFQDirSheet(c *ui.Context, r *mobFQReadPage, ink, dim ui.Colo
 		default:
 			from := min(r.dirFrom, max(0, n-1))
 			to := min(n, from+mobFQDirPage)
-			for i := from; i < to; i++ {
-				ch := r.chapters[i]
-				idx := i
-				on := idx == r.cur
-				ui.Row(c.Key("mob-fq-dir-row-"+strconv.Itoa(idx))).Height(mobS(38)).Padding(mobS(4), mobS(6)).
-					Radius(mobS(8)).AlignItems(ui.Center).Gap(mobS(8)).
-					OnClick(func() {
+			ui.Scroll(c.Key("mob-fq-dir-scroll")).Grow(1).TrackScroll(&r.dirSC).
+				Gap(mobS(2)).Children(func() {
+				for i := from; i < to; i++ {
+					ch := r.chapters[i]
+					idx := i
+					on := idx == r.cur
+					ui.Row(c.Key("mob-fq-dir-row-"+strconv.Itoa(idx))).Height(mobS(38)).Padding(mobS(4), mobS(6)).
+						Radius(mobS(8)).AlignItems(ui.Center).Gap(mobS(8)).
+						OnClick(func() {
+							if ch.Locked {
+								return
+							}
+							r.dirOpen = false
+							r.cur = idx
+							a.mobileFQReadOpenAt(r, ch.ItemID)
+							a.redraw()
+						}).Children(func() {
+						ui.Text(c, strconv.Itoa(idx+1)).FontSize(mobS(11)).TextColor(onOff(on, ink, dim))
+						ui.Text(c, ch.Title).FontSize(mobS(13)).TextColor(onOff(on, ink, dim)).Grow(1).MaxLines(1)
 						if ch.Locked {
-							return
+							ui.Text(c, "锁").FontSize(mobS(11)).TextColor(dim)
 						}
-						r.dirOpen = false
-						r.cur = idx
-						a.mobileFQReadOpenAt(r, ch.ItemID)
-						a.redraw()
-					}).Children(func() {
-					ui.Text(c, strconv.Itoa(idx+1)).FontSize(mobS(11)).TextColor(onOff(on, ink, dim))
-					ui.Text(c, ch.Title).FontSize(mobS(13)).TextColor(onOff(on, ink, dim)).Grow(1).MaxLines(1)
-					if ch.Locked {
-						ui.Text(c, "锁").FontSize(mobS(11)).TextColor(dim)
-					}
-				})
-			}
+					})
+				}
+			})
 			ui.Row(c).Height(mobS(40)).Gap(mobS(10)).AlignItems(ui.Center).Children(func() {
 				prev := from > 0
 				ui.Row(c).Height(mobS(36)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
 					Background(ui.RGBA(0, 0, 0, 0.06)).OnClick(func() {
 					if prev {
 						r.dirFrom = max(0, from-mobFQDirPage)
+						r.dirSC.Y = 0
 						a.redraw()
 					}
 				}).Children(func() {
@@ -1031,6 +1050,7 @@ func (a *app) mobileFQDirSheet(c *ui.Context, r *mobFQReadPage, ink, dim ui.Colo
 					Background(ui.RGBA(0, 0, 0, 0.06)).OnClick(func() {
 					if next {
 						r.dirFrom = to
+						r.dirSC.Y = 0
 						a.redraw()
 					}
 				}).Children(func() {
