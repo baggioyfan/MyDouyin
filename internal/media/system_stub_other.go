@@ -1,4 +1,7 @@
-//go:build android || (!darwin && !windows && !linux)
+//go:build !darwin && !windows && !linux && !android
+
+// android carries a real Music now (music_android.go, AudioTrack); this stub
+// keeps to the platforms none of the real ones answer to.
 
 package media
 
