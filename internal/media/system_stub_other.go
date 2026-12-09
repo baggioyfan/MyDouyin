@@ -96,6 +96,17 @@ func (l *Live) MKVTracks() ([]AudioTrack, uint64, []SubtitleTrack) { return nil,
 
 func (l *Live) MKVSubtitleAt(uint64, time.Duration) string { return "" }
 
+// MKVSubtitleCues answers empty like MKVSubtitleAt: the stub player never
+// decodes an MKV's embedded subtitle track, so nothing is queued here.
+func (l *Live) MKVSubtitleCues(uint64) []SubtitleCue { return nil }
+
+// BytesProgress reports nothing downloaded: a phone's player streams its own
+// URL and the desktop byte meter has no counterpart here.
+func (l *Live) BytesProgress() (int64, time.Time) { return 0, time.Time{} }
+
+// Ended answers false: the stub player never reports completion.
+func (l *Live) Ended() bool { return false }
+
 // Loudness levelling (issue #21) is driven by the desktop engine that plays the
 // sound. On a phone the URL goes to MediaPlayer, which mixes its own audio, so
 // there is nothing here to level -- the calls are taken and ignored.
