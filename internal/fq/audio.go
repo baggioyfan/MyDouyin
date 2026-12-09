@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -131,26 +132,76 @@ func (s *Service) AudioTones(ctx context.Context, sourceID, bookID string) []Aud
 
 // --- response shapes -------------------------------------------------------
 
-// audioStreamRow is one entry of the playinfo data array.
+// audioStreamRow is one entry of the playinfo data array. The row-level
+// is_encrypt/encryption_key pair belongs to the older client shape (6.1.x):
+// one spade envelope covers every stream of the model.
 type audioStreamRow struct {
-	ItemID     json.RawMessage `json:"item_id"`
-	Code       json.RawMessage `json:"code"`
-	Success    *bool           `json:"success"`
-	Message    string          `json:"message"`
-	MainURL    string          `json:"main_url"`
-	BackupURL  string          `json:"backup_url"`
-	Encrypt    json.RawMessage `json:"encrypt_info"`
-	VideoModel string          `json:"video_model"`
-	Duration   json.RawMessage `json:"video_duration"`
-	Status     json.RawMessage `json:"status"`
-	MediaType  string          `json:"media_type"`
+	ItemID        json.RawMessage `json:"item_id"`
+	Code          json.RawMessage `json:"code"`
+	Success       *bool           `json:"success"`
+	Message       string          `json:"message"`
+	MainURL       string          `json:"main_url"`
+	BackupURL     string          `json:"backup_url"`
+	Encrypt       json.RawMessage `json:"encrypt_info"`
+	IsEncrypt     bool            `json:"is_encrypt"`
+	EncryptionKey string          `json:"encryption_key"`
+	VideoModel    string          `json:"video_model"`
+	Duration      json.RawMessage `json:"video_duration"`
+	Status        json.RawMessage `json:"status"`
+	MediaType     string          `json:"media_type"`
 }
 
-// audioVideoStream is one stream of a video_model's video_list.
+// audioVideoStream is one stream of a video_model's video_list. The newer
+// shape (7.2.x) sends a JSON array of these with a per-stream encrypt_info;
+// the older one sends an object keyed "video_1"... with base64-wrapped URLs
+// and no encrypt_info at all.
 type audioVideoStream struct {
 	MainURL    string          `json:"main_url"`
 	BackupURL  string          `json:"backup_url"`
+	BackupURL1 string          `json:"backup_url_1"`
 	EncryptRaw json.RawMessage `json:"encrypt_info"`
+}
+
+// audioStreamList reads video_list in both of the server's shapes: the
+// newer array and the older object (whose entries are taken in name order,
+// so video_1 comes first as the reference client treats it).
+type audioStreamList []audioVideoStream
+
+func (l *audioStreamList) UnmarshalJSON(data []byte) error {
+	var arr []audioVideoStream
+	if err := json.Unmarshal(data, &arr); err == nil {
+		*l = arr
+		return nil
+	}
+	var obj map[string]audioVideoStream
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return err
+	}
+	names := make([]string, 0, len(obj))
+	for name := range obj {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		*l = append(*l, obj[name])
+	}
+	return nil
+}
+
+// decodeAudioURL unwraps a stream's URL field: the plain http(s) text of the
+// newer shape, or the base64 of such a text in the older one.
+func decodeAudioURL(value string) string {
+	s := strings.TrimSpace(value)
+	if strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") {
+		return s
+	}
+	if raw, err := base64.StdEncoding.DecodeString(padBase64(s)); err == nil {
+		u := strings.TrimSpace(string(raw))
+		if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+			return u
+		}
+	}
+	return ""
 }
 
 type audioEncryptInfo struct {
@@ -162,11 +213,11 @@ type audioEncryptInfo struct {
 }
 
 type audioVideoModel struct {
-	Status    json.RawMessage    `json:"status"`
-	Message   string             `json:"message"`
-	MediaType string             `json:"media_type"`
-	Duration  json.RawMessage    `json:"video_duration"`
-	Streams   []audioVideoStream `json:"video_list"`
+	Status    json.RawMessage `json:"status"`
+	Message   string          `json:"message"`
+	MediaType string          `json:"media_type"`
+	Duration  json.RawMessage `json:"video_duration"`
+	Streams   audioStreamList `json:"video_list"`
 }
 
 // parseAudioPlayInfo walks the playinfo rows the reference client does: skip
@@ -267,9 +318,22 @@ func parseAudioModelRow(row *audioStreamRow, itemID, tone string) (*AudioStream,
 		if err != nil {
 			return nil, err
 		}
-		for _, field := range []string{stream.MainURL, stream.BackupURL} {
-			if url := strings.TrimSpace(field); url != "" {
+		for _, field := range []string{stream.MainURL, stream.BackupURL, stream.BackupURL1} {
+			if url := decodeAudioURL(field); url != "" {
 				candidates = append(candidates, candidate{url: url, key: key})
+			}
+		}
+	}
+	// The older client shape wraps one spade envelope over the whole row:
+	// every stream plays under the key it expands to.
+	if len(candidates) > 0 && row.IsEncrypt && strings.TrimSpace(row.EncryptionKey) != "" {
+		key := deriveSpadeContentKey(row.EncryptionKey)
+		if len(key) != 32 {
+			return nil, fmt.Errorf("fq: audio CENC key did not resolve")
+		}
+		for i := range candidates {
+			if candidates[i].key == "" {
+				candidates[i].key = key
 			}
 		}
 	}
@@ -277,7 +341,7 @@ func parseAudioModelRow(row *audioStreamRow, itemID, tone string) (*AudioStream,
 		return nil, nil
 	}
 	for _, field := range []string{row.MainURL, row.BackupURL} {
-		if url := strings.TrimSpace(field); url != "" {
+		if url := decodeAudioURL(field); url != "" {
 			for _, c := range candidates {
 				if c.url == url {
 					return &AudioStream{

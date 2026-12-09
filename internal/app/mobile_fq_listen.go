@@ -15,6 +15,7 @@ package app
 import (
 	"context"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 
 	"douyin/internal/fq"
 	"douyin/internal/media"
+	"douyin/internal/speech"
 )
 
 // fqListenSpeedMin/Max bound the player's linear speed slider; the mygo
@@ -49,9 +51,36 @@ var mobFQL struct {
 	speed    float64
 	gen      int // the session's generation; a new one retires the old resolve
 
+	// The voice's source: "audio", the chapter's streamed narration, or
+	// "tts", the system's reader over the chapter's text -- a book without
+	// human audio reads this way, and the player's pill switches.
+	mode      string
+	speaker   speech.Speaker
+	paras     []string // the chapter's text, one段落 a step
+	paraIdx   int      // the paragraph the voice is on
+	paraTotal int      // how many the chapter has
+
 	seekV     float64 // the seek bar's seconds while a drag moves it
 	seekDirty bool
 	seekAt    float64 // where the drag rested, applied the frame it rests
+}
+
+// fqListenTTS is the test seam the TTS reads through; prod uses the phone's
+// system reader, and nil says this device has none.
+var fqListenTTS = func() (speech.Speaker, error) { return speech.NewSpeaker() }
+
+// mobFQLSpeaker lazily builds the session's reader, nil where the device
+// has no voice.
+func mobFQLSpeaker() speech.Speaker {
+	if mobFQL.speaker != nil {
+		return mobFQL.speaker
+	}
+	s, err := fqListenTTS()
+	if err != nil {
+		return nil
+	}
+	mobFQL.speaker = s
+	return s
 }
 
 // mobileFQListenStart starts (or retakes) the listen session at the chapter
@@ -78,16 +107,20 @@ func (a *app) mobileFQListenStart() {
 	mobFQL.chapters = r.chapters
 	mobFQL.cur = r.cur
 	mobFQL.speed = 1.0
+	mobFQL.mode = "audio"
 	a.mobileFQListenPlay(mobFQL.cur)
 	a.redraw()
 }
 
-// mobileFQListenStop ends the session: the audio closes, the page reverts.
+// mobileFQListenStop ends the session: the voice closes, the page reverts.
 func (a *app) mobileFQListenStop() {
 	if mobFQL.audio != nil {
 		mobFQL.audio.Close()
 	}
 	mobFQL.audio = nil
+	if mobFQL.speaker != nil {
+		mobFQL.speaker.Stop()
+	}
 	mobFQL.on, mobFQL.open = false, false
 	mobFQL.errMsg, mobFQL.loading = "", false
 	mobFQL.gen++
@@ -95,7 +128,13 @@ func (a *app) mobileFQListenStop() {
 
 // mobileFQListenPlaying reports whether the voice is live and not paused.
 func mobileFQListenPlaying() bool {
-	return mobFQL.on && !mobFQL.paused && mobFQL.audio != nil && mobFQL.audio.Playing()
+	if !mobFQL.on || mobFQL.paused {
+		return false
+	}
+	if mobFQL.mode == "tts" {
+		return mobFQL.speaker != nil
+	}
+	return mobFQL.audio != nil && mobFQL.audio.Playing()
 }
 
 // mobileFQListenResolve fetches one chapter's playable stream. It runs on
@@ -111,7 +150,15 @@ func (a *app) mobileFQListenResolve(svc *fq.Service, bookID, itemID, tone string
 				return
 			}
 			if err != nil {
+				// No human narration here: the reader takes over, the way
+				// the official app's 智能朗读 does for such books.
 				mobFQL.loading = false
+				if mobFQLSpeaker() != nil {
+					mobFQL.mode = "tts"
+					a.mobileFQListenSpeakChapter(gen)
+					a.redraw()
+					return
+				}
 				mobFQL.errMsg = err.Error()
 				a.redraw()
 				return
@@ -124,6 +171,17 @@ func (a *app) mobileFQListenResolve(svc *fq.Service, bookID, itemID, tone string
 // mobileFQListenPlay loads and starts the session's chapter at index i.
 func (a *app) mobileFQListenPlay(i int) {
 	if i < 0 || i >= len(mobFQL.chapters) {
+		return
+	}
+	if mobFQL.mode == "tts" {
+		mobFQL.gen++
+		gen := mobFQL.gen
+		mobFQL.cur = i
+		mobFQL.ended = false
+		mobFQL.loading = true
+		mobFQL.errMsg = ""
+		a.mobileFQListenSpeakChapter(gen)
+		a.redraw()
 		return
 	}
 	svc, notReady := a.mobileFQSvc()
@@ -144,6 +202,129 @@ func (a *app) mobileFQListenPlay(i int) {
 	}
 	a.redraw()
 	a.mobileFQListenResolve(svc, mobFQL.bookID, mobFQL.chapters[i].ItemID, "0", gen)
+}
+
+// mobileFQListenSpeakChapter reads the chapter at the session's cursor with
+// the system's voice: its text loads (the reader's own cache serves first),
+// the paragraphs speak one by one, and the last one's done walks to the next
+// chapter, the 连播 of the audio mode.
+func (a *app) mobileFQListenSpeakChapter(gen int) {
+	if !mobFQL.on || mobFQL.gen != gen {
+		return
+	}
+	sp := mobFQLSpeaker()
+	if sp == nil {
+		mobFQL.loading = false
+		mobFQL.errMsg = "这台设备没有语音引擎"
+		a.redraw()
+		return
+	}
+	if mobFQL.cur >= len(mobFQL.chapters) {
+		return
+	}
+	item := mobFQL.chapters[mobFQL.cur]
+	if r := mobFQRead; r != nil && r.bookID == mobFQL.bookID && r.cur == mobFQL.cur && r.content != nil && r.content.ItemID == item.ItemID {
+		// The reader sits on this chapter: its text is already in hand.
+		a.post(func() {
+			if mobFQL.on && mobFQL.gen == gen {
+				a.mobileFQListenSpeakParas(gen, r.content.Paragraphs)
+			}
+		})
+		return
+	}
+	svc, notReady := a.mobileFQSvc()
+	if svc == nil {
+		mobFQL.loading = false
+		mobFQL.errMsg = notReady
+		a.redraw()
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		ch, err := svc.Chapter(ctx, mobFQL.sourceID, mobFQL.bookID, item.ItemID, false)
+		a.post(func() {
+			if !mobFQL.on || mobFQL.gen != gen {
+				return
+			}
+			mobFQL.loading = false
+			if err != nil || ch == nil {
+				mobFQL.errMsg = "章节没能读到，朗读不上"
+				a.redraw()
+				return
+			}
+			a.mobileFQListenSpeakParas(gen, ch.Paragraphs)
+		})
+	}()
+}
+
+// mobileFQListenSpeakParas sets the chapter's text down and starts its voice.
+func (a *app) mobileFQListenSpeakParas(gen int, paras []string) {
+	if !mobFQL.on || mobFQL.gen != gen {
+		return
+	}
+	sp := mobFQLSpeaker()
+	if sp == nil {
+		return
+	}
+	clean := paras[:0:0]
+	for _, p := range paras {
+		if s := strings.TrimSpace(p); s != "" {
+			clean = append(clean, s)
+		}
+	}
+	mobFQL.paras = clean
+	mobFQL.paraTotal = len(clean)
+	mobFQL.paraIdx = 0
+	mobFQL.loading = false
+	mobFQL.paused = false
+	mobFQL.errMsg = ""
+	a.mobileFQListenSpeakStep(gen)
+	a.redraw()
+}
+
+// mobileFQListenSpeakStep speaks the paragraph the cursor is on; its done
+// walks to the next one, the chapter's end to the next chapter.
+func (a *app) mobileFQListenSpeakStep(gen int) {
+	if !mobFQL.on || mobFQL.gen != gen {
+		return
+	}
+	sp := mobFQLSpeaker()
+	if sp == nil {
+		return
+	}
+	if mobFQL.paraIdx >= len(mobFQL.paras) {
+		// The chapter is over: 连播 walks on, the book's end rests.
+		if mobFQL.cur+1 < len(mobFQL.chapters) {
+			a.mobileFQListenPlay(mobFQL.cur + 1)
+		} else {
+			mobFQL.paused = true
+			a.redraw()
+		}
+		return
+	}
+	text := mobFQL.paras[mobFQL.paraIdx]
+	idx := mobFQL.paraIdx
+	err := sp.Speak(text, mobFQL.speed, func(failed bool, message string) {
+		a.post(func() {
+			if !mobFQL.on || mobFQL.gen != gen || mobFQL.paraIdx != idx {
+				return // a newer step took the voice
+			}
+			if failed {
+				mobFQL.errMsg = message
+				mobFQL.paused = true
+				a.redraw()
+				return
+			}
+			mobFQL.paraIdx++
+			a.mobileFQListenSpeakStep(gen)
+		})
+	})
+	if err != nil {
+		mobFQL.errMsg = err.Error()
+		mobFQL.paused = true
+	}
+	a.redraw()
 }
 
 // fqListenOpener is the test seam the player opens streams through; prod
@@ -187,6 +368,24 @@ func (a *app) mobileFQListenToggle() {
 	if !mobFQL.on {
 		return
 	}
+	if mobFQL.mode == "tts" {
+		// The system voice has no pause: it stops, the paragraph's cursor
+		// stays, and a resume reads from there.
+		sp := mobFQLSpeaker()
+		if mobFQL.paused {
+			if sp != nil {
+				mobFQL.paused = false
+				a.mobileFQListenSpeakStep(mobFQL.gen)
+				a.redraw()
+				return
+			}
+		} else if sp != nil {
+			sp.Stop()
+		}
+		mobFQL.paused = !mobFQL.paused
+		a.redraw()
+		return
+	}
 	if m := mobFQL.audio; m != nil {
 		if mobFQL.paused {
 			m.Play()
@@ -210,12 +409,27 @@ func (a *app) mobileFQListenStep(delta int) {
 	a.mobileFQListenPlay(next)
 }
 
-// mobileFQListenSetSpeed rides the session's speed onto the live audio.
+// mobileFQListenSetSpeed rides the session's speed onto the live voice: the
+// audio's rate now, the reader's next paragraph.
 func (a *app) mobileFQListenSetSpeed(rate float64) {
 	mobFQL.speed = rate
+	if mobFQL.mode == "tts" {
+		a.redraw()
+		return
+	}
 	if m := mobFQL.audio; m != nil {
 		m.SetSpeed(rate)
 	}
+	a.redraw()
+}
+
+// mobileFQListenUse sets the voice's source and plays the chapter in it.
+func (a *app) mobileFQListenUse(mode string) {
+	if !mobFQL.on || mode == mobFQL.mode {
+		return
+	}
+	mobFQL.mode = mode
+	a.mobileFQListenPlay(mobFQL.cur)
 	a.redraw()
 }
 
@@ -230,8 +444,8 @@ func (a *app) mobileFQListenSeek(at time.Duration) {
 // end moves to the next one. The reader's view calls it every frame and
 // schedules the next one while the voice runs, the xm view's own loop.
 func (a *app) mobileFQListenTick() {
-	if !mobFQL.on {
-		return
+	if !mobFQL.on || mobFQL.mode == "tts" {
+		return // the reader's chain drives itself
 	}
 	m := mobFQL.audio
 	if m == nil {
@@ -379,6 +593,24 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 		if msg := strings.TrimSpace(mobFQL.errMsg); msg != "" {
 			ui.Text(c, msg).FontSize(mobS(12)).TextColor(ui.Hex("#c0564f")).MaxLines(2)
 		}
+		// The voice's source: the chapter's own narration, or the system's
+		// reader when the book has none -- or when the ear wants it.
+		hasTTS := mobFQLSpeaker() != nil
+		if hasTTS {
+			ui.Row(c.Key("mob-fq-listen-src")).Width(mob.w - mobS(32)).Gap(mobS(8)).Children(func() {
+				for _, m := range []struct{ id, label string }{{"audio", "真人音频"}, {"tts", "智能朗读"}} {
+					src := m
+					on := mobFQL.mode == src.id
+					ui.Box(c.Key("mob-fq-listen-src-" + src.id)).Grow(1).Height(mobS(30)).Radius(mobS(15)).
+						AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+						a.mobileFQListenUse(src.id)
+					}).Background(onOff(on, ui.Hex("#C8554A").Alpha(0.15), line)).Children(func() {
+						ui.Text(c, src.label).FontSize(mobS(12.5)).FontWeight(onOff(on, 700, 500)).
+							TextColor(onOff(on, ui.Hex("#C8554A"), ink)).SingleLine()
+					})
+				}
+			})
+		}
 		a.mobileFQListenSeekRow(c, ink, dim)
 		ui.Row(c.Key("mob-fq-listen-ctl")).Width(mob.w - mobS(32)).Height(mobS(64)).
 			AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(36)).Children(func() {
@@ -426,9 +658,26 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 	})
 }
 
-// mobileFQListenSeekRow is the progress line, the xm player's drag-then-land
-// bar with the session's clock.
+// mobileFQListenSeekRow is the progress line: the audio's drag-then-land
+// bar with the session's clock, or the reader's paragraph walk.
 func (a *app) mobileFQListenSeekRow(c *ui.Context, ink, dim ui.Color) {
+	if mobFQL.mode == "tts" {
+		ui.Column(c.Key("mob-fq-listen-tts-row")).Width(mob.w - mobS(32)).Gap(mobS(2)).Children(func() {
+			ui.Row(c.Key("mob-fq-listen-tts-line")).Width(mob.w - mobS(32)).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "智能朗读").FontSize(mobS(11)).TextColor(dim).SingleLine()
+				ui.Spacer(c)
+				at := 0
+				if mobFQL.paraTotal > 0 {
+					at = min(mobFQL.paraIdx+1, mobFQL.paraTotal)
+				}
+				ui.Text(c, strconv.Itoa(at)+" / "+strconv.Itoa(mobFQL.paraTotal)+" 段").FontSize(mobS(11)).TextColor(ink).SingleLine()
+			})
+			if mobFQL.loading {
+				ui.Spinner(c).TextColor(dim)
+			}
+		})
+		return
+	}
 	pos := mobileFQListenPos().Seconds()
 	dur := mobileFQListenDur().Seconds()
 	if !mobFQL.seekDirty {
