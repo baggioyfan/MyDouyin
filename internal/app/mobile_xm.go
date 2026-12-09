@@ -270,17 +270,22 @@ func (a *app) mobileXmHome(c *ui.Context, x *xmApp) {
 	})
 }
 
-// mobileXmShelfCardW is a shelf card's width: three and a bit across a phone,
-// and wider with the screen, up to the size a cover stops reading as a card.
-func mobileXmShelfCardW() float32 {
-	w := (mob.w - mobS(32)) / 3.4
-	if w < mobS(96) {
-		w = mobS(96)
+// mobileXmShelfCols is how many cards a shelf shows across, and how wide each
+// one is. The phone's own three, and one more for every card the width buys.
+// Counting whole cards instead of dividing the width by a fixed measure is
+// what keeps the last one whole: the strip used to show three and a half on a
+// tablet, the half hanging off the edge over an empty page (2026-12-09).
+func mobileXmShelfCols() (cols int, cardW float32) {
+	gap := mobS(10)
+	avail := mob.w - mobS(32)
+	cols = int((avail + gap) / (mobS(108) + gap))
+	if cols < 3 {
+		cols = 3
 	}
-	if w > mobS(160) {
-		w = mobS(160)
+	if cols > 8 {
+		cols = 8
 	}
-	return w
+	return cols, (avail - gap*float32(cols-1)) / float32(cols)
 }
 
 // mobileXmShelfH is a strip's height: the cover plus every line the card draws
@@ -294,9 +299,29 @@ func mobileXmShelfH(cardW float32) float32 {
 		mobS(6) + mobS(30)
 }
 
-// mobileXmShelfRow is a shelf's albums as one sideways strip.
+// mobileXmShelfRow is a shelf's albums: one sideways strip on a phone, and on
+// a screen wide enough for four across, rows that fill the page. The strip is
+// the phone's own shape -- it slides, so three cards go a long way -- but a
+// tablet got the same three over half a page of black, with the shelves under
+// them left below the fold (2026-12-09).
 func (a *app) mobileXmShelfRow(c *ui.Context, x *xmApp, sh xm.Shelf) {
-	cardW := mobileXmShelfCardW()
+	cols, cardW := mobileXmShelfCols()
+	if cols > 3 {
+		for row := 0; row*cols < len(sh.Items); row++ {
+			at := row
+			ui.Row(c.Key(fmt.Sprintf("mob-xm-shelf:%s-r%d", sh.ID, at))).
+				Width(mob.w - mobS(32)).Gap(mobS(10)).Children(func() {
+				for k := 0; k < cols; k++ {
+					i := at*cols + k
+					if i >= len(sh.Items) {
+						return
+					}
+					a.mobileXmAlbumCard(c, x, fmt.Sprintf("mob-xm-sh:%s-%d", sh.ID, i), sh.Items[i], cardW)
+				}
+			})
+		}
+		return
+	}
 	ui.Scroll(c.Key("mob-xm-shelf:" + sh.ID)).Width(mob.w - mobS(32)).Height(mobileXmShelfH(cardW)).
 		Gap(mobS(10)).Children(func() {
 		ui.Row(c).Gap(mobS(10)).Children(func() {

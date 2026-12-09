@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -29,8 +30,24 @@ func TestMobileXmShots(t *testing.T) {
 		posted:       make(chan func(), 256),
 		settingsFile: filepath.Join(t.TempDir(), "Douyin", "settings.json"),
 		volume:       0.8,
-		newXMService: func(xm.Config) xm.Service { return newFakeXMService() },
-		openXMAudio:  (&fakeXMAudioTracker{}).open,
+		newXMService: func(xm.Config) xm.Service {
+			f := newFakeXMService()
+			// The service hands out ten to a shelf; the fake's two would hide
+			// what a shelf looks like once the width holds a row of them.
+			items := make([]xm.Album, 0, 10)
+			for i := 0; i < 10; i++ {
+				items = append(items, xm.Album{
+					ID:         fmt.Sprintf("90%02d", i),
+					Title:      fmt.Sprintf("示例专辑 %d", i+1),
+					Author:     "喜马主播",
+					TrackCount: 100 + i,
+					Score:      8.6,
+				})
+			}
+			f.feed.Shelves = []xm.Shelf{{ID: "s1", Title: "精品必听", Items: items}}
+			return f
+		},
+		openXMAudio: (&fakeXMAudioTracker{}).open,
 	})
 	a.mode = modeXimalaya
 	a.openHubLog()
