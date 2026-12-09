@@ -282,9 +282,11 @@ func (a *app) mobileLIVEAuthSheet(c *ui.Context) {
 }
 
 // mobileLIVEAuthLogged is the card a signed-in platform shows: which one it
-// is, what that unlocked, and the way out.
+// is, what that unlocked, and the way out. It fills the sheet's column, not
+// the frame: the column keeps a phone's measure on a tablet, and a row sized
+// to the frame ran its 退出登录 off the right edge (2026-12-09).
 func (a *app) mobileLIVEAuthLogged(c *ui.Context, plat livepkg.Platform) {
-	ui.Column(c.Key("mob-live-auth-done")).Width(mob.w-mobS(32)).Gap(mobS(10)).
+	ui.Column(c.Key("mob-live-auth-done")).FillWidth().Gap(mobS(10)).
 		AlignItems(ui.Center).Padding(mobS(24), 0).Children(func() {
 		ui.Box(c).Size(mobS(46), mobS(46)).Radius(mobS(23)).
 			Background(livePlatformColor(plat).Alpha(0.18)).AlignItems(ui.Center).
@@ -298,7 +300,7 @@ func (a *app) mobileLIVEAuthLogged(c *ui.Context, plat livepkg.Platform) {
 		})
 		ui.Text(c, mobileLiveAuthNote(plat)).FontSize(mobS(12.5)).TextColor(mobDim).
 			TextAlign(ui.Center).MaxLines(2)
-		ui.Row(c).Width(mob.w-mobS(32)).Gap(mobS(8)).Padding(mobS(4), 0).Children(func() {
+		ui.Row(c).FillWidth().Gap(mobS(8)).Padding(mobS(4), 0).Children(func() {
 			a.mobileLIVEAuthButton(c, "mob-live-auth-relogin", "重新登录", ui.Color{}, false, func() {
 				a.mobileLIVEAuthStart(plat)
 				a.redraw()

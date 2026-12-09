@@ -118,6 +118,50 @@ func TestMobileLiveAccountOpensTheLogin(t *testing.T) {
 	}
 }
 
+// TestMobileLiveLoggedCardFitsTheFrame pins 退出登录 inside the frame. The
+// card sized itself with the frame's width while the sheet keeps a phone's
+// column on a tablet, so the way out ran off the right edge (2026-12-09).
+func TestMobileLiveLoggedCardFitsTheFrame(t *testing.T) {
+	savedMob, savedPal := mob, pal
+	t.Cleanup(func() {
+		mob, pal = savedMob, savedPal
+		mobLive.authOpen, mobLive.authPlat = false, ""
+	})
+	for _, size := range []struct {
+		name string
+		w, h float32
+	}{
+		{"phone", 412, 892},
+		{"tablet upright", 844, 1350},
+		{"tablet on its side", 1350, 844},
+	} {
+		mob.w, mob.h = size.w, size.h
+		a := &app{mode: modeLive, posted: make(chan func(), 8), signedIn: true}
+		a.ml = &liveApp{}
+		mobLive.authOpen, mobLive.authPlat = true, livepkg.PlatformDouyin
+		a.ml.auth.open = true
+
+		tt := ui.NewTester(func(c *ui.Context) {
+			a.mobileTheme(c)
+			ui.Column(c).Fill().Background(mobInk).Children(func() {
+				a.mobileLIVEAuthSheet(c)
+			})
+		}, int(size.w), int(size.h))
+		tt.Frame()
+		if !tt.HasText("抖音 已登录") {
+			t.Fatalf("%s: a signed-in platform drew no card; texts=%q", size.name, tt.Texts())
+		}
+		out, ok := tt.Find("退出登录")
+		if !ok {
+			t.Fatalf("%s: the card has no way out; texts=%q", size.name, tt.Texts())
+		}
+		if out.X < 0 || out.X+out.W > mob.w {
+			t.Errorf("%s: 退出登录 runs from %.0f to %.0f, the frame is %.0f wide",
+				size.name, out.X, out.X+out.W, mob.w)
+		}
+	}
+}
+
 // TestMobileLiveLoggedPlatformShowsItself pins the card a platform already
 // signed in shows: it says which one it is and what that unlocked, and offers
 // 退出登录 -- the desktop's own card, in a phone's box.
