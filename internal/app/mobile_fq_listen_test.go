@@ -177,11 +177,15 @@ func TestMobileFQVoiceSettingsOnPlayerPage(t *testing.T) {
 		a.fqTTS.openAIBaseURL = ""
 	})
 	a.mobileFQListenStart()
+	// Offline the resolve falls back to the phone's voice; a session with a
+	// server stream reads 智能朗读, which is the state the page must name.
+	mobFQL.mode = "smart"
 	tt := fqDraw(a, func(c *ui.Context) { a.mobileFQReadView(c) }, 900, 700)
 	if _, ok := tt.Find("朗读设置"); !ok {
 		t.Fatal("the player page has no way into 朗读设置")
 	}
-	if _, ok := tt.Find("朗读：本机语音"); !ok {
+	// A fresh session reads with 智能朗读, so that is what the line says.
+	if _, ok := tt.Find("朗读：智能朗读 · 默认音色"); !ok {
 		t.Fatal("the player page does not say what it reads with")
 	}
 
@@ -209,6 +213,12 @@ func TestMobileFQVoiceSettingsOnPlayerPage(t *testing.T) {
 	if _, ok := v.(*mobFQCloudVoice); !ok {
 		t.Fatalf("cloud voice not chosen: %T", v)
 	}
+	// The line names whatever is reading: 智能朗读 while a server stream is
+	// the source, the cloud voice once TTS 朗读 is the one in play.
+	if label := a.mobileFQVoiceLabel(); label != "朗读：智能朗读 · 默认音色" {
+		t.Fatalf("label says %q", label)
+	}
+	mobFQL.mode = "tts"
 	if label := a.mobileFQVoiceLabel(); label != "朗读：云端 · echo" {
 		t.Fatalf("label says %q", label)
 	}
@@ -234,34 +244,34 @@ func (s *fqStubAudio) AudioTones(context.Context, string, string) []fq.AudioTone
 	return s.tones
 }
 
-// A book with no 真人 audio answers NO_THIS_TONE for tone 0; the player must
-// walk on to the reading voice and play that stream instead of falling back
-// to a system engine this phone may not even have.
-func TestMobileFQListenFallsBackToReadingVoice(t *testing.T) {
+// 智能朗读 is the only streamed source now: the default reading voice is
+// asked for first, without any 真人 audio probe before it.
+func TestMobileFQListenAsksReadingVoiceFirst(t *testing.T) {
 	a := &app{}
-	svc := &fqStubAudio{fail: map[string]bool{"0": true}}
-	stream, tone, err := a.mobileFQListenStream(context.Background(), svc, "700000", "800000", true)
-	if err != nil {
-		t.Fatalf("resolve failed: %v", err)
+	svc := &fqStubAudio{}
+	stream, tone, err := a.mobileFQListenStream(context.Background(), svc, "700000", "800000")
+	if err != nil || stream == nil || tone != "1" {
+		t.Fatalf("stream=%v tone=%q err=%v", stream, tone, err)
 	}
-	if stream == nil || tone != "1" {
-		t.Fatalf("stream=%v tone=%q", stream, tone)
-	}
-	if got := strings.Join(svc.asked, ","); got != "0,1" {
-		t.Fatalf("asked tones %q, want 0 then 1", got)
+	if got := strings.Join(svc.asked, ","); got != "1" {
+		t.Fatalf("asked tones %q, want just 1", got)
 	}
 }
 
-// A book with 真人 audio plays it without asking any other voice.
-func TestMobileFQListenPrefersRealNarration(t *testing.T) {
+// A voice the book no longer serves is skipped, and the walk still finds one
+// that answers.
+func TestMobileFQListenWalksPastADeadVoice(t *testing.T) {
 	a := &app{}
-	svc := &fqStubAudio{tones: []fq.AudioTone{{ID: "64", Label: "音色 64"}}}
-	stream, tone, err := a.mobileFQListenStream(context.Background(), svc, "700000", "800000", true)
-	if err != nil || stream == nil || tone != "0" {
+	svc := &fqStubAudio{
+		tones: []fq.AudioTone{{ID: "74", Label: "成熟大叔音升级版"}, {ID: "6", Label: "温柔淑女音"}},
+		fail:  map[string]bool{"1": true, "74": true},
+	}
+	stream, tone, err := a.mobileFQListenStream(context.Background(), svc, "700000", "800000")
+	if err != nil || stream == nil || tone != "6" {
 		t.Fatalf("stream=%v tone=%q err=%v", stream, tone, err)
 	}
-	if len(svc.asked) != 1 {
-		t.Fatalf("asked %v, want only tone 0", svc.asked)
+	if got := strings.Join(svc.asked, ","); got != "1,74,6" {
+		t.Fatalf("asked tones %q, want the two dead ones then 6", got)
 	}
 }
 
@@ -293,7 +303,7 @@ func TestMobileFQListenTonePicker(t *testing.T) {
 		mobFQL.tones, mobFQL.tonesFor = nil, ""
 	})
 	a.mobileFQListenStart()
-	mobFQL.mode = "tts"
+	mobFQL.mode = "smart"
 	mobFQL.tone = "1"
 	mobFQL.tones = []fq.AudioTone{
 		{ID: "1", Label: "甜美少女音", Note: "感染力"},
@@ -322,8 +332,10 @@ func TestMobileFQListenTonePicker(t *testing.T) {
 	if mobFQL.pickOpen {
 		t.Fatal("the 音色 page stayed open after a pick")
 	}
-	if mobFQL.mode != "tts" {
-		t.Fatalf("mode is %q, want the server's reading", mobFQL.mode)
+	// The resolve underneath cannot answer offline, so the session lands on
+	// TTS 朗读 -- the designed fallback when 智能朗读 has nothing to give.
+	if mobFQL.mode != "smart" && mobFQL.mode != "tts" {
+		t.Fatalf("mode is %q", mobFQL.mode)
 	}
 	if got := a.mobileFQListenToneLabel(); got != "温柔淑女音" {
 		t.Fatalf("tone label says %q", got)

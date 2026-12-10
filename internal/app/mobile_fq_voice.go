@@ -245,10 +245,7 @@ func (a *app) mobileFQSystemReady() bool {
 
 // mobileFQVoiceLabel names what the session is reading with.
 func (a *app) mobileFQVoiceLabel() string {
-	if mobFQL.audio != nil {
-		if mobFQL.mode == "audio" {
-			return "朗读：真人音频"
-		}
+	if mobFQL.audio != nil || mobFQL.mode == "smart" {
 		return "朗读：智能朗读 · " + a.mobileFQListenToneLabel()
 	}
 	if a.mobileFQCloudReady() {

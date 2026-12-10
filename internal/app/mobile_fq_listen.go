@@ -53,10 +53,10 @@ var mobFQL struct {
 	speed    float64
 	gen      int // the session's generation; a new one retires the old resolve
 
-	// The voice's source: "audio", the chapter's streamed narration, or
-	// "tts", the written chapter read aloud -- by the phone's engine or a
-	// cloud voice -- a book without human audio reads this way, and the
-	// player's pill switches.
+	// The voice's source: "smart", 番茄's own 智能朗读 -- the chapter
+	// synthesized by the server and played as an audio stream, no phone voice
+	// needed -- or "tts", the written chapter read aloud here by the phone's
+	// engine or the configured cloud voice. The player's pill switches.
 	mode         string
 	voice        mobFQVoice // the reader: the phone's engine or a cloud voice
 	paras        []string   // the chapter's text, one段落 a step
@@ -104,7 +104,7 @@ func (a *app) mobileFQListenStart() {
 	mobFQL.chapters = r.chapters
 	mobFQL.cur = r.cur
 	mobFQL.speed = 1.0
-	mobFQL.mode = "audio"
+	mobFQL.mode = "smart"
 	mobFQL.tone = ""
 	mobFQL.tones = nil
 	mobFQL.tonesFor = ""
@@ -147,7 +147,7 @@ func (a *app) mobileFQListenResolve(svc *fq.Service, bookID, itemID, mode string
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		stream, tone, err := a.mobileFQListenStream(ctx, svc, bookID, itemID, mode == "audio")
+		stream, tone, err := a.mobileFQListenStream(ctx, svc, bookID, itemID)
 		voices := mobFQL.tones
 		if !mobileFQListenVoicesLoaded(bookID) {
 			voices = fqListenVoices(ctx, svc, bookID)
@@ -177,11 +177,9 @@ func (a *app) mobileFQListenResolve(svc *fq.Service, bookID, itemID, mode string
 				a.redraw()
 				return
 			}
-			if tone != "0" {
-				// 智能朗读: the server synthesized it in that voice, the
-				// official app's own reading for books without 真人 audio.
-				mobFQL.mode = "tts"
-			}
+			// 智能朗读: the server synthesized the chapter in that voice and
+			// the stream carries it -- the official app's own reading.
+			mobFQL.mode, mobFQL.tone = "smart", tone
 			a.mobileFQListenOpen(stream, gen)
 		})
 	}()
@@ -191,16 +189,8 @@ func (a *app) mobileFQListenResolve(svc *fq.Service, bookID, itemID, mode string
 // the default tone first when 真人音频 is asked for, then the book's 智能朗读
 // voices -- a pure-TTS book answers NO_THIS_TONE for tone 0, and the reader
 // voice is what actually has sound. It returns the tone that answered.
-func (a *app) mobileFQListenStream(ctx context.Context, svc fqAudioSource, bookID, itemID string, musicFirst bool) (*fq.AudioStream, string, error) {
+func (a *app) mobileFQListenStream(ctx context.Context, svc fqAudioSource, bookID, itemID string) (*fq.AudioStream, string, error) {
 	var firstErr error
-	if musicFirst {
-		stream, err := svc.AudioPlayInfo(ctx, "fq", bookID, itemID, "0")
-		log.Printf("fq listen: %s/%s tone 0 -> %v", bookID, itemID, err)
-		if err == nil && stream != nil {
-			return stream, "0", nil
-		}
-		firstErr = err
-	}
 	// A few voices are worth a try; walking every id of a long list spends
 	// the resolve's whole budget on a book that has no reading audio anyway.
 	for i, tone := range a.mobileFQListenTones(ctx, svc, bookID) {
@@ -517,6 +507,9 @@ func (a *app) mobileFQListenOpen(stream *fq.AudioStream, gen int) {
 	// this used to block.
 	go func() {
 		m, err := fqListenOpener(stream)
+		if err != nil {
+			log.Printf("fq listen: open tone=%s enc=%v -> %v", stream.ToneID, stream.Encrypted(), err)
+		}
 		a.post(func() {
 			if !mobFQL.on || mobFQL.gen != gen {
 				if m != nil {
@@ -534,6 +527,7 @@ func (a *app) mobileFQListenOpen(stream *fq.AudioStream, gen int) {
 			m.Play()
 			mobFQL.audio = m
 			mobFQL.paused = false
+			log.Printf("fq listen: playing=%v dur=%v pos=%v", m.Playing(), m.Duration(), m.Position())
 			a.redraw()
 		})
 	}()
@@ -779,7 +773,7 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 		// stays even on a phone without a speech engine, because the sound
 		// comes back as an audio stream.
 		ui.Row(c.Key("mob-fq-listen-src")).Width(mob.w - mobS(32)).Gap(mobS(8)).Children(func() {
-			for _, m := range []struct{ id, label string }{{"audio", "真人音频"}, {"tts", "智能朗读"}} {
+			for _, m := range []struct{ id, label string }{{"smart", "智能朗读"}, {"tts", "TTS 朗读"}} {
 				src := m
 				on := mobFQL.mode == src.id
 				ui.Box(c.Key("mob-fq-listen-src-" + src.id)).Grow(1).Height(mobS(30)).Radius(mobS(15)).
@@ -798,9 +792,9 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 			AlignItems(ui.Center).Gap(mobS(8)).Children(func() {
 			ui.Text(c, a.mobileFQVoiceLabel()).FontSize(mobS(11.5)).TextColor(dim).
 				Grow(1).MaxLines(1).SingleLine()
-			if mobFQL.mode == "tts" {
-				// 音色 belongs to 智能朗读: a 真人 audio chapter has the one
-				// narrator the publisher recorded.
+			if mobFQL.mode == "smart" {
+				// 音色 belongs to 智能朗读: TTS 朗读 reads with the phone's
+				// engine or the cloud voice instead.
 				ui.Row(c.Key("mob-fq-listen-tone-open")).Height(mobS(24)).Padding(0, mobS(10)).
 					Radius(mobS(12)).AlignItems(ui.Center).Justify(ui.Center).Background(line).
 					OnClick(func() {
