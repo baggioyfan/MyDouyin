@@ -31,6 +31,7 @@ func (a *app) pauseForTray() {
 	if !a.trayKeepsPlaying {
 		a.pausePlayback()
 	}
+	a.syncFollowAway()
 }
 
 // minimizedToTray runs as the main window is minimized: with 最小化窗口时缩
@@ -88,6 +89,10 @@ func (a *app) playToggle() func() {
 		if tp := a.tv.player; tp != nil && !tp.paused && !tp.finished {
 			toggle = a.tvTogglePlay
 		}
+	case a.pluginPlaying():
+		if p := a.activePlugin(); p != nil && p.player != nil && !p.player.paused && !p.player.finished {
+			toggle = a.pluginTogglePlay
+		}
 	case a.mode == modeXimalaya && a.xmActivelyPlaying():
 		toggle = a.xmTogglePlay
 	}
@@ -129,6 +134,7 @@ func (a *app) leftApp() {
 			a.blurPip = a.pipOn
 		}
 	}
+	a.syncFollowAway()
 }
 
 // cameBack undoes leftApp as the main window has the keyboard again: what
@@ -145,6 +151,7 @@ func (a *app) cameBack() {
 		a.blurPip = false
 		a.setPip(false)
 	}
+	a.syncFollowAway()
 }
 
 func (a *app) pauseOnScreenLock() {
@@ -156,6 +163,7 @@ func (a *app) pauseOnScreenLock() {
 	if sp, ok := a.sidePlayback(); ok && !sp.paused && sp.vp != nil && sp.vp.Playing() {
 		sp.toggle()
 	}
+	a.syncFollowAway()
 	a.syncAwake()
 	a.redraw()
 }
@@ -227,7 +235,9 @@ func (a *app) hideToTray() bool {
 	a.win.Hide()
 	mygo.App.Dock.Hide()
 	a.inTray = true
-	a.followAway(true)
+	a.releaseIdleWebViews()
+	a.scheduleHeapTrim()
+	a.syncFollowAway()
 	return true
 }
 
@@ -263,5 +273,7 @@ func (a *app) showFromTray() {
 	a.win.Show()
 	a.win.Restore()
 	a.win.Focus()
-	a.followAway(a.win.IsMinimized())
+	a.awayMainOff = false
+	a.awayMainMin = a.win != nil && a.win.IsMinimized()
+	a.syncFollowAway()
 }

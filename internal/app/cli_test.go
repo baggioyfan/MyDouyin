@@ -3,12 +3,15 @@ package app
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"douyin/internal/bili"
 	"douyin/internal/hg"
+	"douyin/internal/plugin"
 	"douyin/internal/yt"
 )
 
@@ -159,6 +162,8 @@ func TestParseCLI(t *testing.T) {
 			{"fanqie", modeFanqie},
 			{"live", modeLive},
 			{"/mylive", modeLive},
+			{"dp", pluginMode("dongpian")},
+			{"dongpian", pluginMode("dongpian")},
 		}
 		for _, tc := range modeCases {
 			cmd, err := ParseCLI([]string{tc.arg, "测试"})
@@ -198,10 +203,46 @@ func TestParseCLI(t *testing.T) {
 		}
 	})
 
+	t.Run("secondary window flags", func(t *testing.T) {
+		for _, tc := range []struct {
+			args     []string
+			wantMode appMode
+			wantQ    string
+		}{
+			{[]string{"--new-window"}, modeNone, ""},
+			{[]string{"--secondary"}, modeNone, ""},
+			{[]string{"--new-window", "live"}, modeLive, ""},
+			{[]string{"--secondary", "bili", "BV1xx411c7mD"}, modeBili, "BV1xx411c7mD"},
+			{[]string{"--new-window=live"}, modeLive, ""},
+			{[]string{"--secondary=hg", "龙王赘婿"}, modeHongguo, "龙王赘婿"},
+			{[]string{"--new-window", "--mode", "fq"}, modeFanqie, ""},
+			{[]string{"live", "--new-window"}, modeLive, ""},
+			{[]string{"bili", "--secondary", "凡人修仙传"}, modeBili, "凡人修仙传"},
+		} {
+			cmd, err := ParseCLI(tc.args)
+			if err != nil || cmd.Kind != cliKindSecondary || cmd.Mode != tc.wantMode || cmd.Query != tc.wantQ {
+				t.Fatalf("ParseCLI(%q) = (%+v, %v), want secondary mode=%v q=%q", tc.args, cmd, err, tc.wantMode, tc.wantQ)
+			}
+		}
+		for _, helpArgs := range [][]string{
+			{"--new-window", "--help"},
+			{"--secondary", "-h"},
+		} {
+			cmd, err := ParseCLI(helpArgs)
+			if err != nil || cmd.Kind != cliKindHelp {
+				t.Fatalf("ParseCLI(%q) = (%+v, %v), want cliKindHelp", helpArgs, cmd, err)
+			}
+		}
+	})
+
 	t.Run("invalid commands and flags fail clearly", func(t *testing.T) {
 		bad := [][]string{
 			{"unknown"},
 			{"--bogus"},
+			{"--new-window", "bogus-mode"},
+			{"--new-window="},
+			{"--secondary="},
+			{"--new-window", "--unknown"},
 			{"hg", "--unknown", "龙王"},
 			{"hg", "--ep"},
 			{"hg", "--ep", "0", "龙王"},
@@ -254,6 +295,9 @@ func TestRunCLI(t *testing.T) {
 		{"--resume=hongguo:123"},
 		{"-psn_0_12345"},
 		{"hg", "龙王赘婿"},
+		{"--new-window"},
+		{"--new-window", "live"},
+		{"--secondary", "bili"},
 		{"pause"},
 	} {
 		out.Reset()
@@ -492,5 +536,143 @@ func TestCLIOtherModesAndHubSearch(t *testing.T) {
 	a.applyLaunchCLI([]string{"search", "凡人修仙传"})
 	if !a.hubUI.open || a.hubUI.mode != hubPanelSearch || a.hubUI.query != "凡人修仙传" {
 		t.Fatalf("hub search state = (open=%v mode=%v query=%q)", a.hubUI.open, a.hubUI.mode, a.hubUI.query)
+	}
+}
+
+func TestCLIPluginModeFlagListAndVerify(t *testing.T) {
+	a := withRoots(&app{
+		pages:  []*page{stub("推荐", 1)},
+		posted: make(chan func(), 64),
+	})
+	registerFakeDPPlugin(a)
+	registerFakeNovaPlugin(a)
+	reg := a.ensurePluginRegistry()
+
+	// --mode dongpian and --mode novavod parse and dispatch cleanly.
+	for _, tc := range []struct {
+		args     []string
+		wantMode appMode
+		wantQ    string
+	}{
+		{[]string{"--mode", "dongpian", "凡人"}, pluginMode("dongpian"), "凡人"},
+		{[]string{"--mode=novavod", "沙丘"}, pluginMode("novavod"), "沙丘"},
+		{[]string{"-m", "nova"}, pluginMode("novavod"), ""},
+		{[]string{"novavod", "沙丘2"}, pluginMode("novavod"), "沙丘2"},
+	} {
+		cmd, err := ParseCLIWithRegistry(tc.args, reg)
+		if err != nil || cmd.Kind != cliKindMode || cmd.Mode != tc.wantMode || cmd.Query != tc.wantQ {
+			t.Fatalf("ParseCLIWithRegistry(%q) = (%+v, %v), want mode=%v q=%q", tc.args, cmd, err, tc.wantMode, tc.wantQ)
+		}
+	}
+
+	a.applyLaunchCLI([]string{"--mode", "novavod", "沙丘"})
+	waitCLI(t, a, 2*time.Second, func() bool {
+		p := a.activePlugin()
+		return a.mode == pluginMode("novavod") && a.activePluginID == "novavod" && p != nil && p.top() != nil && p.top().search.loaded
+	})
+
+	// mydouyin plugin list lists both dongpian and novavod.
+	var stdout, stderr bytes.Buffer
+	code, handled := RunCLIWithRegistry([]string{"plugin", "list"}, reg, &stdout, &stderr)
+	if !handled || code != 0 {
+		t.Fatalf("plugin list: code=%d handled=%v stderr=%q", code, handled, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "dongpian") || !strings.Contains(stdout.String(), "novavod") {
+		t.Fatalf("plugin list output missing plugins:\n%s", stdout.String())
+	}
+
+	// mydouyin plugin verify novavod passes against registered plugin.
+	stdout.Reset()
+	stderr.Reset()
+	code, handled = RunCLIWithRegistry([]string{"plugin", "verify", "novavod"}, reg, &stdout, &stderr)
+	if !handled || code != 0 || !strings.Contains(stdout.String(), "PASS novavod") {
+		t.Fatalf("plugin verify novavod: code=%d handled=%v out=%q err=%q", code, handled, stdout.String(), stderr.String())
+	}
+
+	// mydouyin plugin verify <dir> loads and verifies an external plugin directory on disk.
+	extDir := filepath.Join(t.TempDir(), "novavod")
+	if err := os.MkdirAll(extDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestRaw := `{"id":"novavod","name":"MyNova","label":"新影视","group":"vod_drama","accentColor":"#14B8A6","entry":"plugin.ts","capabilities":["home","catalog","detail","search"],"channels":[{"id":"home","title":"推荐","kind":"shelves"}]}`
+	if err := os.WriteFile(filepath.Join(extDir, "manifest.json"), []byte(manifestRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pluginTS := `export async function homeFeed(_cursor: string) { return { sections: [] }; }
+export async function browseCatalog(_q: { query?: string }) { return { cards: [], page: 1, has_more: false }; }`
+	if err := os.WriteFile(filepath.Join(extDir, "plugin.ts"), []byte(pluginTS), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code, handled = RunCLIWithRegistry([]string{"plugin", "verify", extDir}, reg, &stdout, &stderr)
+	if !handled || code != 0 || !strings.Contains(stdout.String(), "PASS novavod") {
+		t.Fatalf("plugin verify dir: code=%d handled=%v out=%q err=%q", code, handled, stdout.String(), stderr.String())
+	}
+
+	// mydouyin plugin install <dir> and remove <id> work against a persistent registry.
+	installRoot := t.TempDir()
+	persistedReg, err := plugin.NewRegistry(plugin.RegistryOptions{
+		PluginsDir: filepath.Join(installRoot, "plugins"),
+		ProfileDir: installRoot,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = persistedReg.Close() })
+
+	ext2Dir := filepath.Join(t.TempDir(), "cinehub")
+	if err := os.MkdirAll(ext2Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ext2Dir, "manifest.json"), []byte(`{"id":"cinehub","name":"MyCine","label":"星幕影院","group":"vod_drama","accentColor":"#10B981","entry":"plugin.ts","capabilities":["home","catalog","detail","search"],"channels":[{"id":"home","title":"推荐","kind":"shelves"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ext2Dir, "plugin.ts"), []byte(pluginTS), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code, handled = RunCLIWithRegistry([]string{"plugin", "install", ext2Dir}, persistedReg, &stdout, &stderr)
+	if !handled || code != 0 || !strings.Contains(stdout.String(), "INSTALLED cinehub") {
+		t.Fatalf("plugin install: code=%d handled=%v out=%q err=%q", code, handled, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code, handled = RunCLIWithRegistry([]string{"plugin", "remove", "cinehub"}, persistedReg, &stdout, &stderr)
+	if !handled || code != 0 || !strings.Contains(stdout.String(), "REMOVED cinehub") {
+		t.Fatalf("plugin remove: code=%d handled=%v out=%q err=%q", code, handled, stdout.String(), stderr.String())
+	}
+}
+
+func TestCLISecondInstanceNewWindowForwardsToDetachedSplitWindow(t *testing.T) {
+	a := withRoots(&app{
+		pages:  []*page{stub("推荐", 1)},
+		posted: make(chan func(), 64),
+		volume: 0.8,
+		newBiliService: func(bili.Config) bili.Service {
+			return &stubBiliService{}
+		},
+	})
+
+	var inbox cliInbox
+	inbox.attach(a)
+
+	// Simulate launching MyDouyin.exe a second time with --new-window live (including Windows argv[0]).
+	inbox.push([]string{`C:\Program Files\MyDouyin\MyDouyin.exe`, "--new-window", "live"})
+	waitCLI(t, a, time.Second, func() bool {
+		return a.split.on && a.split.detached && a.split.side == modeLive
+	})
+	if a.mode != modeDouyin {
+		t.Fatalf("main window mode = %v, want modeDouyin untouched on Monitor 1", a.mode)
+	}
+
+	// Forwarding --secondary bili switches the detached secondary window to MyBili while Monitor 1 stays on MyDouyin.
+	inbox.push([]string{"--secondary", "bili"})
+	waitCLI(t, a, time.Second, func() bool {
+		return a.split.on && a.split.detached && a.split.side == modeBili
+	})
+	if a.mode != modeDouyin {
+		t.Fatalf("main window mode after --secondary bili = %v, want modeDouyin", a.mode)
 	}
 }

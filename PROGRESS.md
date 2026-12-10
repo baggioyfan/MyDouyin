@@ -1,5 +1,57 @@
 # PROGRESS
 
+## 第十一波第四批修复：番茄大书架云同步超时与按需补全降级（2026-12-09，#442）
+
+- **做了什么**：
+  - **番茄云书架按缺字段补拉与超时隔离（#442，`9d0d0a7`）**：桌面端 `internal/app/fq_shelf_sync.go` 整轮云书架同步预算从 `20s` 独立扩至 `90s`（`fqShelfSyncTimeout`），TV 端 `internal/core/mode_fanqie.go` 从 `8s` 扩至 `30s`（留出 Android TV `CoreClient` `45s` 读超时余量）；`internal/fq/cloud_shelf.go` 仅对 `multidetail` 与本地书架缓存后仍缺书名/作者/封面的书籍子集请求 `/api/book/simple/info`（大书架请求量接近减半），并为单批 `multidetail`/`simple/info` 设置 `15s` 子超时，单批或父上下文触发 `DeadlineExceeded` 时降级记录 warning 并完整保留已获取的书单与已完成批次（鉴权过期 `ErrSessionExpired` 与主动取消 `context.Canceled` 仍严格中止）。
+- **已知局限**：
+  - **#442 真实超大规模线上书架边界**：已通过 `httptest` 260 本多批、默认 `1.5 QPS` 限流与单批/总超时注入及 `-race` 校验，待真实数百本书的番茄线上账号升级验证。
+
+## 第十一波第三批新提 Bug 修复：MyTV 纯音频歌曲误报、红果后台/最小化切集与抖音托盘连播（2026-12-09，#437 #439 #440）
+
+- **做了什么**：
+  - **MyTV 纯音频歌曲免误报 `no picture for 20 s`（#437，`3b57e40`）**：修复 `internal/app/stream.go` 中 `watchState` 仅在 `ready == true`（收到视频首帧）时判活导致纯音频流在播放 20 秒后触发 `errNoPicture` 报错遮罩的问题，对非直播流识别「无画面但播放时钟持续推进」为健康播放（卡顿满 20 秒仍正常报错，直播间冻结画面 5 秒检测保持不变）；同步在 macOS `internal/media/live_darwin.go` 的 `WaitReady` 与 `streamPlayer.update` 中补齐纯音频 VOD 就绪判定（识别有 `soun` 轨且无 `vide` 轨），通过真实 `AVPlayer` 单测验证。
+  - **红果最小化/后台切集与抖音托盘连播根因修复（#439、#440，mygo `74b83221` + `4b4824c`）**：
+    - `mygo`（`v0.11.2-0.20261209115632-74b83221ddf7`）修复 `ui/engine_video.go` 与 `ui/video.go`：允许对非静音播放器显式调用 `Play()`（或 `Play()` 后取消静音）时解除初始 `held` 挂起，使窗口在最小化、缩到托盘或被遮挡停帧期间新切出的下一集/下一条视频立即起播（仍保持预加载未播放与静音后台流挂起）；同时在 `Ended`/`Err`/`Buffering`/`Playing`/`Play` 中同步刷新底层引擎状态，避免停帧期读到陈旧状态。
+    - `MyDouyin` 将 `followWhileMinimized` 统一扩展为 `windowAway` / `awayPlaybackActive` / `syncFollowAway`，同时跟踪主窗口与独立副窗口的最小化、托盘与失焦/遮挡态（并覆盖红果、抖音、B 站、人人、YouTube、MyTV、插件与喜马拉雅），在回到前台或暂停时干净停止轮询协程；修复 Windows `internal/media/split_windows.go` `enterParkedLocked` 在片中短暂卡顿进入休眠时误把循环流倒回 `0` 导致托盘提前跳下一条视频的问题。
+- **已知局限**：
+  - **#439 / #440 Windows 真机实测边界**：`mygo` 后台起播/状态同步单测、Windows 双架构 `go vet`、`GOOS=windows GOARCH=amd64 go test -c ./internal/media` 与多集/多视频无帧模拟单测均已通过，待发版后在 Windows 11 真机最小化、托盘与多窗口遮挡场景目视复核。
+
+## 第十一波第二批功能增强：MyBili App 推荐流/负反馈屏蔽/纯 Go DASH 下载、番茄段评章评书评与双屏独立副窗口（2026-12-09，#429 #428 #349 #430 #431）
+
+- **做了什么**：
+  - **MyBili 首页「个性化（App）/ 网页推荐」双推荐源切换（#429，`06b4036`）**：`internal/bili/app_feed.go` 接入移动端 `GET https://app.bilibili.com/x/v2/feed/index`（`appkey=1d8b6e7d45233436` MD5 排序参数签名 + 64 位 XOR `AVToBV` 转换 `aid`），提取播放量、弹幕数、时长、推荐角标与 `three_point_v2` 负反馈标签；MyBili 推荐页顶栏新增「个性化（App）/ 网页推荐」切换胶囊并持久化至 `<biliProfileDir>/recommend-source.json`（已登录默认启用 App 个性化流，上游异常时单次回退网页推荐并提示）。
+  - **MyBili 推荐卡片「不感兴趣 / 屏蔽 UP 主」与屏蔽管理（#428，`06b4036`）**：推荐与热门网格卡片右上角新增 `⋯` 负反馈菜单，支持「不感兴趣」按标签/频道过滤、「屏蔽 UP 主：xxx」（已登录同步调用 B 站 `/x/relation/modify` `act=5` 拉黑，取消屏蔽同步 `act=6`）以及一键撤销 Toast；顶栏新增「屏蔽管理」弹窗管理已屏蔽 UP 主与标签/关键词，持久化至 `<biliProfileDir>/dislike-filter.json`。
+  - **MyBili 单 P / 分 P / 合集 / 番剧纯 Go DASH 无损下载（#349 第 5 项，`06b4036`）**：`internal/media/dash_download.go` 新增零 FFmpeg 依赖的 `media.DownloadDASH`，复用 `newDASHPlan`（`ForceMuxedFMP4: true`）与 `sabrDownloadCheckpoint` 将 B 站音视频分离 `.m4s` 流式重封装为标准 `.mp4`（`.mp4.part` 原子落盘、取消清理与多账号大会员高码率流借用）；播放器控制栏新增下载按钮（单 P 直下、多 P 弹出勾选面板），右侧选集抽屉支持多 P、UGC 合集与 PGC 番剧正片（跳过 `Badge == "预告"`）的「选集下载 / 下载全部」，进度统一接入顶栏 `a.dl` 下载面板（`哔哩哔哩` 平台标签）。
+  - **番茄小说段评、章评与详情页书评同步（#430，`8fe4b6e`）**：`internal/fq/app_reader.go` 解析加密章节 XHTML `<p idx="…">` 与 `<h1 idx="10000">` 保留官方段落索引 `ParagraphIndices`；`internal/fq/comments.go` 基于 `fq.SignGET` 签名打通番茄 App 段评气泡计数（`/novel/commentapi/idea/list/<itemID>/v1/`）、段评/章评列表（`comment_source=2, group_type=15`）、书评列表（`comment_source=1, server_channel=34, group_type=1, comment_type=2`）及二级楼中楼回复翻页（热门 `sort=1` / 最新 `sort=3`）；阅读器正文段尾内嵌计数气泡（排版面板可一键显隐）、顶栏与章末卡片提供评论抽屉（宽屏 `>= 1080 DIP` 并排停靠、窄屏浮层覆盖，`段评 / 本章章评 / 书评` 三栏切换），书籍详情页新增「书评」弹窗（含评分徽章、阅读时长、附图预览与长评展开），第三方书源保持隐藏。
+  - **同进程双屏独立副窗口与 CLI 唤起（#431，`0b57c0e`）**：为规避双进程共享配置目录导致抖音双 WebView 签名密钥互踢掉线，在单进程内新增 `a.splitWin *mygo.Window`（`internal/app/split_window.go`）：分屏栏新增「弹出独立窗口」（快捷键 `Ctrl/Cmd+Shift+T`），将副屏视频舞台或 `MyLive` 多路网格无损迁出至可自由拖去第二块显示器、独立缩放与 `F11` 全屏的原生窗口，主窗口立即恢复 `100%` 宽度；关闭副窗口或点「收回分屏」平滑迁回主窗口右侧分屏而不中断播放；新增 `--new-window` / `--secondary [mode]` CLI 参数并支持 `OnSecondInstance` 单实例转发唤起副窗口。
+- **已知局限**：
+  - **#429 / #428 / #430 写操作与线上账号边界**：番茄 App 段评/章评/书评本次为只读同步浏览（未开放发评/点赞写接口）；B 站 App 推荐流拉取与番茄三类评论线上接口已通过匿名实测与 `httptest` 单测验证，B 站已登录态 `/x/relation/modify` 线上账号拉黑联动与 App 推荐流个性化权重待真实登录账号日常复核。
+  - **#349 下载范围边界**：支持普通单 P、多 P、UGC 合集与无 DRM 的 PGC 番剧 DASH/MP4 流下载，受版权 DRM 保护或仅限特定地区代理解锁的付费番剧以实际可拉取的播放流为准。
+  - **#431 双显示器真机目视边界**：`splitWin` 弹出/收回、模式互换与 `--secondary` 单实例转发已通过跨平台 `go vet`（macOS + Windows amd64/arm64）与 7 项状态不变量单测，尚未在物理双显示器桌面上做跨屏 DPI 拖拽与双全屏目视走查。
+
+## 第十一波第一批 Issue 修复：全屏四角露白、清屏底边进度条、摸鱼订阅源 UA、弱网 CENC 预检续期与番茄双端排版（2026-12-09，#436 #426 #425 #433 #432）
+
+- **做了什么**：
+  - **浅色主题全屏与网页全屏消除四角露白（#436，`b2bd473`）**：`internal/app/ui.go` 的 `stage`、`albumPicture` 与 `mainVideo.video` 在 `a.theater`（含 `toggleFullScreen` 开启的全屏态）下将 `12 DIP` 圆角归零，同时统一 `hgStage` 与 `biliStage` 在 `a.theater` 展开侧栏时保持舞台 `0` 圆角，避免无内边距舞台四角裁切露出浅色主题白色 `pal.bg`。
+  - **短视频清屏沉浸态底边细进度条（#426，`b2bd473`）**：在非直播、非图文短视频开启 `a.clear` 清屏且完整控制栏淡出期间，于舞台最底边绘制 `2.5 DIP` 高的 `PassThrough` 半透明进度细线（播放时按 `30fps` 动画帧平滑推进，不拦截点击，唤起控制栏时按 `1 - alpha` 平滑让位）。
+  - **MyTV 订阅源 `okhttp/3.15` User-Agent 协商与回退（#425，`59e17c5`）**：`internal/tvbox/decoder.go` 拉取远程 HTTP(S) 订阅配置时优先携带 `User-Agent: okhttp/3.15`，若拉取或解析失败（排除多仓父配置已解析成功后的子仓错误）再单次回退默认浏览器 `c.ua`；实测 `https://www.y456y.com` 直接解析出 `104` 个站点、Spider JAR 与 `1` 路直播源。
+  - **弱网抖音 CENC 加密流预检按字节推进续期（#432 / #408，`59e17c5`）**：修复 `internal/media/proxy.go` 中 `len(opts.DecryptKey) == 16` 分支遗留的 `15s` 固定总超时，统一改为 `withIdleDeadline`（空闲 `12s`、总上限 `90s`），无论是否启用 `vodCache` 均在收到响应头与每个字节块时自动续期，无字节死流仍在 `12s` 报 `context.DeadlineExceeded`。
+  - **番茄小说 Android 手机/TV 与 Windows 桌面端排版修复（#433、#432，`2c5eaa2`、`b2bd473`）**：Android 端 `AppViewModel` 与 `ReaderScreen` 按 `isTv` 区分字号范围与默认值（触屏 `14..36sp` 默认 `18sp`，TV `20..44sp` 默认 `28sp`），新增持久化的「版心宽度」三档切换（触屏单侧总边距 `16/24/44dp`，TV `56/120/192dp`），修复 `ReaderMenu` 半透明遮罩点击穿透翻页并适配触屏单行底栏提示；桌面端独立 `MyFanqie` 模式最小窗口宽度从 `960 DIP` 放宽至 `500 DIP`（切回视频模式时识别最小宽度上调、不误触 `autoTheater`）、最大版心宽度上限从 `1200` 提至 `1800`，并在滚动阅读模式已达章末（距底 `<= 2 DIP`）后再次主动下滚时自动加载下一章（过滤惯性滑动防误跳）。
+- **已知局限**：
+  - **#425 `y456y.com` 站点类型依赖 T3 引擎**：`https://www.y456y.com` 订阅内的 `104` 个点播源均为 `type: 3` JAR Spider 源，配置解析已打通，实际点播检索需桌面端或无头伴侣已启用 Android 源引擎（JVM companion）。
+  - **#433 / #436 真机目视边界**：Android 手机端字号/版心档位与 Windows 10 浅色全屏圆角修复已通过 JVM 单测、双变体 Kotlin 编译、跨平台 `go vet` 与无头 UI 几何单测，尚未在 ColorOS 17 手机与 Windows 10 22H2 物理显示器上人工截图复核。
+
+## 无头 Linux / Docker 独立客厅伴侣服务端与响应式 WebUI 管理台（2026-12-09，#416）
+
+- **做了什么**：
+  - **纯 Go 无头客厅伴侣守护进程与物理端口/鉴权隔离（#416，`cmd/mydouyin-companion`、`internal/companiond`）**：新增零 GUI / 零 CGO 依赖（`CGO_ENABLED=0` 静态编译 `linux/amd64` 与 `linux/arm64`）的无头伴侣服务；`43220`（TCP）与 `43219`（UDP）仅承载面向 Android TV 的 X25519 + AES-GCM 伴侣同步协议（如实广播 `export`、`history`、`tvbox-engine` 能力，TV 端对网页脚本签名自动回退本机），`43221` 独立监听局域网管理后台并强制校验 32 位随机管理员 Token（`Bearer` / `X-Admin-Token` / `HttpOnly; SameSite=Strict` 会话 Cookie + 状态写接口 CSRF `Content-Type: application/json` 校验）；打通配对码生成与设备解绑、`<dataDir>/Douyin/settings.json`（代理、TikTok 地区、弹幕屏蔽词及 OpenAI 兼容 TTS 参数）、`tvbox.Client` 订阅源/TMDB/T3 JVM 引擎安装启停，以及十平台（B 站、喜马拉雅、虎牙、斗鱼纯 Go 扫码与 PNG 二维码直出，加全十平台多格式 Cookie / 会话导入与登出）。
+  - **零外部依赖单文件响应式 WebUI（#416，`internal/companiond/webui`）**：通过 `//go:embed` 内嵌无任何外部 CDN 依赖的响应式暗色管理台（兼容 375px 双手机扫码/导 Cookie 与桌面 NAS 浏览器，含纯 HTTP 局域网剪贴板回退、二维码高亮白框留白与 2 秒自动轮询）。
+  - **多架构 Docker 镜像与真实 TV 内核端到端闭环验证（#416，`Dockerfile`、`docker-compose.yml`、`deploy/`、`internal/companiond/e2e`）**：提供 `golang:1.27-bookworm` 静态交叉编译 + `eclipse-temurin:21-jre-jammy` 非 root（`10001:10001`）运行镜像（开箱支持 TVBox T3 Spider 引擎与 `/healthz` 探针）及 NAS 部署指南；新增真实 `internal/core.Start` Android TV 内核与 `companiond` + `webui` 的端到端联调单测，验证配对、配置、TVBox 订阅源、多平台登录态与观看历史双向合并全链路。
+- **已知局限**：
+  - **无头环境不捆绑 Chromium 浏览器**：`mydouyin-companion` 不宣告 `web-eval` 与 `yt-sign`，由 Android TV 本机系统 WebView 与纯 Go 签名自动回退处理；暂未在本机无 `docker` CLI 环境下实跑一次 `docker build`，已通过 `Dockerfile` 语法不变量检查与双架构 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64/arm64` 静态编译校验。
+  - **TTS 范围边界**：v1 在 WebUI 支持持久化与同步 OpenAI 兼容 TTS 接口参数（`apiUrl` / `apiKey` / `model` / `voice`），不在容器内内置本地大体积语音合成模型。
+
 ## 抖音 / TikTok / 本地短视频长作品简介「展开 / 收起」可滚动阅读修复（2026-12-09，#424）
 
 - **做了什么**：

@@ -22,8 +22,9 @@ import (
 )
 
 const (
-	fqRequestTimeout = 20 * time.Second
-	fqImageMaxBytes  = 8 << 20
+	fqRequestTimeout   = 20 * time.Second
+	fqShelfSyncTimeout = 90 * time.Second
+	fqImageMaxBytes    = 8 << 20
 	fqPageSize       = 20
 	fqRecentLimit    = 100
 
@@ -35,7 +36,7 @@ const (
 	fqMaxLineHeightPct     = 240
 	fqDefaultPageWidth     = 760
 	fqMinPageWidth         = 520
-	fqMaxPageWidth         = 1200
+	fqMaxPageWidth         = 1800
 	fqDefaultPaperTheme    = "follow"
 	fqDefaultPageMode      = "scroll"
 	fqMaxCacheLimitMB      = 2048
@@ -358,6 +359,8 @@ type fqDetailState struct {
 	err          string
 	dirErr       string
 	gen          int
+	reviewsOpen  bool
+	reviews      fqCommentThread
 }
 
 func newFQDetailState(sum fq.BookSummary) *fqDetailState {
@@ -664,13 +667,14 @@ type fqApp struct {
 	rank *fqRankState
 
 	// Wave 3 sub-states (types defined in fq_seams.go and owned by fq_reader.go / fq_auth.go / fq_hg_link.go)
-	reader       fqReaderState
-	authUI       fqAuthUIState
-	hgLink       fqHGLinkState
-	tts          fqTTSState
-	shelfSync    fqShelfSyncState
-	progressSync fqProgressSyncState
-	batch        fqBatchState
+	reader         fqReaderState
+	authUI         fqAuthUIState
+	hgLink         fqHGLinkState
+	tts            fqTTSState
+	shelfSync      fqShelfSyncState
+	progressSync   fqProgressSyncState
+	batch          fqBatchState
+	paraBubblesOff bool
 }
 
 func newFQApp(cfg fq.Config) *fqApp {
@@ -904,8 +908,14 @@ func (a *app) fqEscape() {
 		a.fqCloseDialogs()
 		return
 	}
-	if top := f.top(); top != nil && top.kind == fqPageReader && a.fqReaderEscape() {
-		return
+	if top := f.top(); top != nil {
+		if top.kind == fqPageReader && a.fqReaderEscape() {
+			return
+		}
+		if top.kind == fqPageDetail && top.detail != nil && top.detail.reviewsOpen {
+			top.detail.reviewsOpen = false
+			return
+		}
 	}
 	if len(f.stack) > 0 {
 		a.fqPop()
@@ -1709,20 +1719,17 @@ func (a *app) fqStartOrResume(d *fqDetailState) {
 	f := a.ensureFQ()
 	if item, ok := f.shelfLookup(d.sourceID, d.bookID); ok {
 		if item.LastItemID != "" {
-			a.fqOpenChapter(d.sourceID, d.bookID, item.LastItemID, item.LastOrder)
-			return
+			// When the book's chapter list is already loaded, skip a stale
+			// LastItemID that no longer appears in the directory and fall back
+			// to the matching order below.
+			if len(d.chapters) == 0 || fqContainsChapterItem(d.chapters, item.LastItemID) {
+				a.fqOpenChapter(d.sourceID, d.bookID, item.LastItemID, item.LastOrder)
+				return
+			}
 		}
 		if item.LastOrder > 0 && len(d.chapters) > 0 {
-			for i, ch := range d.chapters {
-				ord := fqChapterOrder(ch.Order, ch.RealOrder, i+1)
-				if ord == item.LastOrder {
-					a.fqOpenChapter(d.sourceID, d.bookID, ch.ItemID, ord)
-					return
-				}
-			}
-			if item.LastOrder <= len(d.chapters) {
-				ch := d.chapters[item.LastOrder-1]
-				a.fqOpenChapter(d.sourceID, d.bookID, ch.ItemID, fqChapterOrder(ch.Order, ch.RealOrder, item.LastOrder))
+			if ch, ord, ok := fqResolveChapterByOrder(d.chapters, item.LastOrder); ok {
+				a.fqOpenChapter(d.sourceID, d.bookID, ch.ItemID, ord)
 				return
 			}
 		}

@@ -67,7 +67,7 @@ import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import dev.margbug.mydouyin.tv.ui.theme.accentOf
 
 @Composable
-fun AppRoot(vm: AppViewModel) {
+fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
     val isTv = LocalIsTv.current
     MyDouyinTvTheme(accentOf(vm.mode, vm.modeInfo())) {
         CompositionLocalProvider(LocalImageLoader provides vm.imageLoader, LocalCoverUrl provides vm::coverUrl) {
@@ -81,7 +81,7 @@ fun AppRoot(vm: AppViewModel) {
                     )
                     is CoreUi.Failed -> CoreProblem("内核启动失败", core.message, vm::startCore)
                     is CoreUi.Crashed -> CoreProblem("内核上次启动时崩溃了", core.report, vm::startCore, log = true)
-                    CoreUi.Ready -> ReadyRoot(vm)
+                    CoreUi.Ready -> ReadyRoot(vm, onExit)
                 }
                 ToastHost(vm.toast, Modifier.align(Alignment.BottomCenter).then(if (isTv) Modifier else Modifier.safeDrawingPadding()))
             }
@@ -121,10 +121,11 @@ private fun CoreProblem(title: String, detail: String, retry: () -> Unit, log: B
 private fun baseOf(state: RemoteState): RemoteState = if (state is RemoteState.Modal) baseOf(state.returnTo) else state
 
 @Composable
-private fun ReadyRoot(vm: AppViewModel) {
+private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
     val isTv = LocalIsTv.current
     val remote = vm.remote
     val base = baseOf(remote)
+    val sleepExpired = vm.sleepTimer.state.isExpired
     val holder = rememberSaveableStateHolder()
     val railFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
@@ -150,11 +151,12 @@ private fun ReadyRoot(vm: AppViewModel) {
     val browseVisible = base is RemoteState.Browse || base is RemoteState.ModePicker
     if (browseVisible) {
         holder.SaveableStateProvider("browse") {
-            BrowseLayout(vm, railFocus, contentFocus, blocked = remote !is RemoteState.Browse)
+            BrowseLayout(vm, railFocus, contentFocus, blocked = remote !is RemoteState.Browse || sleepExpired)
         }
     }
     if (remote is RemoteState.ModePicker) ModePickerOverlay(vm)
-    if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") { DetailScreen(vm, blocked = remote is RemoteState.Modal) }
+    if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") { DetailScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired) }
+    if (base == RemoteState.CreatorSheet) holder.SaveableStateProvider("creator") { CreatorScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired) }
     if (base is RemoteState.LongPlayer) LongPlayerScreen(vm, base)
     if (base is RemoteState.ShortFeed) ShortFeedScreen(vm, base)
     if (base is RemoteState.Reader) ReaderScreen(vm, base)
@@ -163,9 +165,16 @@ private fun ReadyRoot(vm: AppViewModel) {
             ModalKind.PHONE_REMOTE -> PhoneRemoteModal(vm)
             ModalKind.LOGIN -> LoginModal(vm)
             ModalKind.LOGOUT -> AccountModal(vm)
+            ModalKind.SLEEP_TIMER -> SleepTimerModal(vm)
         }
     }
     WebLoginDialog(vm)
+    if (sleepExpired) {
+        SleepExpiredOverlay(
+            onContinue = vm::dismissSleepExpired,
+            onExit = onExit,
+        )
+    }
 }
 
 @Composable
@@ -185,7 +194,7 @@ private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFoc
             onEnter = { if (blocked) cancelFocusChange() }
         },
     ) {
-        if (vm.page == Page.FEED && !vm.mode.vertical) HeroBackdrop(vm)
+        if (vm.page == Page.FEED && !vm.modeInfo().isVertical) HeroBackdrop(vm)
         Box(
             Modifier
                 .fillMaxSize()
@@ -255,8 +264,12 @@ internal fun modePickerGroupRows(groups: List<ModeGroup>, availableWidth: Dp): L
 }
 
 /** Initial focus target when opening the mode picker: the group containing [current], else the first group. */
-internal fun modePickerInitialFocusGroup(groups: List<ModeGroup>, current: Mode): ModeGroup? =
-    groups.firstOrNull { current in it.modes } ?: groups.firstOrNull()
+internal fun modePickerInitialFocusGroup(
+    groups: List<ModeGroup>,
+    current: Mode,
+    modeInfos: List<ModeInfo> = emptyList(),
+): ModeGroup? =
+    groups.firstOrNull { current in it.modes(modeInfos) } ?: groups.firstOrNull()
 
 private fun modeStatusText(info: ModeInfo): String = when {
     !info.ready -> "未就绪"
@@ -269,9 +282,9 @@ private fun modeStatusText(info: ModeInfo): String = when {
 @Composable
 private fun ModePickerOverlay(vm: AppViewModel) {
     val isTv = LocalIsTv.current
-    val groups = ModeGroup.visibleGroups(vm.hiddenModes)
+    val groups = ModeGroup.visibleGroups(vm.hiddenModes, vm.modes)
     val requesters = remember(groups) { groups.associateWith { FocusRequester() } }
-    val targetGroup = modePickerInitialFocusGroup(groups, vm.mode)
+    val targetGroup = modePickerInitialFocusGroup(groups, vm.mode, vm.modes)
     val targetFocus = targetGroup?.let { requesters[it] }
     val fallbackFocus = groups.firstOrNull()?.let { requesters[it] }
     val subPillHeight = if (isTv) MODE_PICKER_SUB_PILL_HEIGHT_TV else MODE_PICKER_SUB_PILL_HEIGHT_TOUCH
@@ -345,11 +358,13 @@ private fun ModeGroupTile(
     onPick: (Mode) -> Unit,
 ) {
     val hidden = vm.hiddenModes
-    val visibleModes = group.visibleModes(hidden).ifEmpty { group.modes }
+    val allGroupModes = group.modes(vm.modes)
+    val visibleModes = group.visibleModes(hidden, vm.modes).ifEmpty { allGroupModes }
     val isMulti = visibleModes.size > 1
     val primary = vm.primaryMode(group)
-    val sibling = group.siblingOf(primary, hidden)
+    val sibling = group.siblingOf(primary, hidden, vm.modes)
     val primaryInfo = vm.modeInfo(primary)
+    val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
     val accent = accentOf(primary, primaryInfo)
     val isActiveGroup = vm.mode in visibleModes
     Column(
@@ -372,10 +387,12 @@ private fun ModeGroupTile(
                         verticalAlignment = Alignment.Top,
                     ) {
                         if (sibling != null) {
+                            val siblingInfo = vm.modeInfo(sibling)
                             Box(Modifier.size(44.dp)) {
-                                Image(
-                                    painterResource(primary.icon),
-                                    contentDescription = null,
+                                ModeIcon(
+                                    mode = primary,
+                                    info = primaryInfo,
+                                    apiBaseUrl = apiBaseUrl,
                                     modifier = Modifier.size(40.dp).align(Alignment.TopStart),
                                 )
                                 Box(
@@ -386,15 +403,21 @@ private fun ModeGroupTile(
                                         .padding(1.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Image(
-                                        painterResource(sibling.icon),
-                                        contentDescription = null,
+                                    ModeIcon(
+                                        mode = sibling,
+                                        info = siblingInfo,
+                                        apiBaseUrl = apiBaseUrl,
                                         modifier = Modifier.size(18.dp).clip(RoundedCornerShape(5.dp)),
                                     )
                                 }
                             }
                         } else {
-                            Image(painterResource(primary.icon), null, Modifier.size(40.dp))
+                            ModeIcon(
+                                mode = primary,
+                                info = primaryInfo,
+                                apiBaseUrl = apiBaseUrl,
+                                modifier = Modifier.size(40.dp),
+                            )
                         }
                         if (isActiveGroup) {
                             Box(Modifier.size(8.dp).background(accent, CircleShape))
@@ -429,7 +452,7 @@ private fun ModeGroupTile(
             Spacer(Modifier.height(MODE_PICKER_SUB_PILL_GAP))
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(MODE_PICKER_SUB_PILL_GAP),
+                horizontalArrangement = Arrangement.spacedBy(if (visibleModes.size > 2) 4.dp else MODE_PICKER_SUB_PILL_GAP),
             ) {
                 visibleModes.forEach { m ->
                     val subInfo = vm.modeInfo(m)
@@ -444,7 +467,7 @@ private fun ModeGroupTile(
                             focusedContainer = if (selected) subAccent.copy(alpha = 0.5f) else TvColors.focusFill,
                         ) {
                             Box(
-                                Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                                Modifier.fillMaxSize().padding(horizontal = if (visibleModes.size > 2) 2.dp else 4.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -636,7 +659,7 @@ fun ErrorPane(vm: AppViewModel, error: dev.margbug.mydouyin.tv.core.ErrorDetail,
     val webLogin = !isTv && WebLoginSite.forMode(vm.mode) != null
     val loginLabel = when {
         webLogin -> "网页登录"
-        !modeSupportsQrLogin(vm.mode) -> "登录 ${vm.modeInfo(vm.mode).label}"
+        !modeSupportsQrLogin(vm.mode, vm.modeInfo(vm.mode)) -> "登录 ${vm.modeInfo(vm.mode).label}"
         else -> "扫码登录"
     }
     val (label, action) = when (error.action) {

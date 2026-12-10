@@ -270,6 +270,24 @@ class PlaybackController(
     fun togglePlayPause() { player?.let { it.playWhenReady = !it.playWhenReady } }
     fun playWhenReady(playing: Boolean) { player?.playWhenReady = playing }
 
+    /** Pauses playback for the sleep timer and prevents lifecycle resume from restarting audio. */
+    fun pauseForSleep() {
+        resumePlaying = false
+        boosted = false
+        player?.let {
+            it.setPlaybackSpeed(speed)
+            it.playWhenReady = false
+        }
+        isPlaying = false
+    }
+
+    /** Resumes playback if a stream was paused mid-play by the sleep timer (not after episode end). */
+    fun resumeFromSleep() {
+        if (session == null || endedFired) return
+        resumePlaying = true
+        player?.playWhenReady = true
+    }
+
     fun seekBy(seconds: Int) {
         val p = player ?: return
         val dur = p.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
@@ -309,7 +327,10 @@ class PlaybackController(
         val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
         val load = DefaultLoadControl.Builder()
             // Small buffers: 1.5–2 GB boxes share memory with the Go core and the poster wall.
+            // Cap allocator bytes at 16 MiB so 30 s of high-bitrate 4K does not buffer 100+ MiB.
             .setBufferDurationsMs(12_000, 30_000, 1_500, 2_500)
+            .setTargetBufferBytes(16 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         return ExoPlayer.Builder(context, renderers)
             .setLoadControl(load)

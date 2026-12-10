@@ -756,6 +756,12 @@ func (a *app) seekBy() func(d time.Duration) {
 		if a.xmPlaying() {
 			return a.xmSeekRelative
 		}
+	default:
+		if a.mode.isPlugin() && a.pluginPlaying() {
+			if p := a.activePlugin(); p != nil && p.player != nil {
+				return func(d time.Duration) { a.pluginSeekRelative(d) }
+			}
+		}
 	}
 	return nil
 }
@@ -796,7 +802,7 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 		}
 		a.fwd.held = false
 	}
-	if blocked || (a.fqBeside() && a.split.zoomed) {
+	if blocked || (a.fqBeside() && !a.split.detached && a.split.zoomed) {
 		return
 	}
 	if a.mode == modeBili && !pip && a.bili != nil && a.bili.top() != nil {
@@ -818,6 +824,7 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 	case a.ytPlaying() && a.yt.player != nil:
 	case a.rrPlaying() && a.rr.player != nil:
 	case (a.tvPlaying() || a.tvLivePlaying()) && a.tv.player != nil:
+	case a.pluginPlaying() && a.activePlugin() != nil && a.activePlugin().player != nil:
 	case a.biliPlaying() || a.biliLivePlaying():
 		scope = scopeBili
 	case s != nil:
@@ -896,7 +903,7 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 // playPause is what the 播放/暂停 keys do in the player showing, nil without
 // one that takes them now.
 func (a *app) playPause(blocked, shortVideoBlocked bool) func() {
-	if a.fqBeside() && a.split.zoomed {
+	if a.fqBeside() && !a.split.detached && a.split.zoomed {
 		return nil
 	}
 	switch {
@@ -917,6 +924,8 @@ func (a *app) playPause(blocked, shortVideoBlocked bool) func() {
 		return a.rrTogglePlay
 	case a.tvPlaying() || a.tvLivePlaying():
 		return a.tvTogglePlay
+	case a.pluginPlaying():
+		return a.pluginTogglePlay
 	case a.mode == modeLive && a.livePlaying():
 		return a.liveToggleFocusedPlay
 	case a.mode == modeXimalaya && a.xmPlaying():

@@ -21,16 +21,20 @@ const (
 	ModeLive     Mode = "live"
 	ModeFanqie   Mode = "fanqie"
 	ModeXimalaya Mode = "ximalaya"
+	ModeDongpian Mode = "dongpian"
 )
 
-// AllModes is every mode, in the order the TV shows them.
-var AllModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya}
+// builtinModes are the 10 compiled-in Go modes before dynamic plugins.
+var builtinModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya}
 
-// modes is every mode, in the order the TV shows them.
+// AllModes is the default mode order (built-ins plus built-in dongpian plugin).
+var AllModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya, ModeDongpian}
+
+// modes is the default mode list; each Core instance maintains its own dynamic list.
 var modes = AllModes
 
-func parseMode(s string) (Mode, bool) {
-	for _, m := range modes {
+func parseModeIn(s string, list []Mode) (Mode, bool) {
+	for _, m := range list {
 		if string(m) == s {
 			return m, true
 		}
@@ -38,16 +42,24 @@ func parseMode(s string) (Mode, bool) {
 	return "", false
 }
 
+func parseMode(s string) (Mode, bool) {
+	return parseModeIn(s, AllModes)
+}
+
 type ModeInfo struct {
-	ID          Mode   `json:"id"`
-	Name        string `json:"name"`
-	Label       string `json:"label"`
-	AccentColor string `json:"accentColor"`
-	IsVertical  bool   `json:"isVertical"`
-	Ready       bool   `json:"ready"`
-	SignedIn    bool   `json:"signedIn"`
-	NeedsLogin  bool   `json:"needsLogin"`
-	NeedsProxy  bool   `json:"needsProxy"`
+	ID           Mode     `json:"id"`
+	Name         string   `json:"name"`
+	Label        string   `json:"label"`
+	Group        string   `json:"group,omitempty"`
+	AccentColor  string   `json:"accentColor"`
+	IsVertical   bool     `json:"isVertical"`
+	Ready        bool     `json:"ready"`
+	SignedIn     bool     `json:"signedIn"`
+	NeedsLogin   bool     `json:"needsLogin"`
+	NeedsProxy   bool     `json:"needsProxy"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	IconURL      string   `json:"iconUrl,omitempty"`
+	IsPlugin     bool     `json:"isPlugin,omitempty"`
 }
 
 // Aspect is a card's shape.
@@ -222,6 +234,8 @@ type PlaySession struct {
 	Title               string            `json:"title"`
 	Subtitle            string            `json:"subtitle"`
 	Author              string            `json:"author"`
+	AuthorID            string            `json:"authorId,omitempty"`
+	AuthorAvatar        string            `json:"authorAvatar,omitempty"`
 	Cover               string            `json:"cover"`
 	IsLive              bool              `json:"isLive"`
 	IsVertical          bool              `json:"isVertical"`
@@ -276,6 +290,7 @@ type DanmakuItem struct {
 
 type SearchSection struct {
 	Source Mode        `json:"source"`
+	Kind   string      `json:"kind,omitempty"`
 	Label  string      `json:"label"`
 	Items  []MediaCard `json:"items"`
 	Error  string      `json:"error"`

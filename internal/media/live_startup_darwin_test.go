@@ -84,3 +84,34 @@ func TestLiveFLVStartupLatency(t *testing.T) {
 		})
 	}
 }
+
+func TestDarwinDisguisedImageURLAndQueryM3U8UseLoopbackProxy(t *testing.T) {
+	t.Parallel()
+	if !urlNeedsDarwinProxy("https://p6-volc-community-sign.byteimg.com/tos-cn-i-tlddhu82om/32c8d.jpg~tplv-tlddhu82om-image.image?rk3s=1", true) {
+		t.Fatal("expected disguised .image VOD URL to require loopback proxy on macOS")
+	}
+	if !urlNeedsDarwinProxy("https://110.42.52.12/doapi/m3u8/U0NEMuLlKq?auth_key=1792733408151693775.m3u8", true) {
+		t.Fatal("expected query-param .m3u8 VOD URL to require loopback proxy on macOS")
+	}
+	if urlNeedsDarwinProxy("https://cdn.example.com/video/episode1.mp4", true) {
+		t.Fatal("clean .mp4 VOD URL without options should still allow direct AVFoundation open")
+	}
+}
+
+func TestDarwinExtensionlessVODUsesLoopbackProxy(t *testing.T) {
+	t.Parallel()
+	for _, u := range []string{
+		"https://www.douyin.com/aweme/v1/play/?video_id=v0d00fg10000&line=0",
+		"https://v11-weba.douyinvod.com/4ce45dd11464ea45c317f84321d2e056/6b195159/video/tos/cn/tos-cn-ve-15/o8qeNL0Z",
+	} {
+		if !urlNeedsDarwinProxy(u, true) {
+			t.Fatalf("urlNeedsDarwinProxy(%q, true) = false, want true", u)
+		}
+		if !streamNeedsDarwinProxy(u, StreamOptions{}, true) {
+			t.Fatalf("streamNeedsDarwinProxy(%q, {}, true) = false, want true", u)
+		}
+	}
+	if streamNeedsDarwinProxy("https://cdn.example.com/video/episode1.mp4", StreamOptions{}, true) {
+		t.Fatal("streamNeedsDarwinProxy(clean .mp4) = true, want false")
+	}
+}
