@@ -398,7 +398,7 @@ func (a *app) mobileXmCatPills(c *ui.Context, x *xmApp) {
 
 // mobileXmRank is 榜单: the boards as pills, the board's albums under them.
 func (a *app) mobileXmRank(c *ui.Context, x *xmApp) {
-	a.xmEnsureRankLoaded()
+	a.xmEnsureRankLoaded(false)
 	ui.Column(c.Key("mob-xm-rank")).Width(mob.w).Grow(1).Children(func() {
 		ui.Box(c).Padding(mobS(10), mobS(16), 0, mobS(16)).Children(func() {
 			a.mobilePillRow(c, "mob-xm-root", []string{"分类", "榜单"}, 1, func(i int) {

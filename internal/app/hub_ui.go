@@ -46,6 +46,7 @@ func (a *app) recordItem(it hub.Item) {
 	a.hubRev++
 	a.hubLast = it
 	a.mobileSyncQueue()
+	a.companionClientHistoryChanged()
 }
 
 // currentHubSource is the hub source the active mode stands for.
