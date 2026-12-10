@@ -221,7 +221,12 @@ func OpenAudio(ctx context.Context, source string, opts StreamOptions) (*Music, 
 	if err != nil {
 		return nil, err
 	}
-	p, err := audio.OpenStream(r)
+	// One Range request per packet cannot feed the clock; a window can.
+	rc, err := newRangeCache(r)
+	if err != nil {
+		return nil, err
+	}
+	p, err := audio.OpenStream(rc)
 	if err != nil {
 		return nil, err
 	}

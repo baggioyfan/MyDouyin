@@ -88,7 +88,14 @@ func OpenAudioCENC(ctx context.Context, source string, opts StreamOptions, key [
 	if err != nil {
 		return nil, err
 	}
-	p, err := audio.OpenStream(&cencSeekReader{ctx: context.Background(), plan: plan})
+	// The decrypted range opens once a window, not once a packet: the demuxer
+	// reads an Opus packet per offset, and a fetch each starves the mixer at
+	// any speed above 1x.
+	rc, err := newRangeCache(&cencSeekReader{ctx: context.Background(), plan: plan})
+	if err != nil {
+		return nil, err
+	}
+	p, err := audio.OpenStream(rc)
 	if err != nil {
 		return nil, err
 	}
