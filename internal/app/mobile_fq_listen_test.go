@@ -278,3 +278,76 @@ func TestMobileFQListenReadingTones(t *testing.T) {
 		t.Fatalf("bare book tones %v, want the default reading voice", got)
 	}
 }
+
+// The player carries its own 音色 page: the book's 智能朗读 voices by the name
+// the official app shows, the one in play marked, and a tap switches both the
+// voice and the chapter's stream.
+func TestMobileFQListenTonePicker(t *testing.T) {
+	a := fqListenReader(t)
+	oldTTS := fqListenTTS
+	fqListenTTS = func() (speech.Speaker, error) { return &fqStubVoice{}, nil }
+	t.Cleanup(func() {
+		fqListenTTS = oldTTS
+		mobFQL.voice = nil
+		mobFQL.pickOpen, mobFQL.tone = false, ""
+		mobFQL.tones, mobFQL.tonesFor = nil, ""
+	})
+	a.mobileFQListenStart()
+	mobFQL.mode = "tts"
+	mobFQL.tone = "1"
+	mobFQL.tones = []fq.AudioTone{
+		{ID: "1", Label: "甜美少女音", Note: "感染力"},
+		{ID: "6", Label: "温柔淑女音", Note: "温暖"},
+	}
+	mobFQL.tonesFor = mobFQL.bookID
+
+	tt := fqDraw(a, func(c *ui.Context) { a.mobileFQReadView(c) }, 900, 700)
+	if _, ok := tt.Find("音色"); !ok {
+		t.Fatal("the player page has no way into 音色")
+	}
+
+	mobFQL.pickOpen = true
+	tt = fqDraw(a, func(c *ui.Context) { a.mobileFQReadView(c) }, 900, 700)
+	for _, want := range []string{"音色", "甜美少女音", "感染力", "温柔淑女音", "温暖"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("the 音色 page is missing %q", want)
+		}
+	}
+
+	// A tap moves the session to that voice and closes the page.
+	a.mobileFQListenUseTone("6")
+	if mobFQL.tone != "6" {
+		t.Fatalf("tone is %q, want 6", mobFQL.tone)
+	}
+	if mobFQL.pickOpen {
+		t.Fatal("the 音色 page stayed open after a pick")
+	}
+	if mobFQL.mode != "tts" {
+		t.Fatalf("mode is %q, want the server's reading", mobFQL.mode)
+	}
+	if got := a.mobileFQListenToneLabel(); got != "温柔淑女音" {
+		t.Fatalf("tone label says %q", got)
+	}
+}
+
+// The book's voices are fetched once and kept: the picker and the resolve read
+// the same list, and the synthetic default row never reaches either.
+func TestMobileFQListenVoicesOncePerBook(t *testing.T) {
+	a := fqListenReader(t)
+	t.Cleanup(func() {
+		mobFQL.tones, mobFQL.tonesFor = nil, ""
+	})
+	svc := &fqStubAudio{tones: []fq.AudioTone{{ID: "0", Label: "默认音色"}, {ID: "1", Label: "甜美少女音"}}}
+	got := fqListenVoices(context.Background(), svc, "b1")
+	if len(got) != 1 || got[0].Label != "甜美少女音" {
+		t.Fatalf("voices %+v, want just the named one", got)
+	}
+	mobFQL.tones, mobFQL.tonesFor = got, "b1"
+	if !mobileFQListenVoicesLoaded("b1") {
+		t.Fatal("the session does not see its own list")
+	}
+	if mobileFQListenVoicesLoaded("b2") {
+		t.Fatal("another book took this book's list")
+	}
+	_ = a
+}

@@ -446,9 +446,15 @@ func (a *app) mobilePop(c *ui.Context) {
 	case a.mode == modeXimalaya && a.xm != nil && a.xmPop():
 		// A search or an album page sits on the desktop's own stack; xmPop
 		// takes the top off and loads what is under it.
+	case mobFQL.pickOpen:
+		// 音色 stands over the player too: back returns to it.
+		mobFQL.pickOpen = false
 	case mobFQL.settingsOpen:
 		// 朗读设置 stands over the player: back returns to the player.
 		mobFQL.settingsOpen = false
+	case mobFQL.open:
+		// The player folds down to the bar under the text it reads.
+		mobFQL.open = false
 	case mobFQRead != nil:
 		// The reader closes over the book page: the spot it read -- paragraph
 		// and scroll ratio -- lands in the shelf first, where the desktop's

@@ -54,11 +54,12 @@ func (a *AudioStream) Key() ([]byte, error) {
 	return raw, nil
 }
 
-// AudioTone is one selectable narration voice. Fanqie exposes only the IDs;
-// the labels are ours.
+// AudioTone is one selectable narration voice: the id playinfo takes, plus
+// the name and the one-line character note the app's own voice list carries.
 type AudioTone struct {
 	ID    string
 	Label string
+	Note  string
 }
 
 // DefaultAudioTones is what a book without voice metadata offers.
@@ -72,6 +73,10 @@ const audioPlayInfoPath = "/reading/reader/audio/playinfo/"
 
 // audioDetailPath is the audio book's voice listing (a CSV of tone IDs).
 const audioDetailPath = "/reading/bookapi/audio/detail/"
+
+// audioToneInfoPath lists the book's 智能朗读 voices with their real names --
+// 甜美少女音, 成熟大叔音 and the rest -- the list the official app shows.
+const audioToneInfoPath = "/reading/bookapi/audio/toneinfo/"
 
 // AudioPlayInfo resolves the playable audio for one chapter. The answer is
 // the first usable stream of the requested chapter row; unusable ones —
@@ -121,7 +126,21 @@ func (s *Service) audioPlayInfo(ctx context.Context, bookID, itemID, tone string
 // detail endpoint. Voice metadata is decoration: any failure degrades to
 // the default voice rather than an error.
 func (s *Service) AudioTones(ctx context.Context, sourceID, bookID string) []AudioTone {
-	tones := []AudioTone{{ID: "0", Label: "默认音色"}}
+	tones := DefaultAudioTones()
+	if strings.TrimSpace(bookID) == "" {
+		return tones
+	}
+	// The voice list with names is the one the listening page shows; the
+	// bare CSV is the older answer and stays as the fallback.
+	if data, err := s.app.getOrigin(ctx, audioAPIHost, audioToneInfoPath, [][2]string{
+		{"book_id", bookID},
+		{"is_exempt", "false"},
+		{"is_local_book", "false"},
+	}); err == nil {
+		if named := parseAudioToneInfo(data); len(named) > 0 {
+			return append(tones, named...)
+		}
+	}
 	data, err := s.app.getOrigin(ctx, audioAPIHost, audioDetailPath, [][2]string{
 		{"version", "v3"},
 		{"book_id", bookID},
@@ -143,6 +162,38 @@ func (s *Service) AudioTones(ctx context.Context, sourceID, bookID string) []Aud
 		tones = append(tones, AudioTone{ID: id, Label: "音色 " + id})
 	}
 	return tones
+}
+
+// parseAudioToneInfo reads the toneinfo answer: the 智能朗读 voices in the
+// order the server lists them, names and notes included. The synthetic
+// default row is dropped -- a pure-TTS book answers NO_THIS_TONE for it.
+func parseAudioToneInfo(data json.RawMessage) []AudioTone {
+	var payload struct {
+		Tones []struct {
+			ID    json.RawMessage `json:"id"`
+			Title string          `json:"title"`
+			Desc  string          `json:"description"`
+			Badge string          `json:"badge"`
+		} `json:"tts_tones"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil
+	}
+	out := make([]AudioTone, 0, len(payload.Tones))
+	seen := map[string]bool{}
+	for _, t := range payload.Tones {
+		id := strings.TrimSpace(rawString(t.ID))
+		if id == "" || id == "0" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		label := strings.TrimSpace(t.Title)
+		if label == "" {
+			label = "音色 " + id
+		}
+		out = append(out, AudioTone{ID: id, Label: label, Note: strings.TrimSpace(t.Desc)})
+	}
+	return out
 }
 
 // --- response shapes -------------------------------------------------------

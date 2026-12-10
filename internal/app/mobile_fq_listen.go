@@ -64,6 +64,13 @@ var mobFQL struct {
 	paraTotal    int        // how many the chapter has
 	settingsOpen bool       // the 朗读设置 sheet covers the player
 
+	// 智能朗读's own voice: the id the ear picked, and the book's list of
+	// them with their real names, loaded once per book.
+	tone     string
+	tones    []fq.AudioTone
+	tonesFor string // the book the list belongs to
+	pickOpen bool   // the 音色 sheet covers the player
+
 	seekV     float64 // the seek bar's seconds while a drag moves it
 	seekDirty bool
 	seekAt    float64 // where the drag rested, applied the frame it rests
@@ -98,6 +105,9 @@ func (a *app) mobileFQListenStart() {
 	mobFQL.cur = r.cur
 	mobFQL.speed = 1.0
 	mobFQL.mode = "audio"
+	mobFQL.tone = ""
+	mobFQL.tones = nil
+	mobFQL.tonesFor = ""
 	a.mobileFQListenPlay(mobFQL.cur)
 	a.redraw()
 }
@@ -138,12 +148,19 @@ func (a *app) mobileFQListenResolve(svc *fq.Service, bookID, itemID, mode string
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		stream, tone, err := a.mobileFQListenStream(ctx, svc, bookID, itemID, mode == "audio")
+		voices := mobFQL.tones
+		if !mobileFQListenVoicesLoaded(bookID) {
+			voices = fqListenVoices(ctx, svc, bookID)
+		}
 		a.post(func() {
 			if !mobFQL.on || mobFQL.gen != gen {
 				return
 			}
-			mobFQL.loading = false
+			if len(voices) > 0 && mobFQL.bookID == bookID {
+				mobFQL.tones, mobFQL.tonesFor = voices, bookID
+			}
 			if err != nil || stream == nil {
+				mobFQL.loading = false
 				// The server has no audio at all: only a local or cloud
 				// voice can still read the text.
 				if a.mobileFQVoice() != nil {
@@ -210,7 +227,22 @@ func (a *app) mobileFQListenStream(ctx context.Context, svc fqAudioSource, bookI
 func (a *app) mobileFQListenTones(ctx context.Context, svc fqAudioSource, bookID string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, t := range svc.AudioTones(ctx, "fq", bookID) {
+	// The voice the ear picked comes first: one ask, not a walk. Without a
+	// pick, 甜美少女音 (1) is the app's own default reading voice -- asking
+	// it first beats walking the list's head, whose older ids the server no
+	// longer serves.
+	if picked := strings.TrimSpace(mobFQL.tone); picked != "" {
+		seen[picked] = true
+		out = append(out, picked)
+	} else {
+		seen["1"] = true
+		out = append(out, "1")
+	}
+	voices := mobFQL.tones
+	if !mobileFQListenVoicesLoaded(bookID) {
+		voices = fqListenVoices(ctx, svc, bookID)
+	}
+	for _, t := range voices {
 		id := strings.TrimSpace(t.ID)
 		if id == "" || id == "0" || seen[id] {
 			continue
@@ -224,6 +256,65 @@ func (a *app) mobileFQListenTones(ctx context.Context, svc fqAudioSource, bookID
 		out = []string{"1"}
 	}
 	return out
+}
+
+// fqListenVoices is the book's 智能朗读 voices with their names. It is a
+// pure fetch: the resolve runs it on a background goroutine, so the session's
+// own copy is only ever written back on the frame thread.
+func fqListenVoices(ctx context.Context, svc fqAudioSource, bookID string) []fq.AudioTone {
+	tones := svc.AudioTones(ctx, "fq", bookID)
+	named := make([]fq.AudioTone, 0, len(tones))
+	for _, t := range tones {
+		if id := strings.TrimSpace(t.ID); id != "" && id != "0" {
+			named = append(named, t)
+		}
+	}
+	return named
+}
+
+// mobileFQListenVoicesLoaded reports whether the session already holds the
+// current book's voice list.
+func mobileFQListenVoicesLoaded(bookID string) bool {
+	return len(mobFQL.tones) > 0 && mobFQL.tonesFor == bookID
+}
+
+// mobileFQListenLoadVoices fills the session's voice list in the background,
+// once per book, for the 音色 picker.
+func (a *app) mobileFQListenLoadVoices() {
+	if !mobFQL.on || mobileFQListenVoicesLoaded(mobFQL.bookID) {
+		return
+	}
+	bookID := mobFQL.bookID
+	f := a.ensureFQ()
+	if f == nil || f.svc == nil {
+		return
+	}
+	svc := f.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		voices := fqListenVoices(ctx, svc, bookID)
+		a.post(func() {
+			if !mobFQL.on || mobFQL.bookID != bookID || len(voices) == 0 {
+				return
+			}
+			mobFQL.tones, mobFQL.tonesFor = voices, bookID
+			a.redraw()
+		})
+	}()
+}
+
+// mobileFQListenToneLabel names the 智能朗读 voice in play.
+func (a *app) mobileFQListenToneLabel() string {
+	for _, t := range mobFQL.tones {
+		if t.ID == mobFQL.tone {
+			return t.Label
+		}
+	}
+	if mobFQL.tone != "" {
+		return "音色 " + mobFQL.tone
+	}
+	return "默认音色"
 }
 
 // fqListenAudioError turns the endpoint's codes into something the player
@@ -419,19 +510,33 @@ func (a *app) mobileFQListenOpen(stream *fq.AudioStream, gen int) {
 	if !mobFQL.on || mobFQL.gen != gen {
 		return
 	}
-	m, err := fqListenOpener(stream)
-	mobFQL.loading = false
-	if err != nil {
-		mobFQL.errMsg = err.Error()
-		a.redraw()
-		return
-	}
-	m.SetSpeed(mobFQL.speed)
-	m.Play()
-	mobFQL.audio = m
-	mobFQL.paused = false
+	mobFQL.loading = true
 	mobFQL.errMsg = ""
-	a.redraw()
+	// Opening a stream reads its header and builds the decoder; on a phone
+	// that is seconds of network, and the frame loop draws on the UI thread
+	// this used to block.
+	go func() {
+		m, err := fqListenOpener(stream)
+		a.post(func() {
+			if !mobFQL.on || mobFQL.gen != gen {
+				if m != nil {
+					m.Close()
+				}
+				return
+			}
+			mobFQL.loading = false
+			if err != nil {
+				mobFQL.errMsg = err.Error()
+				a.redraw()
+				return
+			}
+			m.SetSpeed(mobFQL.speed)
+			m.Play()
+			mobFQL.audio = m
+			mobFQL.paused = false
+			a.redraw()
+		})
+	}()
 }
 
 // mobileFQListenToggle flips run and pause.
@@ -615,6 +720,10 @@ func (a *app) mobileFQListenCover(c *ui.Context, side float32, dim ui.Color) {
 // session's player is open: cover, chapter line, progress, run controls and
 // the speed row, the xm player's light-paper edition.
 func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
+	if mobFQL.pickOpen {
+		a.mobileFQListenToneSheet(c, ink, dim)
+		return
+	}
 	if mobFQL.settingsOpen {
 		a.mobileFQVoiceSheet(c, ink, dim)
 		return
@@ -689,6 +798,19 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 			AlignItems(ui.Center).Gap(mobS(8)).Children(func() {
 			ui.Text(c, a.mobileFQVoiceLabel()).FontSize(mobS(11.5)).TextColor(dim).
 				Grow(1).MaxLines(1).SingleLine()
+			if mobFQL.mode == "tts" {
+				// 音色 belongs to 智能朗读: a 真人 audio chapter has the one
+				// narrator the publisher recorded.
+				ui.Row(c.Key("mob-fq-listen-tone-open")).Height(mobS(24)).Padding(0, mobS(10)).
+					Radius(mobS(12)).AlignItems(ui.Center).Justify(ui.Center).Background(line).
+					OnClick(func() {
+						mobFQL.pickOpen = true
+						a.mobileFQListenLoadVoices()
+						a.redraw()
+					}).Children(func() {
+					ui.Text(c, "音色").FontSize(mobS(11.5)).TextColor(ink).SingleLine()
+				})
+			}
 			ui.Row(c.Key("mob-fq-listen-voice-open")).Height(mobS(24)).Padding(0, mobS(10)).
 				Radius(mobS(12)).AlignItems(ui.Center).Justify(ui.Center).Background(line).
 				OnClick(func() {

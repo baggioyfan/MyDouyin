@@ -249,7 +249,7 @@ func (a *app) mobileFQVoiceLabel() string {
 		if mobFQL.mode == "audio" {
 			return "朗读：真人音频"
 		}
-		return "朗读：智能朗读"
+		return "朗读：智能朗读 · " + a.mobileFQListenToneLabel()
 	}
 	if a.mobileFQCloudReady() {
 		if v := strings.TrimSpace(a.fqTTS.openAIVoice); v != "" {
@@ -437,6 +437,76 @@ func (a *app) mobileFQVoiceSheet(c *ui.Context, ink, dim ui.Color) {
 			a.mobileFQVoiceTry()
 		}).Children(func() {
 			ui.Text(c, "试听一句").FontSize(mobS(13)).FontWeight(600).TextColor(white)
+		})
+	})
+}
+
+// mobileFQListenUseTone switches 智能朗读 to another of the book's voices: the
+// server synthesizes the chapter again in it, so the chapter replays from the
+// start of the chapter's own stream.
+func (a *app) mobileFQListenUseTone(id string) {
+	if !mobFQL.on {
+		return
+	}
+	mobFQL.tone = id
+	mobFQL.mode = "tts"
+	mobFQL.pickOpen = false
+	a.mobileFQListenPlay(mobFQL.cur)
+}
+
+// mobileFQListenToneSheet is 音色: every 智能朗读 voice the book offers, by
+// the name the official app shows, one tap to switch. The sound comes from
+// the server either way -- a phone without a speech engine can use all of
+// them.
+func (a *app) mobileFQListenToneSheet(c *ui.Context, ink, dim ui.Color) {
+	paper := ui.RGBA(0xF7, 0xF5, 0xF0, 1)
+	line := ui.RGBA(0, 0, 0, 0.08)
+	red := ui.Hex("#C8554A")
+	w := mob.w - mobS(32)
+
+	ui.Column(c.Key("mob-fq-tone")).Width(mob.w).Grow(1).
+		Padding(mobS(8), mobS(16), mobS(16), mobS(16)).Gap(mobS(10)).Background(paper).Children(func() {
+		ui.Row(c.Key("mob-fq-tone-head")).Width(w).Height(mobS(34)).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "音色").FontSize(mobS(15)).FontWeight(700).TextColor(ink)
+			ui.Spacer(c)
+			ui.Row(c.Key("mob-fq-tone-close")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(14)).
+				AlignItems(ui.Center).Justify(ui.Center).Background(line).OnClick(func() {
+				mobFQL.pickOpen = false
+				a.redraw()
+			}).Children(func() {
+				ui.Text(c, "关闭").FontSize(mobS(12.5)).TextColor(dim)
+			})
+		})
+		ui.Text(c, "番茄服务端合成的朗读音色，换一个就换一种读法。").
+			FontSize(mobS(11.5)).TextColor(dim).MaxLines(2)
+
+		if len(mobFQL.tones) == 0 {
+			ui.Text(c, "正在取音色…").FontSize(mobS(12)).TextColor(dim)
+			a.mobileFQListenLoadVoices()
+			return
+		}
+		list := ui.Scroll(c.Key("mob-fq-tone-list")).Grow(1).Gap(mobS(6))
+		list.Children(func() {
+			for _, t := range mobFQL.tones {
+				tone := t
+				on := mobFQL.tone == tone.ID
+				ui.Row(c.Key("mob-fq-tone-"+tone.ID)).Width(w).Height(mobS(48)).Padding(0, mobS(12)).
+					Radius(mobS(10)).AlignItems(ui.Center).Gap(mobS(10)).
+					Background(onOff(on, red.Alpha(0.12), line)).OnClick(func() {
+					a.mobileFQListenUseTone(tone.ID)
+				}).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(mobS(2)).Children(func() {
+						ui.Text(c, tone.Label).FontSize(mobS(13)).FontWeight(onOff(on, 700, 500)).
+							TextColor(onOff(on, red, ink)).SingleLine()
+						if note := strings.TrimSpace(tone.Note); note != "" {
+							ui.Text(c, note).FontSize(mobS(11)).TextColor(dim).SingleLine()
+						}
+					})
+					if on {
+						ui.Icon(c, iconCheck).Size(mobS(14), mobS(14)).TextColor(red)
+					}
+				})
+			}
 		})
 	})
 }
