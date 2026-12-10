@@ -15,6 +15,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log"
 	"math"
 	"strconv"
 	"strings"
@@ -175,6 +176,7 @@ func (a *app) mobileFQListenStream(ctx context.Context, svc fqAudioSource, bookI
 	var firstErr error
 	if musicFirst {
 		stream, err := svc.AudioPlayInfo(ctx, "fq", bookID, itemID, "0")
+		log.Printf("fq listen: %s/%s tone 0 -> %v", bookID, itemID, err)
 		if err == nil && stream != nil {
 			return stream, "0", nil
 		}
@@ -187,6 +189,7 @@ func (a *app) mobileFQListenStream(ctx context.Context, svc fqAudioSource, bookI
 			break
 		}
 		stream, err := svc.AudioPlayInfo(ctx, "fq", bookID, itemID, tone)
+		log.Printf("fq listen: %s/%s tone %s -> err=%v stream=%v", bookID, itemID, tone, err, stream != nil)
 		if err == nil && stream != nil {
 			return stream, tone, nil
 		}
@@ -203,8 +206,8 @@ func (a *app) mobileFQListenStream(ctx context.Context, svc fqAudioSource, bookI
 // mobileFQListenTones is the 智能朗读 voices to try: the default reading voice
 // first, then whatever the book's own voice list names.
 func (a *app) mobileFQListenTones(ctx context.Context, svc fqAudioSource, bookID string) []string {
-	out := []string{"1"}
-	seen := map[string]bool{"1": true}
+	var out []string
+	seen := map[string]bool{}
 	for _, t := range svc.AudioTones(ctx, "fq", bookID) {
 		id := strings.TrimSpace(t.ID)
 		if id == "" || id == "0" || seen[id] {
@@ -212,6 +215,11 @@ func (a *app) mobileFQListenTones(ctx context.Context, svc fqAudioSource, bookID
 		}
 		seen[id] = true
 		out = append(out, id)
+	}
+	if len(out) == 0 {
+		// A book whose voice list did not answer still has the app's own
+		// default reading voice.
+		out = []string{"1"}
 	}
 	return out
 }
