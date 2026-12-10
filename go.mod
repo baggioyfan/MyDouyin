@@ -46,4 +46,4 @@ replace github.com/beilunyang/openhongguo => github.com/margbug01/openhongguo v0
 // upstream's own fix/mydouyin-412 head (faca4c9, 12-09), so its desktop work
 // (D3D11/Wayland/MF, loopback Range, GPU power save, caption hit-boxes) is in
 // and the branch carries only the android cookies bridge.
-replace github.com/egoist/mygo => github.com/baggioyfan/mygo v0.11.2-0.20261210074545-bc65e64ea7db
+replace github.com/egoist/mygo => github.com/baggioyfan/mygo v0.11.2-0.20261210082858-8b35046e8daf
