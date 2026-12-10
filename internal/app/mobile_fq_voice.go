@@ -392,6 +392,9 @@ func (a *app) mobileFQVoiceSheet(c *ui.Context, ink, dim ui.Color) {
 			}
 			ui.Text(c, note).FontSize(mobS(11.5)).TextColor(color).MaxLines(3)
 		} else {
+			if !a.fqTTS.keyLoaded && !a.fqTTS.keyBusy {
+				a.fqTTSEnsureKeyLoaded(nil)
+			}
 			input("mob-fq-voice-url", &a.fqTTS.urlBox, &a.fqTTS.openAIBaseURL,
 				tts.DefaultOpenAIBaseURL, "接口地址（OpenAI 兼容 /v1）", false)
 			input("mob-fq-voice-model", &a.fqTTS.modelBox, &a.fqTTS.openAIModel,
