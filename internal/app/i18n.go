@@ -32,7 +32,12 @@ var (
 	uiLangMu  sync.Mutex
 )
 
-func init() { syncMygoLocale(false) }
+// The window starts in Chinese, and loadSettings' setUILang applies the
+// choice from settings before the window opens. Nothing here may call MyGo
+// as the package initializes: on a phone that creates MyGo's backend before
+// the host attaches, the backend never gets its transport, and the launch's
+// own 前台 event (sent before Go's main starts) waits on a loop that never
+// runs -- the app stays on its splash (2026-12-11).
 
 // setUILang switches the window's language: "en" for English, anything
 // else for Chinese. The next frame shows it.
