@@ -212,7 +212,8 @@ func OpenMusic(context.Context, string, StreamOptions, time.Duration, time.Durat
 func OpenAudio(ctx context.Context, source string, opts StreamOptions) (*Music, error) {
 	if source == "" {
 		return nil, errors.New("media: empty music address")
-	}	client := opts.Client
+	}
+	client := opts.Client
 	if client == nil {
 		client = http.DefaultClient
 	}
