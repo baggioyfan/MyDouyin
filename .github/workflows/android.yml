@@ -169,16 +169,15 @@ jobs:
       # 有没有合并进来。查完就删。
       - name: 诊断 R8（临时）
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          find build.noindex -name 'mapping.txt' -o -name 'seeds.txt' -o -name 'configuration.txt' | head -10
           m="$(find build.noindex -name mapping.txt | head -1)"
-          echo "mapping=$m"
-          [ -n "$m" ] && { grep -icE "douyin.internal.speech" "$m" || true; grep -E "douyin.internal.speech" "$m" | head -10 || true; }
-          c="$(find build.noindex -name configuration.txt | head -1)"
-          echo "config=$c"
-          [ -n "$c" ] && { grep -nE "NativeModule|douyin.internal.speech" "$c" | head -10 || true; }
+          if [ -n "$m" ]; then echo "== $m =="; grep -E "douyin.internal.speech" "$m" | head -10; fi
           s="$(find build.noindex -name seeds.txt | head -1)"
-          echo "seeds=$s"
-          [ -n "$s" ] && { grep -E "douyin.internal.speech" "$s" | head -10 || true; }
+          if [ -n "$s" ]; then echo "== $s =="; grep -E "douyin.internal.speech" "$s" | head -10; fi
+          c="$(find build.noindex -name configuration.txt | head -1)"
+          if [ -n "$c" ]; then echo "== $c =="; grep -nE "NativeModule|douyin.internal.speech" "$c" | head -10; fi
+          exit 0
 
       - name: 编 Windows 桌面版（可选）
         if: ${{ inputs.full }}
