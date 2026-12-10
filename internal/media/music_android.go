@@ -212,8 +212,7 @@ func OpenMusic(context.Context, string, StreamOptions, time.Duration, time.Durat
 func OpenAudio(ctx context.Context, source string, opts StreamOptions) (*Music, error) {
 	if source == "" {
 		return nil, errors.New("media: empty music address")
-	}
-	client := opts.Client
+	}	client := opts.Client
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -233,6 +232,18 @@ func OpenAudio(ctx context.Context, source string, opts StreamOptions) (*Music, 
 	p.SetLoop(false)
 	p.SetPreservesPitch(true) // a speed change keeps the voice it speeds up
 	return &Music{p: p, vol: 1}, nil
+}
+
+// OpenLiveAudio is the desktop's live radio (internet-radio MP3/AAC, live
+// HLS), and the phone answers no: mygo/audio's decoders are built over an
+// io.ReadSeeker -- the MP4 one seeks to the end for its size, the MP3 one
+// seeks frame by frame -- so a stream with no length and no rewind has
+// nothing they can stand on. Playing it here would need a sequential demuxer
+// of our own, which the phone's 我的 views have no entry for yet. The callers
+// treat ErrNoSystemPlayer as "this platform has no player", which is exactly
+// what it is.
+func OpenLiveAudio(context.Context, string, StreamOptions) (*Music, error) {
+	return nil, ErrNoSystemPlayer
 }
 
 func (m *Music) apply() {

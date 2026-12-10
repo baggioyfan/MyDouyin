@@ -14,6 +14,16 @@ func OpenMusic(context.Context, string, StreamOptions, time.Duration, time.Durat
 	return nil, ErrNoSystemPlayer
 }
 
+// OpenAudio and OpenLiveAudio are the desktop's file and live-stream players;
+// these leftovers have neither, and say so rather than fail to build.
+func OpenAudio(context.Context, string, StreamOptions) (*Music, error) {
+	return nil, ErrNoSystemPlayer
+}
+
+func OpenLiveAudio(context.Context, string, StreamOptions) (*Music, error) {
+	return nil, ErrNoSystemPlayer
+}
+
 func (m *Music) Play()                   {}
 func (m *Music) Pause()                  {}
 func (m *Music) Playing() bool           { return false }
