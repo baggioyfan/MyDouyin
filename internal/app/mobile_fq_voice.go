@@ -245,6 +245,12 @@ func (a *app) mobileFQSystemReady() bool {
 
 // mobileFQVoiceLabel names what the session is reading with.
 func (a *app) mobileFQVoiceLabel() string {
+	if mobFQL.audio != nil {
+		if mobFQL.mode == "audio" {
+			return "朗读：真人音频"
+		}
+		return "朗读：智能朗读"
+	}
 	if a.mobileFQCloudReady() {
 		if v := strings.TrimSpace(a.fqTTS.openAIVoice); v != "" {
 			return "朗读：云端 · " + v

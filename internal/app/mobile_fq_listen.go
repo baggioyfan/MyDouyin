@@ -14,6 +14,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -129,48 +130,115 @@ func mobileFQListenPlaying() bool {
 // mobileFQListenResolve fetches one chapter's playable stream. It runs on
 // the caller's goroutine and hands the answer back through the returned
 // closure, which the post applies on the main thread.
-func (a *app) mobileFQListenResolve(svc *fq.Service, bookID, itemID, tone string, gen int) {
+func (a *app) mobileFQListenResolve(svc *fq.Service, bookID, itemID, mode string, gen int) {
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		stream, err := svc.AudioPlayInfo(ctx, "fq", bookID, itemID, tone)
+		stream, tone, err := a.mobileFQListenStream(ctx, svc, bookID, itemID, mode == "audio")
 		a.post(func() {
 			if !mobFQL.on || mobFQL.gen != gen {
 				return
 			}
-			if err != nil {
-				// No human narration here: the reader takes over, the way
-				// the official app's 智能朗读 does for such books.
-				mobFQL.loading = false
+			mobFQL.loading = false
+			if err != nil || stream == nil {
+				// The server has no audio at all: only a local or cloud
+				// voice can still read the text.
 				if a.mobileFQVoice() != nil {
 					mobFQL.mode = "tts"
 					a.mobileFQListenSpeakChapter(gen)
 					a.redraw()
 					return
 				}
-				mobFQL.errMsg = err.Error()
+				if err != nil {
+					mobFQL.errMsg = fqListenAudioError(err)
+				} else {
+					mobFQL.errMsg = "这本书没有可播放的音频"
+				}
 				a.redraw()
 				return
+			}
+			if tone != "0" {
+				// 智能朗读: the server synthesized it in that voice, the
+				// official app's own reading for books without 真人 audio.
+				mobFQL.mode = "tts"
 			}
 			a.mobileFQListenOpen(stream, gen)
 		})
 	}()
 }
 
+// mobileFQListenStream asks for the chapter's audio in the official order:
+// the default tone first when 真人音频 is asked for, then the book's 智能朗读
+// voices -- a pure-TTS book answers NO_THIS_TONE for tone 0, and the reader
+// voice is what actually has sound. It returns the tone that answered.
+func (a *app) mobileFQListenStream(ctx context.Context, svc fqAudioSource, bookID, itemID string, musicFirst bool) (*fq.AudioStream, string, error) {
+	var firstErr error
+	if musicFirst {
+		stream, err := svc.AudioPlayInfo(ctx, "fq", bookID, itemID, "0")
+		if err == nil && stream != nil {
+			return stream, "0", nil
+		}
+		firstErr = err
+	}
+	// A few voices are worth a try; walking every id of a long list spends
+	// the resolve's whole budget on a book that has no reading audio anyway.
+	for i, tone := range a.mobileFQListenTones(ctx, svc, bookID) {
+		if i >= 3 {
+			break
+		}
+		stream, err := svc.AudioPlayInfo(ctx, "fq", bookID, itemID, tone)
+		if err == nil && stream != nil {
+			return stream, tone, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	if firstErr == nil {
+		firstErr = errors.New("这本书没有可播放的音频")
+	}
+	return nil, "", firstErr
+}
+
+// mobileFQListenTones is the 智能朗读 voices to try: the default reading voice
+// first, then whatever the book's own voice list names.
+func (a *app) mobileFQListenTones(ctx context.Context, svc fqAudioSource, bookID string) []string {
+	out := []string{"1"}
+	seen := map[string]bool{"1": true}
+	for _, t := range svc.AudioTones(ctx, "fq", bookID) {
+		id := strings.TrimSpace(t.ID)
+		if id == "" || id == "0" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// fqListenAudioError turns the endpoint's codes into something the player
+// page can show: a book without narration has no audio, not a crash.
+func fqListenAudioError(err error) string {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "NO_THIS_TONE"), strings.Contains(msg, "no available"):
+		return "这本书还没有智能朗读音频"
+	case strings.Contains(msg, "未获取到音频地址"):
+		return "这本书没有可播放的音频"
+	}
+	return msg
+}
+
+// fqAudioSource is the slice of the fq service the player asks for sound: the
+// chapter's stream by tone, and the voices a book offers.
+type fqAudioSource interface {
+	AudioPlayInfo(ctx context.Context, sourceID, bookID, itemID, toneID string) (*fq.AudioStream, error)
+	AudioTones(ctx context.Context, sourceID, bookID string) []fq.AudioTone
+}
+
 // mobileFQListenPlay loads and starts the session's chapter at index i.
 func (a *app) mobileFQListenPlay(i int) {
 	if i < 0 || i >= len(mobFQL.chapters) {
-		return
-	}
-	if mobFQL.mode == "tts" {
-		mobFQL.gen++
-		gen := mobFQL.gen
-		mobFQL.cur = i
-		mobFQL.ended = false
-		mobFQL.loading = true
-		mobFQL.errMsg = ""
-		a.mobileFQListenSpeakChapter(gen)
-		a.redraw()
 		return
 	}
 	svc, notReady := a.mobileFQSvc()
@@ -190,7 +258,7 @@ func (a *app) mobileFQListenPlay(i int) {
 		mobFQL.audio = nil
 	}
 	a.redraw()
-	a.mobileFQListenResolve(svc, mobFQL.bookID, mobFQL.chapters[i].ItemID, "0", gen)
+	a.mobileFQListenResolve(svc, mobFQL.bookID, mobFQL.chapters[i].ItemID, mobFQL.mode, gen)
 }
 
 // mobileFQListenSpeakChapter reads the chapter at the session's cursor with
@@ -361,7 +429,7 @@ func (a *app) mobileFQListenToggle() {
 	if !mobFQL.on {
 		return
 	}
-	if mobFQL.mode == "tts" {
+	if mobFQL.mode == "tts" && mobFQL.audio == nil {
 		// The system voice has no pause: it stops, the paragraph's cursor
 		// stays, and a resume reads from there.
 		sp := a.mobileFQVoice()
@@ -406,10 +474,6 @@ func (a *app) mobileFQListenStep(delta int) {
 // audio's rate now, the reader's next paragraph.
 func (a *app) mobileFQListenSetSpeed(rate float64) {
 	mobFQL.speed = rate
-	if mobFQL.mode == "tts" {
-		a.redraw()
-		return
-	}
 	if m := mobFQL.audio; m != nil {
 		m.SetSpeed(rate)
 	}
@@ -437,8 +501,8 @@ func (a *app) mobileFQListenSeek(at time.Duration) {
 // end moves to the next one. The reader's view calls it every frame and
 // schedules the next one while the voice runs, the xm view's own loop.
 func (a *app) mobileFQListenTick() {
-	if !mobFQL.on || mobFQL.mode == "tts" {
-		return // the reader's chain drives itself
+	if !mobFQL.on {
+		return
 	}
 	m := mobFQL.audio
 	if m == nil {
@@ -592,22 +656,22 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 		}
 		// The voice's source: the chapter's own narration, or the system's
 		// reader when the book has none -- or when the ear wants it.
-		hasTTS := a.mobileFQVoice() != nil
-		if hasTTS {
-			ui.Row(c.Key("mob-fq-listen-src")).Width(mob.w - mobS(32)).Gap(mobS(8)).Children(func() {
-				for _, m := range []struct{ id, label string }{{"audio", "真人音频"}, {"tts", "智能朗读"}} {
-					src := m
-					on := mobFQL.mode == src.id
-					ui.Box(c.Key("mob-fq-listen-src-" + src.id)).Grow(1).Height(mobS(30)).Radius(mobS(15)).
-						AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
-						a.mobileFQListenUse(src.id)
-					}).Background(onOff(on, ui.Hex("#C8554A").Alpha(0.15), line)).Children(func() {
-						ui.Text(c, src.label).FontSize(mobS(12.5)).FontWeight(onOff(on, 700, 500)).
-							TextColor(onOff(on, ui.Hex("#C8554A"), ink)).SingleLine()
-					})
-				}
-			})
-		}
+		// 真人音频 / 智能朗读 both ride the server now: the 智能朗读 pill
+		// stays even on a phone without a speech engine, because the sound
+		// comes back as an audio stream.
+		ui.Row(c.Key("mob-fq-listen-src")).Width(mob.w - mobS(32)).Gap(mobS(8)).Children(func() {
+			for _, m := range []struct{ id, label string }{{"audio", "真人音频"}, {"tts", "智能朗读"}} {
+				src := m
+				on := mobFQL.mode == src.id
+				ui.Box(c.Key("mob-fq-listen-src-" + src.id)).Grow(1).Height(mobS(30)).Radius(mobS(15)).
+					AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+					a.mobileFQListenUse(src.id)
+				}).Background(onOff(on, ui.Hex("#C8554A").Alpha(0.15), line)).Children(func() {
+					ui.Text(c, src.label).FontSize(mobS(12.5)).FontWeight(onOff(on, 700, 500)).
+						TextColor(onOff(on, ui.Hex("#C8554A"), ink)).SingleLine()
+				})
+			}
+		})
 		// What reads the text, and the way to change it: the listening page
 		// carries its own 朗读设置 -- the way in stays even on a phone with
 		// no engine, since that is where a cloud voice gets configured.
@@ -674,7 +738,7 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 // mobileFQListenSeekRow is the progress line: the audio's drag-then-land
 // bar with the session's clock, or the reader's paragraph walk.
 func (a *app) mobileFQListenSeekRow(c *ui.Context, ink, dim ui.Color) {
-	if mobFQL.mode == "tts" {
+	if mobFQL.mode == "tts" && mobFQL.audio == nil {
 		ui.Column(c.Key("mob-fq-listen-tts-row")).Width(mob.w - mobS(32)).Gap(mobS(2)).Children(func() {
 			ui.Row(c.Key("mob-fq-listen-tts-line")).Width(mob.w - mobS(32)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "智能朗读").FontSize(mobS(11)).TextColor(dim).SingleLine()

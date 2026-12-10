@@ -5,6 +5,9 @@ package app
 // chapters, the resolve errors post back and land on the page as a message.
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -208,5 +211,70 @@ func TestMobileFQVoiceSettingsOnPlayerPage(t *testing.T) {
 	}
 	if label := a.mobileFQVoiceLabel(); label != "朗读：云端 · echo" {
 		t.Fatalf("label says %q", label)
+	}
+}
+
+// fqStubAudio answers like the playinfo endpoint does for a pure-TTS book:
+// the default tone has no sound, the reading voices do.
+type fqStubAudio struct {
+	asked []string
+	tones []fq.AudioTone
+	fail  map[string]bool
+}
+
+func (s *fqStubAudio) AudioPlayInfo(_ context.Context, _, bookID, itemID, toneID string) (*fq.AudioStream, error) {
+	s.asked = append(s.asked, toneID)
+	if s.fail != nil && s.fail[toneID] {
+		return nil, errors.New("fq: audio playinfo: NO_THIS_TONE")
+	}
+	return &fq.AudioStream{ItemID: itemID, URL: "https://example.invalid/" + toneID, ToneID: toneID}, nil
+}
+
+func (s *fqStubAudio) AudioTones(context.Context, string, string) []fq.AudioTone {
+	return s.tones
+}
+
+// A book with no 真人 audio answers NO_THIS_TONE for tone 0; the player must
+// walk on to the reading voice and play that stream instead of falling back
+// to a system engine this phone may not even have.
+func TestMobileFQListenFallsBackToReadingVoice(t *testing.T) {
+	a := &app{}
+	svc := &fqStubAudio{fail: map[string]bool{"0": true}}
+	stream, tone, err := a.mobileFQListenStream(context.Background(), svc, "700000", "800000", true)
+	if err != nil {
+		t.Fatalf("resolve failed: %v", err)
+	}
+	if stream == nil || tone != "1" {
+		t.Fatalf("stream=%v tone=%q", stream, tone)
+	}
+	if got := strings.Join(svc.asked, ","); got != "0,1" {
+		t.Fatalf("asked tones %q, want 0 then 1", got)
+	}
+}
+
+// A book with 真人 audio plays it without asking any other voice.
+func TestMobileFQListenPrefersRealNarration(t *testing.T) {
+	a := &app{}
+	svc := &fqStubAudio{tones: []fq.AudioTone{{ID: "64", Label: "音色 64"}}}
+	stream, tone, err := a.mobileFQListenStream(context.Background(), svc, "700000", "800000", true)
+	if err != nil || stream == nil || tone != "0" {
+		t.Fatalf("stream=%v tone=%q err=%v", stream, tone, err)
+	}
+	if len(svc.asked) != 1 {
+		t.Fatalf("asked %v, want only tone 0", svc.asked)
+	}
+}
+
+// The reading-voice walk skips the default tone and duplicates the book's
+// own list, and it never gives up the default reader voice.
+func TestMobileFQListenReadingTones(t *testing.T) {
+	a := &app{}
+	svc := &fqStubAudio{tones: []fq.AudioTone{{ID: "0"}, {ID: "1", Label: "默认"}, {ID: "64", Label: "成熟大叔"}}}
+	got := strings.Join(a.mobileFQListenTones(context.Background(), svc, "700000"), ",")
+	if got != "1,64" {
+		t.Fatalf("tones %q, want 1,64", got)
+	}
+	if got := a.mobileFQListenTones(context.Background(), &fqStubAudio{}, ""); strings.Join(got, ",") != "1" {
+		t.Fatalf("bare book tones %v, want the default reading voice", got)
 	}
 }
