@@ -268,7 +268,10 @@ func (c *appClient) parseResponse(path string, resp *http.Response, body []byte)
 		return nil, &appAPIError{Path: path, Status: resp.StatusCode}
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
-		return nil, errEmptyResponse
+		// An empty body is the server's throttle answer; carry the little it
+		// does say (status, log id) so a failure keeps its reason in the log.
+		return nil, fmt.Errorf("%w (status=%d logid=%s) @ %s", errEmptyResponse,
+			resp.StatusCode, resp.Header.Get("x-tt-logid"), path)
 	}
 	var envelope struct {
 		Code    json.RawMessage `json:"code"`

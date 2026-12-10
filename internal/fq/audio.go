@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -89,6 +90,20 @@ func (s *Service) AudioPlayInfo(ctx context.Context, sourceID, bookID, itemID, t
 	if tone == "" {
 		tone = "0"
 	}
+	stream, err := s.audioPlayInfo(ctx, bookID, itemID, tone)
+	// The server answers an empty body when it throttles the anonymous
+	// device; a fresh registration is what the chapter reader does in the
+	// same place, and it clears the audio endpoint too.
+	if errors.Is(err, errEmptyResponse) || isAppDeviceRejected(err) {
+		s.app.resetDevice()
+		stream, err = s.audioPlayInfo(ctx, bookID, itemID, tone)
+	}
+	return stream, err
+}
+
+// audioPlayInfo is one unattempted ask: the playinfo rows of one chapter in
+// one voice, parsed into a stream.
+func (s *Service) audioPlayInfo(ctx context.Context, bookID, itemID, tone string) (*AudioStream, error) {
 	data, err := s.app.getOrigin(ctx, audioAPIHost, audioPlayInfoPath, [][2]string{
 		{"book_id", bookID},
 		{"item_ids", itemID},

@@ -122,10 +122,12 @@ func mobileFQListenPlaying() bool {
 	if !mobFQL.on || mobFQL.paused {
 		return false
 	}
-	if mobFQL.mode == "tts" {
-		return mobFQL.voice != nil
+	// A stream is the truth while one is open: 智能朗读 is the server's own
+	// reading, played as audio, so it is not the phone's voice running.
+	if mobFQL.audio != nil {
+		return mobFQL.audio.Playing()
 	}
-	return mobFQL.audio != nil && mobFQL.audio.Playing()
+	return mobFQL.voice != nil
 }
 
 // mobileFQListenResolve fetches one chapter's playable stream. It runs on
