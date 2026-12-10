@@ -52,13 +52,15 @@ var mobFQL struct {
 	gen      int // the session's generation; a new one retires the old resolve
 
 	// The voice's source: "audio", the chapter's streamed narration, or
-	// "tts", the system's reader over the chapter's text -- a book without
-	// human audio reads this way, and the player's pill switches.
-	mode      string
-	speaker   speech.Speaker
-	paras     []string // the chapter's text, one段落 a step
-	paraIdx   int      // the paragraph the voice is on
-	paraTotal int      // how many the chapter has
+	// "tts", the written chapter read aloud -- by the phone's engine or a
+	// cloud voice -- a book without human audio reads this way, and the
+	// player's pill switches.
+	mode         string
+	voice        mobFQVoice // the reader: the phone's engine or a cloud voice
+	paras        []string   // the chapter's text, one段落 a step
+	paraIdx      int        // the paragraph the voice is on
+	paraTotal    int        // how many the chapter has
+	settingsOpen bool       // the 朗读设置 sheet covers the player
 
 	seekV     float64 // the seek bar's seconds while a drag moves it
 	seekDirty bool
@@ -68,20 +70,6 @@ var mobFQL struct {
 // fqListenTTS is the test seam the TTS reads through; prod uses the phone's
 // system reader, and nil says this device has none.
 var fqListenTTS = func() (speech.Speaker, error) { return speech.NewSpeaker() }
-
-// mobFQLSpeaker lazily builds the session's reader, nil where the device
-// has no voice.
-func mobFQLSpeaker() speech.Speaker {
-	if mobFQL.speaker != nil {
-		return mobFQL.speaker
-	}
-	s, err := fqListenTTS()
-	if err != nil {
-		return nil
-	}
-	mobFQL.speaker = s
-	return s
-}
 
 // mobileFQListenStart starts (or retakes) the listen session at the chapter
 // the reader is on. The reader keeps its page; the voice starts under it.
@@ -118,11 +106,12 @@ func (a *app) mobileFQListenStop() {
 		mobFQL.audio.Close()
 	}
 	mobFQL.audio = nil
-	if mobFQL.speaker != nil {
-		mobFQL.speaker.Stop()
+	if mobFQL.voice != nil {
+		_ = mobFQL.voice.Stop()
 	}
 	mobFQL.on, mobFQL.open = false, false
 	mobFQL.errMsg, mobFQL.loading = "", false
+	mobFQL.settingsOpen = false
 	mobFQL.gen++
 }
 
@@ -132,7 +121,7 @@ func mobileFQListenPlaying() bool {
 		return false
 	}
 	if mobFQL.mode == "tts" {
-		return mobFQL.speaker != nil
+		return mobFQL.voice != nil
 	}
 	return mobFQL.audio != nil && mobFQL.audio.Playing()
 }
@@ -153,7 +142,7 @@ func (a *app) mobileFQListenResolve(svc *fq.Service, bookID, itemID, tone string
 				// No human narration here: the reader takes over, the way
 				// the official app's 智能朗读 does for such books.
 				mobFQL.loading = false
-				if mobFQLSpeaker() != nil {
+				if a.mobileFQVoice() != nil {
 					mobFQL.mode = "tts"
 					a.mobileFQListenSpeakChapter(gen)
 					a.redraw()
@@ -212,7 +201,7 @@ func (a *app) mobileFQListenSpeakChapter(gen int) {
 	if !mobFQL.on || mobFQL.gen != gen {
 		return
 	}
-	sp := mobFQLSpeaker()
+	sp := a.mobileFQVoice()
 	if sp == nil {
 		mobFQL.loading = false
 		mobFQL.errMsg = "这台设备没有语音引擎"
@@ -263,7 +252,7 @@ func (a *app) mobileFQListenSpeakParas(gen int, paras []string) {
 	if !mobFQL.on || mobFQL.gen != gen {
 		return
 	}
-	sp := mobFQLSpeaker()
+	sp := a.mobileFQVoice()
 	if sp == nil {
 		return
 	}
@@ -289,7 +278,7 @@ func (a *app) mobileFQListenSpeakStep(gen int) {
 	if !mobFQL.on || mobFQL.gen != gen {
 		return
 	}
-	sp := mobFQLSpeaker()
+	sp := a.mobileFQVoice()
 	if sp == nil {
 		return
 	}
@@ -320,6 +309,10 @@ func (a *app) mobileFQListenSpeakStep(gen int) {
 			a.mobileFQListenSpeakStep(gen)
 		})
 	})
+	// A cloud voice synthesizes the next paragraph while this one plays.
+	if p, ok := sp.(interface{ Prefetch(string) }); ok && idx+1 < len(mobFQL.paras) {
+		p.Prefetch(mobFQL.paras[idx+1])
+	}
 	if err != nil {
 		mobFQL.errMsg = err.Error()
 		mobFQL.paused = true
@@ -371,7 +364,7 @@ func (a *app) mobileFQListenToggle() {
 	if mobFQL.mode == "tts" {
 		// The system voice has no pause: it stops, the paragraph's cursor
 		// stays, and a resume reads from there.
-		sp := mobFQLSpeaker()
+		sp := a.mobileFQVoice()
 		if mobFQL.paused {
 			if sp != nil {
 				mobFQL.paused = false
@@ -548,6 +541,10 @@ func (a *app) mobileFQListenCover(c *ui.Context, side float32, dim ui.Color) {
 // session's player is open: cover, chapter line, progress, run controls and
 // the speed row, the xm player's light-paper edition.
 func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
+	if mobFQL.settingsOpen {
+		a.mobileFQVoiceSheet(c, ink, dim)
+		return
+	}
 	paper := ui.RGBA(0xF7, 0xF5, 0xF0, 1)
 	line := ui.RGBA(0, 0, 0, 0.08)
 	chTitle := "暂无章节"
@@ -595,7 +592,7 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 		}
 		// The voice's source: the chapter's own narration, or the system's
 		// reader when the book has none -- or when the ear wants it.
-		hasTTS := mobFQLSpeaker() != nil
+		hasTTS := a.mobileFQVoice() != nil
 		if hasTTS {
 			ui.Row(c.Key("mob-fq-listen-src")).Width(mob.w - mobS(32)).Gap(mobS(8)).Children(func() {
 				for _, m := range []struct{ id, label string }{{"audio", "真人音频"}, {"tts", "智能朗读"}} {
@@ -611,6 +608,22 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 				}
 			})
 		}
+		// What reads the text, and the way to change it: the listening page
+		// carries its own 朗读设置 -- the way in stays even on a phone with
+		// no engine, since that is where a cloud voice gets configured.
+		ui.Row(c.Key("mob-fq-listen-voice")).Width(mob.w - mobS(32)).Height(mobS(24)).
+			AlignItems(ui.Center).Gap(mobS(8)).Children(func() {
+			ui.Text(c, a.mobileFQVoiceLabel()).FontSize(mobS(11.5)).TextColor(dim).
+				Grow(1).MaxLines(1).SingleLine()
+			ui.Row(c.Key("mob-fq-listen-voice-open")).Height(mobS(24)).Padding(0, mobS(10)).
+				Radius(mobS(12)).AlignItems(ui.Center).Justify(ui.Center).Background(line).
+				OnClick(func() {
+					mobFQL.settingsOpen = true
+					a.redraw()
+				}).Children(func() {
+				ui.Text(c, "朗读设置").FontSize(mobS(11.5)).TextColor(ink).SingleLine()
+			})
+		})
 		a.mobileFQListenSeekRow(c, ink, dim)
 		ui.Row(c.Key("mob-fq-listen-ctl")).Width(mob.w - mobS(32)).Height(mobS(64)).
 			AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(36)).Children(func() {

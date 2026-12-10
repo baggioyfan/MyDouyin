@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/fq"
+	"douyin/internal/fq/tts"
+	"douyin/internal/speech"
 )
 
 // resetMobFQL puts the listen session back at cold start.
@@ -144,5 +146,67 @@ func TestMobileFQTypesetSheet(t *testing.T) {
 	a.fqFontSize = clampFQFontSize(a.fqFontSize - fqFontStep)
 	if a.fqFontSize != fqMinFontSize {
 		t.Fatalf("size clamped to %d, want %d", a.fqFontSize, fqMinFontSize)
+	}
+}
+
+// fqStubVoice is a reader that answers without a device behind it.
+type fqStubVoice struct{ speaks int }
+
+func (v *fqStubVoice) Speak(text string, rate float64, done func(failed bool, message string)) error {
+	v.speaks++
+	return nil
+}
+
+func (v *fqStubVoice) Stop() error { return nil }
+
+// The player page carries its own 朗读设置: the entry sits under the source
+// pill, and the sheet behind it offers the two sources and a line to try.
+func TestMobileFQVoiceSettingsOnPlayerPage(t *testing.T) {
+	a := fqListenReader(t)
+	oldTTS := fqListenTTS
+	voice := &fqStubVoice{}
+	fqListenTTS = func() (speech.Speaker, error) { return voice, nil }
+	t.Cleanup(func() {
+		fqListenTTS = oldTTS
+		mobFQL.voice = nil
+		mobFQL.settingsOpen = false
+		a.fqTTS.provider = ""
+		a.fqTTS.openAIBaseURL = ""
+	})
+	a.mobileFQListenStart()
+	tt := fqDraw(a, func(c *ui.Context) { a.mobileFQReadView(c) }, 900, 700)
+	if _, ok := tt.Find("朗读设置"); !ok {
+		t.Fatal("the player page has no way into 朗读设置")
+	}
+	if _, ok := tt.Find("朗读：本机语音"); !ok {
+		t.Fatal("the player page does not say what it reads with")
+	}
+
+	mobFQL.settingsOpen = true
+	tt = fqDraw(a, func(c *ui.Context) { a.mobileFQReadView(c) }, 900, 700)
+	for _, want := range []string{"朗读设置", "朗读来源", "本机语音", "云端朗读", "试听一句"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("the sheet is missing %q", want)
+		}
+	}
+
+	// 云端朗读 is the OpenAI-compatible endpoint the settings name, and it
+	// only becomes the reader once an address is set.
+	a.fqTTS.provider = tts.ProviderOpenAI
+	mobFQL.voice = nil
+	if v := a.mobileFQVoice(); v != nil {
+		if _, cloud := v.(*mobFQCloudVoice); cloud {
+			t.Fatal("cloud voice answered without an address")
+		}
+	}
+	a.fqTTS.openAIBaseURL = "http://127.0.0.1:9/v1"
+	a.fqTTS.openAIVoice = "echo"
+	mobFQL.voice = nil
+	v := a.mobileFQVoice()
+	if _, ok := v.(*mobFQCloudVoice); !ok {
+		t.Fatalf("cloud voice not chosen: %T", v)
+	}
+	if label := a.mobileFQVoiceLabel(); label != "朗读：云端 · echo" {
+		t.Fatalf("label says %q", label)
 	}
 }
