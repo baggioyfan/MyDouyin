@@ -10,6 +10,7 @@ package app
 import (
 	"context"
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -27,12 +28,30 @@ var (
 	errMobileDPNoStream  = errors.New("这个地址没有可播放的流")
 )
 
+// mobDPEpGroup is one card of the 选集 board: a kind of episode the plugin tags
+// (正片, 纯享/加更/花絮…) and the episodes of that kind in broadcast order.
+//
+// 懂片帝 hands a variety show back as a single flat list -- the 正片 next to the
+// 纯享, 加更 and 回顾 clips -- and numbers every one of them by its 期数, so
+// 第2期 上 and 第2期 下 both say 2 and a clip often carries no number at all.
+// Drawn as one grid that list reads as a run of repeated numbers (on a handset:
+// 1…12 then 1,1,1,1,1,1,19,20,1,1,23…, 2026-12-11). The plugin's own tag is the
+// split that makes it legible; each card then counts what it holds.
+type mobDPEpGroup struct {
+	track string   // the plugin's tag: "main", "extras", …
+	label string   // 正片 / 纯享 · 加更
+	note  string   // 共 22 集 / 共 101 条
+	eps   []int    // indices into mobDP.eps, in play order
+	words []string // the cell word of each, aligned to eps
+}
+
 // mobDP is the phone's 懂片帝 state: the title its detail page shows, and which
 // page it came from so back goes there.
 var mobDP struct {
 	card    plugin.CatalogCard
 	detail  plugin.WorkDetail
 	eps     []plugin.EpisodeItem
+	groups  []mobDPEpGroup // the 选集 board, one card per kind
 	open    bool
 	loading bool
 	err     string
@@ -331,6 +350,7 @@ func (a *app) mobileDPOpen(card plugin.CatalogCard) {
 		return
 	}
 	mobDP.card, mobDP.detail, mobDP.eps = card, plugin.WorkDetail{}, nil
+	mobDP.groups = nil
 	mobDP.open, mobDP.loading, mobDP.err = true, true, ""
 	mobDP.gen++
 	gen := mobDP.gen
@@ -355,6 +375,7 @@ func (a *app) mobileDPOpen(card plugin.CatalogCard) {
 				return
 			}
 			mobDP.detail, mobDP.eps = detail, eps
+			mobDP.groups = mobileDPBoard(eps)
 			if detail.Card.Title != "" {
 				mobDP.card = detail.Card
 			}
@@ -366,7 +387,254 @@ func (a *app) mobileDPOpen(card plugin.CatalogCard) {
 // mobileDPClose puts the detail page away.
 func (a *app) mobileDPClose() {
 	mobDP.open, mobDP.loading, mobDP.err = false, false, ""
+	mobDP.groups = nil
 	a.redraw()
+}
+
+// mobileDPGroupCard is one card of the board: its heading with what it holds,
+// then that kind's cells. The page's grid is as wide as the page, so the card
+// keeps its padding vertical and the cells line up with every other row here.
+func (a *app) mobileDPGroupCard(c *ui.Context, g mobDPEpGroup) {
+	key := "mob-dp-ep-" + g.track
+	refs := mobileDPGroupRefs(g, a.mobileDPPlay)
+	ui.Column(c.Key(key)).Width(mob.w-2*mobS(18)).Radius(mobS(12)).
+		Background(pal.raised).Border(1, pal.hairline).
+		Padding(mobS(12), 0, mobS(12), 0).Gap(mobS(10)).Children(func() {
+		ui.Row(c.Key(key+"-head")).Padding(0, mobS(12)).Gap(mobS(8)).
+			AlignItems(ui.Center).Children(func() {
+			ui.Text(c, g.label).FontSize(mobS(13.5)).FontWeight(600).TextColor(pal.strong)
+			ui.Text(c, g.note).FontSize(mobS(11.5)).TextColor(pal.faint)
+		})
+		mobilePageEpGrid(c, key+"-grid", refs, -1, func(i int) {
+			if i >= 0 && i < len(refs) {
+				refs[i].play()
+			}
+		})
+	})
+}
+
+// mobileDPGroupRefs turns one card into what the player's drawer takes: a label
+// and the tap that starts it.
+func mobileDPGroupRefs(g mobDPEpGroup, play func(int)) []mobEpRef {
+	refs := make([]mobEpRef, len(g.eps))
+	for i, idx := range g.eps {
+		idx := idx
+		refs[i] = mobEpRef{label: g.words[i], play: func() { play(idx) }}
+	}
+	return refs
+}
+
+// mobileDPRefs is the drawer's 选集 list -- every card's cells in card order --
+// and where episode idx of mobDP.eps sits in it.
+func (a *app) mobileDPRefs(idx int) ([]mobEpRef, int) {
+	var refs []mobEpRef
+	at := 0
+	for _, g := range mobDP.groups {
+		for i, ep := range g.eps {
+			if ep == idx {
+				at = len(refs) + i
+			}
+		}
+		refs = append(refs, mobileDPGroupRefs(g, a.mobileDPPlay)...)
+	}
+	return refs, at
+}
+
+// mobileDPBoardLine is what the title's page says about its episodes when they
+// come in more than one kind: 正片 22 集 · 纯享 · 加更 101 条. A title of one
+// kind keeps the plugin's own 更新至 N 集 line instead, so nothing changes for a
+// drama.
+func mobileDPBoardLine(groups []mobDPEpGroup) string {
+	if len(groups) < 2 {
+		return ""
+	}
+	parts := make([]string, 0, len(groups))
+	for _, g := range groups {
+		parts = append(parts, g.label+" "+strings.TrimPrefix(g.note, "共 "))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// mobileDPBoard reads the plugin's flat episode list into the phone's 选集
+// board: one card per kind of episode the plugin tags, each card's cells in
+// broadcast order and no two cells reading the same.
+func mobileDPBoard(eps []plugin.EpisodeItem) []mobDPEpGroup {
+	if len(eps) == 0 {
+		return nil
+	}
+	order := make([]int, len(eps))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(x, y int) bool {
+		return mobileDPEpBefore(eps[order[x]], eps[order[y]])
+	})
+	at := make(map[string]int, 3)
+	groups := make([]mobDPEpGroup, 0, 3)
+	for _, i := range order {
+		track := mobileDPEpTrack(eps[i])
+		gi, ok := at[track]
+		if !ok {
+			gi = len(groups)
+			at[track] = gi
+			groups = append(groups, mobDPEpGroup{
+				track: track,
+				label: mobileDPEpTrackLabel(track),
+			})
+		}
+		groups[gi].eps = append(groups[gi].eps, i)
+	}
+	for gi := range groups {
+		g := &groups[gi]
+		words := make([]string, len(g.eps))
+		seen := make(map[string]int, len(g.eps))
+		for i, idx := range g.eps {
+			word := mobileDPEpWord(eps[idx], i+1)
+			seen[word]++
+			if n := seen[word]; n > 1 {
+				// 第2期 上 carries two 纯享 clips: the second one says so
+				// rather than looking like the same episode twice.
+				word += "·" + strconv.Itoa(n)
+			}
+			words[i] = word
+		}
+		g.words = words
+		unit := "集"
+		if g.track != "main" {
+			unit = "条"
+		}
+		g.note = "共 " + strconv.Itoa(len(g.eps)) + " " + unit
+	}
+	// 正片 first: it is what a viewer came for, the clips follow.
+	sort.SliceStable(groups, func(x, y int) bool {
+		return mobileDPEpRank(groups[x].track) < mobileDPEpRank(groups[y].track)
+	})
+	return groups
+}
+
+// mobileDPEpTrack is the kind the plugin tags an episode with. A source that
+// tags nothing is handing back one kind, which reads as 正片.
+func mobileDPEpTrack(ep plugin.EpisodeItem) string {
+	if t := strings.ToLower(strings.TrimSpace(ep.Track)); t != "" {
+		return t
+	}
+	return "main"
+}
+
+// mobileDPEpRank orders the board: 正片, then every other kind in the order the
+// plugin first named it.
+func mobileDPEpRank(track string) int {
+	if track == "main" {
+		return 0
+	}
+	return 1
+}
+
+// mobileDPEpTrackLabel is the heading a kind is drawn under.
+func mobileDPEpTrackLabel(track string) string {
+	switch track {
+	case "main":
+		return "正片"
+	case "extras", "extra", "clip", "clips":
+		return "纯享 · 加更"
+	}
+	return track
+}
+
+// mobileDPEpWord is what one cell says: the 期数 when the plugin numbers it,
+// with the 上/下 a two-part 期 carries, and otherwise the day it aired -- a clip
+// carries no number and its title opens with its date.
+func mobileDPEpWord(ep plugin.EpisodeItem, nth int) string {
+	word := ""
+	if ep.Number > 0 {
+		word = strconv.Itoa(ep.Number)
+		if half := mobileDPEpHalf(ep.Title); half != "" {
+			word += half
+		}
+	}
+	if word == "" {
+		word = mobileDPEpDay(ep.Title)
+	}
+	if word == "" {
+		word = strconv.Itoa(nth)
+	}
+	return word
+}
+
+// mobileDPEpHalf is 上 or 下 when the title names one of the two parts.
+func mobileDPEpHalf(title string) string {
+	switch {
+	case strings.Contains(title, "上"):
+		return "上"
+	case strings.Contains(title, "下"):
+		return "下"
+	}
+	return ""
+}
+
+// mobileDPEpBefore orders a card's episodes the way they aired: by the date the
+// title opens with, by 期数 when a title carries none, then by title.
+func mobileDPEpBefore(a, b plugin.EpisodeItem) bool {
+	da, db := mobileDPEpDayKey(a.Title), mobileDPEpDayKey(b.Title)
+	switch {
+	case da != "" && db != "":
+		if da != db {
+			return da < db
+		}
+	case da != "":
+		if a.Number > 0 && b.Number > 0 && a.Number != b.Number {
+			return a.Number < b.Number
+		}
+		return true // a dated episode ahead of one that names only its 期
+	case db != "":
+		if a.Number > 0 && b.Number > 0 && a.Number != b.Number {
+			return a.Number < b.Number
+		}
+		return false
+	}
+	if a.Number != b.Number {
+		return a.Number < b.Number
+	}
+	return a.Title < b.Title
+}
+
+// mobileDPEpDay is the MM-DD a title opens with, or "" when it opens with
+// something else. 懂片帝 writes "2026-09-05 回顾特辑" and sometimes "20261024".
+func mobileDPEpDay(title string) string {
+	t := strings.TrimSpace(title)
+	if len(t) >= 10 && t[4] == '-' && t[7] == '-' &&
+		mobileDPEpDigits(t[0:4]) && mobileDPEpDigits(t[5:7]) && mobileDPEpDigits(t[8:10]) {
+		return t[5:10]
+	}
+	if len(t) >= 8 && mobileDPEpDigits(t[0:8]) {
+		return t[4:6] + "-" + t[6:8]
+	}
+	return ""
+}
+
+// mobileDPEpDayKey is the same day as YYYYMMDD, which sorts as it reads.
+func mobileDPEpDayKey(title string) string {
+	t := strings.TrimSpace(title)
+	if len(t) >= 10 && t[4] == '-' && t[7] == '-' &&
+		mobileDPEpDigits(t[0:4]) && mobileDPEpDigits(t[5:7]) && mobileDPEpDigits(t[8:10]) {
+		return t[0:4] + t[5:7] + t[8:10]
+	}
+	if len(t) >= 8 && mobileDPEpDigits(t[0:8]) {
+		return t[0:8]
+	}
+	return ""
+}
+
+func mobileDPEpDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // mobileDPDetailPage is a title: its poster, what the plugin says about it, and
@@ -388,7 +656,9 @@ func (a *app) mobileDPDetailPage(c *ui.Context) {
 					if card.Score != "" {
 						ui.Text(c, "评分 "+card.Score).FontSize(mobS(12)).TextColor(pal.faint)
 					}
-					if detail.CurrentEpisodeCount > 0 || detail.TotalEpisodeCount > 0 {
+					if line := mobileDPBoardLine(mobDP.groups); line != "" {
+						ui.Text(c, line).FontSize(mobS(12)).TextColor(pal.muted)
+					} else if detail.CurrentEpisodeCount > 0 || detail.TotalEpisodeCount > 0 {
 						line := "更新至 " + strconv.Itoa(detail.CurrentEpisodeCount) + " 集"
 						if detail.TotalEpisodeCount > 0 {
 							line += " / 共 " + strconv.Itoa(detail.TotalEpisodeCount) + " 集"
@@ -409,25 +679,28 @@ func (a *app) mobileDPDetailPage(c *ui.Context) {
 			case mobDP.err != "":
 				ui.Text(c, "选集没读到："+mobDP.err).FontSize(mobS(12)).
 					TextColor(pal.accent).MaxLines(3)
-			case len(mobDP.eps) == 0:
+			case len(mobDP.groups) == 0:
 				ui.Text(c, "这部剧还没有可播放的集").FontSize(mobS(12)).TextColor(pal.faint)
 			default:
-				refs := make([]mobEpRef, len(mobDP.eps))
-				for i, ep := range mobDP.eps {
-					idx := i
-					label := strconv.Itoa(idx + 1)
-					if ep.Number > 0 {
-						label = strconv.Itoa(ep.Number)
+				// One card per kind, each with its own cells underneath: a
+				// variety show's 正片, its 纯享/加更, never one run of numbers
+				// that repeats. A title of a single kind keeps the page it
+				// always had: one heading, one grid.
+				groups := mobDP.groups
+				if len(groups) == 1 {
+					ui.Text(c, "选集 · "+groups[0].note).FontSize(mobS(14)).
+						FontWeight(600).TextColor(pal.strong)
+					refs := mobileDPGroupRefs(groups[0], a.mobileDPPlay)
+					mobilePageEpGrid(c, "mob-dp-eps", refs, -1, func(i int) {
+						if i >= 0 && i < len(refs) {
+							refs[i].play()
+						}
+					})
+				} else {
+					for _, g := range groups {
+						a.mobileDPGroupCard(c, g)
 					}
-					refs[idx] = mobEpRef{label: label, play: func() { a.mobileDPPlay(idx) }}
 				}
-				ui.Text(c, "选集 · 共 "+strconv.Itoa(len(refs))+" 集").FontSize(mobS(14)).
-					FontWeight(600).TextColor(pal.strong)
-				mobilePageEpGrid(c, "mob-dp-eps", refs, -1, func(i int) {
-					if i >= 0 && i < len(refs) {
-						refs[i].play()
-					}
-				})
 			}
 		})
 		a.mobileBack(c)
@@ -445,10 +718,7 @@ func (a *app) mobileDPPlay(idx int) {
 	}
 	card := mobDP.card
 	title := pluginFirstNonEmpty(card.Title, "懂片帝")
-	sub := ""
-	if n := mobDP.eps[idx].Number; n > 0 {
-		sub = "第 " + strconv.Itoa(n) + " 集"
-	}
+	sub := mobileDPEpSub(mobDP.eps[idx])
 	a.mobilePlayStart(a.mobileDPPlayable(p, card, idx), title, sub)
 }
 
@@ -470,13 +740,15 @@ func (a *app) mobileDPPlayShort(p *pluginApp, item plugin.ShortDramaItem) {
 		sub = "第 " + strconv.Itoa(item.Entry.EpisodeNumber) + " 集"
 	}
 	a.mobilePlayStart(func(ctx context.Context) (*mobilePlayable, error) {
-		return a.mobileDPStream(ctx, p, card, token, "", title, sub, nil, 0)
+		return a.mobileDPStream(ctx, p, card, token, "", title, sub, nil, 0, 0)
 	}, title, sub)
 }
 
 // mobileDPPlayable resolves episode idx of the title its detail page shows, and
 // carries the whole 选集 and 播放源 so the player's drawer can move inside the
-// title without going back to the page.
+// title without going back to the page. The drawer's list is the page's board
+// flattened -- 正片's cells first -- so the numbers a viewer tapped are the
+// numbers the drawer repeats.
 func (a *app) mobileDPPlayable(p *pluginApp, card plugin.CatalogCard, idx int) mobilePlayableFrom {
 	eps := mobDP.eps
 	return func(ctx context.Context) (*mobilePlayable, error) {
@@ -485,23 +757,18 @@ func (a *app) mobileDPPlayable(p *pluginApp, card plugin.CatalogCard, idx int) m
 		}
 		ep := eps[idx]
 		title := pluginFirstNonEmpty(card.Title, "懂片帝")
-		sub := ""
-		if ep.Number > 0 {
-			sub = "第 " + strconv.Itoa(ep.Number) + " 集"
-		}
-		refs := make([]mobEpRef, len(eps))
-		for i := range eps {
-			at := i
-			refs[i] = mobEpRef{label: mobileDPEpisodeLabel(eps[at], at), play: func() { a.mobileDPPlay(at) }}
-		}
-		return a.mobileDPStream(ctx, p, card, ep.Token, "", title, sub, refs, idx)
+		sub := mobileDPEpSub(ep)
+		refs, pos := a.mobileDPRefs(idx)
+		return a.mobileDPStream(ctx, p, card, ep.Token, "", title, sub, refs, pos, idx)
 	}
 }
 
 // mobileDPStream turns what the plugin resolved into the phone's stream. The
 // plugin hands back a URL and the headers it needs; the proxy takes it from
-// there, as it does for 红果's own streams.
-func (a *app) mobileDPStream(ctx context.Context, p *pluginApp, card plugin.CatalogCard, token, providerID, title, sub string, eps []mobEpRef, idx int) (*mobilePlayable, error) {
+// there, as it does for 红果's own streams. refs is the drawer's 选集 and pos
+// where this episode sits in it; idx is its place in mobDP.eps, which the 播放源
+// switch needs to keep playing the same one.
+func (a *app) mobileDPStream(ctx context.Context, p *pluginApp, card plugin.CatalogCard, token, providerID, title, sub string, refs []mobEpRef, pos, idx int) (*mobilePlayable, error) {
 	if p == nil || p.inst == nil {
 		return nil, errMobileDPNoPlugin
 	}
@@ -536,8 +803,8 @@ func (a *app) mobileDPStream(ctx context.Context, p *pluginApp, card plugin.Cata
 			Cover:   card.PosterURL,
 		},
 	}
-	if eps != nil {
-		pl.eps, pl.index = eps, idx
+	if refs != nil {
+		pl.eps, pl.index = refs, pos
 	}
 	if lines := res.Lines; len(lines) > 1 {
 		refs := make([]mobLineRef, 0, len(lines))
@@ -570,21 +837,28 @@ func (a *app) mobileDPPlayToken(p *pluginApp, card plugin.CatalogCard, token, ti
 	if p == nil || p.inst == nil {
 		return
 	}
-	eps := mobDP.eps
 	a.mobilePlayStart(func(ctx context.Context) (*mobilePlayable, error) {
-		refs := make([]mobEpRef, len(eps))
-		for i := range eps {
-			at := i
-			refs[i] = mobEpRef{label: mobileDPEpisodeLabel(eps[at], at), play: func() { a.mobileDPPlay(at) }}
-		}
-		return a.mobileDPStream(ctx, p, card, token, providerID, title, sub, refs, idx)
+		refs, pos := a.mobileDPRefs(idx)
+		return a.mobileDPStream(ctx, p, card, token, providerID, title, sub, refs, pos, idx)
 	}, title, sub)
 }
 
-// mobileDPEpisodeLabel is what a 选集 cell writes.
-func mobileDPEpisodeLabel(ep plugin.EpisodeItem, i int) string {
-	if ep.Number > 0 {
-		return strconv.Itoa(ep.Number)
+// mobileDPEpSub is what the player writes under the title: the episode's own
+// title without the date it opens with, and 第 N 集 when the plugin names none.
+func mobileDPEpSub(ep plugin.EpisodeItem) string {
+	t := strings.TrimSpace(ep.Title)
+	if mobileDPEpDay(t) != "" || mobileDPEpDayKey(t) != "" {
+		if f := strings.SplitN(t, " ", 2); len(f) == 2 {
+			t = strings.TrimSpace(f[1])
+		} else {
+			t = "" // a title that is nothing but its date
+		}
 	}
-	return strconv.Itoa(i + 1)
+	if t != "" {
+		return t
+	}
+	if ep.Number > 0 {
+		return "第 " + strconv.Itoa(ep.Number) + " 集"
+	}
+	return ""
 }
