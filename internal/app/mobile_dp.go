@@ -593,6 +593,9 @@ func mobileDPEpWord(ep plugin.EpisodeItem, nth int) string {
 		word = mobileDPEpDay(ep.Title)
 	}
 	if word == "" {
+		word = mobileDPEpInnerDay(ep.Title)
+	}
+	if word == "" {
 		word = strconv.Itoa(nth)
 	}
 	return word
@@ -977,6 +980,17 @@ func mobileDPEpSub(ep plugin.EpisodeItem) string {
 			t = "" // a title that is nothing but its date
 		}
 	}
+	// 懂片帝 writes some 芒果/卫视 集 as 第20261205舞台纯享版第3期: the date sits
+	// where the 期数 would, so it survives the check above and used to reach the
+	// player as 第20261205… (2026-12-11). Written as 12-05, the way the cell
+	// that opened it names it.
+	if day, rest := mobileDPEpSplitInnerDay(t); day != "" {
+		if rest != "" {
+			t = day + " " + rest
+		} else {
+			t = day
+		}
+	}
 	if t != "" {
 		return t
 	}
@@ -984,4 +998,27 @@ func mobileDPEpSub(ep plugin.EpisodeItem) string {
 		return "第 " + strconv.Itoa(ep.Number) + " 集"
 	}
 	return ""
+}
+
+// mobileDPEpInnerDay is the MM-DD a title carries inside its 期号, or "". 懂片帝
+// hands back three shapes of title: "2026-10-10 第1期 上 正片" (the date opens
+// it), "第2期 上 二指追击战纯享" (only the 期), and "第20261205舞台纯享版第3期",
+// where the 期 is a date written as eight digits.
+func mobileDPEpInnerDay(title string) string {
+	day, _ := mobileDPEpSplitInnerDay(title)
+	return day
+}
+
+// mobileDPEpSplitInnerDay splits 第20261205舞台纯享版第3期 into 12-05 and
+// 舞台纯享版第3期; both are "" and the title when it is not that shape. The
+// title is cut by rune, 第 being three bytes.
+func mobileDPEpSplitInnerDay(title string) (day, rest string) {
+	r := []rune(strings.TrimSpace(title))
+	if len(r) < 9 || r[0] != '第' {
+		return "", ""
+	}
+	if d := string(r[1:9]); mobileDPEpDigits(d) {
+		return d[4:6] + "-" + d[6:8], strings.TrimSpace(string(r[9:]))
+	}
+	return "", ""
 }

@@ -145,3 +145,32 @@ func TestMobileDPLineChipsFoldAndMark(t *testing.T) {
 	}
 	mobDP.prov = ""
 }
+
+// TestMobileDPEpNameShapes pins where a 集's name comes from. 懂片帝's title is
+// the whole name, raw -- three shapes of it -- and both the cell that opens a 集
+// and the line the player writes under the title are made from that one field:
+// "2026-10-10 第1期 上 正片" drops its date, "第2期 上 二指追击战纯享" is kept,
+// and "第20261205舞台纯享版第3期" writes its eight-digit 期 as 12-05 instead of
+// reaching the player as 第20261205… (2026-12-11).
+func TestMobileDPEpNameShapes(t *testing.T) {
+	dated := plugin.EpisodeItem{Number: 1, Title: "2026-10-10 第1期 上 正片"}
+	if got := mobileDPEpSub(dated); got != "第1期 上 正片" {
+		t.Fatalf("日期在前的名字应为 第1期 上 正片，得到 %q", got)
+	}
+	if got := mobileDPEpWord(dated, 1); got != "1上" {
+		t.Fatalf("格子应为 1上，得到 %q", got)
+	}
+
+	plain := plugin.EpisodeItem{Number: 2, Title: "第2期 上 二指追击战纯享"}
+	if got := mobileDPEpSub(plain); got != "第2期 上 二指追击战纯享" {
+		t.Fatalf("只有期号的名字应原样保留，得到 %q", got)
+	}
+
+	inner := plugin.EpisodeItem{Title: "第20261205舞台纯享版第3期"}
+	if got := mobileDPEpSub(inner); got != "12-05 舞台纯享版第3期" {
+		t.Fatalf("期号里带日期的名字应写成 12-05 舞台纯享版第3期，得到 %q", got)
+	}
+	if got := mobileDPEpWord(inner, 7); got != "12-05" {
+		t.Fatalf("这种集的格子应为 12-05，得到 %q", got)
+	}
+}
