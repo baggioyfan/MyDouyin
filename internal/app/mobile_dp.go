@@ -48,17 +48,20 @@ type mobDPEpGroup struct {
 // mobDP is the phone's 懂片帝 state: the title its detail page shows, and which
 // page it came from so back goes there.
 var mobDP struct {
-	card    plugin.CatalogCard
-	detail  plugin.WorkDetail
-	eps     []plugin.EpisodeItem
-	groups  []mobDPEpGroup // the 选集 board, one card per kind
-	open    bool
-	loading bool
-	err     string
-	gen     int
-	day     int    // 追剧周表: which day is shown
-	prov    string // the 播放源 the viewer picked for this title; the next 集 keeps it
-	scroll  ui.ScrollState
+	card     plugin.CatalogCard
+	detail   plugin.WorkDetail
+	eps      []plugin.EpisodeItem
+	groups   []mobDPEpGroup // the 选集 board, one card per kind
+	open     bool
+	loading  bool
+	err      string
+	gen      int
+	day      int                 // 追剧周表: which day is shown
+	prov     string              // the 播放源 the viewer picked for this title; the next 集 keeps it
+	lines    []plugin.LineOption // 播放源 of one 集, for the detail page
+	linesAt  int                 // which 集 those came from, for the note
+	linesErr string
+	scroll   ui.ScrollState
 }
 
 // mobileDPRootKind maps a bottom-bar key onto the plugin root it draws, which
@@ -352,7 +355,7 @@ func (a *app) mobileDPOpen(card plugin.CatalogCard) {
 	}
 	mobDP.card, mobDP.detail, mobDP.eps = card, plugin.WorkDetail{}, nil
 	mobDP.groups = nil
-	mobDP.prov = ""
+	mobDP.prov, mobDP.lines, mobDP.linesAt, mobDP.linesErr = "", nil, 0, ""
 	mobDP.open, mobDP.loading, mobDP.err = true, true, ""
 	mobDP.gen++
 	gen := mobDP.gen
@@ -366,6 +369,23 @@ func (a *app) mobileDPOpen(card plugin.CatalogCard) {
 		if err == nil {
 			eps, _ = inst.AllEpisodes(ctx, variantID)
 		}
+		groups := mobileDPBoard(eps)
+		// The detail page names the 播放源 before you press play, so one 集 is
+		// resolved here: 线路 is per-集 (the plugin hands each its own set), and
+		// the board's first cell -- 正片's opening episode -- is the one a viewer
+		// starts on. Choosing one on the page only sets the preference; the
+		// player still asks the plugin per 集, which falls back on its own when
+		// that 集 has no such line.
+		var lines []plugin.LineOption
+		linesAt, linesErr := 0, ""
+		if at := mobileDPLineEp(eps, groups); at >= 0 {
+			linesAt = at
+			if res, rerr := inst.ResolveEpisode(ctx, eps[at].Token); rerr == nil {
+				lines = res.Lines
+			} else {
+				linesErr = rerr.Error()
+			}
+		}
 		a.post(func() {
 			if mobDP.gen != gen || !mobDP.open {
 				return
@@ -377,13 +397,28 @@ func (a *app) mobileDPOpen(card plugin.CatalogCard) {
 				return
 			}
 			mobDP.detail, mobDP.eps = detail, eps
-			mobDP.groups = mobileDPBoard(eps)
+			mobDP.groups = groups
+			mobDP.lines, mobDP.linesAt, mobDP.linesErr = lines, linesAt, linesErr
 			if detail.Card.Title != "" {
 				mobDP.card = detail.Card
 			}
 			a.redraw()
 		})
 	}()
+}
+
+// mobileDPLineEp is the 集 whose 播放源 the detail page lists: the first cell of
+// the board, or the first entry when the board is empty; -1 when there is none.
+func mobileDPLineEp(eps []plugin.EpisodeItem, groups []mobDPEpGroup) int {
+	for _, g := range groups {
+		if len(g.eps) > 0 {
+			return g.eps[0]
+		}
+	}
+	if len(eps) > 0 {
+		return 0
+	}
+	return -1
 }
 
 // mobileDPClose puts the detail page away.
@@ -639,6 +674,81 @@ func mobileDPEpDigits(s string) bool {
 	return true
 }
 
+// mobileDPLinesCard lists the 播放源 of one 集 on the detail page, so the route
+// can be chosen before pressing play. 线路 is per-集 -- the plugin hands each its
+// own set, 32 on the first 集 and 10 on the last -- so the card says which 集 it
+// speaks for; a pick carries into every 集 after it (mobDP.prov), and the plugin
+// falls back on its own when a later 集 has no such line.
+func (a *app) mobileDPLinesCard(c *ui.Context) {
+	chips := mobileDPLineChips(mobDP.lines)
+	if len(chips) == 0 {
+		return
+	}
+	note := "共 " + strconv.Itoa(len(chips)) + " 条"
+	if mobDP.linesAt >= 0 && mobDP.linesAt < len(mobDP.eps) {
+		if sub := mobileDPEpSub(mobDP.eps[mobDP.linesAt]); sub != "" {
+			note = sub + " · " + note
+		}
+	}
+	active := mobileDPLineActive(chips)
+	ui.Column(c.Key("mob-dp-lines")).Width(mob.w-2*mobS(18)).Radius(mobS(12)).
+		Background(pal.raised).Border(1, pal.hairline).
+		Padding(mobS(12), 0, mobS(12), 0).Gap(mobS(8)).Children(func() {
+		ui.Row(c.Key("mob-dp-lines-head")).Padding(0, mobS(12)).Gap(mobS(8)).
+			AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "播放源").FontSize(mobS(13.5)).FontWeight(600).TextColor(pal.strong)
+			ui.Text(c, note).FontSize(mobS(11.5)).TextColor(pal.faint).SingleLine()
+		})
+		ui.ScrollHorizontal(c.Key("mob-dp-lines-row")).Height(mobS(40)).Gap(mobS(8)).
+			AlignItems(ui.Center).Children(func() {
+			for i, l := range chips {
+				i, l := i, l
+				mobilePill(c, "mob-dp-line-"+strconv.Itoa(i),
+					pluginFirstNonEmpty(l.Label, l.Quality, l.ProviderID), i == active,
+					func() {
+						mobDP.prov = l.ProviderID
+						a.redraw()
+					})
+			}
+		})
+	})
+}
+
+// mobileDPLineChips is what the card draws: one chip per route. The plugin can
+// list one provider and label twice (两条同名的金鹰资源), which is one route to
+// the viewer, so those fold into a chip.
+func mobileDPLineChips(lines []plugin.LineOption) []plugin.LineOption {
+	seen := make(map[string]bool, len(lines))
+	out := make([]plugin.LineOption, 0, len(lines))
+	for _, l := range lines {
+		key := strings.ToLower(strings.TrimSpace(l.ProviderID)) + "\x00" +
+			strings.ToLower(strings.TrimSpace(pluginFirstNonEmpty(l.Label, l.Quality)))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, l)
+	}
+	return out
+}
+
+// mobileDPLineActive is the chip to mark: the viewer's pick when this 集 has it,
+// otherwise the plugin's own default -- the first line, since the plugin sorts
+// them by preference. A pick missing here is not an error: it is the 集 the
+// title does not carry that route on, and playback falls back.
+func mobileDPLineActive(chips []plugin.LineOption) int {
+	if prov := strings.TrimSpace(mobDP.prov); prov != "" {
+		for i, l := range chips {
+			if strings.EqualFold(strings.TrimSpace(l.ProviderID), prov) {
+				return i
+			}
+		}
+	}
+	// The plugin sorts the lines by preference and the first is the one it
+	// plays when nothing is asked for.
+	return 0
+}
+
 // mobileDPDetailPage is a title: its poster, what the plugin says about it, and
 // 选集.
 func (a *app) mobileDPDetailPage(c *ui.Context) {
@@ -674,6 +784,12 @@ func (a *app) mobileDPDetailPage(c *ui.Context) {
 			})
 			if desc := pluginFirstNonEmpty(detail.Description, card.Description); desc != "" {
 				ui.Text(c, desc).FontSize(mobS(13)).TextColor(pal.muted).MaxLines(8)
+			}
+			if len(mobDP.lines) > 0 {
+				a.mobileDPLinesCard(c)
+			} else if mobDP.linesErr != "" && !mobDP.loading {
+				ui.Text(c, "播放源没读到："+mobDP.linesErr).FontSize(mobS(12)).
+					TextColor(pal.faint).MaxLines(2)
 			}
 			switch {
 			case mobDP.loading:

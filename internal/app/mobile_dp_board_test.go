@@ -115,3 +115,33 @@ func mobileDPBoardWords(got, want []string) bool {
 	}
 	return true
 }
+
+// TestMobileDPLineChipsFoldAndMark pins what the detail page's 播放源 card shows:
+// the plugin can list one provider and label twice (两条金鹰资源), which is one
+// route to the viewer, and the chip to mark is the viewer's pick when this 集
+// carries it, otherwise the first line -- the plugin sorts them by preference.
+func TestMobileDPLineChipsFoldAndMark(t *testing.T) {
+	lines := []plugin.LineOption{
+		{ID: "a", ProviderID: "official-v", Label: "1080P-官方V"},
+		{ID: "b", ProviderID: "jinying", Label: "金鹰资源"},
+		{ID: "c", ProviderID: "jinying", Label: "金鹰资源"},
+		{ID: "d", ProviderID: "hongniu", Label: "红牛资源"},
+	}
+	chips := mobileDPLineChips(lines)
+	if len(chips) != 3 {
+		t.Fatalf("两条同名线路应折成一个：%v", chips)
+	}
+	mobDP.prov = ""
+	if got := mobileDPLineActive(chips); got != 0 {
+		t.Fatalf("没选过线路时应落在第一条，得到 %d", got)
+	}
+	mobDP.prov = "hongniu"
+	if got := mobileDPLineActive(chips); got != 2 {
+		t.Fatalf("选过红牛资源应标它，得到 %d", got)
+	}
+	mobDP.prov = "maotai" // 这一集没有这条线路
+	if got := mobileDPLineActive(chips); got != 0 {
+		t.Fatalf("这一集没有的线路应回落到第一条，得到 %d", got)
+	}
+	mobDP.prov = ""
+}
