@@ -11,6 +11,7 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
+	"douyin/internal/plugin"
 	"douyin/internal/tvbox"
 )
 
@@ -174,6 +175,25 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 	mode := mobSearch.mode
 	return func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
 		switch mode {
+		case modePlugin:
+			// 懂片帝 answers from its catalog call: the plugin's own search is
+			// a browse with a query, one page at a time.
+			p := a.ensureActivePlugin()
+			if p == nil || p.inst == nil {
+				return nil, "", false, errMobileDPNoPlugin
+			}
+			page := 1
+			if n, err := strconv.Atoi(cursor); err == nil && n > 0 {
+				page = n
+			}
+			res, err := p.inst.BrowseCatalog(ctx, plugin.BrowseQuery{
+				Query: q, Page: page, Limit: 24,
+			})
+			if err != nil {
+				return nil, "", false, err
+			}
+			return a.mobileDPItems(res.Cards), strconv.Itoa(page + 1), res.HasMore, nil
+
 		case modeXimalaya:
 			return a.mobileXmSearchInGlobal(ctx, q)
 
@@ -296,7 +316,7 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 // at once, which mobileTVSearchStart does.
 func mobileSearchable(mode appMode) bool {
 	switch mode {
-	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren, modeTVBox, modeFanqie, modeLive, modeXimalaya:
+	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren, modeTVBox, modeFanqie, modeLive, modeXimalaya, modePlugin:
 		return true
 	}
 	return false

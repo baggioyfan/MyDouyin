@@ -135,6 +135,16 @@ var mobileSources = []struct {
 		{"discover", iconGrid, "发现"},
 		{"mine", iconUser, "我的"},
 	}},
+	// 懂片帝 is the built-in plugin: the app's eleventh source, and the only one
+	// whose pages come from a plugin rather than a client of ours.
+	{modePlugin, "懂片帝", []mobileRoot{
+		{"home", iconCompass, "推荐"},
+		{"catalog", iconGrid, "影视库"},
+		{"short", iconDrama, "短剧"},
+		{"calendar", iconLater, "追剧周表"},
+		{"ai", iconSpark, "AI 找片"},
+		{"me", iconUser, "我的"},
+	}},
 }
 
 // The frame's fixed measures in DIPs: the source row, the bottom bar, and the
@@ -245,12 +255,22 @@ func mobileSetLandscape(on bool) {
 
 // mobileSourceIndex is where m sits in mobileSources, or 0 if it is not there.
 func mobileSourceIndex(m appMode) int {
+	if i := mobileSourceIndexOf(m); i >= 0 {
+		return i
+	}
+	return 0
+}
+
+// mobileSourceIndexOf is mobileSourceIndex without the fallback: -1 says the
+// phone has no page for that mode, which is what the source menu needs to know
+// before it draws a source.
+func mobileSourceIndexOf(m appMode) int {
 	for i, s := range mobileSources {
 		if s.mode == m {
 			return i
 		}
 	}
-	return 0
+	return -1
 }
 
 // mobileView is the phone's root. It never reads a layout meant for a
@@ -366,6 +386,12 @@ func (a *app) mobileView(c *ui.Context) {
 				a.mobileDetailPage(c, s)
 				return
 			}
+			// 懂片帝's title page stands over its roots the same way: back
+			// takes it down to the wall it came from.
+			if mobDP.open {
+				a.mobileDPDetailPage(c)
+				return
+			}
 			if p := mobPick; p != nil {
 				a.mobilePickView(c, p)
 				return
@@ -417,7 +443,7 @@ func (a *app) mobileCanPop() bool {
 	if a.mobileLoginOn() || mobPlay.open || mobSearch.open {
 		return true
 	}
-	return mobFQRead != nil || mobFQBook != nil || mob.detail != nil || mobPick != nil || mobHist != nil || mobUser != nil ||
+	return mobFQRead != nil || mobFQBook != nil || mob.detail != nil || mobDP.open || mobPick != nil || mobHist != nil || mobUser != nil ||
 		mob.srcOpen || mob.root != 0
 }
 
@@ -468,6 +494,8 @@ func (a *app) mobilePop(c *ui.Context) {
 		a.mobilePickClose()
 	case mobPick != nil:
 		a.mobilePickClose()
+	case mobDP.open:
+		a.mobileDPClose()
 	case mobHist != nil:
 		mobHist = nil
 	case mobUser != nil:
@@ -511,8 +539,11 @@ func (a *app) mobileTopBar(c *ui.Context) {
 	})
 }
 
-// mobileSourceMenu is the dropdown the chevron opens: the seven sources, the
-// one in use marked, each a tap from taking over the frame.
+// mobileSourceMenu is the dropdown the chevron opens. The sources come in the
+// six groups the desktop's brand menu uses -- 短视频 / 红果短剧 / 视频社区 /
+// 影视剧集 / 聚合直播 / 阅读听书 -- each a row with its sources laid out
+// sideways, which is how eleven of them fit a phone's width without a column to
+// scroll.
 //
 // The backdrop comes first so a tap anywhere else closes it, as a phone's menu
 // does, and the panel over it so its rows keep their own taps.
@@ -527,30 +558,49 @@ func (a *app) mobileSourceMenu(c *ui.Context) {
 			c.Invalidate()
 		})
 	ui.Column(c.Key("mob-src-menu")).Absolute().Top(mobS(mobSourceH+4)).Left(mobS(10)).
-		Width(mobS(186)).Padding(mobS(6), mobS(6)).Radius(mobS(14)).Gap(1).Clip().
+		Width(mob.w-mobS(20)).Padding(mobS(10), mobS(8)).Radius(mobS(14)).Gap(mobS(6)).Clip().
 		Background(ui.Hex("#1B1B1F")).Border(1, ui.RGBA(255, 255, 255, 0.08)).
 		Shadow(0, 18, 40, -10, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
-		for i, s := range mobileSources {
-			mode, idx := s.mode, i
-			on := idx == mob.src
-			ui.Row(c.Key("mob-src-row-"+strconv.Itoa(i))).Height(mobS(40)).Padding(0, mobS(11)).
-				Gap(mobS(8)).Radius(mobS(9)).AlignItems(ui.Center).
-				Background(onOff(on, ui.RGBA(255, 255, 255, 0.07), ui.Transparent)).
-				OnClick(func() {
-					mob.srcOpen = false
-					if idx != mob.src {
-						mob.src, mob.root = idx, 0
-						a.switchMode(mode)
-					}
-					c.Invalidate()
-				}).Children(func() {
-				ui.Text(c, s.label).FontSize(mobS(14)).
-					TextColor(onOff(on, white, mobRail)).
-					FontWeight(onOff(on, 600, 400))
-				ui.Box(c).Grow(1)
-				if on {
-					ui.Icon(c, iconCheck).Size(mobS(13), mobS(13)).TextColor(pal.accent)
+		for gid := modeGroupShort; gid < modeGroupCount; gid++ {
+			group := gid
+			var modes []appMode
+			for _, m := range a.groupModes(group) {
+				if mobileSourceIndexOf(m) >= 0 {
+					modes = append(modes, m)
 				}
+			}
+			if len(modes) == 0 {
+				continue
+			}
+			ui.Row(c.Key("mob-src-group-" + strconv.Itoa(int(group)))).Gap(mobS(6)).
+				AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Width(mobS(52)).Children(func() {
+					ui.Text(c, modeGroupDefs[group].name).FontSize(mobS(11)).
+						TextColor(mobDim).MaxLines(1)
+				})
+				ui.ScrollHorizontal(c.Key("mob-src-group-row-" + strconv.Itoa(int(group)))).
+					Grow(1).Height(mobS(38)).Gap(mobS(6)).Children(func() {
+					for _, m := range modes {
+						mode, idx := m, mobileSourceIndexOf(m)
+						on := idx == mob.src
+						ui.Row(c.Key("mob-src-pick-"+strconv.Itoa(idx))).Height(mobS(34)).
+							Padding(0, mobS(12)).Gap(mobS(5)).Radius(mobS(9)).
+							AlignItems(ui.Center).
+							Background(onOff(on, ui.RGBA(255, 255, 255, 0.12), ui.RGBA(255, 255, 255, 0.04))).
+							OnClick(func() {
+								mob.srcOpen = false
+								if idx != mob.src {
+									mob.src, mob.root = idx, 0
+									a.switchMode(mode)
+								}
+								c.Invalidate()
+							}).Children(func() {
+							ui.Text(c, mobileSources[idx].label).FontSize(mobS(13.5)).
+								TextColor(onOff(on, white, mobRail)).
+								FontWeight(onOff(on, 600, 400))
+						})
+					}
+				})
 			})
 		}
 	})
@@ -599,6 +649,8 @@ func (a *app) mobileBody(c *ui.Context) {
 			a.mobileLIVERoot(c, root.key)
 		case modeXimalaya:
 			a.mobileXmRoot(c, root.key)
+		case modePlugin:
+			a.mobileDPRoot(c, root.key)
 		default:
 			a.mobilePlaceholder(c, src.label+" · "+root.label, "待接 "+src.mode.String()+"/"+root.key)
 		}
