@@ -213,6 +213,15 @@ var mobPlay struct {
 	requal    func(ctx context.Context, quality string) (*mobilePlayable, error)
 	after     time.Duration // where to land once a switched stream is ready
 
+	// Where the picture was on the last frame, and how a platform player that
+	// broke is answered: the page opens the stream again where it stopped,
+	// once every mobPlayRecoverGap, and gives up after mobPlayRecoverTries --
+	// a source that breaks its own player on arrival asks for a failure page,
+	// not for a loop of retries.
+	lastAt       time.Duration
+	recoveredAt  time.Time
+	recoverTries int
+
 	noAuto    bool // 连播 turned off: an episode that ends stays where it is
 	advancing bool // the next episode is being opened, so it opens once
 
@@ -907,6 +916,13 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 	at, dur := time.Duration(0), time.Duration(0)
 	if surf != nil {
 		at, dur = surf.position()
+		// The second held for a recovery: a platform player that breaks stops
+		// reporting, and where it broke is the last frame that said so.
+		if at > 0 && at != mobPlay.lastAt {
+			mobPlay.mu.Lock()
+			mobPlay.lastAt = at
+			mobPlay.mu.Unlock()
+		}
 		// The player's clock, and the bar that follows it, are the only things
 		// that change while it plays. A device draws nothing on its own, so ask
 		// for the next frame: without it the page is built once, with at=0 and
@@ -1623,6 +1639,72 @@ func (a *app) mobilePlayFailed(c *ui.Context, msg string, altNext func()) {
 			})
 		})
 	})
+}
+
+// mobPlayRecoverGap is how long a broken platform player waits before the page
+// opens its stream again, and mobPlayRecoverTries how often it does that before
+// showing the failure instead: a source that breaks every player it hands a
+// playlist to is a failure to report, not a loop to keep.
+const (
+	mobPlayRecoverGap   = 20 * time.Second
+	mobPlayRecoverTries = 3
+)
+
+// mobilePlayBroke answers the platform's own error. A MediaPlayer whose view
+// was taken away, or whose resource the platform reclaimed, answers every call
+// with error (-38, 0) and never plays again -- the page then sat on that dead
+// instance with a still frame and a play key that did nothing. The stream is
+// opened again on the same episode, at the second it stopped, instead of
+// leaving the viewer to back out and find it again.
+func (a *app) mobilePlayBroke(gen int, why string) {
+	if why == "" {
+		return
+	}
+	// The report comes from the platform player's own state callback: the
+	// page's rebuild goes to the frame, so this never recurses into the
+	// player that just spoke.
+	a.post(func() { a.mobilePlayRecover(gen, why) })
+}
+
+func (a *app) mobilePlayRecover(gen int, why string) {
+	mobPlay.mu.Lock()
+	if mobPlay.gen != gen || !mobPlay.open || mobPlay.advancing {
+		mobPlay.mu.Unlock()
+		return
+	}
+	if time.Since(mobPlay.recoveredAt) < mobPlayRecoverGap {
+		mobPlay.mu.Unlock()
+		return
+	}
+	if mobPlay.recoverTries >= mobPlayRecoverTries {
+		mobPlay.err = "播放器报错：" + why
+		mobPlay.mu.Unlock()
+		log.Printf("mobPlay broken for good: %s", why)
+		a.redraw()
+		return
+	}
+	mobPlay.recoveredAt = time.Now()
+	mobPlay.recoverTries++
+	tries := mobPlay.recoverTries
+	at := mobPlay.lastAt
+	if at <= 0 {
+		at = mobPlay.hist.Progress
+	}
+	resolve, title, sub := mobPlay.resolve, mobPlay.title, mobPlay.sub
+	mobPlay.mu.Unlock()
+	if resolve == nil {
+		return
+	}
+	log.Printf("mobPlay recover %d/%d at %v: %s", tries, mobPlayRecoverTries, at, why)
+	a.mobilePlayResolve(resolve, title, sub, at)
+}
+
+// mobilePlayHealed clears the count once the player is playing again: three
+// breaks in a row is a failure, three over an evening is not.
+func (a *app) mobilePlayHealed() {
+	mobPlay.mu.Lock()
+	mobPlay.recoverTries = 0
+	mobPlay.mu.Unlock()
 }
 
 // mobilePlayRetry opens the same video again. A stream a source revoked under

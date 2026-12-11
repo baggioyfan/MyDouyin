@@ -40,9 +40,19 @@ func mobileMakeSurface(a *app, url string, opts media.StreamOptions, gen int) {
 	// 平台只在 play() 之后才收倍速（VideoPlayerPlugin.kt 的 if (v.ready)），
 	// 所以每次状态变化都补一次：连播的下一集、续播、开局就带着设置里的
 	// 1.5x 时，都要等它就绪才真正生效。
-	p.OnState(func(videoplayer.State) {
+	p.OnState(func(st videoplayer.State) {
 		surf.syncSeek()
 		surf.syncRate()
+		// The platform's own error is the one thing the page cannot do
+		// anything about by itself: a player that released under it (its
+		// view gone, its resource reclaimed) answers every call with error
+		// (-38, 0) and never plays again. Reopening the stream is the way
+		// back, and the count that caps it lives in the page.
+		if st.Error != "" {
+			a.mobilePlayBroke(gen, st.Error)
+		} else if st.Playing {
+			a.mobilePlayHealed()
+		}
 		a.redraw()
 	})
 	a.mobilePlayAdopt(gen, surf, nil)
