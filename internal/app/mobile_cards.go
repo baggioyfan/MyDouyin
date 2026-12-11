@@ -828,9 +828,29 @@ func mobCellLines(c *ui.Context, eps []mobEpRef, lo, hi, gap, measure float32) (
 // mobileEpGrid, since a page of episodes that hangs off one side reads as a
 // column of numbers rather than as the keypad both are.
 func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, tap func(int)) {
+	mobileEpGridIn(c, key, eps, cur, tap, mob.w-2*mobS(18), mobS(mobCellMaxW))
+}
+
+// mobilePageEpGridWide is the same keypad for a 集表 that names its episodes in
+// sentences instead of numbers -- 2026-11-08 第5期 下 氛围感聊天传声筒纯享. The
+// ceiling of a key (mobCellMaxW) is what keeps 第12集 上 from becoming a bar; a
+// title has no such short form, so its cell is as wide as the title itself and
+// only the line ends it. measure is the room the caller's own padding leaves.
+func mobilePageEpGridWide(c *ui.Context, key string, eps []mobEpRef, cur int, tap func(int), measure float32) {
+	mobileEpGridIn(c, key, eps, cur, tap, measure, 0)
+}
+
+// mobileEpGridIn lays a grid of episodes out in a box measure wide; a cap of 0
+// lets every cell take the room its own name asks for, up to the line.
+func mobileEpGridIn(c *ui.Context, key string, eps []mobEpRef, cur int, tap func(int), measure, cap float32) {
 	gap := mobS(8)
-	inner := mob.w - 2*mobS(18)
+	inner := measure
 	lo, hi := mobCellBounds(inner)
+	if cap > 0 {
+		hi = min(max(cap, lo), inner)
+	} else {
+		hi = inner
+	}
 	labels, widths, lines, block := mobCellLines(c, eps, lo, hi, gap, inner)
 	// The slack is padding, not a centred row: a row whose child carries its
 	// own width keeps that width and puts what is left on one side, which is
