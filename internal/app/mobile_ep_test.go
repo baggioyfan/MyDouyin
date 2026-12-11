@@ -429,3 +429,40 @@ func TestMobileDetailOfOneSeasonNeedsNoRanges(t *testing.T) {
 		}
 	}
 }
+
+// TestMobileEpGridWideGivesASentenceItsRoom pins the one grid a 懂片帝 title with
+// a single kind of episode gets: its cells carry the plugin's own title, whole.
+// The keypad's ceiling (mobCellMaxW) is right for 第12集 上 and wrong for
+// 20261010第1期上·捣蛋鱼医生纯享 -- capped, that name came out 20261010第1期…
+// on the tablet. Wide mode has no ceiling, so a cell is as wide as its name and
+// the line is the only thing that ends it.
+func TestMobileEpGridWideGivesASentenceItsRoom(t *testing.T) {
+	saved, savedPal := mob, pal
+	t.Cleanup(func() { mob, pal = saved, savedPal })
+	mob.w, mob.h = 675, 1080
+
+	long := "20261010第1期上·捣蛋鱼医生纯享"
+
+	var capped, wide, nameW float32
+	measure := mob.w - 2*mobS(18)
+	tt := ui.NewTester(func(c *ui.Context) {
+		lo, hi := mobCellBounds(measure)
+		nameW = mobCellWidth(c, long, 0, measure)
+		capped = mobCellWidth(c, long, lo, hi)
+		wide = mobCellWidth(c, long, lo, measure)
+	}, int(mob.w), int(mob.h))
+	tt.Frame()
+
+	if capped != mobS(mobCellMaxW) {
+		t.Fatalf("a keypad cell = %v, want the ceiling %v", capped, mobS(mobCellMaxW))
+	}
+	if wide <= capped {
+		t.Fatalf("wide cell = %v, capped cell = %v: the name still has no room", wide, capped)
+	}
+	if wide < nameW {
+		t.Fatalf("wide cell = %v, narrower than the name %v: it would be cut", wide, nameW)
+	}
+	if wide > measure {
+		t.Fatalf("wide cell = %v, wider than the line %v", wide, measure)
+	}
+}

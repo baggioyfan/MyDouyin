@@ -762,17 +762,20 @@ func (a *app) mobileDPDetailPage(c *ui.Context) {
 				// One card per kind, each with its own cells underneath: a
 				// variety show's 正片, its 纯享/加更, never one run of numbers
 				// that repeats. A title of a single kind keeps the page it
-				// always had: one heading, one grid.
+				// always had: one heading, one grid -- but its cells still
+				// size themselves to the plugin's own names, since those are
+				// sentences here too (20261010第1期上·捣蛋鱼医生纯享), not
+				// the 第12集 a keypad's cap was written for.
 				groups := mobDP.groups
 				if len(groups) == 1 {
 					ui.Text(c, "选集 · "+groups[0].note).FontSize(mobS(14)).
 						FontWeight(600).TextColor(pal.strong)
 					refs := mobileDPGroupRefs(groups[0], a.mobileDPPlay)
-					mobilePageEpGrid(c, "mob-dp-eps", refs, -1, func(i int) {
+					mobilePageEpGridWide(c, "mob-dp-eps", refs, -1, func(i int) {
 						if i >= 0 && i < len(refs) {
 							refs[i].play()
 						}
-					})
+					}, mob.w-2*mobS(18))
 				} else {
 					for _, g := range groups {
 						a.mobileDPGroupCard(c, g)
