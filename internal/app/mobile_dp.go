@@ -56,7 +56,8 @@ var mobDP struct {
 	loading bool
 	err     string
 	gen     int
-	day     int // 追剧周表: which day is shown
+	day     int    // 追剧周表: which day is shown
+	prov    string // the 播放源 the viewer picked for this title; the next 集 keeps it
 	scroll  ui.ScrollState
 }
 
@@ -351,6 +352,7 @@ func (a *app) mobileDPOpen(card plugin.CatalogCard) {
 	}
 	mobDP.card, mobDP.detail, mobDP.eps = card, plugin.WorkDetail{}, nil
 	mobDP.groups = nil
+	mobDP.prov = ""
 	mobDP.open, mobDP.loading, mobDP.err = true, true, ""
 	mobDP.gen++
 	gen := mobDP.gen
@@ -759,7 +761,11 @@ func (a *app) mobileDPPlayable(p *pluginApp, card plugin.CatalogCard, idx int) m
 		title := pluginFirstNonEmpty(card.Title, "懂片帝")
 		sub := mobileDPEpSub(ep)
 		refs, pos := a.mobileDPRefs(idx)
-		return a.mobileDPStream(ctx, p, card, ep.Token, "", title, sub, refs, pos, idx)
+		// 线路 is not a property of the title's 集表 -- the plugin hands each 集
+		// its own set of 播放源 (32 on the first, 10 on 第4期 下) -- but the one
+		// the viewer picked should still carry over: the plugin prefers it and
+		// falls back on its own when this 集 has no such line.
+		return a.mobileDPStream(ctx, p, card, ep.Token, mobDP.prov, title, sub, refs, pos, idx)
 	}
 }
 
@@ -837,6 +843,7 @@ func (a *app) mobileDPPlayToken(p *pluginApp, card plugin.CatalogCard, token, ti
 	if p == nil || p.inst == nil {
 		return
 	}
+	mobDP.prov = providerID
 	a.mobilePlayStart(func(ctx context.Context) (*mobilePlayable, error) {
 		refs, pos := a.mobileDPRefs(idx)
 		return a.mobileDPStream(ctx, p, card, token, providerID, title, sub, refs, pos, idx)
