@@ -2209,13 +2209,12 @@ func (a *app) rrSubtitleMenu(c *ui.Context, rp *rrPlayer) {
 			rp.qualityOpen, rp.speedOpen, rp.volumeOpen, rp.dmSettingsOpen = false, false, false, false
 		}
 	}
-	key := rp.aiSubKey()
 	barMenu(c, "rr-subtitle-menu", btn, &rp.subtitleOpen, 184, func() {
 		if choice(c, "关闭字幕", !a.aiSub.on).Clicked() {
 			rp.subtitleOpen = false
-			a.setAISubEnabled(false, key)
+			a.setAISubEnabled(false)
 		}
-		a.aiSubMenuItems(c, "rr-sub", key, func() { rp.subtitleOpen = false }, nil)
+		a.aiSubMenuItems(c, "rr-sub", func() { rp.subtitleOpen = false }, nil)
 		a.subtitleSizeRow(c, "rr-sub-size")
 	})
 }

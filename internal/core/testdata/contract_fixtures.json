@@ -570,6 +570,7 @@
     "proxyUrl": "",
     "tvboxUseProxy": false,
     "skipLive": false,
+    "hideDouyinPicks": true,
     "autoNext": true,
     "danmaku": true,
     "danmakuDensity": 1,

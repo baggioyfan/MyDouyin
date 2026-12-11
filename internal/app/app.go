@@ -498,6 +498,7 @@ type app struct {
 	volumeHeld     bool         // the volume slider pressed: it stays open while the drag strays
 	pip            *mygo.Window // 小窗, which shows the current video over other windows
 	pipOn          bool
+	pipUnpinned    bool      // false keeps 小窗 pinned over other windows by default (#531)
 	pipRatio       float64   // the width/height 小窗 was last shaped to (fitPip), 0 for none yet
 	pipShape       string    // 小窗方向, a pipShapes value: "" follows the picture (#371)
 	pipNavAt       time.Time // 小窗's last wheel or ↑/↓ step (pipStep)
@@ -533,13 +534,16 @@ type app struct {
 	// 老板键 (#48): bossHidden while it hid the window, bossResume plays
 	// on what it paused; bossAcc is the key it took system wide, bossErr
 	// why it could not.
-	bossHidden       bool
-	bossResume       func()
-	bossAcc, bossErr string
-	dmText           string // the bullet comment being written
-	dmBox            ui.Handle
-	later            map[string]bool // the videos in 稍后再看, by ID, as far as known
-	laterBusy        map[string]bool // those with a change on its way
+	bossHidden                         bool
+	bossResume                         func()
+	bossAcc, bossErr                   string
+	globalPlayAcc, globalPlayErr       string
+	globalPausedSide, globalPausedBoth bool
+	globalKeys                         globalShortcutHost // nil uses mygo.GlobalShortcut when a.win != nil
+	dmText                             string             // the bullet comment being written
+	dmBox                              ui.Handle
+	later                              map[string]bool // the videos in 稍后再看, by ID, as far as known
+	laterBusy                          map[string]bool // those with a change on its way
 	// sendDanmaku and setLater write to Douyin; a test puts its own.
 	sendDanmaku func(id string, at time.Duration, text string) error
 	setLater    func(id string, on bool) error
@@ -1792,7 +1796,7 @@ func (a *app) setPip(on bool) {
 		BackgroundColor: "#000000",
 		Content:         ui.View(a.pipView),
 	})
-	a.pip.SetAlwaysOnTop(true)
+	a.pip.SetAlwaysOnTop(!a.pipUnpinned)
 	a.pip.SetOpacity(1 - a.seeThrough)
 	w := a.pip
 	w.OnClosed(func() {
@@ -1909,8 +1913,11 @@ func (a *app) syncAlwaysOnTop() {
 			a.win.SetOpacity(a.mainWindowOpacity())
 		}
 	}
-	if a.pip != nil && !a.stealth.hides(a.pip) {
-		a.pip.SetOpacity(1 - a.seeThrough)
+	if a.pip != nil {
+		a.pip.SetAlwaysOnTop(!a.pipUnpinned)
+		if !a.stealth.hides(a.pip) {
+			a.pip.SetOpacity(1 - a.seeThrough)
+		}
 	}
 }
 
@@ -1947,6 +1954,20 @@ func (a *app) toggleAlwaysOnTop() {
 	a.alwaysOnTop = !a.alwaysOnTop
 	a.syncAlwaysOnTop()
 	a.toast = onOff(a.alwaysOnTop, "已置顶窗口，"+seeThroughKeyName+" 调透明度", "已取消置顶")
+}
+
+func (a *app) pipPinned() bool {
+	return !a.pipUnpinned
+}
+
+// togglePipAlwaysOnTop pins 小窗 over other windows, or lets other windows
+// cover it (#531).
+func (a *app) togglePipAlwaysOnTop() {
+	a.pipUnpinned = !a.pipUnpinned
+	if a.pip != nil {
+		a.pip.SetAlwaysOnTop(!a.pipUnpinned)
+	}
+	a.redraw()
 }
 
 // minSpeed and maxSpeed bound the speed; the menus' speeds are presets in it.
@@ -5143,6 +5164,7 @@ func Run() error {
 		stopReleases := a.hgWatchReleases()
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 			a.quitting = true
+			a.unregisterGlobalKeys()
 			a.destroyTray()
 		})
 		a.quit = mygo.App.Quit

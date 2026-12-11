@@ -35,6 +35,8 @@ import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
+import dev.margbug.mydouyin.tv.core.hongguoReservationOnline
+import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.remote.OpenAction
 import dev.margbug.mydouyin.tv.remote.RemoteState
@@ -257,7 +259,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
             .distinct()
             .joinToString(" · ")
         val actions = buildList {
-            if (!card.isUserCard) {
+            if (!card.isUserCard && !card.reservationOnly()) {
                 add(
                     ContextMenuAction(
                         id = "play",
@@ -270,7 +272,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
                     },
                 )
             }
-            if (cardSupportsDetailMenu(card)) {
+            if (cardSupportsDetailMenu(card) && !card.reservationOnly()) {
                 add(
                     ContextMenuAction(id = "detail", label = "查看详情") {
                         vm.dismissContextMenuForAction()
@@ -291,7 +293,22 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState): ContextM
                     },
                 )
             }
-            if (focusedCard.fromPage == Page.HISTORY && returnTo == RemoteState.BrowseContent) {
+            if (card.isHongguoReservation && returnTo == RemoteState.BrowseContent) {
+                add(
+                    ContextMenuAction(
+                        id = "delete_hongguo_reservation",
+                        label = if (card.hongguoReservationOnline) "从「已上线」移除" else "取消预约",
+                        destructive = true,
+                    ) {
+                        vm.closeModal()
+                        vm.deleteHongguoReservation(card)
+                    },
+                )
+            }
+            val inHongguoRecent = card.source == Mode.HONGGUO &&
+                focusedCard.feedKey == vm.feedKey(Mode.HONGGUO, "track") &&
+                vm.feeds[focusedCard.feedKey]?.filter?.get("track") == "recent"
+            if ((focusedCard.fromPage == Page.HISTORY || inHongguoRecent) && returnTo == RemoteState.BrowseContent) {
                 add(
                     ContextMenuAction(
                         id = "remove_history",

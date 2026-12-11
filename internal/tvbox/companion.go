@@ -793,7 +793,7 @@ func (c *Client) companionPost(ctx context.Context, target string, body []byte) 
 		return nil, fmt.Errorf("tvbox: T3 引擎响应超过 %d 字节", maxAPIBytes)
 	}
 	if resp.StatusCode >= 400 && !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
-		return nil, &statusError{Code: resp.StatusCode, Host: responseHost(resp, req)}
+		return nil, newStatusError(resp, req)
 	}
 	return data, nil
 }
@@ -1087,7 +1087,7 @@ func (c *Client) downloadTo(ctx context.Context, src string, w io.Writer, onProg
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("tvbox: 下载 T3 引擎失败：%w", &statusError{Code: resp.StatusCode, Host: responseHost(resp, req)})
+		return fmt.Errorf("tvbox: 下载 T3 引擎失败：%w", newStatusError(resp, req))
 	}
 	total := resp.ContentLength
 	if total > maxCompanionZipBytes {
@@ -1597,7 +1597,7 @@ func (c *Client) CompanionUIEvents(ctx context.Context, after int64, waitMs int)
 		return nil, err
 	}
 	if resp.StatusCode >= 400 {
-		return nil, &statusError{Code: resp.StatusCode, Host: responseHost(resp, req)}
+		return nil, newStatusError(resp, req)
 	}
 	var out CompanionUIEventsResp
 	if err := json.Unmarshal(data, &out); err != nil {

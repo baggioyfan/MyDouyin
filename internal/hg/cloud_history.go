@@ -5,9 +5,9 @@ import (
 	"slices"
 )
 
-// ReadCloudHistory pages through the account's history of series, then of
-// single videos; the newest row of a series wins. Single videos are extra:
-// when they fail to load, the series still count.
+// ReadCloudHistory pages through the account's history of series, long-form
+// albums, and single videos; the newest row of a series wins. Albums and
+// single videos are extra: when they fail to load, the series still count.
 func ReadCloudHistory(ctx context.Context, api interface {
 	CloudHistory(ctx context.Context, bookType, offset, limit int) (CloudHistoryPage, error)
 }) ([]CloudProgress, error) {
@@ -17,7 +17,7 @@ func ReadCloudHistory(ctx context.Context, api interface {
 	)
 	var out []CloudProgress
 	at := map[string]int{}
-	for _, bookType := range []int{BookTypeSeries, BookTypeSingle} {
+	for _, bookType := range []int{BookTypeSeries, BookTypeAlbum, BookTypeSingle} {
 		read := 0
 		for offset := 0; read < historyCap; {
 			page, err := api.CloudHistory(ctx, bookType, offset, pageSize)

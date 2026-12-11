@@ -171,7 +171,7 @@ class PlaybackController(
         val keepAudioService = audioServiceRunning &&
             session?.source == Mode.XIMALAYA &&
             (targetCard == null || targetCard.source == Mode.XIMALAYA)
-        if (!switching && !endedFired) reportProgress()
+        if (!switching && !endedFired) reportProgress(flush = true)
         progressJob?.cancel()
         firstFrameJob?.cancel()
         firstFrameJob = null
@@ -214,7 +214,7 @@ class PlaybackController(
             prepareSwitch()
             return
         }
-        if (!switching && !endedFired) reportProgress()
+        if (!switching && !endedFired) reportProgress(flush = true)
         progressJob?.cancel()
         firstFrameJob?.cancel()
         firstFrameJob = null
@@ -244,7 +244,7 @@ class PlaybackController(
 
     /** Starts [session]. [startAtSec] overrides the session's resume point (handoff, route/quality switch). */
     fun open(session: PlaySession, request: PlayRequest, startAtSec: Int? = null, origin: MediaCard? = null) {
-        if (!switching && !endedFired) reportProgress()
+        if (!switching && !endedFired) reportProgress(flush = true)
         applyOpenedState(session, request, startAtSec, origin)
         val p = player ?: build()
         prepare(p, session)
@@ -300,7 +300,7 @@ class PlaybackController(
     }
 
     fun close() {
-        if (!switching) reportProgress()
+        if (!switching) reportProgress(flush = true)
         progressJob?.cancel()
         firstFrameJob?.cancel()
         firstFrameJob = null
@@ -397,7 +397,7 @@ class PlaybackController(
             if (p != null) {
                 resumeAtMs = p.currentPosition
                 resumePlaying = p.playWhenReady
-                if (!switching) reportProgress()
+                if (!switching) reportProgress(flush = true)
             }
             syncAudioService()
             return
@@ -407,7 +407,7 @@ class PlaybackController(
         if (p != null) {
             resumeAtMs = p.currentPosition
             resumePlaying = p.playWhenReady
-            if (!switching) reportProgress()
+            if (!switching) reportProgress(flush = true)
             p.release()
             player = null
             renderedFirstFrame = false
@@ -479,14 +479,20 @@ class PlaybackController(
         val next = !p.playWhenReady
         if (next) pausedForSleep = false
         p.playWhenReady = next
-        if (!next) isPlaying = false
+        if (!next) {
+            isPlaying = false
+            if (!switching && !endedFired) reportProgress(flush = true)
+        }
         syncAudioService()
     }
 
     fun playWhenReady(playing: Boolean) {
         if (playing) pausedForSleep = false
         player?.playWhenReady = playing
-        if (!playing) isPlaying = false
+        if (!playing) {
+            isPlaying = false
+            if (!switching && !endedFired) reportProgress(flush = true)
+        }
         syncAudioService()
     }
 
@@ -500,6 +506,7 @@ class PlaybackController(
             it.playWhenReady = false
         }
         isPlaying = false
+        if (!switching && !endedFired) reportProgress(flush = true)
         stopAudioService()
     }
 
@@ -521,7 +528,7 @@ class PlaybackController(
         buffering = false
         if (p != null) {
             resumeAtMs = p.currentPosition
-            if (!switching) reportProgress()
+            if (!switching) reportProgress(flush = true)
             p.playWhenReady = false
             if (suspendedInBackground) {
                 p.release()
@@ -774,12 +781,12 @@ class PlaybackController(
     private fun fireEnded() {
         if (endedFired) return
         endedFired = true
-        reportProgress(finished = true)
+        reportProgress(finished = true, flush = true)
         onEnded()
         syncAudioService()
     }
 
-    private fun reportProgress(finished: Boolean = false) {
+    private fun reportProgress(finished: Boolean = false, flush: Boolean = false) {
         val s = session ?: return
         val r = request ?: return
         if (s.isLive) return
@@ -808,6 +815,7 @@ class PlaybackController(
             positionSec = pos,
             durationSec = dur,
             finished = finished,
+            flush = flush,
             card = card,
         )
         scope.launch {

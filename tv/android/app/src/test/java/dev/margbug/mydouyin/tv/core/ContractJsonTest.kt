@@ -287,6 +287,7 @@ class ContractJsonTest {
         assertEquals(VideoScaleMode.FIT_CENTER, s.shortVideoScale)
         assertEquals(Mode.TVBOX, s.defaultMode)
         assertFalse(s.tvboxUseProxy)
+        assertTrue(s.hideDouyinPicks)
         assertEquals("1080P", s.preferredQuality)
         assertEquals(listOf(Mode.TIKTOK), s.hiddenModes)
         assertTrue(s.newModesDisabled)
@@ -312,6 +313,7 @@ class ContractJsonTest {
         assertEquals(Mode.BILI, legacy.defaultMode)
         assertEquals(VideoScaleMode.FIT_CENTER, legacy.shortVideoScale)
         assertFalse(legacy.tvboxUseProxy)
+        assertFalse(legacy.hideDouyinPicks)
         assertTrue(legacy.hiddenModes.isEmpty())
         assertFalse(legacy.newModesDisabled)
         assertTrue(legacy.knownModes.isEmpty())
@@ -326,10 +328,19 @@ class ContractJsonTest {
     /** The core decodes `card.watchedAt` as Go `*time.Time`: an empty string would fail the whole report. */
     @Test
     fun progressReportNeverSendsAnEmptyTime() {
-        val report = ProgressReport(sessionId = "s", source = Mode.BILI, id = "BV1", positionSec = 10, durationSec = 60, card = MediaCard(source = Mode.BILI, id = "BV1", title = "t"))
+        val report = ProgressReport(sessionId = "s", source = Mode.BILI, id = "BV1", positionSec = 10, durationSec = 60, flush = true, card = MediaCard(source = Mode.BILI, id = "BV1", title = "t"))
         val json = CoreJson.parseToJsonElement(CoreJson.encodeToString(ProgressReport.serializer(), report)) as JsonObject
         assertFalse((json["card"] as JsonObject).containsKey("watchedAt"))
         assertEquals("t", (json["card"] as JsonObject)["title"]!!.jsonPrimitive.content)
+        assertEquals("true", json["flush"]!!.jsonPrimitive.content)
+
+        val resCard = CoreJson.decodeFromString(
+            MediaCard.serializer(),
+            """{"source":"hongguo","id":"7300010","extra":{"isReservation":true,"reservationOnline":true,"subscribeItemId":"990010"}}""",
+        )
+        assertTrue(resCard.isHongguoReservation)
+        assertTrue(resCard.hongguoReservationOnline)
+        assertEquals("990010", resCard.hongguoSubscribeItemId)
     }
 
     @Test

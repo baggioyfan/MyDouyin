@@ -758,16 +758,20 @@ func (a *app) topLeftMax(c *ui.Context) float32 {
 	if r <= 0 {
 		r = w - 330
 	}
-	minSearch := min(float32(searchMinW), max(120, r-brandBarLeft()-210))
+	minSearch := min(float32(searchMinW), max(180, r-brandBarLeft()-210))
 	return max(80, r-2*topGap-minSearch-brandBarLeft())
 }
 
 // measured keeps v, a size laid out last frame that the next one lays out
 // by, and has that frame come once it changed.
 func measured(c *ui.Context, at *float32, v float32) {
-	if *at != v {
+	measuredServices(c.Services(), at, v)
+}
+
+func measuredServices(sv ui.Services, at *float32, v float32) {
+	if math.Abs(float64(*at-v)) > 0.05 {
 		*at = v
-		c.Invalidate()
+		sv.Invalidate()
 	}
 }
 
@@ -778,6 +782,12 @@ func (a *app) topLeft(c *ui.Context, key string, children func()) {
 	if b := g.Bounds(); b.W > 0 {
 		measured(c, &a.topLeftEnd, b.X+b.W)
 	}
+	sv := c.Services()
+	g.Draw(func(_ *ui.Painter, r ui.Rect) {
+		if r.W > 0 {
+			measuredServices(sv, &a.topLeftEnd, r.X+r.W)
+		}
+	})
 	g.Children(children)
 }
 
@@ -2707,6 +2717,11 @@ func (a *app) pipView(c *ui.Context) {
 		})
 	}
 	a.playerKeys(c, false, true)
+	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
+		if !c.ShortcutRepeated() {
+			a.togglePipAlwaysOnTop()
+		}
+	})
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() { a.pickSeeThrough(a.seeThrough - 0.1); a.redraw() })
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() { a.pickSeeThrough(a.seeThrough + 0.1); a.redraw() })
 	t := *ui.DarkTheme()
@@ -2905,6 +2920,11 @@ func (a *app) pipView(c *ui.Context) {
 				}
 				ui.Text(c, tl(title)).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 				a.pipShapeButton(c)
+				pipPinLabel := onOff(a.pipPinned(), "取消置顶", "窗口置顶")
+				if iconButton(c.Key("pip-pin"), onOff(a.pipPinned(), iconPinFilled, iconPin), 16, onOff(a.pipPinned(), vid.accent, white), pipPinLabel).
+					Tooltip(tl(pipPinLabel)).Clicked() {
+					a.togglePipAlwaysOnTop()
+				}
 				if iconButton(c.Key("pip-stealth"), iconEyeOff, 16, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
 					a.toggleStealth()
 					a.redraw()

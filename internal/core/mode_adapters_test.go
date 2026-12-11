@@ -381,9 +381,13 @@ func (*fakeHGTrackAccount) CloudHistory(_ context.Context, bookType, offset, _ i
 
 func (*fakeHGTrackAccount) CloudReservations(_ context.Context, online bool) ([]hg.CloudReservation, error) {
 	if online {
-		return []hg.CloudReservation{{Series: hg.Series{ID: "s4", Title: "已上线的短剧"}, Playable: true, Online: true}}, nil
+		return []hg.CloudReservation{{ItemID: "s4", Series: hg.Series{ID: "s4", Title: "已上线的短剧"}, Playable: true, Online: true}}, nil
 	}
-	return []hg.CloudReservation{{Series: hg.Series{ID: "reservation:5", Title: "未上线的短剧"}, PublishText: "12月8日上线"}}, nil
+	return []hg.CloudReservation{{ItemID: "5", Series: hg.Series{ID: "reservation:5", Title: "未上线的短剧"}, PublishText: "12月8日上线"}}, nil
+}
+
+func (*fakeHGTrackAccount) DeleteCloudReservations(_ context.Context, _ []string, _ bool) ([]hg.CloudReservation, error) {
+	return nil, nil
 }
 
 func TestHongguoTrackShowsSignedInTabsAndAccountItems(t *testing.T) {

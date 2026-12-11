@@ -110,6 +110,7 @@ const (
 	actFQComments
 	actFQParaBubbles
 	actStealth
+	actGlobalPlay
 	actCount
 	actNone keyActionID = -1
 )
@@ -254,8 +255,9 @@ var keyActions = [actCount]keyAction{
 	actSplit:     {"split", scopeWindow, "分屏：打开；主栏在播长视频时固定到分屏，否则退出分屏", key1(ui.KeyT), nil},
 
 	// None by default: a key taken system wide is taken from every app.
-	actBoss:    {"boss", scopeGlobal, "老板键", nil, nil},
-	actStealth: {"stealth", scopeGlobal, "隐身模式", nil, nil}, // #370
+	actBoss:       {"boss", scopeGlobal, "老板键", nil, nil},
+	actStealth:    {"stealth", scopeGlobal, "隐身模式", nil, nil},         // #370
+	actGlobalPlay: {"globalPlay", scopeGlobal, "全局播放 / 暂停", nil, nil}, // #531
 }
 
 // fixedKey is a key 快捷键 lists that cannot be bound elsewhere: one view
@@ -317,7 +319,7 @@ var keyGroups = []struct {
 		{pinKeyName, "窗口置顶"},
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 		{zoomKeyName, "放大 / 缩小 / 还原界面"},
-	}, []keyActionID{actCycleMode, actSplit, actBoss, actStealth}},
+	}, []keyActionID{actCycleMode, actSplit, actBoss, actStealth, actGlobalPlay}},
 	{"抖音 / TikTok", nil, []keyActionID{actLike, actComments, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actNotInterested, actRecommend}},
 	{"本地视频", nil, []keyActionID{actLocalCategory, actLocalTrash}},
 	{"红果短剧", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actHGDownload}},
@@ -645,8 +647,11 @@ func (a *app) recordKey(ev ui.InputEvent) {
 	}
 	if keyActions[r.id].scope == scopeGlobal && !globalKeyOK(k) {
 		r.note = "老板键在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
-		if r.id == actStealth {
+		switch r.id {
+		case actStealth:
 			r.note = "隐身模式在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
+		case actGlobalPlay:
+			r.note = "全局播放 / 暂停在别的程序里也生效，要带 " + modNames[0].label + "、" + modNames[1].label + " 或 " + modNames[3].label + "，或者用 F1～F12"
 		}
 		return
 	}

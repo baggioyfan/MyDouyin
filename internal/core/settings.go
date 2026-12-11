@@ -32,6 +32,7 @@ type Settings struct {
 	ProxyURL          string   `json:"proxyUrl"`
 	TVBoxUseProxy     bool     `json:"tvboxUseProxy"`
 	SkipLive          bool     `json:"skipLive"`
+	HideDouyinPicks   bool     `json:"hideDouyinPicks,omitempty"`
 	AutoNext          bool     `json:"autoNext"`
 	Danmaku           bool     `json:"danmaku"`
 	DanmakuDensity    float64  `json:"danmakuDensity"` // 0..1 share of comments shown

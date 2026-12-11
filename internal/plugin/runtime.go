@@ -1,8 +1,8 @@
 package plugin
 
 import (
-	"context"
 	"cmp"
+	"context"
 	"crypto/hmac"
 	"crypto/md5"
 	"crypto/rand"
@@ -70,6 +70,8 @@ type scriptInstance struct {
 
 	kvMu sync.RWMutex
 	kv   map[string]string
+
+	legacyHostConfig bool
 
 	poolMu sync.Mutex
 	idle   []*runtimeWorker
@@ -261,11 +263,15 @@ func (s *scriptInstance) hostGlobals() map[string]any {
 	return map[string]any{
 		"config": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
 			baseURL, proxyURL, _, direct := s.net.snapshotConfig()
-			return r.FromGo(map[string]any{
+			cfg := map[string]any{
 				"baseUrl":  baseURL,
 				"proxyUrl": proxyURL,
 				"direct":   direct,
-			})
+			}
+			if !s.legacyHostConfig {
+				cfg["hevcAudioProbe"] = true
+			}
+			return r.FromGo(cfg)
 		}),
 		"hmacSHA256Hex": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			secret, err := jsArgToString(r, args, 0)

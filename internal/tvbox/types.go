@@ -30,6 +30,10 @@ var (
 	// ErrNeedInteraction is a type-3 spider waiting in vain for the user to
 	// scan a netdisk QR code or verify a page in the engine's dialog.
 	ErrNeedInteraction = errors.New("tvbox: spider needs the user to scan or verify first")
+	// ErrFirewallBlocked is a site's firewall (Cloudflare) refusing the
+	// address the requests leave from: every request from there fails
+	// alike, whatever it asks.
+	ErrFirewallBlocked = errors.New("tvbox: 对方网站的防火墙拦截了当前网络出口")
 )
 
 // SiteType identifies the TVBox site protocol type.
@@ -69,8 +73,9 @@ type ProxyMode int32
 
 const (
 	// ProxyAuto is the default desktop behavior: use ProxyURL if set,
-	// otherwise keep API hosts direct (except overseas-only TMDB) and let
-	// media fallback use OS/environment proxies.
+	// otherwise keep API hosts direct (except overseas-only TMDB, every.film,
+	// Movy 4K, and online subtitle hosts) and let media fallback use
+	// OS/environment proxies.
 	ProxyAuto ProxyMode = iota
 	// ProxyDirect forces all requests to connect directly, bypassing ProxyURL,
 	// runtime/OS system proxies, and HTTP(S)_PROXY environment variables.
@@ -525,10 +530,11 @@ type CineService interface {
 	PlayRemote(ctx context.Context, lib RemoteLibrary, filePath string) (*RemotePlayResult, error)
 }
 
-// ExtraCineService extends CineService with every.film ID lookup, Movy 4K
-// overseas streaming, online subtitle search, and TMDB credential testing.
+// ExtraCineService extends CineService with every.film / TMDB ID lookup, Movy
+// 4K overseas streaming, online subtitle search, and TMDB credential testing.
 type ExtraCineService interface {
 	LookupEveryfilm(ctx context.Context, title, year string, isTV bool) (*EveryfilmMeta, error)
+	LookupTMDB(ctx context.Context, key, title, year string, isTV bool) (*EveryfilmMeta, error)
 	FetchMovy4K(ctx context.Context, tmdbID int, imdbID, title, year string, isTV bool, provider string, season, episode int) (*MovyResult, error)
 	SearchOnlineSubtitles(ctx context.Context, q OnlineSubQuery) ([]SubtitleTrack, error)
 	TestTMDBKey(ctx context.Context, key string) (string, error)

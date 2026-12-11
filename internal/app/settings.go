@@ -521,7 +521,7 @@ func (a *app) loadSettings(file string) {
 	} else {
 		a.aiSub.cfg = aisub.Config{}
 	}
-	a.aiSub.autoEnable = s.AISubAuto
+	a.setAISubAuto(s.AISubAuto)
 	a.biliGridDensity = normalizeBiliGridDensity(s.BiliGridDensity)
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
 	a.sponsor.on, a.sponsor.server, a.sponsor.policy = s.BiliSponsor, s.BiliSponsorServer, loadSponsorPolicy(s.BiliSponsorPolicy)
@@ -2340,6 +2340,9 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 			if id == actStealth {
 				desc = onOff(a.stealth.keyErr != "", a.stealth.keyErr, stealthKeyNote)
 			}
+			if id == actGlobalPlay {
+				desc = onOff(a.globalPlayErr != "", a.globalPlayErr, globalPlayKeyNote)
+			}
 			if matches(g.title, act.what, desc, a.bound(id).name) {
 				acts = append(acts, id)
 			}
@@ -2362,6 +2365,9 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 					}
 					if id == actStealth {
 						desc = onOff(a.stealth.keyErr != "", a.stealth.keyErr, stealthKeyNote)
+					}
+					if id == actGlobalPlay {
+						desc = onOff(a.globalPlayErr != "", a.globalPlayErr, globalPlayKeyNote)
 					}
 					s.row(act.what, desc, func() {
 						b := ui.ButtonBase(c.Key("key-" + act.id)).FocusRing(false).Label(tl("修改" + act.what + "的快捷键"))

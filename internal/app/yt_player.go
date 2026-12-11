@@ -1525,7 +1525,7 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		if alpha > 0.05 {
 			bottomOffset = 74
 		}
-		hasNative := !a.subtitlesOff && yp.activeSubIdx >= 0 && len(yp.subCues) > 0
+		hasNative := !a.subtitlesOff && yp.activeSubIdx >= 0 && (yp.subLoading || len(yp.subCues) > 0)
 		if !a.syncAndDrawAISubtitle(c, "yt", yp.aiSubSource(), at, yp.paused, hasNative, bottomOffset, bounds.H) {
 			if !a.clear && hasNative {
 				if cue, ok := ytActiveCue(yp.subCues, at); ok {
@@ -1899,7 +1899,7 @@ func (a *app) ytStagePopovers(c *ui.Context, yp *ytPlayer) bool {
 				ui.Text(c, tl("关闭字幕")).FontSize(12.5).TextColor(onOff(offOn, pal.accent, white))
 			})
 			if offBtn.Clicked() {
-				a.setAISubEnabled(false, key)
+				a.setAISubEnabled(false)
 				a.ytSelectSubtitle(yp, -1)
 			}
 
@@ -1932,12 +1932,12 @@ func (a *app) ytStagePopovers(c *ui.Context, yp *ytPlayer) bool {
 						ui.Text(c, tl(lbl)).FontSize(12).TextColor(onOff(on, pal.accent, white)).SingleLine()
 					})
 					if btn.Clicked() {
-						a.setAISubEnabled(false, key)
+						a.preferNativeSubtitles(key)
 						a.ytSelectSubtitle(yp, i)
 					}
 				}
 			}
-			a.aiSubMenuItems(c, "yt-sub", key, func() { yp.subtitleOpen = false }, func() { a.ytSelectSubtitle(yp, -1) })
+			a.aiSubMenuItems(c, "yt-sub", func() { yp.subtitleOpen = false }, func() { a.ytSelectSubtitle(yp, -1) })
 			a.subtitleSizeRow(c, "ytsub-size")
 		})
 	}

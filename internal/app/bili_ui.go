@@ -139,9 +139,8 @@ func (a *app) biliView(c *ui.Context) {
 	b := a.ensureBili()
 	a.biliEnsureActiveLoaded()
 
-	winW, winH := a.roomSize(c)
-	root := ui.Box(c.Key("bili-root")).Fill()
-	root.Children(func() {
+	_, winH := a.roomSize(c)
+	ui.Box(c.Key("bili-root")).Fill().Children(func() {
 		a.mainVideo.background(c, pal.bg)
 		if a.theater && (a.biliPlaying() || a.biliLivePlaying()) {
 			ui.Row(c.Key("bili-theater-row")).Fill().AlignItems(ui.Stretch).Children(func() {
@@ -155,109 +154,51 @@ func (a *app) biliView(c *ui.Context) {
 			return
 		}
 		hideDock := !a.theater && a.biliPlaying() && a.biliImmersiveWatch() && !a.commentsBelow
-		renderMainBody := func() {
-			if top := b.top(); top != nil {
-				switch top.kind {
-				case biliPageSearch:
-					a.biliSearchView(c, b, top)
-				case biliPagePlayer:
-					a.biliPlayerView(c, b, top)
-				case biliPageSpace:
-					a.biliSpaceView(c, b, top)
-				case biliPageLive:
-					a.biliLivePlayerView(c, b, top)
+		a.topRight(c)
+		ui.Column(c.Key("bili-shell")).Fill().Children(func() {
+			a.biliTopBar(c, b)
+			bodyPad := a.pageLeft()
+			if hideDock {
+				bodyPad = 0
+			}
+			ui.Column(c.Key("bili-main-body")).Grow(1).MinHeight(0).PaddingStart(bodyPad).Children(func() {
+				if top := b.top(); top != nil {
+					switch top.kind {
+					case biliPageSearch:
+						a.biliSearchView(c, b, top)
+					case biliPagePlayer:
+						a.biliPlayerView(c, b, top)
+					case biliPageSpace:
+						a.biliSpaceView(c, b, top)
+					case biliPageLive:
+						a.biliLivePlayerView(c, b, top)
+					}
+					return
 				}
-				return
-			}
-			switch b.root {
-			case biliRootDynamic:
-				a.biliDynamicView(c, b)
-			case biliRootPopular:
-				a.biliPopularView(c, b)
-			case biliRootRank:
-				a.biliRankView(c, b)
-			case biliRootPGC:
-				a.biliPGCView(c, b)
-			case biliRootLive:
-				a.biliLiveLobbyView(c, b)
-			case biliRootMine:
-				a.biliMineView(c, b)
-			default:
-				a.biliHomeView(c, b)
-			}
-		}
-		if hideDock {
-			// Immersive stage mode (#516): let the stage reach y = 0 (cancelling
-			// bili-player-row's 4px top padding) so danmaku with 占上方黑边 flies
-			// from the window's very top edge, and float the top bar over the stage.
-			ui.Column(c.Key("bili-main-body")).Absolute().Top(-4).Left(0).Right(0).Bottom(0).Children(renderMainBody)
-
-			var drawerReserve float32
-			if b.player != nil && b.player.drawerOpen {
-				drawerReserve = a.biliDrawerSideW(winW) + 28
-			}
-			wantTopBar := a.biliWantImmTopBar(c, root, b)
-
-			topWrap := ui.Box(c.Key("bili-imm-topbar")).Absolute().Top(0).Left(0).Right(drawerReserve).
-				Height(topBarHeight).ZIndex(30).Clip()
-			alpha := topWrap.AnimateTo("bili-imm-topbar-alpha", onOff(wantTopBar, float32(1), float32(0)), ui.Animation{Duration: 200 * time.Millisecond})
-			topWrap.Opacity(alpha).Gradient(pal.bg.Alpha(0.92), pal.bg.Alpha(0), 180)
-			if !wantTopBar && alpha <= 0.02 {
-				topWrap.IgnoreInput(true)
-			}
-			topWrap.Children(func() {
-				a.biliTopBar(c, b)
-				a.topRight(c)
+				switch b.root {
+				case biliRootDynamic:
+					a.biliDynamicView(c, b)
+				case biliRootPopular:
+					a.biliPopularView(c, b)
+				case biliRootRank:
+					a.biliRankView(c, b)
+				case biliRootPGC:
+					a.biliPGCView(c, b)
+				case biliRootLive:
+					a.biliLiveLobbyView(c, b)
+				case biliRootMine:
+					a.biliMineView(c, b)
+				default:
+					a.biliHomeView(c, b)
+				}
 			})
-		} else {
-			a.topRight(c)
-			ui.Column(c.Key("bili-shell")).Fill().Children(func() {
-				a.biliTopBar(c, b)
-				ui.Column(c.Key("bili-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pageLeft()).Children(renderMainBody)
-			})
+		})
+		if !hideDock {
 			a.biliDock(c, b, winH)
 		}
 		a.biliFilterDialog(c)
 		a.biliDownloadPickerDialog(c)
 	})
-}
-
-const biliImmTopBarHideDelay = 1200 * time.Millisecond
-
-func (a *app) biliWantImmTopBar(c *ui.Context, root ui.Element, b *biliApp) bool {
-	bp := b.player
-	if bp == nil {
-		return true
-	}
-	now := c.Now()
-	if key := bp.stageKey(); b.immTopKey != key {
-		b.immTopKey = key
-		b.immTopAt = now
-	}
-	_, py, over := root.PointerPosition()
-	nearTop := over && py <= topBarHeight+16
-	playing := !bp.paused && bp.pl.vp != nil && !bp.loading && bp.errMsg == ""
-	searchActive := c.Focused(b.searchBox) || (b.searchFieldEl.Valid() && b.searchFieldEl.Hovered()) ||
-		b.accountOpen || a.settingsOpen || a.dl.open
-	if searchActive || nearTop {
-		b.immTopAt = now
-		return true
-	}
-	if a.clear {
-		return false
-	}
-	if !playing {
-		b.immTopAt = now
-		return true
-	}
-	if b.immTopAt.IsZero() {
-		b.immTopAt = now
-	}
-	if rem := biliImmTopBarHideDelay - now.Sub(b.immTopAt); rem > 0 {
-		c.After(rem)
-		return true
-	}
-	return false
 }
 
 // biliDock mirrors MyDouyin / MyHongguo's floating glass left dock for MyBili's

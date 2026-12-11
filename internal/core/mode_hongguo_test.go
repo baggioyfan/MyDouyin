@@ -450,12 +450,21 @@ func TestHongguoPlayRejectsByteVC2OnlyAsUnsupported(t *testing.T) {
 type fakeHGSyncAccount struct {
 	hgAccount
 
-	mu            sync.Mutex
-	signedIn      atomic.Bool
-	cloudHistory  []hg.CloudProgress
-	historyCalls  int
-	uploads       []hg.CloudProgress
-	uploadErrFn   func(hg.CloudProgress) error
+	mu           sync.Mutex
+	signedIn     atomic.Bool
+	cloudHistory []hg.CloudProgress
+	cloudFavs    []hg.CloudFavorite
+	resvUpcoming []hg.CloudReservation
+	resvOnline   []hg.CloudReservation
+	historyCalls int
+	favCalls     int
+	uploads      []hg.CloudProgress
+	uploadErrFn  func(hg.CloudProgress) error
+	resvDeletes  []struct {
+		itemIDs []string
+		online  bool
+	}
+	resvDeleteErr error
 	cooldownRem   time.Duration
 }
 
@@ -466,6 +475,52 @@ func (a *fakeHGSyncAccount) CurrentAccount() hg.Account {
 func (a *fakeHGSyncAccount) Logout() error {
 	a.signedIn.Store(false)
 	return nil
+}
+func (a *fakeHGSyncAccount) CloudFavorites(_ context.Context) ([]hg.CloudFavorite, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.favCalls++
+	return append([]hg.CloudFavorite(nil), a.cloudFavs...), nil
+}
+func (a *fakeHGSyncAccount) CloudReservations(_ context.Context, online bool) ([]hg.CloudReservation, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if online {
+		return append([]hg.CloudReservation(nil), a.resvOnline...), nil
+	}
+	return append([]hg.CloudReservation(nil), a.resvUpcoming...), nil
+}
+func (a *fakeHGSyncAccount) DeleteCloudReservations(_ context.Context, itemIDs []string, online bool) ([]hg.CloudReservation, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.resvDeletes = append(a.resvDeletes, struct {
+		itemIDs []string
+		online  bool
+	}{itemIDs: append([]string(nil), itemIDs...), online: online})
+	if a.resvDeleteErr != nil {
+		return nil, a.resvDeleteErr
+	}
+	drop := make(map[string]bool, len(itemIDs))
+	for _, id := range itemIDs {
+		drop[id] = true
+	}
+	target := &a.resvUpcoming
+	if online {
+		target = &a.resvOnline
+	}
+	var kept []hg.CloudReservation
+	for _, r := range *target {
+		key := r.ItemID
+		if key == "" {
+			key = strings.TrimPrefix(r.Series.ID, "reservation:")
+		}
+		if drop[key] || drop[strings.TrimPrefix(r.Series.ID, "reservation:")] {
+			continue
+		}
+		kept = append(kept, r)
+	}
+	*target = kept
+	return append([]hg.CloudReservation(nil), *target...), nil
 }
 func (a *fakeHGSyncAccount) CloudHistory(_ context.Context, bookType, offset, _ int) (hg.CloudHistoryPage, error) {
 	a.mu.Lock()
@@ -671,5 +726,122 @@ func TestHongguoReportRetriesThrottledAndCoolingUploadsAndPersistsDisk(t *testin
 	ups = acct.uploadList()
 	if ups[len(ups)-1].Position != 60*time.Second {
 		t.Fatalf("cooling progress 60s was never retried: %+v", ups)
+	}
+}
+
+func TestHongguoReservationDeleteSyncFlushAndHistoryRemoval(t *testing.T) {
+	cdn := fakeCDN(t)
+	svc := &fakeHGMultiSeasonService{
+		cdn: cdn.URL,
+		seriesByID: map[string]hg.Series{
+			"7300010": {ID: "7300010", EpisodeCount: 2},
+		},
+		episodesByID: map[string][]hg.Episode{
+			"7300010": {
+				{ID: "ep-1", Index: 1, Duration: 90 * time.Second},
+				{ID: "ep-2", Index: 2, Duration: 95 * time.Second},
+			},
+		},
+	}
+	acct := &fakeHGSyncAccount{
+		resvOnline: []hg.CloudReservation{
+			{ItemID: "990010", Series: hg.Series{ID: "7300010", Title: "已上线完播剧", EpisodeCount: 2}, Online: true, Playable: true},
+		},
+		resvUpcoming: []hg.CloudReservation{
+			{ItemID: "990011", Series: hg.Series{ID: "reservation:990011", Title: "待播剧", ReleaseStatus: hg.ReleaseUpcoming}, PublishText: "下月上线"},
+		},
+		cloudFavs: []hg.CloudFavorite{
+			{Series: hg.Series{ID: "7300099", Title: "云端追剧"}},
+		},
+	}
+	acct.signedIn.Store(true)
+
+	swap(t, &hgUploadEvery, 10*time.Second)
+	swap(t, &newHGService, func(hg.Config) (hg.Service, error) { return svc, nil })
+	swap(t, &newHGAccount, func(hg.Service, string) hgAccount { return acct })
+	c := startCore(t, Config{})
+
+	adapter, err := c.mode(ModeHongguo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := adapter.(*hongguoMode)
+
+	// 1. Report with Flush: true bypasses the 10s throttle immediately and backfills Title/Cover from Card.
+	card := MediaCard{Source: ModeHongguo, ID: "7300010", Title: "已上线完播剧", Cover: "https://p.example/10.jpg"}
+	if err := h.Report(context.Background(), ProgressReport{Source: ModeHongguo, ID: "7300010", EpisodeIndex: 0, PositionSec: 15, DurationSec: 90, Card: card}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Report(context.Background(), ProgressReport{Source: ModeHongguo, ID: "7300010", EpisodeIndex: 0, PositionSec: 40, DurationSec: 90, Flush: true, Card: card}); err != nil {
+		t.Fatal(err)
+	}
+	ups := acct.uploadList()
+	if len(ups) != 2 || ups[1].Position != 40*time.Second || ups[1].Series.Title != "已上线完播剧" || ups[1].Series.CoverURL != "https://p.example/10.jpg" {
+		t.Fatalf("flush report uploads = %+v", ups)
+	}
+
+	// 2. Last episode Finished: true with PositionSec: 0 marks local Finished and uploads full episode duration.
+	if err := h.Report(context.Background(), ProgressReport{Source: ModeHongguo, ID: "7300010", EpisodeIndex: 1, PositionSec: 0, DurationSec: 95, Finished: true, Card: card}); err != nil {
+		t.Fatal(err)
+	}
+	ups = acct.uploadList()
+	if len(ups) != 3 || ups[2].EpisodeIndex != 2 || ups[2].Position != 95*time.Second {
+		t.Fatalf("finished last-ep upload = %+v", ups)
+	}
+	if e, ok := h.hist.Get("7300010"); !ok || !e.Finished {
+		t.Fatalf("local entry after last-ep finish = %+v, ok=%v", e, ok)
+	}
+
+	// 3. Reservations tab exposes isReservation, reservationOnline, subscribeItemId, and 已看完 subtitle.
+	var resPage FeedPage
+	if code := call(t, c, "GET", "/api/v1/modes/hongguo/feed?channel=track&filter=track%3Dreservations", nil, &resPage); code != http.StatusOK {
+		t.Fatalf("reservations feed HTTP %d", code)
+	}
+	if len(resPage.Items) != 2 {
+		t.Fatalf("reservations len = %d, want 2", len(resPage.Items))
+	}
+	onlineCard := resPage.Items[0]
+	if onlineCard.Subtitle != "已看完" || onlineCard.Extra["isReservation"] != true || onlineCard.Extra["reservationOnline"] != true || onlineCard.Extra["subscribeItemId"] != "990010" {
+		t.Fatalf("online reservation card = %+v", onlineCard)
+	}
+
+	// 4. DELETE /api/v1/hongguo/reservations removes online and upcoming reservations.
+	if code := call(t, c, "DELETE", "/api/v1/hongguo/reservations?itemId=990010&seriesId=7300010&online=true", nil, nil); code != http.StatusOK {
+		t.Fatalf("delete online reservation HTTP %d", code)
+	}
+	if code := call(t, c, "DELETE", "/api/v1/hongguo/reservations?itemId=990011&seriesId=reservation:990011&online=false", nil, nil); code != http.StatusOK {
+		t.Fatalf("delete upcoming reservation HTTP %d", code)
+	}
+	acct.mu.Lock()
+	dels := append([]struct {
+		itemIDs []string
+		online  bool
+	}(nil), acct.resvDeletes...)
+	acct.mu.Unlock()
+	if len(dels) != 2 || !dels[0].online || dels[0].itemIDs[0] != "990010" || dels[1].online || dels[1].itemIDs[0] != "990011" {
+		t.Fatalf("resvDeletes = %+v", dels)
+	}
+
+	// 5. POST /api/v1/hongguo/sync flushes throttled upload and refreshes cloud favorites.
+	if err := h.Report(context.Background(), ProgressReport{Source: ModeHongguo, ID: "7300010", EpisodeIndex: 0, PositionSec: 55, DurationSec: 90, Card: card}); err != nil {
+		t.Fatal(err)
+	}
+	if code := call(t, c, "POST", "/api/v1/hongguo/sync", nil, nil); code != http.StatusOK {
+		t.Fatalf("hongguo sync HTTP %d", code)
+	}
+	ups = acct.uploadList()
+	if ups[len(ups)-1].Position != 55*time.Second {
+		t.Fatalf("sync did not flush throttled progress 55s: %+v", ups)
+	}
+	if !h.isFavorited("7300099") {
+		t.Fatal("sync did not refresh cloud favorites")
+	}
+
+	// 6. DELETE /api/v1/hub/history removes Hongguo history from h.hist too.
+	if code := call(t, c, "DELETE", "/api/v1/hub/history?source=hongguo&id=7300010", nil, nil); code != http.StatusOK {
+		t.Fatalf("delete hub history HTTP %d", code)
+	}
+	if rec := h.hist.Recent(); len(rec) != 0 {
+		t.Fatalf("hongguo local recent history not removed on hub delete: %+v", rec)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // A newer version shows as a compact pill in the top-right bar (never over the
@@ -100,6 +102,18 @@ func TestUpdatePillAndDialog(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("有新版本 v9.9.9"); ok {
 		t.Fatal("dismissed update pill should hide until next check")
+	}
+
+	tt.SetTitleBar(ui.TitleBar{Height: 56, Right: 138, Bottom: 56})
+	tt.Frame()
+	a.upd.dismissed = false
+	tt.Frame()
+	pillRect, ok = tt.Find("有新版本 v9.9.9")
+	if !ok {
+		t.Fatalf("missing top-right update pill with right caption buttons: %q", tt.Texts())
+	}
+	if searchRect, ok := tt.Find("搜索"); ok && searchRect.X+searchRect.W > pillRect.X {
+		t.Fatalf("update pill overlaps search box with right caption buttons: search=%+v pill=%+v", searchRect, pillRect)
 	}
 }
 

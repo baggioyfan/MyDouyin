@@ -736,6 +736,7 @@ internal enum class SettingsCategory(val title: String) {
 internal data class PlatformSettingsVisibility(
     val showShortVideoQuality: Boolean,
     val showShortVideoSkipLive: Boolean,
+    val showDouyinPicks: Boolean,
     val showTikTokRegion: Boolean,
     val accountModes: List<Mode>,
 )
@@ -744,11 +745,14 @@ internal fun platformSettingsVisibility(
     hiddenModes: Set<Mode>,
     modeInfos: List<ModeInfo> = emptyList(),
 ): PlatformSettingsVisibility {
-    val shortVideoVisible = Mode.DOUYIN !in hiddenModes || Mode.TIKTOK !in hiddenModes
+    val douyinVisible = Mode.DOUYIN !in hiddenModes
+    val tiktokVisible = Mode.TIKTOK !in hiddenModes
+    val shortVideoVisible = douyinVisible || tiktokVisible
     return PlatformSettingsVisibility(
         showShortVideoQuality = shortVideoVisible,
         showShortVideoSkipLive = shortVideoVisible,
-        showTikTokRegion = Mode.TIKTOK !in hiddenModes,
+        showDouyinPicks = douyinVisible,
+        showTikTokRegion = tiktokVisible,
         accountModes = accountSettingsModes(hiddenModes, modeInfos),
     )
 }
@@ -942,7 +946,7 @@ private fun LazyListScope.platformAccountSettingsItems(
     set: ((TvSettings) -> TvSettings) -> Unit,
 ) {
     val vis = platformSettingsVisibility(hidden, vm.modes)
-    if (vis.showShortVideoQuality || vis.showShortVideoSkipLive || vis.showTikTokRegion) {
+    if (vis.showShortVideoQuality || vis.showShortVideoSkipLive || vis.showDouyinPicks || vis.showTikTokRegion) {
         item { SettingsHeader(shortVideoSettingsHeader(hidden)) }
         if (vis.showShortVideoQuality) {
             item {
@@ -953,6 +957,13 @@ private fun LazyListScope.platformAccountSettingsItems(
         }
         if (vis.showShortVideoSkipLive) {
             item { SettingRow("刷视频时跳过直播", onOff(s.skipLive)) { set { it.copy(skipLive = !it.skipLive) } } }
+        }
+        if (vis.showDouyinPicks) {
+            item {
+                SettingRow("抖音「精选」栏目", onOff(!s.hideDouyinPicks)) {
+                    set { it.copy(hideDouyinPicks = !it.hideDouyinPicks) }
+                }
+            }
         }
         if (vis.showTikTokRegion) {
             item {

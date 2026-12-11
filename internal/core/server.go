@@ -76,7 +76,7 @@ func (c *Core) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/subtitle", c.subtitle)
 	mux.HandleFunc("GET /api/v1/danmaku/ws", c.liveDanmaku)
 	mode("GET /api/v1/hub/history", c.history)
-	h("DELETE /api/v1/hub/history", c.deleteHistory)
+	mode("DELETE /api/v1/hub/history", c.deleteHistory)
 	mode("GET /api/v1/tvbox/sources", c.tvSources)
 	mode("POST /api/v1/tvbox/sources", c.tvAddSource)
 	mode("DELETE /api/v1/tvbox/sources/{id}", c.tvRemoveSource)
@@ -85,6 +85,8 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/tvbox/live/groups", c.tvLiveGroups)
 	mode("GET /api/v1/fanqie/chapter", c.fqChapter)
 	mode("POST /api/v1/fanqie/progress", c.fqProgress)
+	mode("DELETE /api/v1/hongguo/reservations", c.hgDeleteReservation)
+	mode("POST /api/v1/hongguo/sync", c.hgSync)
 	mode("GET /api/v1/auth/status", c.authStatus)
 	mode("POST /api/v1/auth/{mode}/qr/start", c.qrStart)
 	mode("GET /api/v1/auth/{mode}/qr/poll", c.qrPoll)
@@ -742,6 +744,18 @@ func (c *Core) deleteHistory(r *http.Request) (any, error) {
 		c.env.hub.Clear(hubSource(m))
 	default:
 		c.hidden.hide(hub.Item{Source: hub.Source(src), ID: id}.Key())
+		if m, ok := c.parseMode(src); ok {
+			var a adapter
+			if l := c.lazyModeOf(m); l != nil {
+				a = l.loaded()
+			}
+			if a == nil && m == ModeHongguo {
+				a, _ = c.modeLocked(m)
+			}
+			if hr, ok := a.(historyRemover); ok {
+				_ = hr.RemoveHistory(id)
+			}
+		}
 	}
 	return map[string]bool{"ok": true}, nil
 }

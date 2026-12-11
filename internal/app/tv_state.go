@@ -251,6 +251,7 @@ type tvApp struct {
 	discGen      int
 	discList     ui.ListState
 	discHintGone bool
+	tmdbHints    map[string]tvbox.DiscoverItem // (normTitle|isTV) -> clicked TMDB Discover card
 
 	// 网盘: OpenList / WebDAV browsing.
 	remoteLibID        string
@@ -1512,6 +1513,70 @@ func (a *app) tvPickMood(m tvbox.MoodPreset) {
 	a.tvLoadDiscover(true)
 }
 
+func tvTMDBHintKey(title string, isTV bool) string {
+	clean, season, _ := tvbox.ParseVodTitle(title)
+	if clean == "" {
+		clean = title
+	}
+	if season > 0 {
+		isTV = true
+	}
+	norm := tvbox.NormalizeTitle(clean)
+	if norm == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s|%t", norm, isTV)
+}
+
+func (t *tvApp) rememberTMDBHint(item tvbox.DiscoverItem) {
+	if t == nil || !strings.EqualFold(item.Source, "tmdb") || strings.TrimSpace(item.ID) == "" {
+		return
+	}
+	key := tvTMDBHintKey(item.Title, item.IsTV)
+	if key == "" {
+		return
+	}
+	if t.tmdbHints == nil {
+		t.tmdbHints = make(map[string]tvbox.DiscoverItem)
+	}
+	t.tmdbHints[key] = item
+}
+
+func (t *tvApp) lookupTMDBHint(title, year string, isTV bool) *tvbox.EveryfilmMeta {
+	if t == nil || len(t.tmdbHints) == 0 {
+		return nil
+	}
+	_, season, parsedYear := tvbox.ParseVodTitle(title)
+	if year == "" {
+		year = parsedYear
+	}
+	if season > 0 {
+		isTV = true
+	}
+	item, ok := t.tmdbHints[tvTMDBHintKey(title, isTV)]
+	if !ok {
+		return nil
+	}
+	if !isTV && len(year) >= 4 && len(item.Year) >= 4 {
+		y1, err1 := strconv.Atoi(year[:4])
+		y2, err2 := strconv.Atoi(item.Year[:4])
+		if err1 == nil && err2 == nil && (y1-y2 > 1 || y2-y1 > 1) {
+			return nil
+		}
+	}
+	typ := "movie"
+	if item.IsTV {
+		typ = "tv"
+	}
+	return &tvbox.EveryfilmMeta{
+		Type:   typ,
+		Title:  strings.TrimSpace(item.Title),
+		Year:   strings.TrimSpace(item.Year),
+		Rating: strings.TrimSpace(item.Score),
+		TMDBID: strings.TrimSpace(item.ID),
+	}
+}
+
 // tvOpenDiscoverItem searches every source for a 发现 title; with no source
 // yet it opens 订阅管理 and searches once one is added.
 func (a *app) tvOpenDiscoverItem(item tvbox.DiscoverItem) {
@@ -1519,6 +1584,9 @@ func (a *app) tvOpenDiscoverItem(item tvbox.DiscoverItem) {
 	title := strings.TrimSpace(item.Title)
 	if title == "" {
 		return
+	}
+	if strings.EqualFold(item.Source, "tmdb") && strings.TrimSpace(item.ID) != "" {
+		t.rememberTMDBHint(item)
 	}
 	if !t.hasSources() {
 		t.pendingSearch = title
@@ -2952,6 +3020,10 @@ func tvErrorText(err error) string {
 		return "这个地址打开的不是 TVBox 订阅（可能是普通网页），请确认复制的是订阅链接"
 	case errors.Is(err, tvbox.ErrRemoteAuth):
 		return "用户名、密码或 Token 不对"
+	case errors.Is(err, tvbox.ErrTMDBNotFound):
+		return "未匹配到这部影片的 TMDB 条目"
+	case errors.Is(err, tvbox.ErrFirewallBlocked):
+		return "对方网站的防火墙拦截了当前网络出口（IP），请换一个代理节点或家宽线路"
 	}
 	var timeout interface{ Timeout() bool }
 	var dns *net.DNSError
