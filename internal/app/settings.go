@@ -53,6 +53,7 @@ type settings struct {
 	Volume                float64       `json:"volume"`
 	PlaybackSpeed         float64       `json:"playbackSpeed"`
 	SpeedStep             float64       `json:"speedStep,omitempty"` // 调速步进 of the speed keys
+	BoostRate             float64       `json:"boostRate,omitempty"` // 长按前进倍速 while → is held (#518)
 	Muted                 bool          `json:"muted"`
 	AutoUpdate            bool          `json:"autoUpdate"`
 	Theme                 string        `json:"theme,omitempty"` // "", "light", or "dark"
@@ -215,6 +216,7 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.PluginMarketURLs, other.PluginMarketURLs) &&
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
 		s.SpeedStep == other.SpeedStep &&
+		normalizeBoostRate(s.BoostRate) == normalizeBoostRate(other.BoostRate) &&
 		s.Muted == other.Muted &&
 		s.AutoUpdate == other.AutoUpdate &&
 		s.Theme == other.Theme &&
@@ -480,6 +482,7 @@ func (a *app) loadSettings(file string) {
 			a.pluginSpeeds[k] = cs
 		}
 	}
+	a.settingsSave.boostRate = normalizeBoostRate(s.BoostRate)
 	a.applyRate()
 	a.speedStep = s.SpeedStep
 	a.setKeyBindings(resolveKeys(s.KeyBindings))
@@ -609,6 +612,7 @@ func (a *app) current() settings {
 	if norm := a.aiSub.cfg.Normalized(); !norm.IsZero() {
 		aiSubCfg = &norm
 	}
+	boostRate := a.boostRateValue()
 	modeOrder, hiddenModes := a.modes.names()
 	dockOrder, hiddenDock := a.dyDock.names()
 	compMode := a.comp.effectiveMode()
@@ -637,6 +641,7 @@ func (a *app) current() settings {
 		PlaybackSpeed:         a.playSpeed(),
 		ModeSpeeds:            a.modeSpeeds(),
 		SpeedStep:             a.playSpeedStep(),
+		BoostRate:             onOff(boostRate == defaultBoostRate, 0, boostRate),
 		Muted:                 a.muted,
 		AutoUpdate:            a.upd.auto,
 		Theme:                 a.orbit.theme,
@@ -738,6 +743,9 @@ type settingsWriter struct {
 
 	// Hongguo track layout preference persisted across restarts (#509).
 	hgTrackWaterfall bool
+
+	// Hold-forward temporary playback speed persisted across restarts (#518).
+	boostRate float64
 }
 
 func (w *settingsWriter) setUnknown(fields map[string]json.RawMessage) {
@@ -1962,12 +1970,22 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				a.speedStep = speedSteps[slices.Index(labels, v)]
 			})
 		})
+		s.row("长按前进倍速", "按住 → 时的临时倍速", func() {
+			labels := make([]string, len(boostRates))
+			for i, r := range boostRates {
+				labels[i] = fmt.Sprintf("%gx", r)
+			}
+			cur := fmt.Sprintf("%gx", a.boostRateValue())
+			s.seg("boostRate", "长按前进倍速选择", cur, labels, func(v string) {
+				if idx := slices.Index(labels, v); idx >= 0 {
+					a.setBoostRate(boostRates[idx])
+				}
+			})
+		})
 		a.extPlayerRow(c, s.row)
 		s.disclosure("ext-adv", "外部播放器高级选项（4K 超分 / 插帧）", "MyTV 默认外部打开、mpv 启动参数预设", "", false, &a.settingsExtAdvOpen, func() {
 			a.extPlayerAdvRows(c, s.row)
 		})
-		a.downloadDirRow(c, s.row)
-		a.portableModeRow(c, s.row)
 	})
 
 	s.group("画面与交互", func() {
@@ -2032,6 +2050,8 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 	})
 
 	s.group("下载与媒体库", func() {
+		a.downloadDirRow(c, s.row)
+		a.portableModeRow(c, s.row)
 		s.row("下载时保存封面", "剧集与合集目录保存 poster.jpg，单视频保存同名 .jpg，适配 Emby / Jellyfin / Plex 媒体库", func() {
 			ui.Switch(c.Key("downloadCover"), &a.dl.saveCover).Label(tl("下载时保存封面开关"))
 		})

@@ -1932,10 +1932,10 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 		picture := ui.Box(c.Key("tv-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(a.videoInput(a.tvTogglePlay))
 		bounds := box.Bounds()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && (py >= bounds.H-72 || a.overVideoRotation(px, py, bounds, onOff(tp.live, rotationLiveBottom, rotationVODBottom)))
-		pinned := tp.paused || tp.dragging || tp.loading || tp.errMsg != "" || tp.detailErr != "" ||
+		overBar := over && bounds.H > 0 && py >= bounds.H-72
+		pinned := tp.paused || tp.dragging || tp.errMsg != "" || tp.detailErr != "" ||
 			tp.menuOpen() || overBar || tp.hud.overlayHovered
-		wantControls, hideIn := tp.hud.want(tp.stageKey(), c.Now(), px, py, over, pinned)
+		wantControls, hideIn := tp.hud.want(c.Now(), px, py, over, pinned)
 		a.clearStage = true
 		if hideIn > 0 {
 			c.After(hideIn)
@@ -1983,6 +1983,9 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 		}
 		tp.hud.overlayHovered = a.tvStageTop(c, tp, alpha, wantControls)
 		a.tvControls(c, tp, at, dur, bounds.W, alpha, wantControls)
+		if !a.clear && tp.pl.vp != nil {
+			a.miniProgress(c, "tv-mini-progress", tp.at, dur, !tp.paused, alpha, pal.accent)
+		}
 	})
 }
 
@@ -2189,6 +2192,7 @@ const (
 	tvBarSplit // 分屏 (#166)
 	tvBarSkip
 	tvBarExt
+	tvBarRotate
 )
 
 const tvBarBase = 20 + 32 + 110 + 32 + 32 + 32 + 5*4 + 8
@@ -2214,6 +2218,7 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 		tvBarCast:   onOff(tp.cast != nil, float32(62), 49),
 		tvBarSkip:   onOff(!tp.live, float32(74), 0),
 		tvBarExt:    110,
+		tvBarRotate: onOff(a.canShowRotateButton(), float32(rotationButtonSize+4), 0),
 	})
 	col := ui.Column(c.Key("tv-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.65), 180)
@@ -2288,6 +2293,9 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 				a.toggleTheater()
 			}
 			full := a.fullScreen()
+			if show[tvBarRotate] {
+				a.rotateVideoButton(c)
+			}
 			if iconButton(c.Key("tv-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
@@ -2295,7 +2303,6 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 				tp.drawerOpen = !tp.drawerOpen
 			}
 		})
-		a.rotateVideoButton(c, onOff(tp.live, rotationLiveBottom, rotationVODBottom))
 	})
 }
 
@@ -2355,12 +2362,8 @@ func (a *app) tvProgress(c *ui.Context, tp *tvPlayer, at, dur time.Duration) {
 	})
 	if hot && dur > 0 && w > 0 {
 		bar.Children(func() {
-			const tipW = float32(60)
-			x := max(0, min(w-tipW, w*pointer-tipW/2))
-			ui.Box(c.Key("tv-tip")).Absolute().Bottom(20).Left(x).Width(tipW).Height(24).Radius(6).Center().
-				Background(ui.RGBA(0, 0, 0, 0.78)).PassThrough().Children(func() {
-				ui.Text(c, tl(biliClock(time.Duration(float64(dur)*float64(pointer))))).FontSize(11.5).FontWeight(600).TextColor(white).SingleLine()
-			})
+			hoverAt := time.Duration(float64(dur) * float64(pointer))
+			seekTip(c, nil, nil, w, pointer, hoverAt, biliClock(hoverAt)) // TVBox sources give no preview frames
 		})
 	}
 }

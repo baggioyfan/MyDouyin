@@ -201,6 +201,9 @@ func (a *app) view(c *ui.Context) {
 	if s := a.shownVideo(); s == nil || s.v.Live != nil || s.v.IsAlbum() || len(s.v.Chapters) == 0 {
 		a.chaptersOpen = false
 	}
+	if a.bili != nil && a.bili.player != nil && (!a.biliPlaying() || len(a.bili.player.chapters) == 0) {
+		a.bili.player.chaptersOpen = false
+	}
 	if s := a.shownVideo(); s == nil || s.v.IsAlbum() {
 		a.scaleOpen = false
 	}
@@ -327,6 +330,13 @@ func (a *app) view(c *ui.Context) {
 	if a.biliPlaying() && !modalOpen && !textFocused {
 		onArrow(c, ui.KeyDown, true, func() { a.biliStepPart(1) })
 		onArrow(c, ui.KeyUp, true, func() { a.biliStepPart(-1) })
+		if bp := a.bili.player; bp != nil && len(bp.chapters) > 0 {
+			c.OnShortcut(0, ui.KeyO, func() {
+				if !c.ShortcutRepeated() {
+					a.biliToggleChaptersMenu(bp)
+				}
+			})
+		}
 	}
 	if a.rrPlaying() && !modalOpen && !textFocused {
 		onArrow(c, ui.KeyDown, true, func() { a.rrStepEpisode(1) })
@@ -340,7 +350,12 @@ func (a *app) view(c *ui.Context) {
 		onArrow(c, ui.KeyDown, true, func() { a.pluginStepEpisode(1) })
 		onArrow(c, ui.KeyUp, true, func() { a.pluginStepEpisode(-1) })
 	}
-	c.OnShortcut(0, ui.KeyEscape, a.escape)
+	c.OnShortcut(0, ui.KeyEscape, func() {
+		if a.biliCloseChaptersOnEscape() {
+			return
+		}
+		a.escape()
+	})
 	a.playerKeys(c, modalOpen || textFocused, false)
 	// A mouse's back button goes back, after the player's keys: bound to an
 	// action there (#331), the first shortcut registered takes it.
@@ -1902,7 +1917,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		now := c.Now()
 		px, py, over := box.PointerPosition()
-		overBar := over && bounds.H > 0 && (py >= bounds.H-68 || a.overVideoRotation(px, py, bounds, onOff(s.v.Live != nil, rotationLiveBottom, rotationVODBottom)))
+		overBar := over && bounds.H > 0 && py >= bounds.H-68
 		overOverlay := over && !a.clear && a.stageHUD.overlayHovered
 		pinned := (!a.clear && (a.keepOverlay || s.descOpen)) || a.paused || a.dragging || a.listen || a.pipOn ||
 			a.qualityOpen || a.speedOpen || a.volumeOpen || a.dmSettingsOpen || a.subtitleOpen || a.chaptersOpen || a.scaleOpen || a.moreOpen || a.shareOpen ||
@@ -2063,7 +2078,14 @@ func (a *app) stage(c *ui.Context, p *page) {
 			c.After(controlsHideAfter)
 		}
 		a.controls(c, s, at, bounds.W, alpha, wantControls)
-		a.clearMiniProgress(c, s, at, alpha)
+		if !s.v.IsAlbum() && s.v.Live == nil {
+			a.miniProgress(c, "mini-progress", func() time.Duration {
+				if s.vp != nil {
+					return s.at()
+				}
+				return at
+			}, slotDuration(s), s.vp != nil && !a.paused, alpha, white)
+		}
 		a.boostBadge(c)
 		a.stageIndicator(c)
 	})
@@ -2375,7 +2397,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	fit := a.fitFor(c, s.vp, w, barBase(live), a.commentsPanel(c))
 	ordered := len(a.pages) > 0 && a.cur().ordered()
 	hasChapters := !live && !s.v.IsAlbum() && len(s.v.Chapters) > 0
-	show := barFit(w-fit.width(), live, canSkipLive, ordered, hasChapters, !a.dyScale.isDefault() || a.hasCustomZoom())
+	show := barFit(w-fit.width(), live, canSkipLive, ordered, hasChapters, !a.dyScale.isDefault() || a.hasCustomZoom(), a.canShowRotateButton())
 	of := slotDuration(s)
 	shown := at
 	if !live && a.dragging {
@@ -2437,6 +2459,13 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 						danmakuField(c, "dm", &a.dmText, &a.dmBox, func() { a.sendBullet(s) })
 					}
 				}
+				if hasChapters && show[barChapters] {
+					chWas := a.chaptersOpen
+					a.chaptersMenu(c, s, shown, w)
+					if !chWas && a.chaptersOpen {
+						a.scaleOpen = false
+					}
+				}
 			}
 			ui.Box(c).Grow(1)
 			if !live && show[barNext] {
@@ -2464,13 +2493,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			a.subtitleMenu(c, s)
 			if !subWas && a.subtitleOpen {
 				a.scaleOpen = false
-			}
-			if hasChapters && show[barChapters] {
-				chWas := a.chaptersOpen
-				a.chaptersMenu(c, s, shown, w)
-				if !chWas && a.chaptersOpen {
-					a.scaleOpen = false
-				}
+				a.chaptersOpen = false
 			}
 			if !live && show[barSpeed] {
 				a.speedMenu(c)
@@ -2495,12 +2518,14 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			if iconButton(c.Key("theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
 			}
+			if show[barRotate] {
+				a.rotateVideoButton(c)
+			}
 			full := a.fullScreen()
 			if iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
 		})
-		a.rotateVideoButton(c, onOff(live, rotationLiveBottom, rotationVODBottom))
 	})
 }
 
@@ -2521,6 +2546,7 @@ const (
 	barReverse // 倒序连播, in an ordered page alone (#229)
 	barPip
 	barLater
+	barRotate
 	barInput
 	barDanmakuSet
 	barStealth // 隐身模式 (#370)
@@ -2529,14 +2555,14 @@ const (
 
 // barWidth is how much of the bar each takes with the gap before it, as laid
 // out (measured 2026-11-24, the definition's widest, 1080P).
-var barWidth = [barItems]float32{76, 156, 51, 72, 104, 51, 75, 75, 75, 39, 39, 270, 36, 39}
+var barWidth = [barItems]float32{76, chapterBarWideNeed, 51, 72, 104, 51, 75, 75, 75, 39, 39, rotationButtonSize + 6, 270, 36, 39}
 
 // barFit is which items a bar w wide shows: as many as fit, in barItem's
 // order, so that a narrower video, as with the comments open beside it,
 // drops the least needed first rather than pushing 全屏 out of sight. A
 // live stream's bar has its own few, and none of the rest; before the bar
 // is laid out (w 0) all show. 倒序 shows in an ordered page alone.
-func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded bool) (show [barItems]bool) {
+func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded, canRotate bool) (show [barItems]bool) {
 	room := w - barBase(live)
 	for it := range barItems {
 		if it == barReverse && (live || !ordered) {
@@ -2545,16 +2571,19 @@ func barFit(w float32, live, canSkipLive, ordered, hasChapters, scaleExpanded bo
 		if it == barChapters && (live || !hasChapters) {
 			continue
 		}
+		if it == barRotate && !canRotate {
+			continue
+		}
 		if live {
-			if it != barQuality && it != barScale && it != barClear && it != barPip && it != barStealth && it != barDanmakuSet && !(canSkipLive && it == barSkipLive) {
+			if it != barQuality && it != barScale && it != barClear && it != barPip && it != barRotate && it != barStealth && it != barDanmakuSet && !(canSkipLive && it == barSkipLive) {
 				continue
 			}
 		} else if it == barSkipLive {
 			continue
 		}
 		need := barWidth[it]
-		if it == barChapters && w > 0 && w < 700 {
-			need = 56
+		if it == barChapters {
+			need = chapterBarNeed(w)
 		}
 		if it == barScale && (!scaleExpanded || dyScaleCompact(w, live)) {
 			need = 51
@@ -3446,36 +3475,6 @@ func slotDuration(s *slot) time.Duration {
 	return s.v.Duration
 }
 
-// clearMiniProgress renders a subtle bottom-edge progress line during 清屏
-// playback while the full controls are faded out (#426). It never intercepts
-// clicks and cross-fades cleanly with the full controls bar.
-func (a *app) clearMiniProgress(c *ui.Context, s *slot, at time.Duration, alpha float32) {
-	if !a.clear || a.pipOn || s.v.IsAlbum() || s.v.Live != nil || alpha >= 0.99 {
-		return
-	}
-	of := slotDuration(s)
-	if of <= 0 {
-		return
-	}
-	ui.Box(c.Key("clear-mini-progress")).Absolute().Left(0).Right(0).Bottom(0).Height(2.5).
-		Opacity(1 - alpha).PassThrough().Label(tl("迷你进度条")).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			cur := at
-			if s.vp != nil {
-				cur = s.at()
-				if !a.paused {
-					p.AnimationFrameRate(progressFPS)
-				}
-			}
-			f := max(0, min(1, float32(cur)/float32(of)))
-			p.Fill(r, ui.RGBA(0, 0, 0, 0.28), 0)
-			p.Fill(r, ui.RGBA(255, 255, 255, 0.18), 0)
-			if f > 0 {
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * f, H: r.H}, ui.RGBA(255, 255, 255, 0.85), 0)
-			}
-		})
-}
-
 // progressFPS is how often the bar's fill moves on as the video plays: a few
 // px a second, smooth at it.
 const progressFPS = 30
@@ -3570,41 +3569,15 @@ func (a *app) progress(c *ui.Context, s *slot, at, of time.Duration, frames bool
 	if hot && of > 0 && w > 0 {
 		bar.Children(func() {
 			t := time.Duration(float64(of) * float64(pointer))
-			text, tipW := clock(t), float32(56)
+			text := clock(t)
 			if ch, ok := s.v.ChapterAt(t); ok {
 				text += " · " + ch.Title
-				tipW = min(max(90, float32(len([]rune(text))*11+20)), min(280, w))
 			}
-			x := max(0, min(w-tipW, w*pointer-tipW/2))
-			if url, fx, fy, fw, fh, ok := s.v.Thumbs.At(t); ok && frames {
-				// The sheet asked for at its whole size (680×1200 read), which
-				// decoding never scales, so the frame's box is in its pixels;
-				// a sheet cut short of the frame, as a last one may be, shows none.
-				sheet := s.v.Thumbs
-				bmp := a.img.getSized(url, max(sheet.Cols*sheet.W, sheet.Rows*sheet.H))
-				if bmp != nil {
-					if bw, bh := bmp.Size(); fx+fw > bw || fy+fh > bh {
-						bmp = nil
-					}
-				}
-				if bmp != nil {
-					src := ui.Rect{X: float32(fx), Y: float32(fy), W: float32(fw), H: float32(fh)}
-					th := float32(128)
-					tw := th * float32(fw) / float32(fh)
-					if tw > 200 { // a landscape video's frames
-						tw, th = 200, 200*float32(fh)/float32(fw)
-					}
-					tx := max(0, min(w-tw, w*pointer-tw/2))
-					ui.Box(c.Key("thumb")).Absolute().Bottom(46).Left(tx).Width(tw).Height(th).Radius(6).Clip().
-						Border(1, ui.RGBA(255, 255, 255, 0.6)).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
-						p.ImageRegion(bmp, src, r, ui.ImageOptions{})
-					})
-				}
+			var fr *media.Frames
+			if frames {
+				fr = s.v.Thumbs
 			}
-			ui.Box(c.Key("tip")).Absolute().Bottom(20).Left(x).Width(tipW).Height(22).PaddingX(8).Radius(6).Center().
-				Background(ui.RGBA(0, 0, 0, 0.72)).PassThrough().Children(func() {
-				ui.Text(c, tl(text)).FontSize(11.5).FontWeight(600).TextColor(white).SingleLine()
-			})
+			seekTip(c, a.img, fr, w, pointer, t, text)
 		})
 	}
 }
@@ -4237,20 +4210,42 @@ func (a *app) commentsSideW(winW, room float32) float32 {
 // sideW's. It reports whether it is pressed, as the panel then follows the
 // pointer rather than slides.
 func (a *app) commentsResizer(c *ui.Context, panelW float32) bool {
-	return sideResizer(c, "comments-resizer", "评论区宽度分隔条", &a.commentsW, panelW)
+	return sideResizer(c, "comments-resizer", "评论区宽度分隔条", &a.commentsW, &a.commentsDrag, panelW)
+}
+
+// sideDrag is a press on a sideResizer: the panel's width as it began and
+// how far the pointer moved since, so that the edge stays under the pointer,
+// and comes back to it after it ran past commentsMinW or commentsMaxW.
+type sideDrag struct {
+	on            bool
+	startW, moved float32
 }
 
 // sideResizer is the strip along the left edge of a panel beside the video,
 // panelW wide, that the pointer drags to size it, its width kept in *w
-// between commentsMinW and commentsMaxW; a double click sets *w to 0, the
-// default's. It reports whether it is pressed.
-func sideResizer(c *ui.Context, key, label string, w *float32, panelW float32) bool {
+// between commentsMinW and commentsMaxW, measured from where the press began
+// (d); a double click sets *w to 0, the default's. It reports whether it is
+// pressed.
+func sideResizer(c *ui.Context, key, label string, w *float32, d *sideDrag, panelW float32) bool {
 	strip := ui.Box(c.Key(key)).Absolute().Left(0).Top(0).Bottom(0).Width(8).ZIndex(10).
 		Cursor(ui.CursorResizeEW).Label(tl(label))
 	if strip.DoubleClicked() {
 		*w = 0
-	} else if dx, _, ok := strip.Dragged(); ok && dx != 0 {
-		*w = min(max(panelW-dx, commentsMinW), commentsMaxW)
+	}
+	dx, _, ok := strip.Dragged()
+	if !ok {
+		if d.on && *w > panelW { // let go past the room the video leaves: keep what shows
+			*w = panelW
+		}
+		d.on = false
+		return strip.Pressed()
+	}
+	if !d.on {
+		*d = sideDrag{on: true, startW: panelW}
+	}
+	if dx != 0 {
+		d.moved += dx
+		*w = min(max(d.startW-d.moved, commentsMinW), commentsMaxW)
 	}
 	return strip.Pressed()
 }

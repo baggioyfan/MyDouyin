@@ -86,6 +86,7 @@ import dev.margbug.mydouyin.tv.core.SearchResponse
 import dev.margbug.mydouyin.tv.core.SearchSection
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.TvUpdate
+import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
@@ -833,7 +834,7 @@ fun SettingsPane(vm: AppViewModel) {
                     contentPadding = PaddingValues(top = 4.dp, bottom = if (isTv) 120.dp else 20.dp),
                 ) {
                     when (category) {
-                        SettingsCategory.GENERAL -> generalSettingsItems(vm, s, hidden, ::set)
+                        SettingsCategory.GENERAL -> generalSettingsItems(vm, s, hidden, isTv, ::set)
                         SettingsCategory.DANMAKU_SUBTITLE -> danmakuSubtitleSettingsItems(s, ::set)
                         SettingsCategory.PLATFORMS -> platformManagementItems(vm, s, hidden, ::set)
                         SettingsCategory.PLATFORM_ACCOUNTS -> platformAccountSettingsItems(vm, s, hidden, isTv, ::set)
@@ -848,6 +849,7 @@ private fun LazyListScope.generalSettingsItems(
     vm: AppViewModel,
     s: TvSettings,
     hidden: Set<Mode>,
+    isTv: Boolean,
     set: ((TvSettings) -> TvSettings) -> Unit,
 ) {
     val effectiveDefault = if (s.defaultMode in hidden) ModeGroup.visibleModes(hidden, vm.modes).firstOrNull() ?: s.defaultMode else s.defaultMode
@@ -869,6 +871,13 @@ private fun LazyListScope.generalSettingsItems(
         }
     }
     item { SettingRow("竖屏氛围光", if (s.oledPureBlack) "OLED 纯黑" else "柔光") { set { it.copy(oledPureBlack = !it.oledPureBlack) } } }
+    if (!isTv) {
+        item {
+            SettingRow("短视频画面缩放", s.shortVideoScale.label) {
+                set { it.copy(shortVideoScale = cycle(VideoScaleMode.entries, it.shortVideoScale)) }
+            }
+        }
+    }
     item { SettingsHeader("版本与更新") }
     item { SettingRow("当前版本", appVersionLine()) { vm.checkUpdate() } }
     item { SettingRow("检查更新", updateLabel(vm.update)) { if (vm.update.release == null) vm.checkUpdate() } }

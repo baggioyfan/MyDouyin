@@ -583,6 +583,7 @@
     "subtitleBilingual": true,
     "subtitleSize": 1,
     "oledBlack": false,
+    "shortVideoScale": "fit_center",
     "skipIntroOutro": true,
     "tiktokRegion": "US",
     "defaultMode": "tvbox",

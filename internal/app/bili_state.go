@@ -267,7 +267,9 @@ type biliApp struct {
 	hotFailed     bool // waits for a root re-click, not the next frame
 
 	// Active 16:9 video / PGC player controller
-	player *biliPlayer
+	player    *biliPlayer
+	immTopKey string
+	immTopAt  time.Time
 
 	// Authentication & QR login state
 	authChecked    bool

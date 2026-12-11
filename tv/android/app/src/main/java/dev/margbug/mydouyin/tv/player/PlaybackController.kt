@@ -289,7 +289,9 @@ class PlaybackController(
         behindLiveWindowRecoveries = 0
         lastBehindLiveWindowAtMs = Long.MIN_VALUE
         liveStallTracker.reset(clearCooldown = !sameItem)
-        videoAspect = session.aspectRatio.takeIf { it > 0f } ?: (16f / 9f)
+        videoAspect = session.aspectRatio.takeIf { it > 0f }
+            ?: this.origin?.let { expectedAspectFor(it) }
+            ?: if (session.isVertical) Aspect.VERTICAL.ratio else Aspect.LANDSCAPE.ratio
         var start = if (session.isLive) 0 else (startAtSec ?: session.resumePositionSec)
         if (!session.isLive && settings().skipIntroOutro && session.skipIntroSec > 0 && start < session.skipIntroSec) start = session.skipIntroSec
         resumeAtMs = start * 1000L

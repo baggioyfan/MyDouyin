@@ -599,6 +599,19 @@ data class QrPoll(
     val dead: Boolean get() = status == "expired" || status == "failed" || status == "canceled"
 }
 
+@Serializable
+enum class VideoScaleMode(val id: String, val label: String) {
+    @SerialName("fit_center") FIT_CENTER("fit_center", "自适应居中"),
+    @SerialName("fit_top") FIT_TOP("fit_top", "置顶自适应"),
+    @SerialName("crop_zoom") CROP_ZOOM("crop_zoom", "铺满裁剪"),
+    @SerialName("stretch_fill") STRETCH_FILL("stretch_fill", "拉伸填满"),
+    ;
+
+    companion object {
+        val DEFAULT: VideoScaleMode = FIT_CENTER
+    }
+}
+
 /**
  * TV settings (internal/core Settings). `PUT /api/v1/settings` replaces the whole object, so every
  * field the core has must round-trip here, including ones the TV never edits ([theme], [danmakuBlock]).
@@ -607,6 +620,7 @@ data class QrPoll(
 data class TvSettings(
     val theme: String = "dark",
     @SerialName("oledBlack") val oledPureBlack: Boolean = false,
+    val shortVideoScale: VideoScaleMode = VideoScaleMode.FIT_CENTER,
     val proxyUrl: String = "",
     val tvboxUseProxy: Boolean = false,
     val skipLive: Boolean = false,

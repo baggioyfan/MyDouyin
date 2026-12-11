@@ -9,6 +9,23 @@ import (
 	"sync"
 )
 
+// Short-video display scale modes for touch/mobile playback (Settings.ShortVideoScale).
+const (
+	VideoScaleFitCenter   = "fit_center"
+	VideoScaleFitTop      = "fit_top"
+	VideoScaleCropZoom    = "crop_zoom"
+	VideoScaleStretchFill = "stretch_fill"
+)
+
+func validShortVideoScale(v string) bool {
+	switch v {
+	case VideoScaleFitCenter, VideoScaleFitTop, VideoScaleCropZoom, VideoScaleStretchFill:
+		return true
+	default:
+		return false
+	}
+}
+
 // Settings are the TV's own (GET/PUT /api/v1/settings).
 type Settings struct {
 	Theme             string   `json:"theme"` // dark oled
@@ -25,7 +42,8 @@ type Settings struct {
 	Subtitles         bool     `json:"subtitles"`
 	SubtitleBilingual bool     `json:"subtitleBilingual"`
 	SubtitleSize      float64  `json:"subtitleSize"`
-	OLEDBlack         bool     `json:"oledBlack"` // pure black instead of the blurred ambience beside 9:16
+	OLEDBlack         bool     `json:"oledBlack"`       // pure black instead of the blurred ambience beside 9:16
+	ShortVideoScale   string   `json:"shortVideoScale"` // fit_center | fit_top | crop_zoom | stretch_fill
 	SkipIntroOutro    bool     `json:"skipIntroOutro"`
 	TikTokRegion      string   `json:"tiktokRegion"`
 	DefaultMode       Mode     `json:"defaultMode"`
@@ -46,7 +64,8 @@ type Settings struct {
 var defaultSettings = Settings{
 	Theme: "dark", AutoNext: true, Danmaku: true, DanmakuDensity: 1, DanmakuSize: 1,
 	DanmakuOpacity: 0.85, DanmakuArea: 0.35, Subtitles: true, SubtitleBilingual: true,
-	SubtitleSize: 1, SkipIntroOutro: true, DefaultMode: ModeTVBox, TikTokRegion: "US",
+	SubtitleSize: 1, ShortVideoScale: VideoScaleFitCenter, SkipIntroOutro: true,
+	DefaultMode: ModeTVBox, TikTokRegion: "US",
 }
 
 // settingsStore keeps Settings in a file, written whole on each change.
@@ -64,6 +83,9 @@ func openSettings(path string) *settingsStore {
 	}
 	if st.s.TikTokRegion == "" { // saved empty before it had a default
 		st.s.TikTokRegion = defaultSettings.TikTokRegion
+	}
+	if !validShortVideoScale(st.s.ShortVideoScale) {
+		st.s.ShortVideoScale = defaultSettings.ShortVideoScale
 	}
 	reconcileModes(&st.s, st.all)
 	return st
@@ -171,6 +193,11 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	}
 	if _, ok := qualityRank[next.PreferredQuality]; next.PreferredQuality != "" && !ok {
 		return old, old, errBadRequest("未知分辨率：" + next.PreferredQuality)
+	}
+	if next.ShortVideoScale == "" {
+		next.ShortVideoScale = defaultSettings.ShortVideoScale
+	} else if !validShortVideoScale(next.ShortVideoScale) {
+		return old, old, errBadRequest("未知画面缩放模式：" + next.ShortVideoScale)
 	}
 	if len(next.HiddenModes) > 0 {
 		dedup := make([]Mode, 0, len(next.HiddenModes))
