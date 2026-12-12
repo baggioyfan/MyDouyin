@@ -60,7 +60,7 @@ var (
 	portableOpenPath = func(path string) error {
 		return mygo.Shell.OpenPath(path)
 	}
-	devBuildIsDev = mygo.IsDev
+	devBuildIsDev   = mygo.IsDev
 	devBuildVersion = func() string {
 		return mygo.App.Version()
 	}
@@ -256,6 +256,63 @@ func initDevProfilePaths() devProfilePaths {
 	return st
 }
 
+// stripTrailingDirSegment removes a trailing directory component matching seg
+// (case-insensitively, for Windows paths) and returns its parent directory.
+func stripTrailingDirSegment(p, seg string) (string, bool) {
+	p = strings.TrimSpace(p)
+	if p == "" || seg == "" {
+		return "", false
+	}
+	cleaned := filepath.Clean(p)
+	if !strings.EqualFold(filepath.Base(cleaned), seg) {
+		return "", false
+	}
+	parent := filepath.Dir(cleaned)
+	if parent == "" || parent == "." || parent == cleaned {
+		return "", false
+	}
+	return parent, true
+}
+
+func pathHasDirSegment(p, seg string) bool {
+	p = strings.TrimSpace(p)
+	if p == "" || seg == "" {
+		return false
+	}
+	norm := strings.ReplaceAll(filepath.Clean(p), `\`, "/")
+	for _, part := range strings.Split(norm, "/") {
+		if strings.EqualFold(part, seg) {
+			return true
+		}
+	}
+	return false
+}
+
+// sanitizeInheritedDevProfileEnv strips dev-profile environment redirections
+// (AppData/LocalAppData/XDG_*/WEBVIEW2_USER_DATA_FOLDER pointing into
+// Douyin-dev) that a packaged release binary may inherit when launched from or
+// upgraded after a debug/dev build session (#504).
+func sanitizeInheritedDevProfileEnv() {
+	for _, key := range []string{"AppData", "LocalAppData", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"} {
+		if parent, ok := stripTrailingDirSegment(os.Getenv(key), devProfileDirName); ok {
+			_ = os.Setenv(key, parent)
+		}
+	}
+	if pathHasDirSegment(os.Getenv("WEBVIEW2_USER_DATA_FOLDER"), devProfileDirName) {
+		_ = os.Unsetenv("WEBVIEW2_USER_DATA_FOLDER")
+	}
+}
+
+func runtimeProfileMode() string {
+	if portableConfigRoot() != "" {
+		return "portable"
+	}
+	if devProfileConfigRoot() != "" {
+		return "dev"
+	}
+	return "default"
+}
+
 // initRuntimePaths resolves portable mode first and falls back to dev profile
 // isolation for debug/dev builds (#479, #504).
 func initRuntimePaths() {
@@ -268,6 +325,7 @@ func initRuntimePaths() {
 		return
 	}
 	devProfileState.Store(nil)
+	sanitizeInheritedDevProfileEnv()
 }
 
 func currentPortablePaths() portablePaths {

@@ -108,6 +108,8 @@ irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex
 curl -fsSL https://dl.imclawd.tech/mydouyin/install.sh | sh
 ```
 
+  Offline system TTS on Linux (for MyFanqie read-aloud) requires installing [Piper](https://github.com/rhasspy/piper) and a Chinese voice model (`.onnx`).
+
 ### 2. Android Phone, Tablet, and Android TV
 
 - Standard (Android 6.0+): Install `mydouyin-tv-<version>-universal.apk` if unsure, or the smaller `arm64-v8a` / `armeabi-v7a` build matching your OS ABI.

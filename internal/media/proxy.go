@@ -116,6 +116,7 @@ const (
 )
 
 type proxyRoute struct {
+	playlist      http.HandlerFunc
 	addr          string       // host:port the route's player reaches the proxy at
 	requests      atomic.Int32 // the route's requests the proxy got, as logMFPlaybackFailure tells
 	originSource  string       // original registered URL before redirect pinning
@@ -444,13 +445,14 @@ func (r *proxyRoute) logMFPlaybackFailure(message string) {
 	// has it without MYDOUYIN_VIDEO_DIAG (#52).
 	log.Print(line)
 	if strings.Contains(message, "0xc00d0035") {
-		// NS_E_SERVER_NOT_FOUND on every video of a machine (#193, #258): log
-		// the exact loopback URL handed to MF, the proxy listen address, how
-		// many requests reached the route, system proxy shape, and proxy
-		// locator callback count. Once a run.
+		// NS_E_SERVER_NOT_FOUND on every video of a machine (#193, #258, #572):
+		// log the exact loopback URL handed to MF, the proxy listen address,
+		// how many requests reached the route, system proxy shape, proxy
+		// locator callback count, and an active loopback self-probe result.
+		// Once a run.
 		if serverNotFoundLogged.CompareAndSwap(false, true) {
-			log.Printf("MF server not found: url=%s listen=%s requests=%d system_proxy=(%s) locator_calls=%d",
-				r.loggedPlayerURL(), localProxy.listenAddr(), r.requests.Load(), systemProxyShape(), mfDirectProxyCalls())
+			log.Printf("MF server not found: url=%s listen=%s requests=%d system_proxy=(%s) locator_calls=%d self_probe=(%s)",
+				r.loggedPlayerURL(), localProxy.listenAddr(), r.requests.Load(), systemProxyShape(), mfDirectProxyCalls(), localProxy.probeStatus())
 		}
 	}
 }
@@ -486,6 +488,11 @@ func (r *proxyRoute) dropLiveRest() {
 	}
 }
 
+const (
+	loopbackProbePath    = "/_health"
+	loopbackProbeTimeout = 500 * time.Millisecond
+)
+
 type streamProxy struct {
 	listen string // listen address; "" is loopback only
 	once   sync.Once
@@ -493,8 +500,13 @@ type streamProxy struct {
 	err    error
 	client *http.Client
 
-	mu     sync.RWMutex
-	routes map[string]*proxyRoute
+	// Optional test hooks overriding net.Listen and loopback self-probe.
+	listenFn func(network, address string) (net.Listener, error)
+	probeFn  func(addr string) error
+
+	mu           sync.RWMutex
+	probeSummary string
+	routes       map[string]*proxyRoute
 }
 
 func mediaCipherSuites() []uint16 {
@@ -927,21 +939,154 @@ func normalizeLocalSource(source string) (string, bool, error) {
 
 func (p *streamProxy) ensureStarted() error {
 	p.once.Do(func() {
-		listen := p.listen
-		if listen == "" {
-			listen = "127.0.0.1:0"
+		listenFn := p.listenFn
+		if listenFn == nil {
+			listenFn = net.Listen
 		}
-		ln, err := net.Listen("tcp", listen)
-		if err != nil {
-			p.err = err
+		if p.listen != "" {
+			ln, err := listenFn("tcp", p.listen)
+			if err != nil {
+				p.err = err
+				return
+			}
+			p.mu.Lock()
+			p.addr = ln.Addr().String()
+			p.mu.Unlock()
+			go p.serve(ln)
 			return
 		}
-		p.mu.Lock()
-		p.addr = ln.Addr().String()
-		p.mu.Unlock()
-		go p.serve(ln)
+		p.startLoopback(listenFn)
 	})
 	return p.err
+}
+
+// startLoopback binds the local loopback proxy and self-probes it (#572).
+// When Windows WFP filter drivers or widened low ephemeral port ranges stall
+// connections to the initial 127.0.0.1:0 socket (requests=0 / 0xc00d0035),
+// it falls back to a high-range IPv4 loopback port and then IPv6 [::1]:0,
+// adopting the first listener that answers its own /_health probe.
+func (p *streamProxy) startLoopback(listenFn func(network, address string) (net.Listener, error)) {
+	type candidate struct {
+		network string
+		address string
+	}
+	candidates := []candidate{
+		{network: "tcp4", address: "127.0.0.1:0"},
+		{network: "tcp4", address: highLoopbackBindAddr()},
+		{network: "tcp6", address: "[::1]:0"},
+	}
+
+	var (
+		firstLn   net.Listener
+		firstAddr string
+		firstErr  error
+		attempts  []string
+	)
+	for i, cand := range candidates {
+		ln, err := listenFn(cand.network, cand.address)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			attempts = append(attempts, fmt.Sprintf("%s listen=%v", cand.address, err))
+			continue
+		}
+		addr := ln.Addr().String()
+		go p.serve(ln)
+
+		if probeErr := p.probeAddr(addr); probeErr == nil {
+			if firstLn != nil {
+				_ = firstLn.Close()
+			}
+			summary := ""
+			if i > 0 && len(attempts) > 0 {
+				summary = fmt.Sprintf("fallback=%s(%s)", addr, strings.Join(attempts, "; "))
+				log.Printf("media: loopback proxy fallback from %s to %s (%s)", firstAddr, addr, strings.Join(attempts, "; "))
+			}
+			p.mu.Lock()
+			p.addr = addr
+			p.probeSummary = summary
+			p.mu.Unlock()
+			return
+		} else {
+			attempts = append(attempts, fmt.Sprintf("%s=%v", addr, probeErr))
+			if firstLn == nil {
+				firstLn = ln
+				firstAddr = addr
+			} else {
+				_ = ln.Close()
+			}
+		}
+	}
+
+	if firstLn == nil {
+		p.err = firstErr
+		return
+	}
+	summary := fmt.Sprintf("failed(%s)", strings.Join(attempts, "; "))
+	p.mu.Lock()
+	p.addr = firstAddr
+	p.probeSummary = summary
+	p.mu.Unlock()
+	log.Printf("media: loopback proxy self-probe failed on all candidates (%s); local firewall or WFP filter driver may be blocking loopback TCP", strings.Join(attempts, "; "))
+}
+
+func highLoopbackBindAddr() string {
+	var b [2]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "127.0.0.1:0"
+	}
+	port := 49152 + int(binary.BigEndian.Uint16(b[:]))%15000
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
+
+func (p *streamProxy) probeAddr(addr string) error {
+	if p.probeFn != nil {
+		return p.probeFn(addr)
+	}
+	return probeLoopbackProxy(addr, loopbackProbeTimeout)
+}
+
+func probeLoopbackProxy(addr string, timeout time.Duration) error {
+	if addr == "" {
+		return errors.New("proxy stopped")
+	}
+	tr := &http.Transport{
+		Proxy:             nil,
+		DisableKeepAlives: true,
+		DialContext: (&net.Dialer{
+			Timeout: timeout,
+		}).DialContext,
+	}
+	defer tr.CloseIdleConnections()
+	c := &http.Client{Transport: tr, Timeout: timeout}
+	resp, err := c.Get("http://" + addr + loopbackProbePath)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (p *streamProxy) probeStatus() string {
+	p.mu.RLock()
+	addr := p.addr
+	summary := p.probeSummary
+	p.mu.RUnlock()
+	if addr == "" {
+		return "stopped"
+	}
+	status := "ok"
+	if err := p.probeAddr(addr); err != nil {
+		status = err.Error()
+	}
+	if summary != "" {
+		return status + "; startup=" + summary
+	}
+	return status
 }
 
 func (p *streamProxy) listenAddr() string {
@@ -1143,6 +1288,139 @@ func ExposeProxy(ctx context.Context, source string, opts StreamOptions, vod boo
 		}
 	}
 	return localProxy.registerOptions(ctx, source, opts, vod)
+}
+
+// PlaylistURLs lets mpv scope --start to one file between two playlists.
+// Players taking a single M3U open FromCurrent instead.
+type PlaylistURLs struct {
+	Before, Current, After, FromCurrent string
+}
+
+// ExposePlaylist resolves signed streams only when the external player
+// reaches them, including jumps (#591).
+func ExposePlaylist(titles []string, start int, at time.Duration, open func(context.Context, int) (string, func(), error)) (PlaylistURLs, func(), error) {
+	var urls PlaylistURLs
+	if start < 0 || start >= len(titles) {
+		return urls, nil, errors.New("media: invalid playlist position")
+	}
+	addr, err := LoopbackAddr()
+	if err != nil {
+		return urls, nil, err
+	}
+	token, err := newRouteToken()
+	if err != nil {
+		return urls, nil, err
+	}
+	base := "http://" + addr + "/s/" + token + "/"
+	episodeURL := func(i int) string { return base + strconv.Itoa(i+1) + ".mp4" }
+	clean := strings.NewReplacer("\r", " ", "\n", " ", "\x00", "")
+	lists := make(map[string]string)
+	playlist := func(name string, from, to int) string {
+		if from == to {
+			return ""
+		}
+		var list strings.Builder
+		list.WriteString("#EXTM3U\n")
+		for i := from; i < to; i++ {
+			fmt.Fprintf(&list, "#EXTINF:-1,%s\n", clean.Replace(titles[i]))
+			if i == start && at >= 3*time.Second {
+				fmt.Fprintf(&list, "#EXTVLCOPT:start-time=%d\n", at/time.Second)
+			}
+			fmt.Fprintln(&list, episodeURL(i))
+		}
+		lists[name] = list.String()
+		return base + name
+	}
+	urls.Before = playlist("before.m3u", 0, start)
+	urls.Current = episodeURL(start)
+	urls.After = playlist("after.m3u", start+1, len(titles))
+	urls.FromCurrent = playlist("series.m3u", start, len(titles))
+	ctx, cancel := context.WithCancel(context.Background())
+	// Keep the current stream and its neighbours for range requests and
+	// prefetch. A long series must not retain every episode's media cache.
+	type entry struct {
+		index int
+		url   string
+		close func()
+	}
+	var mu sync.Mutex
+	var recent []entry
+	opening := make([]sync.Mutex, len(titles))
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		leaf := path.Base(r.URL.Path)
+		if body, ok := lists[leaf]; ok {
+			w.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
+			http.ServeContent(w, r, leaf, time.Time{}, strings.NewReader(body))
+			return
+		}
+		n, err := strconv.Atoi(strings.TrimSuffix(leaf, ".mp4"))
+		if err != nil || n < 1 || n > len(titles) || leaf != strconv.Itoa(n)+".mp4" {
+			http.NotFound(w, r)
+			return
+		}
+		// A player may probe and open the same episode concurrently.
+		opening[n-1].Lock()
+		defer opening[n-1].Unlock()
+		if ctx.Err() != nil || r.Context().Err() != nil {
+			return
+		}
+		mu.Lock()
+		for _, e := range recent {
+			if e.index == n {
+				mu.Unlock()
+				http.Redirect(w, r, e.url, http.StatusTemporaryRedirect)
+				return
+			}
+		}
+		mu.Unlock()
+		req, stop := context.WithCancel(r.Context())
+		defer stop()
+		stopCancel := context.AfterFunc(ctx, stop)
+		defer stopCancel()
+		u, closeStream, err := open(req, n-1)
+		if err != nil {
+			http.Error(w, "episode unavailable", http.StatusBadGateway)
+			return
+		}
+		if closeStream == nil {
+			closeStream = func() {}
+		}
+		mu.Lock()
+		if ctx.Err() != nil {
+			mu.Unlock()
+			closeStream()
+			return
+		}
+		recent = append(recent, entry{n, u, closeStream})
+		if len(recent) > 3 {
+			defer recent[0].close()
+			recent = recent[1:]
+		}
+		mu.Unlock()
+		http.Redirect(w, r, u, http.StatusTemporaryRedirect)
+	}
+	localProxy.mu.Lock()
+	localProxy.routes[token] = &proxyRoute{ctx: ctx, playlist: handler}
+	localProxy.mu.Unlock()
+	release := func() {
+		localProxy.mu.Lock()
+		delete(localProxy.routes, token)
+		localProxy.mu.Unlock()
+		cancel()
+		mu.Lock()
+		old := recent
+		recent = nil
+		mu.Unlock()
+		for _, e := range old {
+			e.close()
+		}
+	}
+	return urls, release, nil
 }
 
 // ExposeCoreProxy exposes an HTTP(S) media stream for core API clients such as
@@ -1837,6 +2115,11 @@ func MKVSubtitleCuesForProxy(proxyURL string, trackNum uint64) []SubtitleCue {
 }
 
 func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == loopbackProbePath {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	// Expected path: /s/<token>/<file>
 	trimmed := strings.TrimPrefix(r.URL.Path, "/s/")
 	slash := strings.IndexByte(trimmed, '/')
@@ -1855,6 +2138,10 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	route.requests.Add(1)
+	if route.playlist != nil {
+		route.playlist(w, r)
+		return
+	}
 	if route.dash != nil {
 		reqCtx, cancel := context.WithCancel(r.Context())
 		defer cancel()

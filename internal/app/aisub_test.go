@@ -201,6 +201,11 @@ func TestAISubPlayerMenuRedirectAndBilingualOverlay(t *testing.T) {
 		Bilingual: true,
 	}
 	a.settingsOpen = false
+	// Advance past the 4s unconfigured-warning toast before re-interacting with the bottom bar.
+	tt.Advance(5 * time.Second)
+	tt.Frame()
+	tt.Move(500, 400)
+	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 
 	if err := tt.Click("字幕：字幕"); err != nil {

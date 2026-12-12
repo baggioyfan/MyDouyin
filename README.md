@@ -108,6 +108,8 @@ irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex
 curl -fsSL https://dl.imclawd.tech/mydouyin/install.sh | sh
 ```
 
+  Linux 端使用番茄小说离线听书（系统 TTS）需自行安装 [Piper](https://github.com/rhasspy/piper) 及中文语音模型（`.onnx`）。
+
 ### 2. Android 手机 / 平板与 Android TV
 
 - 标准版（Android 6.0+）：不确定架构装 `mydouyin-tv-<版本>-universal.apk`（也可按系统位数选 `arm64-v8a` 或 `armeabi-v7a`）。

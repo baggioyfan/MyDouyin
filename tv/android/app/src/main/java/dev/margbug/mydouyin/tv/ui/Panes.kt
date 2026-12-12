@@ -874,6 +874,12 @@ private fun LazyListScope.generalSettingsItems(
             vm.openSleepTimerModal()
         }
     }
+    item { SettingsHeader("外观") }
+    item {
+        SettingRow("外观主题", vm.themeMode.label) {
+            vm.cycleThemeMode()
+        }
+    }
     item { SettingRow("竖屏氛围光", if (s.oledPureBlack) "OLED 纯黑" else "柔光") { set { it.copy(oledPureBlack = !it.oledPureBlack) } } }
     if (!isTv) {
         item {
@@ -1162,7 +1168,7 @@ internal fun SettingRow(
             Text(
                 label,
                 style = if (focused) labelStyle.copy(fontWeight = FontWeight.SemiBold) else labelStyle,
-                color = if (focused) Color.White else TvColors.text,
+                color = if (focused) TvColors.focusText else TvColors.text,
                 modifier = Modifier.weight(1f),
             )
             Text(

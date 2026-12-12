@@ -958,7 +958,7 @@ func (a *app) tvLoadDetail(tp *tvPlayer) {
 	tp.detailLoading, tp.detailErr = true, ""
 	svc, site, id := t.svc, tp.site, tp.vod.ID
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), tvRequestTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), tvSiteTimeout(site, false))
 		d, err := svc.Detail(ctx, site, id)
 		cancel()
 		a.post(func() {
@@ -1099,11 +1099,7 @@ func (a *app) tvResolve(tp *tvPlayer) {
 		a.tvStartCompanionUI()
 	}
 	go func() {
-		reqTimeout := tvRequestTimeout
-		if site.Type == tvbox.SiteSpider {
-			reqTimeout = 45 * time.Second
-		}
-		rctx, rcancel := context.WithTimeout(ctx, reqTimeout)
+		rctx, rcancel := context.WithTimeout(ctx, tvSiteTimeout(site, false))
 		var res *tvbox.PlayResult
 		var err error
 		if lib != nil && cine != nil {

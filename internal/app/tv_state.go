@@ -31,14 +31,28 @@ import (
 )
 
 const (
-	tvRequestTimeout = 20 * time.Second
-	tvConfigTimeout  = 30 * time.Second
-	tvSearchTimeout  = 25 * time.Second
-	tvSearchMaxSites = 24
-	tvHubSearchSites = 8
-	tvProbeTimeout   = 12 * time.Second
-	tvRemotePrefix   = "remote:" // SiteKey of a search hit or history entry from a RemoteLibrary
+	tvRequestTimeout       = 20 * time.Second
+	tvSpiderInitTimeout    = 90 * time.Second // T3 homeContent: cold JAR download + dex2jar + unidbg init
+	tvSpiderRequestTimeout = 45 * time.Second // T3 category/detail/play
+	tvConfigTimeout        = 30 * time.Second
+	tvSearchTimeout        = 25 * time.Second
+	tvSearchMaxSites       = 24
+	tvHubSearchSites       = 8
+	tvProbeTimeout         = 12 * time.Second
+	tvRemotePrefix         = "remote:" // SiteKey of a search hit or history entry from a RemoteLibrary
 )
+
+// tvSiteTimeout returns the request timeout for site; type-3 spiders need more
+// headroom for JVM launch, cold dex2jar conversion, unidbg init, and netdisk QR prompts.
+func tvSiteTimeout(site tvbox.Site, home bool) time.Duration {
+	if site.Type == tvbox.SiteSpider {
+		if home {
+			return tvSpiderInitTimeout
+		}
+		return tvSpiderRequestTimeout
+	}
+	return tvRequestTimeout
+}
 
 // tvRootKind selects which top-level MyTV tab is active in the dock.
 type tvRootKind uint8
@@ -314,6 +328,8 @@ type tvApp struct {
 	compDownloadLoading bool
 	compDownloadURL     string
 	compDownloadErr     string
+	compLatestChecked   bool
+	compLatestVer       string
 
 	// 安卓源引擎（T3 单机）: the cached engine status, the action in flight and
 	// its verdict, and the 配置路径 drafts that mirror the saved paths until edited.
@@ -1155,7 +1171,7 @@ func (a *app) tvLoadHome() {
 	t.homeLoading, t.homeErr = true, ""
 	svc := t.svc
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), tvRequestTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), tvSiteTimeout(site, true))
 		res, err := svc.Home(ctx, site)
 		cancel()
 		a.post(func() {
@@ -1272,7 +1288,7 @@ func (a *app) tvLoadCategory(reset bool) {
 		filters = nil // a folder is not the category its filters belong to
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), tvRequestTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), tvSiteTimeout(site, false))
 		res, err := svc.Category(ctx, site, tid, page, filters)
 		cancel()
 		a.post(func() {
@@ -2021,6 +2037,7 @@ func (a *app) tvRefreshCompanion() {
 	}
 	dir, javaPath, extURL := a.tvEffectiveCompanionConfig(t)
 	st := cs.ConfigureCompanion(dir, javaPath, extURL)
+	t.compLatestChecked = false
 	t.compStatus, t.compPolled = st, time.Now()
 	t.compOK, t.compMsg = st.Err == "", onOff(st.Err == "", "已重新探测安卓源引擎", "")
 }
@@ -2679,7 +2696,7 @@ func (a *app) tvOpenNetdiskLogin(want string, from *tvPlayer) {
 	svc := t.svc
 	go func() {
 		// A spider's first call loads and decrypts its jar: 11 s for 饭太硬's.
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), tvSiteTimeout(site, true))
 		card, found := tvFindLoginCard(ctx, svc, site)
 		cancel()
 		a.post(func() {
@@ -2795,6 +2812,30 @@ func (a *app) tvSaveCompanionConfig(dir, javaPath, extURL string) {
 	effDir, effJava, effURL := a.tvEffectiveCompanionConfig(t)
 	cst := cs.ConfigureCompanion(effDir, effJava, effURL)
 	a.tvCompanionDone(t, cst, cst.Err == "", tvFirst(cst.Err, "已保存引擎配置"), true)
+}
+
+func (a *app) tvCheckCompanionUpdate(t *tvApp) {
+	if t == nil || t.svc == nil || t.compLatestChecked {
+		return
+	}
+	checker, ok := t.svc.(tvbox.CompanionVersionChecker)
+	if !ok {
+		return
+	}
+	t.compLatestChecked = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), tvRequestTimeout)
+		defer cancel()
+		v, err := checker.CompanionLatestVersion(ctx)
+		if err != nil || strings.TrimSpace(v) == "" {
+			return
+		}
+		a.post(func() {
+			if a.tv == t {
+				t.compLatestVer = strings.TrimSpace(v)
+			}
+		})
+	}()
 }
 
 func (a *app) tvLoadCompanionDownload(t *tvApp) {

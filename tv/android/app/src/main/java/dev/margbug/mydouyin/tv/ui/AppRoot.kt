@@ -6,8 +6,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -77,7 +79,8 @@ import dev.margbug.mydouyin.tv.ui.theme.accentOf
 @Composable
 fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
     val isTv = LocalIsTv.current
-    MyDouyinTvTheme(accentOf(vm.mode, vm.modeInfo())) {
+    val darkTheme = vm.themeMode.isDark(isSystemInDarkTheme())
+    MyDouyinTvTheme(accentOf(vm.mode, vm.modeInfo()), darkTheme = darkTheme) {
         CompositionLocalProvider(LocalImageLoader provides vm.imageLoader, LocalCoverUrl provides vm::coverUrl) {
             Box(Modifier.fillMaxSize().background(TvColors.ground)) {
                 when (val core = vm.core) {
@@ -168,8 +171,8 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
     if (remote is RemoteState.ModePicker) ModePickerOverlay(vm)
     if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") { DetailScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired || webLoginOpen) }
     if (base == RemoteState.CreatorSheet) holder.SaveableStateProvider("creator") { CreatorScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired || webLoginOpen) }
-    if (base is RemoteState.LongPlayer) LongPlayerScreen(vm, base)
-    if (base is RemoteState.ShortFeed) ShortFeedScreen(vm, base)
+    if (base is RemoteState.LongPlayer) MyDouyinTvTheme(LocalAccent.current, darkTheme = true) { LongPlayerScreen(vm, base) }
+    if (base is RemoteState.ShortFeed) MyDouyinTvTheme(LocalAccent.current, darkTheme = true) { ShortFeedScreen(vm, base) }
     if (base is RemoteState.Reader) ReaderScreen(vm, base)
     if (remote is RemoteState.Modal) {
         when (remote.kind) {
@@ -178,6 +181,7 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
             ModalKind.LOGOUT -> AccountModal(vm)
             ModalKind.SLEEP_TIMER -> SleepTimerModal(vm)
             ModalKind.CONTEXT_MENU -> ContextMenuModal(vm, remote.returnTo)
+            ModalKind.DYNAMIC_POST -> DynamicPostModal(vm)
         }
     }
     WebLoginDialog(vm)
@@ -329,7 +333,7 @@ private fun ModePickerOverlay(vm: AppViewModel) {
         vm.chooseMode(m)
         vm.intent(UiIntent.ModeChosen)
     }
-    OverlayFrame(Color(0xE6000000), { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }) {
+    OverlayFrame(TvColors.ground.copy(alpha = if (TvColors.isDark) 0.90f else 0.95f), { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }) {
         BoxWithConstraints(contentAlignment = Alignment.Center) {
             val padH = if (isTv) 8.dp else 4.dp
             val rows = modePickerGroupRows(groups, maxWidth - padH * 2)
@@ -572,9 +576,10 @@ internal fun OverlayFrame(
 private fun ModalFrame(title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
     val close = remember { FocusRequester() }
     val isTv = LocalIsTv.current
-    OverlayFrame(Color(0xEB000000), onClose) {
+    OverlayFrame(TvColors.scrim, onClose) {
         Column(
             Modifier.width(620.dp).background(TvColors.surface, RoundedCornerShape(20.dp))
+                .border(1.dp, TvColors.border, RoundedCornerShape(20.dp))
                 .pointerInput(Unit) { detectTapGestures {} }
                 .then(if (isTv) Modifier else Modifier.verticalScroll(rememberScrollState()))
                 .padding(if (isTv) 28.dp else 20.dp),
@@ -667,6 +672,9 @@ private fun PhoneRemoteModal(vm: AppViewModel) {
 private fun LoginModal(vm: AppViewModel) {
     val login = vm.login ?: return
     val isTv = LocalIsTv.current
+    val readyQr = (login.start as? Load.Ready)?.value
+    val code = readyQr?.let { it.qrUrl.ifEmpty { it.verificationUrl } }.orEmpty()
+    val showFallbacks = login.retry || login.start is Load.Failed || (readyQr != null && code.isEmpty())
     ModalFrame("扫码登录 ${vm.modeInfo(login.mode).label}", vm::closeLogin) {
         when (val s = login.start) {
             Load.Loading -> Text("正在获取二维码…", color = TvColors.textDim)
@@ -674,8 +682,16 @@ private fun LoginModal(vm: AppViewModel) {
             is Load.Ready -> {
                 val q = s.value
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val code = q.qrUrl.ifEmpty { q.verificationUrl }
-                    if (code.isNotEmpty() && !login.retry) QrCode(code, 220.dp)
+                    if (code.isNotEmpty() && !login.retry) {
+                        QrCode(code, 220.dp)
+                    } else if (!login.retry) {
+                        Box(
+                            Modifier.size(220.dp).background(TvColors.surfaceHigh, RoundedCornerShape(12.dp)).padding(16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("正在加载二维码…", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+                        }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.width(300.dp)) {
                         if (q.userCode.isNotEmpty()) {
                             Text("设备码", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim)
@@ -683,13 +699,33 @@ private fun LoginModal(vm: AppViewModel) {
                             if (q.verificationUrl.isNotEmpty()) Text(q.verificationUrl, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
                         }
                         Text(q.hint.ifEmpty { "打开对应 App 扫一扫" }, style = MaterialTheme.typography.bodyMedium, color = TvColors.text)
-                        Text(login.message.ifEmpty { "等待扫码…" }, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+                        Text(
+                            login.message.ifEmpty { if (code.isEmpty()) "正在获取二维码…" else "等待扫码…" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (login.retry) TvColors.danger else TvColors.textDim,
+                        )
                     }
                 }
             }
         }
-        if (login.retry || login.start is Load.Failed) {
-            PillButton("刷新二维码", { vm.startLogin(login.mode, preferWeb = !isTv) })
+        if (showFallbacks) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (login.retry || login.start is Load.Failed) {
+                    PillButton("刷新二维码", { vm.startLogin(login.mode, preferWeb = !isTv) }, selected = true)
+                }
+                if (WebLoginSite.forMode(login.mode) != null) {
+                    PillButton("网页登录", { vm.startLogin(login.mode, preferWeb = true) })
+                }
+                PillButton("手机扫码导入", {
+                    vm.closeLogin()
+                    vm.openPhoneRemote(login.mode)
+                })
+                PillButton("桌面伴侣同步", {
+                    vm.closeLogin()
+                    vm.showPage(Page.COMPANION)
+                    if (isTv) vm.intent(UiIntent.EnterContent)
+                })
+            }
         }
     }
 }

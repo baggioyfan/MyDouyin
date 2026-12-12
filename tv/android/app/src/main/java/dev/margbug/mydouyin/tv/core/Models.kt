@@ -470,6 +470,10 @@ val MediaCard.episodeIndex: Int get() = (episode - 1).coerceAtLeast(0)
 val MediaCard.isUserCard: Boolean
     get() = extra["kind"]?.jsonPrimitive?.contentOrNull == "user" || id.startsWith("user:")
 
+/** True when this card represents a non-video dynamic post (picture, text, or forwarded post). */
+val MediaCard.isDynamicPostCard: Boolean
+    get() = extra["kind"]?.jsonPrimitive?.contentOrNull == "dynamic" || id.startsWith("dyn:")
+
 /** Creator identifier (`sec_uid` for Douyin) carried by a video, live, or user card. */
 val MediaCard.creatorAuthorId: String
     get() = authorId.ifEmpty { if (id.startsWith("user:")) id.removePrefix("user:") else "" }

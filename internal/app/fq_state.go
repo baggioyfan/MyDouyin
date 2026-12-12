@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +47,10 @@ const (
 	fqSpineLine             = "line"
 	fqSpineNone             = "none"
 	fqDefaultSpineStyle     = fqSpineCrease
+	fqTapTurnOff            = "off"
+	fqTapTurnLR             = "lr"
+	fqTapTurnLCR            = "lcr"
+	fqDefaultTapTurn        = fqTapTurnOff
 	fqCommentsLayoutModal   = "modal"
 	fqCommentsLayoutDocked  = "docked"
 	fqDefaultCommentsLayout = fqCommentsLayoutModal
@@ -70,6 +75,12 @@ var fqSpineStyles = []struct{ value, label string }{
 	{fqSpineCrease, "书脊"},
 	{fqSpineLine, "细线"},
 	{fqSpineNone, "无界"},
+}
+
+var fqTapTurnModes = []struct{ value, label string }{
+	{fqTapTurnOff, "关闭"},
+	{fqTapTurnLR, "左右"},
+	{fqTapTurnLCR, "左中右"},
 }
 
 var fqCachePresetsMB = []int{0, 50, 100, 200, 500, 1024, 2048}
@@ -132,6 +143,19 @@ func normalizeFQSpineStyle(s string) string {
 	}
 }
 
+func normalizeFQTapTurn(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case fqTapTurnLR:
+		return fqTapTurnLR
+	case fqTapTurnLCR:
+		return fqTapTurnLCR
+	case fqTapTurnOff:
+		return fqTapTurnOff
+	default:
+		return fqDefaultTapTurn
+	}
+}
+
 func normalizeFQCommentsLayout(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case fqCommentsLayoutDocked:
@@ -167,6 +191,22 @@ func (a *app) fqSetSpineStyle(style string) {
 		return
 	}
 	a.fqSpineStyle = norm
+	a.saveSettings()
+}
+
+func (a *app) fqTapTurnValue() string {
+	return normalizeFQTapTurn(a.fqTapTurn)
+}
+
+func (a *app) fqSetTapTurn(mode string) {
+	norm := normalizeFQTapTurn(mode)
+	if a.fq != nil && norm != fqTapTurnLCR {
+		a.fq.reader.chromeHidden = false
+	}
+	if a.fqTapTurnValue() == norm {
+		return
+	}
+	a.fqTapTurn = norm
 	a.saveSettings()
 }
 
@@ -353,6 +393,14 @@ const (
 	fqRootMall
 	fqRootRank
 	fqRootRecent
+)
+
+// fqShelfTab selects the active sub-tab inside 我的书架.
+type fqShelfTab uint8
+
+const (
+	fqShelfNovels fqShelfTab = iota
+	fqShelfComics
 )
 
 // fqMallTab selects the active sub-tab inside 书城.
@@ -754,13 +802,19 @@ type fqApp struct {
 	searchFieldEl ui.Element
 
 	// Local store snapshots (refreshed synchronously via reloadLocal)
-	shelf      []fq.ShelfItem
-	shelfList  ui.ListState
-	recent     []fq.ShelfItem
-	recentList ui.ListState
-	sources    []fq.BookSource
-	authStatus fq.AuthStatus
-	cacheStats fq.CacheStats
+	shelfTab          fqShelfTab
+	shelf             []fq.ShelfItem
+	shelfList         ui.ListState
+	videoFavs         []fq.CloudVideoFavorite
+	videoShelfList    ui.ListState
+	videoRev          uint64
+	videoHydrating    bool
+	videoHydrateTried map[string]bool
+	recent            []fq.ShelfItem
+	recentList        ui.ListState
+	sources           []fq.BookSource
+	authStatus        fq.AuthStatus
+	cacheStats        fq.CacheStats
 
 	// Bookmall (书城)
 	mallTab fqMallTab
@@ -854,6 +908,8 @@ func (f *fqApp) reloadLocal() {
 		return
 	}
 	f.shelf = f.svc.ListShelf()
+	f.videoFavs = f.svc.ListVideoFavorites()
+	f.videoRev++
 	f.recent = f.svc.ListRecent(fqRecentLimit)
 	f.sources = f.svc.ListSources()
 	f.authStatus = f.svc.AuthStatus()
@@ -978,6 +1034,9 @@ func (a *app) fqSelectRoot(root fqRootKind) {
 		f.reloadLocal()
 		a.fqMaybeAutoSyncShelf(true)
 		a.fqMaybeEnrichShelfScores(f)
+		if f.shelfTab == fqShelfComics {
+			a.fqMaybeHydrateVideoFavorites(f)
+		}
 	case fqRootRecent:
 		f.reloadLocal()
 		a.fqMaybeEnrichShelfScores(f)
@@ -1005,6 +1064,8 @@ func (a *app) fqPop() {
 		a.fqAutoReadStop()
 		a.fqTTSStop()
 		a.fqReaderCheckpoint()
+		f.reader.chromeHidden = false
+		f.reader.pagedGesture = fqPagedGesture{}
 	}
 	f.stack = f.stack[:len(f.stack)-1]
 	f.reloadLocal()
@@ -1045,6 +1106,9 @@ func (a *app) fqEnsureActiveLoaded() {
 	case fqRootShelf:
 		a.fqMaybeAutoSyncShelf(false)
 		a.fqMaybeEnrichShelfScores(f)
+		if f.shelfTab == fqShelfComics {
+			a.fqMaybeHydrateVideoFavorites(f)
+		}
 	case fqRootRecent:
 		a.fqMaybeEnrichShelfScores(f)
 	case fqRootMall:
@@ -1099,6 +1163,85 @@ func (a *app) fqMaybeEnrichShelfScores(f *fqApp) {
 			f.shelfScoreEnriching = false
 			if updated > 0 {
 				f.reloadLocal()
+			}
+		})
+	}()
+}
+
+// fqMaybeHydrateVideoFavorites backfills missing title/cover/episode metadata
+// for synced Fanqie cloud video favorites via Hongguo's anonymous GetSeriesBatch.
+func (a *app) fqMaybeHydrateVideoFavorites(f *fqApp) {
+	if f == nil || f.svc == nil || f.videoHydrating {
+		return
+	}
+	var pending []string
+	seen := make(map[string]struct{})
+	for _, vf := range f.videoFavs {
+		id := strings.TrimSpace(vf.SeriesID)
+		if id == "" {
+			continue
+		}
+		if strings.TrimSpace(vf.Title) != "" && strings.TrimSpace(vf.CoverURL) != "" && vf.EpisodeCount > 0 {
+			continue
+		}
+		if f.videoHydrateTried[id] {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		pending = append(pending, id)
+	}
+	if len(pending) == 0 {
+		return
+	}
+	h := a.ensureHG()
+	if h == nil || h.svc == nil {
+		return
+	}
+	if f.videoHydrateTried == nil {
+		f.videoHydrateTried = make(map[string]bool, len(pending))
+	}
+	for _, id := range pending {
+		f.videoHydrateTried[id] = true
+	}
+	f.videoHydrating = true
+	fqSvc := f.svc
+	hgSvc := h.svc
+	go func() {
+		var patches []fq.CloudVideoFavorite
+		for chunk := range slices.Chunk(pending, 20) {
+			ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
+			got, err := hgSvc.GetSeriesBatch(ctx, chunk)
+			cancel()
+			if err != nil || len(got) == 0 {
+				continue
+			}
+			for _, s := range got {
+				if strings.TrimSpace(s.ID) == "" {
+					continue
+				}
+				patches = append(patches, fq.CloudVideoFavorite{
+					SeriesID:     s.ID,
+					Title:        s.Title,
+					CoverURL:     s.CoverURL,
+					Abstract:     s.Abstract,
+					EpisodeCount: s.EpisodeCount,
+					ContentType:  s.ContentType,
+				})
+			}
+		}
+		a.post(func() {
+			if a.fq != f {
+				return
+			}
+			f.videoHydrating = false
+			if len(patches) > 0 && fqSvc.HydrateVideoFavorites(patches) > 0 {
+				f.reloadLocal()
+				if a.hg != nil {
+					a.hg.trackRev++
+				}
 			}
 		})
 	}()

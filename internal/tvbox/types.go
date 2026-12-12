@@ -324,6 +324,14 @@ type ExternalPlayer struct {
 	// mpv's --vf=d3d11vpp=scale=2:scaling-mode=nvidia. A macOS .app opened
 	// with `open -a` takes none.
 	Args []string `json:"args,omitempty"`
+	// Only set for a single mpv launch with an episode queue.
+	MPVPlaylist *MPVPlaylist `json:"-"`
+}
+
+type MPVPlaylist struct {
+	Before, After string
+	Index         int
+	StartSec      int
 }
 
 // SkipRule stores per-title intro/outro skip durations in seconds.
@@ -542,18 +550,19 @@ type ExtraCineService interface {
 
 // CompanionStatus describes the standalone local Android T3 spider engine.
 type CompanionStatus struct {
-	Installed   bool   // companion-service.jar found on disk or external URL configured
-	Running     bool   // companion HTTP server is currently alive and healthy
-	EngineDir   string // resolved directory containing companion-service.jar
-	JarPath     string // resolved companion-service.jar path
-	JavaPath    string // resolved java executable path (empty when missing)
-	JavaVersion string // java version reported by /health when running
-	BaseURL     string // active http://127.0.0.1:<port> or configured external URL
-	Port        int    // bound local port when running
-	Version     string // companion server version from /health
-	HasUnidbg   bool   // lib-unidbg/ present for hardened .dex/.so decryption
-	HasPyShell  bool   // pyshell/ present for Python T3 spiders
-	Err         string // human-readable last detection or startup error
+	Installed      bool   // companion-service.jar found on disk or external URL configured
+	Running        bool   // companion HTTP server is currently alive and healthy
+	EngineDir      string // resolved directory containing companion-service.jar
+	JarPath        string // resolved companion-service.jar path
+	JavaPath       string // resolved java executable path (empty when missing)
+	JavaVersion    string // java version reported by /health when running
+	BaseURL        string // active http://127.0.0.1:<port> or configured external URL
+	Port           int    // bound local port when running
+	Version        string // companion server version from /health
+	PackageVersion string // official engine release parsed from SOURCE.txt (e.g. "1.3.3")
+	HasUnidbg      bool   // lib-unidbg/ present for hardened .dex/.so decryption
+	HasPyShell     bool   // pyshell/ present for Python T3 spiders
+	Err            string // human-readable last detection or startup error
 }
 
 // CompanionService extends Service with standalone local Android T3 spider
@@ -567,4 +576,10 @@ type CompanionService interface {
 	CompanionDownloadURL(ctx context.Context) (string, error)
 	InstallCompanion(ctx context.Context, source string, onProgress func(done, total int64)) (CompanionStatus, error)
 	Close() error
+}
+
+// CompanionVersionChecker reports the latest official Android T3 engine
+// package version published in the release manifest.
+type CompanionVersionChecker interface {
+	CompanionLatestVersion(ctx context.Context) (string, error)
 }

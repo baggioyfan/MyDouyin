@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"math"
 	"os"
@@ -52,8 +54,10 @@ type settings struct {
 	LiveQuality           string        `json:"liveQuality,omitempty"`      // "" or 智能 for live default
 	Volume                float64       `json:"volume"`
 	PlaybackSpeed         float64       `json:"playbackSpeed"`
-	SpeedStep             float64       `json:"speedStep,omitempty"` // 调速步进 of the speed keys
-	BoostRate             float64       `json:"boostRate,omitempty"` // 长按前进倍速 while → is held (#518)
+	DouyinDefaultSpeed    float64       `json:"douyinDefaultSpeed,omitempty"` // 抖音全局默认倍速 (#576); 0 = 记住上次
+	BiliDefaultSpeed      float64       `json:"biliDefaultSpeed,omitempty"`   // B 站全局默认倍速 (#576); 0 = 记住上次
+	SpeedStep             float64       `json:"speedStep,omitempty"`          // 调速步进 of the speed keys
+	BoostRate             float64       `json:"boostRate,omitempty"`          // 长按前进倍速 while → is held (#518)
 	Muted                 bool          `json:"muted"`
 	AutoUpdate            bool          `json:"autoUpdate"`
 	Theme                 string        `json:"theme,omitempty"` // "", "light", or "dark"
@@ -76,6 +80,7 @@ type settings struct {
 	ExtPlayer             string        `json:"extPlayer,omitempty"`             // 外部播放器's ID, "" for the first found (#185)
 	ExtPlayerPath         string        `json:"extPlayerPath,omitempty"`         // the player program picked by hand
 	ExtPlayerArgs         string        `json:"extPlayerArgs,omitempty"`         // the options it starts with: 超分, 插帧
+	ExtEnhance            extEnhance    `json:"extEnhance,omitempty"`            // composable mpv 超分 / 画面增强 / 60·90·120 补帧 (#546)
 	DownloadDir           string        `json:"downloadDir,omitempty"`           // 下载位置, "" for the system's Downloads (#366)
 	DownloadCover         bool          `json:"downloadCover,omitempty"`         // 下载时保存封面 (#473)
 	DownloadDanmakuSub    bool          `json:"downloadDanmakuSub,omitempty"`    // 下载时保存字幕与弹幕 (#473)
@@ -113,6 +118,7 @@ type settings struct {
 
 	BiliGridDensity string `json:"biliGridDensity,omitempty"` // MyBili feed card density: "", "medium", or "compact"
 	BiliWatchLayout string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
+	BiliWindowMode  string `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
 	BiliRightClick  string `json:"biliRightClick,omitempty"`  // a right click on the picture: a biliRightAction, "" for none (#361)
 	BiliRightDouble string `json:"biliRightDouble,omitempty"` // a right double click on it
 
@@ -129,6 +135,7 @@ type settings struct {
 	FQPaperTheme         string `json:"fqPaperTheme,omitempty"` // "", "follow", "paper", "sepia", "green", "night"
 	FQPageMode           string `json:"fqPageMode,omitempty"`
 	FQSpineStyle         string `json:"fqSpineStyle,omitempty"`
+	FQTapTurn            string `json:"fqTapTurn,omitempty"`
 	FQCommentsLayout     string `json:"fqCommentsLayout,omitempty"` // "", "modal", "docked"
 	FQParaBubbles        *bool  `json:"fqParaBubbles,omitempty"`    // nil or true shows inline paragraph comment bubbles
 	FQCacheLimitMB       *int   `json:"fqCacheLimitMB,omitempty"`
@@ -212,6 +219,8 @@ func (s settings) equal(other settings) bool {
 		s.LiveQuality == other.LiveQuality &&
 		s.Volume == other.Volume &&
 		s.PlaybackSpeed == other.PlaybackSpeed &&
+		s.DouyinDefaultSpeed == other.DouyinDefaultSpeed &&
+		s.BiliDefaultSpeed == other.BiliDefaultSpeed &&
 		maps.Equal(s.ModeSpeeds, other.ModeSpeeds) &&
 		slices.Equal(s.PluginMarketURLs, other.PluginMarketURLs) &&
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
@@ -237,6 +246,7 @@ func (s settings) equal(other settings) bool {
 		s.HGDenseGrid == other.HGDenseGrid &&
 		s.HGTrackWaterfall == other.HGTrackWaterfall &&
 		s.ExtPlayer == other.ExtPlayer && s.ExtPlayerPath == other.ExtPlayerPath && s.ExtPlayerArgs == other.ExtPlayerArgs &&
+		normalizeExtEnhance(s.ExtEnhance) == normalizeExtEnhance(other.ExtEnhance) &&
 		s.DownloadDir == other.DownloadDir &&
 		s.DownloadCover == other.DownloadCover &&
 		s.DownloadDanmakuSub == other.DownloadDanmakuSub &&
@@ -275,6 +285,7 @@ func (s settings) equal(other settings) bool {
 		s.Lang == other.Lang &&
 		s.BiliGridDensity == other.BiliGridDensity &&
 		s.BiliWatchLayout == other.BiliWatchLayout &&
+		normalizeBiliWindowMode(s.BiliWindowMode) == normalizeBiliWindowMode(other.BiliWindowMode) &&
 		s.BiliSponsor == other.BiliSponsor &&
 		s.BiliSponsorServer == other.BiliSponsorServer &&
 		maps.Equal(s.BiliSponsorPolicy, other.BiliSponsorPolicy) &&
@@ -284,6 +295,7 @@ func (s settings) equal(other settings) bool {
 		normalizeFQPaperTheme(s.FQPaperTheme) == normalizeFQPaperTheme(other.FQPaperTheme) &&
 		normalizeFQPageMode(s.FQPageMode) == normalizeFQPageMode(other.FQPageMode) &&
 		normalizeFQSpineStyle(s.FQSpineStyle) == normalizeFQSpineStyle(other.FQSpineStyle) &&
+		normalizeFQTapTurn(s.FQTapTurn) == normalizeFQTapTurn(other.FQTapTurn) &&
 		normalizeFQCommentsLayout(s.FQCommentsLayout) == normalizeFQCommentsLayout(other.FQCommentsLayout) &&
 		eqBoolPtr(s.FQParaBubbles, other.FQParaBubbles, true) &&
 		eqIntPtr(s.FQCacheLimitMB, other.FQCacheLimitMB, fq.DefaultCacheLimitMB) &&
@@ -366,17 +378,163 @@ func cloneRawJSONMap(src map[string]json.RawMessage) map[string]json.RawMessage 
 	return dst
 }
 
+// settingsIODelay is the retry backoff for transient file read/rename locks
+// (e.g. antivirus or installer scanners right after upgrade, #504). Tests may
+// lower it to keep retry tests instantaneous.
+var settingsIODelay = 25 * time.Millisecond
+
+func settingsBackupPath(path string) string {
+	if path == "" {
+		return ""
+	}
+	return path + ".bak"
+}
+
+func isValidSettingsJSONObject(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(trimmed)
+}
+
+func parseSettingsJSON(raw []byte, dst *settings) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	parsed := defaultSettings
+	if err := json.Unmarshal(trimmed, &parsed); err != nil {
+		return false
+	}
+	*dst = parsed
+	return true
+}
+
+func readFileWithRetry(path string) ([]byte, error) {
+	const maxAttempts = 5
+	var (
+		b   []byte
+		err error
+	)
+	for attempt := range maxAttempts {
+		b, err = os.ReadFile(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return b, err
+		}
+		if attempt < maxAttempts-1 && settingsIODelay > 0 {
+			time.Sleep(settingsIODelay * time.Duration(attempt+1))
+		}
+	}
+	return b, err
+}
+
+func renameFileWithRetry(src, dst string) error {
+	const maxAttempts = 6
+	var err error
+	for attempt := range maxAttempts {
+		err = os.Rename(src, dst)
+		if err == nil {
+			return nil
+		}
+		if attempt < maxAttempts-1 && settingsIODelay > 0 {
+			time.Sleep(settingsIODelay * time.Duration(attempt+1))
+		}
+	}
+	return err
+}
+
+func writeFileAtomicSynced(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	_ = os.Chmod(tmp, perm)
+	if err := renameFileWithRetry(tmp, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func quarantineCorruptSettings(file string, raw []byte) {
+	if file == "" || len(raw) == 0 {
+		return
+	}
+	dst := fmt.Sprintf("%s.corrupt-%s", file, time.Now().Format("20060102-150405"))
+	if err := writeFileAtomicSynced(dst, raw, 0o644); err != nil {
+		log.Printf("settings: quarantine corrupt %s failed: %v", file, err)
+	}
+}
+
 // loadSettings reads the settings, the defaults for what is not there, and
-// puts them in place.
+// puts them in place. When settings.json is transiently locked, truncated, or
+// missing after an upgrade, it retries and recovers from settings.json.bak and
+// refuses to clobber an unreadable existing file with defaults (#504).
 func (a *app) loadSettings(file string) {
 	s := defaultSettings
 	var unknown map[string]json.RawMessage
-	if b, err := os.ReadFile(file); err == nil {
-		if json.Unmarshal(b, &s) == nil { // a damaged file leaves the defaults
-			unknown = extractUnknownSettingsFields(b)
+	loadBlocked := false
+	if file != "" {
+		bakPath := settingsBackupPath(file)
+		tryLoadBackup := func() ([]byte, bool) {
+			bakBytes, bErr := readFileWithRetry(bakPath)
+			if bErr != nil || !parseSettingsJSON(bakBytes, &s) {
+				return nil, false
+			}
+			unknown = extractUnknownSettingsFields(bakBytes)
+			return bakBytes, true
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		a.toast = "设置没读出来：" + err.Error()
+		b, err := readFileWithRetry(file)
+		switch {
+		case err == nil:
+			if parseSettingsJSON(b, &s) {
+				unknown = extractUnknownSettingsFields(b)
+				if bakBytes, bErr := os.ReadFile(bakPath); bErr != nil || !isValidSettingsJSONObject(bakBytes) {
+					_ = writeFileAtomicSynced(bakPath, b, 0o644)
+				}
+			} else {
+				quarantineCorruptSettings(file, b)
+				if bakBytes, ok := tryLoadBackup(); ok {
+					log.Printf("settings: %s is corrupt; recovered from backup %s", file, bakPath)
+					_ = writeFileAtomicSynced(file, bakBytes, 0o644)
+				} else {
+					log.Printf("settings: %s is corrupt and no valid backup exists; using defaults", file)
+				}
+			}
+		case errors.Is(err, os.ErrNotExist):
+			if bakBytes, ok := tryLoadBackup(); ok {
+				log.Printf("settings: %s missing; recovered from backup %s", file, bakPath)
+				_ = writeFileAtomicSynced(file, bakBytes, 0o644)
+			}
+		default:
+			if _, ok := tryLoadBackup(); ok {
+				log.Printf("settings: read %s failed (%v); recovered from backup %s", file, err, bakPath)
+			} else {
+				a.toast = "设置没读出来：" + err.Error()
+				log.Printf("settings: read %s failed (%v); preserving existing file on disk", file, err)
+				loadBlocked = true
+			}
+		}
 	}
 	setUILang(s.Lang)
 	hgDirect := true
@@ -430,6 +588,7 @@ func (a *app) loadSettings(file string) {
 		a.hg.trackWaterfall = s.HGTrackWaterfall
 	}
 	a.ext.id, a.ext.path, a.ext.args = s.ExtPlayer, s.ExtPlayerPath, s.ExtPlayerArgs
+	a.ext.enhance = normalizeExtEnhance(s.ExtEnhance)
 	setDownloadDir(s.DownloadDir)
 	a.dl.saveCover = s.DownloadCover
 	a.dl.saveDanmakuSub = s.DownloadDanmakuSub
@@ -482,6 +641,15 @@ func (a *app) loadSettings(file string) {
 			a.pluginSpeeds[k] = cs
 		}
 	}
+	a.defaultSpeeds = [modeCount]float64{}
+	if s.DouyinDefaultSpeed > 0 && !math.IsNaN(s.DouyinDefaultSpeed) && !math.IsInf(s.DouyinDefaultSpeed, 0) {
+		a.defaultSpeeds[modeDouyin] = clampSpeed(s.DouyinDefaultSpeed)
+		a.speeds[modeDouyin] = a.defaultSpeeds[modeDouyin]
+	}
+	if s.BiliDefaultSpeed > 0 && !math.IsNaN(s.BiliDefaultSpeed) && !math.IsInf(s.BiliDefaultSpeed, 0) {
+		a.defaultSpeeds[modeBili] = clampSpeed(s.BiliDefaultSpeed)
+		a.speeds[modeBili] = a.defaultSpeeds[modeBili]
+	}
 	a.settingsSave.boostRate = normalizeBoostRate(s.BoostRate)
 	a.applyRate()
 	a.speedStep = s.SpeedStep
@@ -524,6 +692,7 @@ func (a *app) loadSettings(file string) {
 	a.setAISubAuto(s.AISubAuto)
 	a.biliGridDensity = normalizeBiliGridDensity(s.BiliGridDensity)
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
+	a.settingsSave.biliWindowMode = normalizeBiliWindowMode(s.BiliWindowMode)
 	a.sponsor.on, a.sponsor.server, a.sponsor.policy = s.BiliSponsor, s.BiliSponsorServer, loadSponsorPolicy(s.BiliSponsorPolicy)
 	a.fqFontSize = clampFQFontSize(s.FQFontSize)
 	a.fqLineHeightPct = clampFQLineHeightPct(s.FQLineHeight)
@@ -531,6 +700,7 @@ func (a *app) loadSettings(file string) {
 	a.fqPaperTheme = normalizeFQPaperTheme(s.FQPaperTheme)
 	a.fqPageMode = normalizeFQPageMode(s.FQPageMode)
 	a.fqSpineStyle = normalizeFQSpineStyle(s.FQSpineStyle)
+	a.fqTapTurn = normalizeFQTapTurn(s.FQTapTurn)
 	a.settingsSave.fqCommentsLayout = normalizeFQCommentsLayout(s.FQCommentsLayout)
 	a.settingsSave.fqParaBubblesOff = s.FQParaBubbles != nil && !*s.FQParaBubbles
 	if a.fq != nil {
@@ -558,6 +728,7 @@ func (a *app) loadSettings(file string) {
 	a.backup.dav = loadWebDAV(webdavFile(file))
 	a.backup.saved = a.backup.dav
 	a.settingsSave.setUnknown(unknown)
+	a.settingsSave.setLoadBlocked(loadBlocked, file)
 	a.settingsFile, a.saved = file, a.current()
 	a.syncTray()
 }
@@ -602,6 +773,7 @@ func (a *app) current() settings {
 	fqTheme := a.fqPaperThemeValue()
 	fqMode := a.fqPageModeValue()
 	fqSpineStyle := a.fqSpineStyleValue()
+	fqTapTurn := a.fqTapTurnValue()
 	fqCommentsLayout := a.fqCommentsLayoutValue()
 	var fqParaBubbles *bool
 	if a.fqParaBubblesOffValue() {
@@ -616,6 +788,10 @@ func (a *app) current() settings {
 	modeOrder, hiddenModes := a.modes.names()
 	dockOrder, hiddenDock := a.dyDock.names()
 	compMode := a.comp.effectiveMode()
+	playbackSpeed := a.playSpeed()
+	if def := a.defaultSpeedOf(a.mode); def > 0 {
+		playbackSpeed = def
+	}
 	return settings{
 		AutoNext:              a.autoNext,
 		ReverseNext:           a.reverseNext,
@@ -638,7 +814,9 @@ func (a *app) current() settings {
 		Quality:               a.quality,
 		LiveQuality:           a.liveQuality,
 		Volume:                a.volume,
-		PlaybackSpeed:         a.playSpeed(),
+		PlaybackSpeed:         playbackSpeed,
+		DouyinDefaultSpeed:    a.defaultSpeedOf(modeDouyin),
+		BiliDefaultSpeed:      a.defaultSpeedOf(modeBili),
 		ModeSpeeds:            a.modeSpeeds(),
 		SpeedStep:             a.playSpeedStep(),
 		BoostRate:             onOff(boostRate == defaultBoostRate, 0, boostRate),
@@ -664,6 +842,7 @@ func (a *app) current() settings {
 		ExtPlayer:             a.ext.id,
 		ExtPlayerPath:         a.ext.path,
 		ExtPlayerArgs:         a.ext.args,
+		ExtEnhance:            normalizeExtEnhance(a.ext.enhance),
 		DownloadDir:           customDownloadDir(),
 		DownloadCover:         a.dl.saveCover,
 		DownloadDanmakuSub:    a.dl.saveDanmakuSub,
@@ -704,6 +883,7 @@ func (a *app) current() settings {
 
 		BiliGridDensity: normalizeBiliGridDensity(a.biliGridDensity),
 		BiliWatchLayout: normalizeBiliWatchLayout(a.biliWatchLayout),
+		BiliWindowMode:  a.biliWindowModeValue(),
 
 		BiliSponsor:       a.sponsor.on,
 		BiliSponsorServer: strings.TrimSpace(a.sponsor.server),
@@ -715,6 +895,7 @@ func (a *app) current() settings {
 		FQPaperTheme:         onOff(fqTheme == fqDefaultPaperTheme, "", fqTheme),
 		FQPageMode:           onOff(fqMode == fqDefaultPageMode, "", fqMode),
 		FQSpineStyle:         onOff(fqSpineStyle == fqDefaultSpineStyle, "", fqSpineStyle),
+		FQTapTurn:            onOff(fqTapTurn == fqDefaultTapTurn, "", fqTapTurn),
 		FQCommentsLayout:     onOff(fqCommentsLayout == fqDefaultCommentsLayout, "", fqCommentsLayout),
 		FQParaBubbles:        fqParaBubbles,
 		FQCacheLimitMB:       fqCachePtr,
@@ -736,6 +917,8 @@ type settingsWriter struct {
 	path        string
 	writtenPath string
 	timer       *time.Timer
+	loadBlocked bool
+	blockedPath string
 
 	// Reader comment preferences held per-app before ensureFQ initializes a.fq.
 	fqCommentsLayout string
@@ -746,11 +929,30 @@ type settingsWriter struct {
 
 	// Hold-forward temporary playback speed persisted across restarts (#518).
 	boostRate float64
+
+	// Bilibili video window mode persisted across restarts (#541).
+	biliWindowMode string
 }
 
 func (w *settingsWriter) setUnknown(fields map[string]json.RawMessage) {
 	w.mu.Lock()
 	w.unknown = cloneRawJSONMap(fields)
+	w.mu.Unlock()
+}
+
+func (w *settingsWriter) setLoadBlocked(blocked bool, path string) {
+	w.mu.Lock()
+	w.loadBlocked = blocked && path != ""
+	if w.loadBlocked {
+		w.blockedPath = path
+		if w.timer != nil {
+			w.timer.Stop()
+			w.timer = nil
+		}
+		w.pending = nil
+	} else {
+		w.blockedPath = ""
+	}
 	w.mu.Unlock()
 }
 
@@ -760,6 +962,12 @@ func (a *app) saveSettings() {
 		return
 	}
 	w := &a.settingsSave
+	w.mu.Lock()
+	blocked := w.loadBlocked && w.blockedPath == a.settingsFile
+	w.mu.Unlock()
+	if blocked {
+		return
+	}
 	s := a.current()
 	if s.equal(a.saved) {
 		w.mu.Lock()
@@ -800,6 +1008,15 @@ func (w *settingsWriter) write(path string, timer *time.Timer) error {
 	w.mu.Lock()
 	if path == "" {
 		path = w.path
+	}
+	if w.loadBlocked && w.blockedPath == path {
+		w.pending = nil
+		if w.timer != nil {
+			w.timer.Stop()
+			w.timer = nil
+		}
+		w.mu.Unlock()
+		return nil
 	}
 	if timer != nil && w.timer != timer || w.pending == nil || path == "" {
 		w.mu.Unlock()
@@ -846,8 +1063,12 @@ func writeSettingsWithUnknown(path string, s *settings, extra map[string]json.Ra
 		}
 	}
 	addUnknown(extra)
-	if existing, err := os.ReadFile(path); err == nil {
+	var prevValid []byte
+	if existing, err := readFileWithRetry(path); err == nil {
 		addUnknown(extractUnknownSettingsFields(existing))
+		if isValidSettingsJSONObject(existing) {
+			prevValid = existing
+		}
 	}
 
 	var (
@@ -873,14 +1094,25 @@ func writeSettingsWithUnknown(path string, s *settings, extra map[string]json.Ra
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	bakPath := settingsBackupPath(path)
+	if len(prevValid) > 0 {
+		if curBak, bErr := os.ReadFile(bakPath); bErr != nil || !bytes.Equal(curBak, prevValid) {
+			if err := writeFileAtomicSynced(bakPath, prevValid, 0o644); err != nil {
+				log.Printf("settings: backup %s failed: %v", bakPath, err)
+			}
+		}
+	}
+	if err := writeFileAtomicSynced(path, b, 0o644); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
+	if len(prevValid) == 0 {
+		if curBak, bErr := os.ReadFile(bakPath); bErr != nil || !isValidSettingsJSONObject(curBak) {
+			if err := writeFileAtomicSynced(bakPath, b, 0o644); err != nil {
+				log.Printf("settings: initial backup %s failed: %v", bakPath, err)
+			}
+		}
 	}
-	return os.Rename(tmp, path)
+	return nil
 }
 
 // qualityChoices are the settings dialog's definitions, Douyin's pick first.
@@ -1648,6 +1880,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.launchPage = launchPages[slices.Index(labels, v)].value
 				})
 			})
+			a.defaultSpeedRow(s, modeDouyin, "douyinDefaultSpeed", "抖音全局倍速选择", "每条视频起播时的默认倍速，临时调速仅对当前视频生效，直播保持原速")
 			s.row("跳过直播间", "推荐与关注流自动跳过直播，直播页不受影响", func() {
 				on := a.skipLive
 				if ui.Switch(c.Key("skipLive"), &on).Label(tl("跳过直播开关")).Changed() {
@@ -1772,6 +2005,13 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeBili:
 		a.settingsModeCard(s, modeBili, "哔哩哔哩（MyBili）", isCurrent, collapsible, func() {
 			a.biliAccountRow(c, s.row)
+			s.row("窗口模式", "多窗口模式下，点击 B 站视频会独立弹出播放窗口，可同时观看多个视频", func() {
+				cur := onOff(a.biliMultiWindow(), "多窗口", "单窗口")
+				s.seg("biliWindowMode", "窗口模式选择", cur, []string{"单窗口", "多窗口"}, func(v string) {
+					a.setBiliWindowMode(onOff(v == "多窗口", biliWindowModeMulti, biliWindowModeSingle))
+				})
+			})
+			a.defaultSpeedRow(s, modeBili, "biliDefaultSpeed", "B 站全局倍速选择", "每条视频、分 P 与剧集起播时的默认倍速，临时调速仅对当前视频生效，直播保持原速")
 			s.row("观看页布局", "经典宽屏把简介与三连放视频下方，沉浸布局视频全高展示", func() {
 				cur := onOff(a.biliImmersiveWatch(), "沉浸", "经典宽屏")
 				s.seg("biliWatchLayout", "观看页布局选择", cur, []string{"经典宽屏", "沉浸"}, func(v string) {
@@ -1983,8 +2223,8 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			})
 		})
 		a.extPlayerRow(c, s.row)
-		s.disclosure("ext-adv", "外部播放器高级选项（4K 超分 / 插帧）", "MyTV 默认外部打开、mpv 启动参数预设", "", false, &a.settingsExtAdvOpen, func() {
-			a.extPlayerAdvRows(c, s.row)
+		s.disclosure("ext-adv", "外部播放器高级选项（4K 超分 / 插帧）", "MyTV 默认外部打开、mpv 超分 / 画面增强 / 60·90·120 补帧与启动参数", "", false, &a.settingsExtAdvOpen, func() {
+			a.extPlayerAdvRows(c, s.row, s.seg)
 		})
 	})
 
@@ -2130,7 +2370,15 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.uiScale = uiScales[slices.Index(labels, v)]
 			})
 		})
-		s.row("界面字体", "优化文字显示清晰度，支持选择常用字体或输入系统已安装的自定义字体", func() {
+		fontDesc := "优化文字显示清晰度，支持选择常用字体或输入系统已安装的自定义字体"
+		if res := a.resolveCurrentUIFont(); res.missing {
+			fontDesc = "当前系统未安装所选字体，已回退到系统默认字体；安装字体并重启后即可生效"
+		} else if a.uiFont == "" && res.matched != "" {
+			fontDesc = fmt.Sprintf("默认自动优先已安装的优选字体（当前：%s）；如需使用系统字体请选「跟随系统」", res.matched)
+		} else if res.matched != "" {
+			fontDesc = fmt.Sprintf("优化文字显示清晰度，当前已匹配系统字体：%s", res.matched)
+		}
+		s.row("界面字体", fontDesc, func() {
 			labels := make([]string, 0, len(uiFontPresets)+1)
 			for _, p := range uiFontPresets {
 				labels = append(labels, p.label)
@@ -2147,6 +2395,11 @@ func (a *app) settingsLookBody(s *settingsUI) {
 					for _, p := range uiFontPresets {
 						if p.label == choice {
 							a.setUIFont(p.value)
+							if p.value != "" {
+								if res := a.resolveCurrentUIFont(); res.missing {
+									a.toast = fmt.Sprintf("系统未安装「%s」，已回退到系统默认字体", p.label)
+								}
+							}
 							break
 						}
 					}
@@ -2754,16 +3007,64 @@ func (a *app) updateRows(c *ui.Context, row func(string, string, func())) {
 	diag()
 }
 
+// defaultSpeedOptions are the choices for per-mode 全局倍速 (#576).
+var defaultSpeedOptions = []struct {
+	value float64
+	label string
+}{
+	{0, "记住上次"},
+	{0.75, "0.75x"},
+	{1, "1x"},
+	{1.25, "1.25x"},
+	{1.5, "1.5x"},
+	{1.75, "1.75x"},
+	{2, "2x"},
+	{2.5, "2.5x"},
+	{3, "3x"},
+}
+
+func (a *app) defaultSpeedRow(s *settingsUI, m appMode, key, a11y, note string) {
+	c := s.c
+	s.row("全局倍速", note, func() {
+		curVal := a.defaultSpeedOf(m)
+		labels := make([]string, len(defaultSpeedOptions))
+		cur := defaultSpeedOptions[0].label
+		for i, opt := range defaultSpeedOptions {
+			labels[i] = opt.label
+			if curVal == opt.value {
+				cur = opt.label
+			}
+		}
+		if curVal > 0 && cur == defaultSpeedOptions[0].label {
+			cur = fmt.Sprintf("%gx", curVal)
+			labels = append(labels, cur)
+		}
+		if trSelect(c.Key(key), &cur, labels).Width(108).Label(tl(a11y)).Changed() {
+			for _, opt := range defaultSpeedOptions {
+				if opt.label == cur {
+					a.setDefaultSpeed(m, opt.value)
+					break
+				}
+			}
+		}
+	})
+}
+
 // modeSpeeds is each mode's speed as the settings keep it: nil while every
 // mode plays at 1x.
 func (a *app) modeSpeeds() map[string]float64 {
 	var out map[string]float64
 	for i := range modeCount {
-		if sp := a.speedOf(appMode(i)); sp != 1 {
+		m := appMode(i)
+		sp := a.speedOf(m)
+		if def := a.defaultSpeedOf(m); def > 0 {
+			sp = def
+		}
+		if sp != 1 {
 			if out == nil {
 				out = map[string]float64{}
 			}
-			out[appMode(i).String()] = sp
+			out[m.String()] = sp
 		}
 	}
 	for id, raw := range a.pluginSpeeds {

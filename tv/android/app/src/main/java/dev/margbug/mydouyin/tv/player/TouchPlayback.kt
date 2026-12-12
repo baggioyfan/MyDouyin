@@ -53,6 +53,7 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -174,6 +175,14 @@ internal fun TouchPlayerSurface(
     )
 }
 
+internal const val TOUCH_STATUS_BAR_SCRIM_TAG = "touch_status_bar_scrim"
+
+/**
+ * Whether the subtle top status-bar legibility scrim should render when touch player controls are
+ * hidden. In portrait the status bar stays visible over video; in landscape it is hidden (#568).
+ */
+internal fun shouldShowTouchStatusBarScrim(landscape: Boolean): Boolean = !landscape
+
 @Composable
 internal fun TouchPlayerHeader(title: String, visible: Boolean, modifier: Modifier, onBack: () -> Unit) {
     val activity = LocalActivity.current
@@ -185,16 +194,19 @@ internal fun TouchPlayerHeader(title: String, visible: Boolean, modifier: Modifi
             }
         }
     }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     if (!visible) {
-        Box(
-            modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color(0x40000000), Color.Transparent)))
-                .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
-                .height(12.dp),
-        )
+        if (shouldShowTouchStatusBarScrim(landscape)) {
+            Box(
+                modifier.fillMaxWidth()
+                    .testTag(TOUCH_STATUS_BAR_SCRIM_TAG)
+                    .background(Brush.verticalGradient(listOf(Color(0x40000000), Color.Transparent)))
+                    .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+                    .height(12.dp),
+            )
+        }
         return
     }
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Row(
         modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color(0xA6000000), Color(0x4D000000), Color.Transparent)))

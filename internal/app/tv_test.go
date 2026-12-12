@@ -2963,6 +2963,62 @@ func TestTVCompanionDownloadLinks(t *testing.T) {
 	}
 }
 
+type versionedFakeTVService struct {
+	*fakeTVService
+	latestVer string
+}
+
+func (v *versionedFakeTVService) CompanionLatestVersion(context.Context) (string, error) {
+	return v.latestVer, nil
+}
+
+func TestTVSiteTimeoutAndCompanionUpdateBanner(t *testing.T) {
+	t.Parallel()
+	spider := tvbox.Site{Key: "moyu", Type: tvbox.SiteSpider}
+	cms := tvbox.Site{Key: "cms", Type: tvbox.SiteCMSJSON}
+	if got := tvSiteTimeout(spider, true); got != tvSpiderInitTimeout {
+		t.Fatalf("spider home timeout = %v, want %v", got, tvSpiderInitTimeout)
+	}
+	if got := tvSiteTimeout(spider, false); got != tvSpiderRequestTimeout {
+		t.Fatalf("spider non-home timeout = %v, want %v", got, tvSpiderRequestTimeout)
+	}
+	if got := tvSiteTimeout(cms, true); got != tvRequestTimeout {
+		t.Fatalf("cms home timeout = %v, want %v", got, tvRequestTimeout)
+	}
+
+	base := newFakeTVService()
+	base.compSt = tvbox.CompanionStatus{
+		Installed:      true,
+		EngineDir:      "/engine",
+		JavaPath:       "/engine/jre/bin/java",
+		PackageVersion: "1.3.1",
+	}
+	base.compNext = tvbox.CompanionStatus{
+		Installed:      true,
+		Running:        true,
+		EngineDir:      "/engine",
+		JavaPath:       "/engine/jre/bin/java",
+		PackageVersion: "1.3.3",
+	}
+	svc := &versionedFakeTVService{fakeTVService: base, latestVer: "1.3.3"}
+	a, tt, _ := newTVTestApp(t, svc)
+	a.switchMode(modeTVBox)
+	tv := a.tv
+	tvOpenSettings(t, a, tt)
+	waitTV(t, a, tt, "engine update hint", func() bool {
+		return tt.HasText("v1.3.1") && tt.HasText("发现新版安卓源引擎（v1.3.3），请点击「更新引擎」升级")
+	})
+
+	// Upgrading clears the outdated hint and displays the new package version tag.
+	tvClickScrolled(t, a, tt, "更新引擎")
+	waitTV(t, a, tt, "engine updated to 1.3.3", func() bool {
+		return !tv.compInstallBusy && tt.HasText("v1.3.3") && !tt.HasText("发现新版安卓源引擎（v1.3.3）")
+	})
+	if got := english("发现新版安卓源引擎（v1.3.3），请点击「更新引擎」升级"); !strings.Contains(got, "1.3.3") || hasHan(got) {
+		t.Fatalf("english update banner = %q", got)
+	}
+}
+
 // tvOpenSettings opens 设置 from MyTV as its gear does, which lands on
 // 各模式专属 → 影视剧集 with MyTV's advanced section expanded for engine/TMDB tests.
 func tvOpenSettings(t *testing.T, a *app, tt *ui.Tester) {

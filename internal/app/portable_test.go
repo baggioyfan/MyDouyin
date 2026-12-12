@@ -589,10 +589,10 @@ func TestPortablePhase2StartupMigrationWebViewAndIdempotency(t *testing.T) {
 
 	dstWV := filepath.Join(dataDir, "WebView2")
 	for rel, want := range map[string]string{
-		"Local State":                           `{"os_crypt":{"encrypted_key":"abc"}}`,
-		"Default/Network/Cookies":               "sqlite-cookies-data",
+		"Local State":                              `{"os_crypt":{"encrypted_key":"abc"}}`,
+		"Default/Network/Cookies":                  "sqlite-cookies-data",
 		"Default/Local Storage/leveldb/000005.ldb": "ls-data",
-		"Default/Preferences":                   `{"profile":{}}`,
+		"Default/Preferences":                      `{"profile":{}}`,
 	} {
 		got, err := os.ReadFile(filepath.Join(dstWV, filepath.FromSlash(rel)))
 		if err != nil {
@@ -835,5 +835,81 @@ func TestPortableModeRowDisplaysDataDirAndOpensFolder(t *testing.T) {
 	tt.Frame()
 	if len(opened) != 2 || opened[1] != wantPortableData {
 		t.Fatalf("opened dirs after enable = %q, want second entry %q", opened, wantPortableData)
+	}
+}
+
+func TestReleaseSanitizesInheritedDevProfileEnv(t *testing.T) {
+	home := t.TempDir()
+	baseAppData := filepath.Join(home, "AppData")
+	baseLocalAppData := filepath.Join(home, "LocalAppData")
+	baseXDGConfig := filepath.Join(home, "config")
+	baseXDGCache := filepath.Join(home, "cache")
+
+	// Simulate environment inherited from a prior debug/dev build session (#504).
+	t.Setenv("HOME", home)
+	t.Setenv("AppData", filepath.Join(baseAppData, devProfileDirName))
+	t.Setenv("LocalAppData", filepath.Join(baseLocalAppData, devProfileDirName))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(baseXDGConfig, devProfileDirName))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(baseXDGCache, devProfileDirName))
+	t.Setenv("WEBVIEW2_USER_DATA_FOLDER", filepath.Join(baseLocalAppData, devProfileDirName, "WebView2"))
+	t.Setenv("MYGO_DEV", "")
+
+	exeDir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(exeDir); err == nil {
+		exeDir = resolved
+	}
+	fakeExe := filepath.Join(exeDir, "MyDouyin")
+	if err := os.WriteFile(fakeExe, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	origExe := portableExecutablePath
+	origSetPath := portableSetMygoPath
+	origPortable := portableState.Load()
+	origDev := devProfileState.Load()
+	origIsDev := devBuildIsDev
+	origVer := devBuildVersion
+	t.Cleanup(func() {
+		portableExecutablePath = origExe
+		portableSetMygoPath = origSetPath
+		portableState.Store(origPortable)
+		devProfileState.Store(origDev)
+		devBuildIsDev = origIsDev
+		devBuildVersion = origVer
+	})
+
+	portableExecutablePath = func() (string, error) { return fakeExe, nil }
+	portableSetMygoPath = func(mygo.PathName, string) {}
+	devBuildIsDev = func() bool { return false }
+	devBuildVersion = func() string { return "0.3.7" }
+	portableState.Store(nil)
+	devProfileState.Store(nil)
+
+	initRuntimePaths()
+
+	if got := os.Getenv("AppData"); got != baseAppData {
+		t.Fatalf("AppData = %q, want %q", got, baseAppData)
+	}
+	if got := os.Getenv("LocalAppData"); got != baseLocalAppData {
+		t.Fatalf("LocalAppData = %q, want %q", got, baseLocalAppData)
+	}
+	if got := os.Getenv("XDG_CONFIG_HOME"); got != baseXDGConfig {
+		t.Fatalf("XDG_CONFIG_HOME = %q, want %q", got, baseXDGConfig)
+	}
+	if got := os.Getenv("XDG_CACHE_HOME"); got != baseXDGCache {
+		t.Fatalf("XDG_CACHE_HOME = %q, want %q", got, baseXDGCache)
+	}
+	if got := os.Getenv("WEBVIEW2_USER_DATA_FOLDER"); got != "" {
+		t.Fatalf("WEBVIEW2_USER_DATA_FOLDER = %q, want empty", got)
+	}
+	if got := runtimeProfileMode(); got != "default" {
+		t.Fatalf("runtimeProfileMode() = %q, want default", got)
+	}
+	wantConfig, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := settingsFile(), filepath.Join(wantConfig, "Douyin", "settings.json"); got != want {
+		t.Fatalf("release settingsFile() = %q, want %q", got, want)
 	}
 }

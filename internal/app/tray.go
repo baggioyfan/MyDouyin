@@ -534,6 +534,11 @@ func (a *app) hideToTray() bool {
 		a.win.Hide()
 		mygo.App.Dock.Hide()
 	}
+	// Persist debounced settings when hiding to tray so an installer closing
+	// the main window and later terminating the tray process cannot lose them (#504).
+	if err := a.flushSettings(); err != nil {
+		log.Printf("settings: flush on hide to tray: %v", err)
+	}
 	a.inTray = true
 	a.releaseIdleWebViews()
 	a.scheduleHeapTrim()
