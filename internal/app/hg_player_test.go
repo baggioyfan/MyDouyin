@@ -22,6 +22,7 @@ import (
 	"github.com/beilunyang/openhongguo/sdk"
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/bili"
 	"douyin/internal/hg"
 	"douyin/internal/media"
 	"douyin/internal/tvbox"
@@ -195,14 +196,13 @@ func newHGPlayerTestEnv(t *testing.T, svc *playerStubHGService, dur time.Duratio
 	var opened []openedStreamRecord
 
 	a := withRoots(&app{
-		pages:        []*page{stub("推荐", 1)},
-		posted:       make(chan func(), 128),
-		settingsFile: filepath.Join(dir, "settings.json"),
-		hgDirect:     true,
-		volume:       0.8,
-		newHGService: func(hg.Config) (hg.Service, error) {
-			return svc, nil
-		},
+		pages:          []*page{stub("推荐", 1)},
+		posted:         make(chan func(), 128),
+		settingsFile:   filepath.Join(dir, "settings.json"),
+		hgDirect:       true,
+		volume:         0.8,
+		newBiliService: func(bili.Config) bili.Service { return &stubBiliService{} },
+		newHGService:   func(hg.Config) (hg.Service, error) { return svc, nil },
 		openHGStream: func(_ context.Context, rawURL string, opts media.StreamOptions, _ bool) (players, error) {
 			fp := &fakeHGVideoPlayer{url: rawURL, opts: opts, dur: dur}
 			mu.Lock()
@@ -215,6 +215,7 @@ func newHGPlayerTestEnv(t *testing.T, svc *playerStubHGService, dur time.Duratio
 		if a.hg != nil && a.hg.hist != nil {
 			_ = a.hg.hist.Flush()
 		}
+		flushTestSettings(t, a)
 	})
 	return a, newTester(a), &opened, &mu
 }
@@ -2298,6 +2299,24 @@ func TestHGPlayerPip(t *testing.T) {
 	}
 	pip.Move(160, 90) // its bar shows under the pointer
 	pip.Frame()
+	pip.ClickAt(160, 90)
+	pip.Frame()
+	if !a.hg.player.paused {
+		t.Fatal("clicking the picture did not pause the episode")
+	}
+	pip.Advance(time.Second) // two separate single clicks
+	pip.ClickAt(160, 90)
+	pip.Frame()
+	if a.hg.player.paused {
+		t.Fatal("clicking the picture again did not resume")
+	}
+	pip.Press(160, 90)
+	pip.Move(195, 100)
+	pip.Release(160, 90)
+	pip.Frame()
+	if a.hg.player.paused {
+		t.Fatal("dragging the window paused the episode")
+	}
 	if err := pip.Click("暂停"); err != nil {
 		t.Fatal(err)
 	}
@@ -2385,6 +2404,21 @@ func TestHGPipControlsAndDanmaku(t *testing.T) {
 	}
 	if a.hg.player.epIdx != 1 || !a.pipOn {
 		t.Fatalf("下一集: episode %d, 小窗 %v", a.hg.player.epIdx, a.pipOn)
+	}
+	// Only the main window drains the resolved episode. Inspect the gap first.
+	pip.Frame()
+	if a.hg.player.pl.vp != nil || pip.HasText("在主窗口里") || !pip.HasText("闪婚总裁 · 第2集") {
+		t.Fatalf("waiting for episode 2: %q", pip.Texts())
+	}
+	if _, ok := pip.Find("进度"); !ok {
+		t.Fatal("progress disappeared between episodes")
+	}
+	if err := pip.Click("倍速：1.0x"); err != nil || a.speedOf(modeHongguo) != 1.25 {
+		t.Fatalf("红果 speed %g, click: %v", a.speedOf(modeHongguo), err)
+	}
+	pip.Wheel(240, 100, 0, -40)
+	if a.hg.player.epIdx != 0 {
+		t.Fatal("wheel could not return to episode 1 while loading")
 	}
 }
 
