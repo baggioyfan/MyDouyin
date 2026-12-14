@@ -6,6 +6,8 @@ final class LongPlayerViewController: UIViewController {
 
     private var card: MediaCard
     private var episodeIndex: Int
+    /// Opened without an episode: the stream waits for the detail's resume episode.
+    private let startsAtResume: Bool
     private let store: AppStore
     private let router: AppRouting
     private var detail: MediaDetailData
@@ -33,6 +35,10 @@ final class LongPlayerViewController: UIViewController {
     private var commentsLoadedFor = ""
     private var isLoadingComments = false
     private var commentsError: String?
+    /// The core answered `unsupported` for this card's comments (plugins such as 懂片帝, TVBox, live).
+    private var commentsUnsupported = false
+    /// The stage fills the screen without rotating: vertical videos, and iPad / Mac.
+    private var fillsScreen = false
     private var danmakuSessionId = ""
     private var lastPlayingVisual: Bool?
     /// Extra live streams of the grid, by room index; the main `engine` plays the room it opened with.
@@ -82,6 +88,7 @@ final class LongPlayerViewController: UIViewController {
     private let liveGridButton = UIButton(type: .system)
     private let pipButton = UIButton(type: .system)
     private let moreButton = UIButton(type: .system)
+    private let fullscreenButton = UIButton(type: .system)
 
     private let centerPlayBadge = UIImageView()
 
@@ -141,9 +148,10 @@ final class LongPlayerViewController: UIViewController {
 
     // MARK: - Init
 
-    init(card: MediaCard, episodeIndex: Int, multiLive: Bool, store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil) {
+    init(card: MediaCard, episodeIndex: Int?, multiLive: Bool, store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil) {
         self.card = card
-        self.episodeIndex = max(0, episodeIndex)
+        self.episodeIndex = max(0, episodeIndex ?? 0)
+        self.startsAtResume = episodeIndex == nil && offlineDownload == nil
         self.store = store
         self.router = router
         self.offlineDownload = offlineDownload
@@ -176,10 +184,11 @@ final class LongPlayerViewController: UIViewController {
         hudHideTimer?.invalidate()
     }
 
-    private static func emptyDetail(for card: MediaCard) -> MediaDetailData {
+    /// What the card alone tells; `seasons` keeps the season row up while a season switch loads.
+    private static func emptyDetail(for card: MediaCard, seasons: [SeasonItem] = []) -> MediaDetailData {
         MediaDetailData(
             card: card, seriesTitle: card.title, seriesMeta: "", studioName: card.author, description: card.subtitle,
-            year: "", area: "", tags: [], actors: [], castMembers: [], seasons: [], activeSeasonIndex: 0,
+            year: "", area: "", tags: [], actors: [], castMembers: [], seasons: seasons, activeSeasonIndex: 0,
             originalNovelCard: nil, routes: [], resumeRouteId: "", resumeEpisodeIndex: 0, resumePositionSec: 0,
             collected: false, followed: false, related: [], comments: []
         )
@@ -207,6 +216,7 @@ final class LongPlayerViewController: UIViewController {
         setupPortraitDetailPanel()
         applyOrientationLayout(for: view.bounds.size)
         refreshStageContent()
+        updatePortraitStageHeight(for: view.bounds.size, animated: true)
         refreshPortraitTabTitles()
         rebuildPortraitTabContent()
 
@@ -223,8 +233,12 @@ final class LongPlayerViewController: UIViewController {
             object: store
         )
 
-        startStream()
-        if offlineDownload == nil { loadDetail() }
+        if startsAtResume && !isLiveMode {
+            loadDetail(thenPlay: true)
+        } else {
+            startStream()
+            if offlineDownload == nil { loadDetail() }
+        }
         if isLiveMode { loadLiveRooms() }
     }
 
@@ -257,6 +271,67 @@ final class LongPlayerViewController: UIViewController {
         coordinator.animate { _ in
             self.applyOrientationLayout(for: size)
             self.view.layoutIfNeeded()
+        }
+    }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        traitCollection.userInterfaceIdiom == .phone ? .allButUpsideDown : .all
+    }
+
+    override var prefersStatusBarHidden: Bool { isFullscreen }
+    override var prefersHomeIndicatorAutoHidden: Bool { isFullscreen }
+
+    // MARK: - Fullscreen
+
+    private var isFullscreen: Bool {
+        isFullscreen(at: view.bounds.size)
+    }
+
+    /// A phone turned sideways plays full screen; an iPad or Mac window in landscape is only wide.
+    private func isFullscreen(at size: CGSize) -> Bool {
+        fillsScreen || traitCollection.userInterfaceIdiom == .phone && size.width > size.height
+    }
+
+    private var isVerticalVideo: Bool {
+        let size = engine.state.videoSize
+        if size.width > 0, size.height > 0 { return size.height > size.width }
+        return session?.card.isVertical ?? card.isVertical
+    }
+
+    /// A landscape video on a phone turns the phone sideways; a vertical one, or any on iPad / Mac,
+    /// fills the screen where it is.
+    @objc private func didTapFullscreen() {
+        if isFullscreen {
+            exitFullscreen()
+        } else if traitCollection.userInterfaceIdiom == .phone, !isVerticalVideo {
+            requestOrientation(.landscapeRight)
+        } else {
+            setFillsScreen(true)
+        }
+    }
+
+    private func exitFullscreen() {
+        if fillsScreen {
+            setFillsScreen(false)
+        } else {
+            requestOrientation(.portrait)
+        }
+    }
+
+    private func setFillsScreen(_ on: Bool) {
+        fillsScreen = on
+        UIView.animate(withDuration: 0.25) {
+            self.applyOrientationLayout(for: self.view.bounds.size)
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    /// Turns the window; where it cannot turn, the stage fills the screen instead.
+    private func requestOrientation(_ mask: UIInterfaceOrientationMask) {
+        guard let scene = view.window?.windowScene else { return }
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { [weak self] _ in
+            Task { @MainActor in self?.setFillsScreen(mask != .portrait) }
         }
     }
 
@@ -376,7 +451,7 @@ final class LongPlayerViewController: UIViewController {
         setupHUDBottomBar()
 
         stagePortraitTop = stageContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
-        stagePortraitHeight = stageContainer.heightAnchor.constraint(equalTo: stageContainer.widthAnchor, multiplier: 9.0 / 16.0)
+        stagePortraitHeight = stageContainer.heightAnchor.constraint(equalToConstant: 244)
         stagePortraitMultiHeight = stageContainer.heightAnchor.constraint(equalTo: stageContainer.widthAnchor, multiplier: 9.0 / 16.0, constant: 96)
         stageLandscapeTop = stageContainer.topAnchor.constraint(equalTo: view.topAnchor)
         stageLandscapeBottom = stageContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor)
@@ -537,6 +612,10 @@ final class LongPlayerViewController: UIViewController {
         configureHUDTextButton(episodesSheetButton, title: "选集")
         episodesSheetButton.addTarget(self, action: #selector(didTapEpisodesSheet), for: .touchUpInside)
 
+        configurePlainHUDIcon(fullscreenButton, systemName: "arrow.up.left.and.arrow.down.right", size: 15)
+        fullscreenButton.accessibilityLabel = "全屏"
+        fullscreenButton.addTarget(self, action: #selector(didTapFullscreen), for: .touchUpInside)
+
         controlsRow.addArrangedSubview(playPauseButton)
         controlsRow.addArrangedSubview(nextEpisodeButton)
         controlsRow.addArrangedSubview(UIView())
@@ -544,6 +623,7 @@ final class LongPlayerViewController: UIViewController {
         controlsRow.addArrangedSubview(qualityButton)
         controlsRow.addArrangedSubview(speedButton)
         controlsRow.addArrangedSubview(episodesSheetButton)
+        controlsRow.addArrangedSubview(fullscreenButton)
 
         bottomBar.addArrangedSubview(scrubRow)
         bottomBar.addArrangedSubview(controlsRow)
@@ -596,6 +676,13 @@ final class LongPlayerViewController: UIViewController {
     private var commentCountDisplay: String {
         if let count = actions?.commentCount, count > 0 { return MediaFormat.compactCount(count) }
         return card.commentCountText.isEmpty ? "\(comments.count)" : card.commentCountText
+    }
+
+    /// With a core, only what the site offers for this video, once its session says so; demo data offers all.
+    private func offers(_ action: PlayAction) -> Bool {
+        guard store.coreClient != nil else { return true }
+        guard let actions else { return false }
+        return action.isOffered(by: actions, source: card.source)
     }
 
     private var isFollowingAuthor: Bool { actions?.canFollow == true ? actions!.followed : isFollowed }
@@ -695,9 +782,17 @@ final class LongPlayerViewController: UIViewController {
     }
 
     private func applyOrientationLayout(for size: CGSize) {
-        let isLandscape = size.width > size.height
+        let isLandscape = size.width > size.height || fillsScreen
         let useMultiGrid = useGrid
         portraitDetailContainer.isHidden = isLandscape
+        let fullscreen = isFullscreen(at: size)
+        fullscreenButton.setImage(UIImage(
+            systemName: fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        ), for: .normal)
+        fullscreenButton.accessibilityLabel = fullscreen ? "退出全屏" : "全屏"
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
 
         if isLandscape {
             stagePortraitTop.isActive = false
@@ -709,8 +804,48 @@ final class LongPlayerViewController: UIViewController {
             stageLandscapeTop.isActive = false
             stageLandscapeBottom.isActive = false
             stagePortraitTop.isActive = true
+            updatePortraitStageHeight(for: size, animated: false)
             stagePortraitHeight.isActive = !useMultiGrid
             stagePortraitMultiHeight.isActive = useMultiGrid
+        }
+    }
+
+    /// Gives landscape 16:9 streams a comfortable cinema stage and expands smoothly for vertical or
+    /// square videos (such as vertical short dramas uploaded to Bilibili) instead of boxing them into 16:9.
+    private func updatePortraitStageHeight(for size: CGSize, animated: Bool) {
+        guard size.width > 0, size.height > 0, size.width <= size.height, !useGrid else { return }
+        let ratio: CGFloat
+        let vSize = engine.state.videoSize
+        if vSize.width > 0 && vSize.height > 0 {
+            ratio = vSize.height / vSize.width
+        } else if let s = session {
+            if s.card.isVertical {
+                ratio = 16.0 / 9.0
+            } else if s.aspectRatio > 0 {
+                ratio = 1.0 / CGFloat(s.aspectRatio)
+            } else {
+                ratio = 9.0 / 16.0
+            }
+        } else if card.isVertical || card.aspect == .vertical || card.aspect == .portrait {
+            ratio = 1.15
+        } else {
+            ratio = 9.0 / 16.0
+        }
+
+        let target: CGFloat
+        if ratio > 0.72 {
+            let maxPortrait = round(size.height * 0.56)
+            target = min(maxPortrait, max(280, round(size.width * min(ratio, 1.25))))
+        } else {
+            target = max(240, round(size.width * 9.0 / 16.0) + 18)
+        }
+
+        guard abs(stagePortraitHeight.constant - target) > 1.5 else { return }
+        stagePortraitHeight.constant = target
+        if animated && isViewLoaded && view.window != nil {
+            UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                self.view.layoutIfNeeded()
+            }
         }
     }
 
@@ -1050,11 +1185,16 @@ final class LongPlayerViewController: UIViewController {
         guard tabButtons.count >= 2 else { return }
         tabButtons[0].setTitle("简介", for: .normal)
         tabButtons[1].setTitle("评论 \(commentCountDisplay)", for: .normal)
+        tabButtons[1].isHidden = commentsUnsupported
+        if commentsUnsupported, activeTabIndex == 1 {
+            didTapPortraitTab(tabButtons[0])
+        }
+        updateTabUnderline(animated: false)
     }
 
     private func updateTabUnderline(animated: Bool) {
         guard tabButtons.indices.contains(activeTabIndex) else { return }
-        let width = tabBarContainer.bounds.width / CGFloat(max(tabButtons.count, 1))
+        let width = tabBarContainer.bounds.width / CGFloat(max(tabButtons.filter { !$0.isHidden }.count, 1))
         guard width > 0 else { return }
         let lineW: CGFloat = 32
         tabUnderlineWidth.constant = lineW
@@ -1149,7 +1289,7 @@ final class LongPlayerViewController: UIViewController {
         followButton.addTarget(self, action: #selector(didTapFollowAuthor), for: .touchUpInside)
 
         authorBar.addArrangedSubview(authorControl)
-        authorBar.addArrangedSubview(followButton)
+        if offers(.follow) { authorBar.addArrangedSubview(followButton) }
         detailContentStack.addArrangedSubview(authorBar)
         detailContentStack.setCustomSpacing(12, after: authorBar)
 
@@ -1234,30 +1374,45 @@ final class LongPlayerViewController: UIViewController {
         actionsRow.alignment = .center
         actionsRow.spacing = 0
 
-        let liked = isLikedNow
-        let likeText = actions.map { $0.likeCount > 0 ? MediaFormat.compactCount($0.likeCount) : "" } ?? card.likeCountText
-        let likeCaption = likeText.isEmpty ? (liked ? "已赞" : "点赞") : likeText
-        actionsRow.addArrangedSubview(makeBorderlessActionItem(
-            icon: liked ? "hand.thumbsup.fill" : "hand.thumbsup",
-            caption: likeCaption,
-            active: liked,
-            action: #selector(didTapLikeAction)
-        ))
+        if offers(.like) {
+            let liked = isLikedNow
+            let likeText = actions.map { $0.likeCount > 0 ? MediaFormat.compactCount($0.likeCount) : "" } ?? card.likeCountText
+            let likeCaption = likeText.isEmpty ? (liked ? "已赞" : "点赞") : likeText
+            actionsRow.addArrangedSubview(makeBorderlessActionItem(
+                icon: liked ? "hand.thumbsup.fill" : "hand.thumbsup",
+                caption: likeCaption,
+                active: liked,
+                action: #selector(didTapLikeAction)
+            ))
+        }
 
-        let collected = isCollectedNow
-        actionsRow.addArrangedSubview(makeBorderlessActionItem(
-            icon: collected ? "star.fill" : "star",
-            caption: collected ? "已收藏" : "收藏",
-            active: collected,
-            action: #selector(didTapCollectAction)
-        ))
+        if offers(.collect) {
+            let collected = isCollectedNow
+            actionsRow.addArrangedSubview(makeBorderlessActionItem(
+                icon: collected ? "star.fill" : "star",
+                caption: collected ? "已收藏" : "收藏",
+                active: collected,
+                action: #selector(didTapCollectAction)
+            ))
+        }
 
-        actionsRow.addArrangedSubview(makeBorderlessActionItem(
-            icon: "bubble.right",
-            caption: commentCountDisplay,
-            active: false,
-            action: #selector(didTapOpenCommentsSheet)
-        ))
+        if let actions, PlayAction.coin.isOffered(by: actions, source: card.source) {
+            actionsRow.addArrangedSubview(makeBorderlessActionItem(
+                icon: "yensign.circle", caption: "投币", active: false, action: #selector(didTapCoinAction)
+            ))
+            actionsRow.addArrangedSubview(makeBorderlessActionItem(
+                icon: "sparkles", caption: "三连", active: false, action: #selector(didTapTripleAction)
+            ))
+        }
+
+        if !commentsUnsupported {
+            actionsRow.addArrangedSubview(makeBorderlessActionItem(
+                icon: "bubble.right",
+                caption: commentCountDisplay,
+                active: false,
+                action: #selector(didTapOpenCommentsSheet)
+            ))
+        }
 
         actionsRow.addArrangedSubview(makeBorderlessActionItem(
             icon: "arrowshape.turn.up.right",
@@ -1320,7 +1475,14 @@ final class LongPlayerViewController: UIViewController {
             }
         }
 
-        // 5. Compact Episode Strip (non-live, multi-episode only)
+        // 5. Season Strip (multi-season series only)
+        if !isLiveMode && detail.seasons.count > 1 {
+            let seasonStrip = makeSeasonStrip()
+            detailContentStack.addArrangedSubview(seasonStrip)
+            detailContentStack.setCustomSpacing(14, after: seasonStrip)
+        }
+
+        // 6. Compact Episode Strip (non-live, multi-episode only)
         if !isLiveMode && currentEpisodes.count > 1 {
             let epBlock = UIStackView()
             epBlock.axis = .vertical
@@ -1403,7 +1565,7 @@ final class LongPlayerViewController: UIViewController {
             }
         }
 
-        // 6. Hairline-Separated "接下来看" List (zero rounded row boxes)
+        // 7. Hairline-Separated "接下来看" List (zero rounded row boxes)
         if !detail.related.isEmpty {
             let relBlock = UIStackView()
             relBlock.axis = .vertical
@@ -1701,6 +1863,9 @@ final class LongPlayerViewController: UIViewController {
         if let session = state.session, session.sessionId != loadedSessionId {
             sessionDidChange(session)
         }
+        if state.videoSize.width > 0 && state.videoSize.height > 0 {
+            updatePortraitStageHeight(for: view.bounds.size, animated: true)
+        }
         if (state.isLoading || state.isBuffering) && !useGrid {
             stageSpinner.startAnimating()
         } else {
@@ -1740,9 +1905,11 @@ final class LongPlayerViewController: UIViewController {
             selectSubtitle(item)
         }
         refreshStageContent()
+        updatePortraitStageHeight(for: view.bounds.size, animated: true)
         refreshPortraitTabTitles()
         rebuildPortraitTabContent()
         rebuildMoreMenu()
+        loadCommentsIfNeeded()
     }
 
     private func startDanmakuIfNeeded() {
@@ -1788,13 +1955,17 @@ final class LongPlayerViewController: UIViewController {
         }
     }
 
-    /// Puts another card on stage: its stream, detail and comments replace the current ones.
-    private func switchToCard(_ next: MediaCard) {
+    /// Puts another card on stage: its stream, detail and comments replace the current ones. It
+    /// starts where it was left off once its detail says where.
+    private func switchToCard(_ next: MediaCard, keepingSeasons seasons: [SeasonItem] = []) {
+        engine.close()
+        stopDanmaku()
         card = next
-        detail = store.coreRepository == nil ? store.repository.detail(for: next) : Self.emptyDetail(for: next)
+        detail = store.coreRepository == nil ? store.repository.detail(for: next) : Self.emptyDetail(for: next, seasons: seasons)
         comments = detail.comments
         commentsLoadedFor = ""
         commentsError = nil
+        commentsUnsupported = false
         isFollowed = detail.followed
         isLiked = false
         actions = nil
@@ -1802,23 +1973,34 @@ final class LongPlayerViewController: UIViewController {
         episodeIndex = 0
         selectedRouteIndex = 0
         store.recordHistory(next)
-        startStream()
-        loadDetail()
+        loadDetail(thenPlay: true)
         refreshStageContent()
+        updatePortraitStageHeight(for: view.bounds.size, animated: true)
         refreshPortraitTabTitles()
         rebuildPortraitTabContent()
     }
 
-    private func loadDetail() {
-        guard let repository = store.coreRepository else { return }
+    /// Fetches the card's detail. With `thenPlay` the stream starts after it, at the episode and
+    /// route the detail resumes (episode 0 when the fetch fails).
+    private func loadDetail(thenPlay: Bool = false) {
+        guard let repository = store.coreRepository else {
+            if thenPlay { startStream() }
+            return
+        }
+        if thenPlay { stageSpinner.startAnimating() }
         let target = card
         Task { [weak self] in
-            guard let loaded = try? await repository.detail(for: target), let self, self.card == target else { return }
-            self.detail = loaded
-            if self.session?.routes.isEmpty ?? true, let index = loaded.routes.firstIndex(where: { $0.id == loaded.resumeRouteId }) {
-                self.selectedRouteIndex = index
+            let loaded = try? await repository.detail(for: target)
+            guard let self, self.card == target else { return }
+            if let loaded {
+                self.detail = loaded
+                if self.session?.routes.isEmpty ?? true, let index = loaded.routes.firstIndex(where: { $0.id == loaded.resumeRouteId }) {
+                    self.selectedRouteIndex = index
+                }
+                if thenPlay { self.episodeIndex = max(0, loaded.resumeEpisodeIndex) }
+                self.isFollowed = loaded.followed
             }
-            self.isFollowed = loaded.followed
+            if thenPlay { self.startStream() }
             self.refreshStageContent()
             self.rebuildPortraitTabContent()
         }
@@ -1836,7 +2018,12 @@ final class LongPlayerViewController: UIViewController {
             self.commentsLoadedFor = target.id
             switch result {
             case .success(let page): self.comments = page.items
-            case .failure(let error): self.commentsError = PlaybackEngine.message(for: error)
+            case .failure(let error):
+                if case .server(_, let detail)? = error as? CoreClientError, detail.code == "unsupported" {
+                    self.commentsUnsupported = true
+                    self.rebuildPortraitTabContent()
+                }
+                self.commentsError = PlaybackEngine.message(for: error)
             }
             self.refreshPortraitTabTitles()
             if self.activeTabIndex == 1 { self.rebuildPortraitTabContent() }
@@ -1974,6 +2161,10 @@ final class LongPlayerViewController: UIViewController {
     // MARK: - Actions
 
     @objc private func didTapBack() {
+        if isFullscreen {
+            exitFullscreen()
+            return
+        }
         closeAllPlayback()
         dismiss(animated: true)
     }
@@ -2058,11 +2249,13 @@ final class LongPlayerViewController: UIViewController {
         comments = detail.comments
         commentsLoadedFor = ""
         commentsError = nil
+        commentsUnsupported = false
         isFollowed = detail.followed
         actions = tileEngine(sender.tag)?.state.session?.actions
         isDescriptionExpanded = false
         loadDetail()
         refreshStageContent()
+        updatePortraitStageHeight(for: view.bounds.size, animated: true)
         refreshPortraitTabTitles()
         rebuildPortraitTabContent()
         if !isHUDVisible {
@@ -2176,31 +2369,24 @@ final class LongPlayerViewController: UIViewController {
     }
 
     @objc private func didTapFollowAuthor() {
-        perform("follow", allowed: actions?.canFollow, fallback: { isFollowed.toggle() }) { [weak self] state in
-            guard let self else { return }
-            ToastPresenter.show(state ? "已关注 \(self.card.author)" : "已取消关注", in: self)
-        }
+        perform(.follow, fallback: { [unowned self] in isFollowed.toggle(); return isFollowed })
     }
 
-    /// Sends like / collect / follow to the core. Without a core `fallback` flips the local state;
-    /// with one, an action the site does not offer says so instead of pretending.
-    private func perform(_ action: String, allowed: Bool?, fallback: () -> Void, done: @escaping (Bool) -> Void) {
+    /// Sends `action` to the core and toasts the result. Without a core `fallback` flips the local
+    /// state and returns it; with one, an action the site does not offer says so instead of pretending.
+    private func perform(_ action: PlayAction, fallback: (() -> Bool)? = nil) {
         guard let client = store.coreClient else {
-            fallback()
+            guard let fallback else { return }
+            let on = fallback()
             rebuildPortraitTabContent()
-            done(action == "like" ? isLiked : action == "follow" ? isFollowed : isCollectedNow)
+            ToastPresenter.show(action.toast(on: on), in: self)
             return
         }
-        guard let actions, allowed == true else {
+        guard let actions, action.isOffered(by: actions, source: card.source) else {
             ToastPresenter.show(actions == nil ? "视频还在加载，稍后再试" : "这个内容暂不支持该操作", in: self)
             return
         }
-        let on: Bool
-        switch action {
-        case "like": on = !actions.liked
-        case "collect": on = !actions.collected
-        default: on = !actions.followed
-        }
+        let on = action.on(from: actions)
         let target = card
         Task { [weak self] in
             do {
@@ -2208,7 +2394,7 @@ final class LongPlayerViewController: UIViewController {
                 guard let self, self.card == target else { return }
                 self.actions = updated
                 self.rebuildPortraitTabContent()
-                done(on)
+                ToastPresenter.show(action.toast(on: on), in: self)
             } catch {
                 guard let self else { return }
                 ToastPresenter.show(PlaybackEngine.interactionFailure(error, source: target.source), in: self)
@@ -2222,9 +2408,15 @@ final class LongPlayerViewController: UIViewController {
     }
 
     @objc private func didTapLikeAction() {
-        perform("like", allowed: actions?.canLike, fallback: { isLiked.toggle() }) { [weak self] liked in
-            ToastPresenter.show(liked ? "已点赞" : "已取消点赞", in: self)
-        }
+        perform(.like, fallback: { [unowned self] in isLiked.toggle(); return isLiked })
+    }
+
+    @objc private func didTapCoinAction() {
+        perform(.coin)
+    }
+
+    @objc private func didTapTripleAction() {
+        perform(.triple)
     }
 
     @objc private func didTapCollectAction() {
@@ -2235,9 +2427,7 @@ final class LongPlayerViewController: UIViewController {
             ToastPresenter.show(now ? "已加入收藏" : "已移出收藏", in: self)
             return
         }
-        perform("collect", allowed: true, fallback: {}) { [weak self] collected in
-            ToastPresenter.show(collected ? "已加入收藏" : "已移出收藏", in: self)
-        }
+        perform(.collect)
     }
 
     @objc private func didTapOpenCommentsSheet() {
@@ -2255,6 +2445,63 @@ final class LongPlayerViewController: UIViewController {
     @objc private func didTapRelatedCard(_ sender: UIControl) {
         guard detail.related.indices.contains(sender.tag) else { return }
         switchToCard(detail.related[sender.tag])
+    }
+
+    /// The season on stage: the one whose series id is the card's, else the one the detail marks.
+    private var activeSeasonIndex: Int {
+        detail.seasons.firstIndex { $0.seriesId == card.id } ?? detail.activeSeasonIndex
+    }
+
+    private func makeSeasonStrip() -> UIView {
+        let scroll = UIScrollView()
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.heightAnchor.constraint(equalToConstant: 34).isActive = true
+
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+        ])
+
+        let active = activeSeasonIndex
+        for (idx, season) in detail.seasons.enumerated() {
+            let selected = idx == active
+            var cfg = UIButton.Configuration.filled()
+            cfg.baseBackgroundColor = selected ? accentColor.withAlphaComponent(0.18) : UIColor(hex: 0x181A20)
+            cfg.baseForegroundColor = season.isUpcoming
+                ? UIColor(white: 1.0, alpha: 0.38)
+                : (selected ? accentColor : UIColor(white: 1.0, alpha: 0.86))
+            cfg.cornerStyle = .capsule
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
+            cfg.attributedTitle = AttributedString(
+                season.label,
+                attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13, weight: selected ? .bold : .medium)])
+            )
+            let btn = UIButton(type: .system)
+            btn.configuration = cfg
+            btn.tag = idx
+            btn.addTarget(self, action: #selector(didTapSeason(_:)), for: .touchUpInside)
+            stack.addArrangedSubview(btn)
+        }
+        return scroll
+    }
+
+    @objc private func didTapSeason(_ sender: UIButton) {
+        guard detail.seasons.indices.contains(sender.tag), sender.tag != activeSeasonIndex else { return }
+        let season = detail.seasons[sender.tag]
+        guard !season.isUpcoming else {
+            ToastPresenter.show("「\(season.label)」暂未上线", in: self)
+            return
+        }
+        switchToCard(detail.card(for: season), keepingSeasons: detail.seasons)
     }
 
     @objc private func handleLibraryDidChange() {

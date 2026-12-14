@@ -165,7 +165,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                     router.openAudioPlayer(from: shell)
                 }
             default:
-                break
+                // "browse:<mode>[:<channel>]" shows a tab; "tap:<mode>" opens the mode's first card
+                // the way a tap on it does.
+                let parts = target.split(separator: ":").map(String.init)
+                guard parts.count >= 2, let mode = ModeID(rawValue: parts[1]) else { break }
+                store.selectMode(mode)
+                if parts[0] == "browse", parts.count > 2 { store.selectChannel(parts[2], for: mode) }
+                shell.selectTab(.discover)
+                if parts[0] == "tap", let card = await Self.firstCard(of: mode, store: store) {
+                    router.openCard(card, playlist: [card], from: shell)
+                }
             }
         }
     }

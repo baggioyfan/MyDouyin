@@ -112,6 +112,11 @@ enum JSONValue: Codable, Sendable, Hashable {
         }
     }
 
+    var arrayValue: [JSONValue]? {
+        if case .array(let value) = self { return value }
+        return nil
+    }
+
     subscript(key: String) -> JSONValue? {
         if case .object(let object) = self { return object[key] }
         return nil
@@ -488,8 +493,7 @@ struct CoreInteraction: Codable, Sendable, Hashable {
     var source: CoreModeID
     var id: String
     @Lenient var authorId: String = ""
-    /// like collect follow coin triple dislike
-    var action: String
+    var action: PlayAction
     var on: Bool
 }
 
