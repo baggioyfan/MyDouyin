@@ -99,13 +99,17 @@ func TestMobileBiliPGCPicksUpTheEpisode(t *testing.T) {
 	}
 
 	// The record the playback writes carries the season's own ID and the
-	// episode's place, the way the desktop names them.
-	pl, err := a.mobileBiliPGCPlayable(s, eps[0], 0)(context.Background())
+	// episode's place, the way the desktop names them. The season rides along
+	// as the player's 选集, so a swipe walks the episodes.
+	pl, err := a.mobileBiliPGCPlayable(s, eps, eps[0], 0)(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pl.hist.ID != "ss77" || pl.hist.Ref != 44 || pl.hist.Episode != 1 {
 		t.Fatalf("hist = %s ref %d ep %d, want ss77/44/1", pl.hist.ID, pl.hist.Ref, pl.hist.Episode)
+	}
+	if len(pl.eps) != 3 || pl.index != 0 {
+		t.Fatalf("eps = %d index = %d, want the season's 3 and 0", len(pl.eps), pl.index)
 	}
 }
 

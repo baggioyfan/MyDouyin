@@ -99,10 +99,13 @@ func TestMobileBiliPGCPlayableUsesTheEpisode(t *testing.T) {
 	}}
 	a := biliOnly(svc)
 
-	pl, err := a.mobileBiliPGCPlayable(
-		bili.PGCSeason{Title: "某番"},
-		bili.PGCEpisode{EPID: 42, CID: 84, Title: "第3话"}, 2,
-	)(context.Background())
+	season := bili.PGCSeason{Title: "某番"}
+	seasonEps := []bili.PGCEpisode{
+		{EPID: 40, CID: 80, Title: "第1话"},
+		{EPID: 41, CID: 83, Title: "第2话"},
+		{EPID: 42, CID: 84, Title: "第3话"},
+	}
+	pl, err := a.mobileBiliPGCPlayable(season, seasonEps, seasonEps[2], 2)(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +117,9 @@ func TestMobileBiliPGCPlayableUsesTheEpisode(t *testing.T) {
 	}
 	if pl.opts.Headers["Referer"] == "" {
 		t.Error("the CDN's headers must be kept, or the stream is refused")
+	}
+	if len(pl.eps) != 3 || pl.index != 2 {
+		t.Errorf("eps = %d index = %d, want the season's 3 and 2", len(pl.eps), pl.index)
 	}
 }
 

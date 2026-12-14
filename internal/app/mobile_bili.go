@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -200,14 +201,16 @@ func (a *app) mobileBiliPGCPlay(s bili.PGCSeason, eps []bili.PGCEpisode, idx int
 			after = at
 		}
 	}
-	a.mobilePlayStartAt(a.mobileBiliPGCPlayable(s, ep, idx), s.Title, ep.Title, after)
+	a.mobilePlayStartAt(a.mobileBiliPGCPlayable(s, eps, ep, idx), s.Title, ep.Title, after)
 }
 
 // mobileBiliPGCPlayable resolves one PGC episode. It is the same stream B站
 // hands a video, so it goes through the same proxy. The record carries the
 // season's own ID, the episode's EPID and its place, the way the desktop's
 // player and B站's own history name them, so every end picks up the same spot.
-func (a *app) mobileBiliPGCPlayable(s bili.PGCSeason, ep bili.PGCEpisode, idx int) mobilePlayableFrom {
+// The whole season rides along as the player's 选集, so the swipe, the arrows
+// and 连播 all walk it as B站's own app does.
+func (a *app) mobileBiliPGCPlayable(s bili.PGCSeason, eps []bili.PGCEpisode, ep bili.PGCEpisode, idx int) mobilePlayableFrom {
 	return func(ctx context.Context) (*mobilePlayable, error) {
 		b := a.ensureBili()
 		if b == nil || b.svc == nil {
@@ -221,12 +224,34 @@ func (a *app) mobileBiliPGCPlayable(s bili.PGCSeason, ep bili.PGCEpisode, idx in
 		if title == "" {
 			title = s.Title
 		}
-		return a.mobileBiliStream(b.svc, pb, title, s.Title, ep.Cover, hub.Item{
+		pl, err := a.mobileBiliStream(b.svc, pb, title, s.Title, ep.Cover, hub.Item{
 			Source: hub.Bili, ID: biliSeasonID(s.SeasonID),
 			Ref: ep.EPID, Episode: idx + 1,
 			Title: title, Cover: ep.Cover, Duration: ep.Duration,
 		})
+		if err == nil && pl != nil && len(eps) > 1 {
+			pl.eps, pl.index = a.mobileBiliPGCRefs(s, eps), idx
+		}
+		return pl, err
 	}
+}
+
+// mobileBiliPGCRefs wires the season's episodes as the player's 选集: a swipe
+// up or down plays the episode before or after, named the way the sheet names
+// it, so the phone walks a 番剧 like its own app does.
+func (a *app) mobileBiliPGCRefs(s bili.PGCSeason, eps []bili.PGCEpisode) []mobEpRef {
+	refs := make([]mobEpRef, len(eps))
+	for i := range eps {
+		e := eps[i]
+		label := e.Title
+		if label == "" {
+			label = strconv.Itoa(i + 1)
+		}
+		refs[i] = mobEpRef{label: label, play: func() {
+			a.mobileBiliPGCPlay(s, eps, i)
+		}}
+	}
+	return refs
 }
 
 // mobileBiliLivePage is 直播: B站's recommended rooms, a page at a time.
@@ -450,6 +475,7 @@ func (a *app) mobileBiliPlayable(v bili.Video) mobilePlayableFrom {
 			return nil, errors.New("B站客户端未就绪")
 		}
 		cid := v.CID
+		var pages []bili.Page
 		if cid <= 0 {
 			d, err := b.svc.VideoDetail(ctx, v.BVID)
 			if err != nil {
@@ -459,6 +485,9 @@ func (a *app) mobileBiliPlayable(v bili.Video) mobilePlayableFrom {
 			if cid <= 0 && len(d.Pages) > 0 {
 				cid = d.Pages[0].CID
 			}
+			if len(d.Pages) > 1 {
+				pages = d.Pages
+			}
 		}
 		if cid <= 0 {
 			return nil, errors.New("这条视频没有可播放的分P")
@@ -467,10 +496,76 @@ func (a *app) mobileBiliPlayable(v bili.Video) mobilePlayableFrom {
 		if err != nil {
 			return nil, err
 		}
-		return a.mobileBiliStream(b.svc, pb, v.Title, mobileBiliDesc(v), v.Cover, hub.Item{
+		pl, err := a.mobileBiliStream(b.svc, pb, v.Title, mobileBiliDesc(v), v.Cover, hub.Item{
 			Source: hub.Bili, ID: v.BVID, Title: v.Title, Cover: v.Cover,
 			Ref: cid, // the part, which picks up where it was left (#360)
 		})
+		if err != nil || pl == nil {
+			return pl, err
+		}
+		// A multi-part video carries its parts as the player's 选集, so the
+		// swipe and the arrows walk them the way B站's own player does.
+		if len(pages) > 1 {
+			pl.eps = a.mobileBiliParts(v, pages)
+			for i := range pages {
+				if pages[i].CID == cid {
+					pl.index = i
+					break
+				}
+			}
+		}
+		return pl, nil
+	}
+}
+
+// mobileBiliParts wires a video's 分P as the player's 选集: a swipe up or down
+// plays the part before or after, named what the part calls itself, so the
+// phone walks a multi-part video like B站's own player does.
+func (a *app) mobileBiliParts(v bili.Video, pages []bili.Page) []mobEpRef {
+	refs := make([]mobEpRef, len(pages))
+	for i := range pages {
+		p := pages[i]
+		refs[i] = mobEpRef{label: mobileBiliPartLabel(p, i), play: func() {
+			a.mobilePlayStart(a.mobileBiliPartPlayable(v, pages, i), v.Title, mobileBiliPartLabel(p, i))
+		}}
+	}
+	return refs
+}
+
+// mobileBiliPartLabel is what the player shows for one 分P: its own name, or
+// P1, P2… when the uploader left it nameless.
+func mobileBiliPartLabel(p bili.Page, i int) string {
+	if t := strings.TrimSpace(p.Part); t != "" {
+		return t
+	}
+	return "P" + strconv.Itoa(i+1)
+}
+
+// mobileBiliPartPlayable resolves one 分P of a video, carrying the whole part
+// list so the next swipe keeps walking.
+func (a *app) mobileBiliPartPlayable(v bili.Video, pages []bili.Page, idx int) mobilePlayableFrom {
+	return func(ctx context.Context) (*mobilePlayable, error) {
+		if idx < 0 || idx >= len(pages) {
+			return nil, errors.New("没有这一分P")
+		}
+		b := a.ensureBili()
+		if b == nil || b.svc == nil {
+			return nil, errors.New("B站客户端未就绪")
+		}
+		p := pages[idx]
+		pb, err := b.svc.PlayURL(ctx, v.BVID, p.CID, 0)
+		if err != nil {
+			return nil, err
+		}
+		pl, err := a.mobileBiliStream(b.svc, pb, v.Title,
+			mobileFirst(mobileBiliPartLabel(p, idx), mobileBiliDesc(v)), v.Cover, hub.Item{
+				Source: hub.Bili, ID: v.BVID, Ref: p.CID, Episode: idx + 1,
+				Title: v.Title, Cover: v.Cover, Duration: p.Duration,
+			})
+		if err == nil && pl != nil && len(pages) > 1 {
+			pl.eps, pl.index = a.mobileBiliParts(v, pages), idx
+		}
+		return pl, err
 	}
 }
 

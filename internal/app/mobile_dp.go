@@ -804,6 +804,9 @@ func (a *app) mobileDPPlay(idx int) {
 
 // mobileDPPlayShort plays a 短剧 entry where it stands: the feed's own entry
 // names the episode, so the page is the player rather than a title to pick from.
+// The drama's whole list is asked for in the resolve, so the player walks it --
+// a swipe goes to the 集 before or after, as the drama's own app does. A list
+// that fails to read plays the one 集 the feed named.
 func (a *app) mobileDPPlayShort(p *pluginApp, item plugin.ShortDramaItem) {
 	if p == nil || p.inst == nil {
 		return
@@ -820,8 +823,57 @@ func (a *app) mobileDPPlayShort(p *pluginApp, item plugin.ShortDramaItem) {
 		sub = "第 " + strconv.Itoa(item.Entry.EpisodeNumber) + " 集"
 	}
 	a.mobilePlayStart(func(ctx context.Context) (*mobilePlayable, error) {
-		return a.mobileDPStream(ctx, p, card, token, "", title, sub, nil, 0, 0)
+		eps, err := p.inst.AllEpisodes(ctx, card.ID)
+		if err != nil || len(eps) < 2 {
+			return a.mobileDPStream(ctx, p, card, token, "", title, sub, nil, 0, 0)
+		}
+		at := 0
+		for i := range eps {
+			if strings.TrimSpace(eps[i].Token) == token {
+				at = i
+				break
+			}
+		}
+		return a.mobileDPShortPlayable(p, card, eps, at)(ctx)
 	}, title, sub)
+}
+
+// mobileDPShortRefs wires a short drama's flat episode list as the player's
+// 选集: a swipe up or down plays the 集 before or after, named what the plugin
+// names it.
+func (a *app) mobileDPShortRefs(p *pluginApp, card plugin.CatalogCard, eps []plugin.EpisodeItem) []mobEpRef {
+	refs := make([]mobEpRef, len(eps))
+	for i := range eps {
+		ep := eps[i]
+		refs[i] = mobEpRef{label: mobileDPEpSub(ep), play: func() {
+			a.mobileDPShortPlay(p, card, eps, i)
+		}}
+	}
+	return refs
+}
+
+// mobileDPShortPlay opens the drama's episode at idx, keeping the list so the
+// next swipe keeps walking.
+func (a *app) mobileDPShortPlay(p *pluginApp, card plugin.CatalogCard, eps []plugin.EpisodeItem, idx int) {
+	if p == nil || p.inst == nil || idx < 0 || idx >= len(eps) {
+		return
+	}
+	title := pluginFirstNonEmpty(card.Title, "懂片帝")
+	a.mobilePlayStart(a.mobileDPShortPlayable(p, card, eps, idx), title, mobileDPEpSub(eps[idx]))
+}
+
+// mobileDPShortPlayable resolves one episode of a short drama read off its
+// feed, carrying the whole list.
+func (a *app) mobileDPShortPlayable(p *pluginApp, card plugin.CatalogCard, eps []plugin.EpisodeItem, idx int) mobilePlayableFrom {
+	return func(ctx context.Context) (*mobilePlayable, error) {
+		if p == nil || p.inst == nil || idx < 0 || idx >= len(eps) {
+			return nil, errMobileDPNoEpisode
+		}
+		ep := eps[idx]
+		title := pluginFirstNonEmpty(card.Title, "懂片帝")
+		return a.mobileDPStream(ctx, p, card, ep.Token, "", title, mobileDPEpSub(ep),
+			a.mobileDPShortRefs(p, card, eps), idx, idx)
+	}
 }
 
 // mobileDPPlayable resolves episode idx of the title its detail page shows, and
