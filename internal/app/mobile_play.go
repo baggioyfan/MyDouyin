@@ -1205,9 +1205,11 @@ func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 }
 
 // mobSideState is the side gestures' state: the values the phone last said it
-// holds, the drag in hand, and when the indicator last moved. The values are
-// read off the phone once, on the first drag, and each set answers with what
-// the phone took, so the next drag starts where the last left off.
+// holds, the drag in hand, and when the indicator last moved. Each drag's
+// start asks the phone again -- a player that left gave the system its
+// brightness back, and volume moves by the side buttons too -- and each set
+// answers with what the phone took, so a drag starts where the phone is now,
+// which in the quiet case is where the last drag left off.
 type mobSideState struct {
 	atL, atR ui.Point // the zones' drag offsets, zero at rest
 	bright   float64  // the screen's brightness, 0..1, as the phone last said
@@ -1226,7 +1228,9 @@ type mobSideState struct {
 	showAt   time.Time
 }
 
-var mobSide mobSideState
+// fresh starts true so even the very first drag takes a base instead of
+// computing from the zero values.
+var mobSide = mobSideState{fresh: true}
 
 // mobileSideZone is one of the player's side gestures. A vertical drag there
 // moves its value a page's height at a time -- brightness on the left, media
@@ -1256,9 +1260,12 @@ func (a *app) mobileSideZone(c *ui.Context, side int, toggle func()) {
 			mobSide.fresh = false
 			mobSide.baseB, mobSide.baseV = mobSide.bright, mobSide.vol
 			mobSide.live, mobSide.liveV = mobSide.bright, mobSide.vol
-			if !mobSide.read {
-				a.screenRead()
-			}
+			// Ask the phone on every drag's start: the cached values go
+			// stale whenever anything outside this drag moved them -- the
+			// player's own Restore on close, the side buttons, another
+			// app. The answer lands a frame or two in and re-bases a drag
+			// already in hand, so the pill snaps to the phone's truth.
+			a.screenRead()
 		}
 		dy := -at.Y // up is more, as both gestures have it
 		if mobSide.read {
