@@ -213,3 +213,5 @@ func (p *SourcePlayer) Ready() bool                   { return false }
 func (p *SourcePlayer) Ended() bool                   { return false }
 func (p *SourcePlayer) Buffering() bool               { return false }
 func (p *SourcePlayer) Muted() bool                   { return false }
+func (p *SourcePlayer) Seek(at time.Duration)         {}
+func (p *SourcePlayer) CurrentImage() *image.RGBA     { return nil }
