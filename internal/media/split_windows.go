@@ -79,15 +79,6 @@ type splitAudio struct {
 	restorePos time.Duration   // position captured before tearing down split playback
 }
 
-const (
-	// splitMute is how long the sound may stand while the picture plays
-	// before the stream's own sound takes over (restoreNative). A segment
-	// audio.ts waits on can take 20–45 s, through the upstream's timeouts,
-	// and by then the picture is past what the sound can catch up with: it
-	// opens again, and waits again (#259).
-	splitMute = 8 * time.Second
-)
-
 func (s *splitAudio) state() splitState {
 	if s.mp4 != nil {
 		return splitOn
@@ -202,7 +193,7 @@ func (s *splitAudio) syncLocked(l *Live, v time.Duration) {
 func (s *splitAudio) syncVideoLocked(l *Live, v, vDur time.Duration, vEnded, vBuffering bool, now time.Time) {
 	if s.p == nil {
 		s.dec = &splitDecoder{split: s.split, base: s.base}
-		s.p = audio.NewPlayer(s.dec)
+		s.p = newAudioPlayer(s.dec)
 		s.p.SetPreservesPitch(true)
 		s.p.SetVolume(l.splitVolumeLocked())
 		s.speed = 0
@@ -452,7 +443,7 @@ func openDASHSplit(original, base string, release func(), opts StreamOptions, p 
 		return nil
 	}
 	l := newLive(vp, release, true, opts)
-	l.split = &splitAudio{split: p, dec: dec, p: audio.NewPlayer(dec), native: original}
+	l.split = &splitAudio{split: p, dec: dec, p: newAudioPlayer(dec), native: original}
 	l.split.p.SetPreservesPitch(true)
 	l.split.attachEnd(l)
 	// // fork mygo (12-05) lacks 0.2.99's video.OnUnseen; restore when the fork carries it (see go.mod note)
@@ -517,7 +508,7 @@ func (l *Live) restoreNative(old *ui.VideoPlayer, oldErr error) bool {
 	l.mu.Unlock()
 
 	VideoDiagf("split sound failed, restoring native playback")
-	go l.openRestoredNative(s, native, route)
+	playback.jobs.Go(func() { l.openRestoredNative(s, native, route) })
 	return true
 }
 

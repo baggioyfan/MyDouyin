@@ -86,6 +86,7 @@ type stubBiliService struct {
 	searchPGCFn     func(ctx context.Context, keyword string, page int) ([]bili.PGCSeason, bool, error)
 	searchLiveFn    func(ctx context.Context, keyword string, page int) ([]bili.LiveRoom, bool, error)
 	liveRecFn       func(ctx context.Context, page int) ([]bili.LiveRoom, bool, error)
+	liveFollowingFn func(ctx context.Context, page int) ([]bili.LiveRoom, bool, error)
 	liveRoomInfoFn  func(ctx context.Context, roomID int64) (bili.LiveRoom, error)
 	livePlayURLFn   func(ctx context.Context, roomID int64, qn int) (bili.LivePlayback, error)
 	liveDanmuInfoFn func(ctx context.Context, roomID int64) (bili.LiveDanmuInfo, error)
@@ -661,6 +662,16 @@ func (s *stubBiliService) SearchLive(ctx context.Context, keyword string, page i
 func (s *stubBiliService) LiveRecommend(ctx context.Context, page int) ([]bili.LiveRoom, bool, error) {
 	s.mu.Lock()
 	fn := s.liveRecFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, page)
+	}
+	return nil, false, nil
+}
+
+func (s *stubBiliService) LiveFollowing(ctx context.Context, page int) ([]bili.LiveRoom, bool, error) {
+	s.mu.Lock()
+	fn := s.liveFollowingFn
 	s.mu.Unlock()
 	if fn != nil {
 		return fn(ctx, page)
@@ -1370,7 +1381,7 @@ func TestBiliSubtitlesChaptersAndInteractions(t *testing.T) {
 
 	// Post comment and like existing comment.
 	a.bili.player.cmDraft = "做得很棒"
-	a.biliPostComment(a.bili.player)
+	a.biliPostComment(a.bili.player.commentPanel())
 	a.biliToggleCommentLike(a.bili.player.comments, 555)
 	waitUntil(t, a, tt, "comment posted", func() bool {
 		return len(a.bili.player.comments.items) == 2 && a.bili.player.comments.items[0].Content == "做得很棒"
@@ -1433,6 +1444,9 @@ func TestBiliPhase3DynamicMineSpacePGCAndLive(t *testing.T) {
 				{EPID: 1002, AID: 2, CID: 2002, BVID: "BV1ep2000002", Title: "2", LongTitle: "激战", Duration: 24 * time.Minute},
 			},
 		}, nil
+	}
+	svc.liveFollowingFn = func(context.Context, int) ([]bili.LiveRoom, bool, error) {
+		return []bili.LiveRoom{{RoomID: 7777, UID: 77, Title: "关注的画师开播", LiveStatus: 1}}, false, nil
 	}
 	svc.liveRecFn = func(context.Context, int) ([]bili.LiveRoom, bool, error) {
 		return []bili.LiveRoom{{RoomID: 8888, UID: 99, Title: "直播写代码", UName: "技术主播", AreaName: "科技", Online: 12000, LiveStatus: 1}}, false, nil
@@ -1498,6 +1512,17 @@ func TestBiliPhase3DynamicMineSpacePGCAndLive(t *testing.T) {
 	// 5. Live lobby -> open live room -> receive WS danmaku + SC -> send chat -> Escape closes WS
 	a.biliSelectRoot(biliRootLive)
 	waitUntil(t, a, tt, "live lobby loaded", func() bool { return tt.HasText("直播写代码") })
+	click(t, tt, "关注直播")
+	waitUntil(t, a, tt, "followed room", func() bool { return tt.HasText("关注的画师开播") })
+	svc.mu.Lock()
+	svc.liveFollowingFn = nil
+	svc.mu.Unlock()
+	click(t, tt, "刷新")
+	waitUntil(t, a, tt, "followed stream ended", func() bool { return tt.HasText("关注的 UP 主暂未开播") })
+	if tt.HasText("直播写代码") || tt.HasText("关注的画师开播") {
+		t.Fatal("refresh included a recommendation or an offline room")
+	}
+	click(t, tt, "直播")
 	if err := tt.Click("直播写代码"); err != nil {
 		t.Fatal(err)
 	}
@@ -2443,6 +2468,7 @@ func TestBiliUGCSeasonAutoNextAndStep(t *testing.T) {
 
 	t.Run("auto-next on end and stop at last episode", func(t *testing.T) {
 		a, tt := newSeasonApp(t, details)
+		a.autoNext = true
 		a.biliOpenVideo(details["BV1pS4y1H7e9"].Video)
 		waitUntil(t, a, tt, "ep1 detail loaded", func() bool {
 			return a.bili.player != nil && a.bili.player.detailLoaded && a.bili.player.video.BVID == "BV1pS4y1H7e9" && a.bili.player.pl.vp != nil && !a.bili.player.loading
@@ -2595,6 +2621,7 @@ func TestBiliUGCSeasonAutoNextAndStep(t *testing.T) {
 		})
 
 		// Auto-next from the last page (P2) of BV1 crosses into BV2.
+		a.autoNext = true
 		a.biliPlayPart(1)
 		waitUntil(t, a, tt, "BV1 P2 stream opened", func() bool {
 			return a.bili.player.partIdx == 1 && a.bili.player.pl.vp != nil && !a.bili.player.loading
@@ -2631,8 +2658,8 @@ func TestBiliUGCSeasonAutoNextAndStep(t *testing.T) {
 		}
 		a, tt := newSeasonApp(t, sameDetails)
 		a.biliOpenVideo(sameDetails["BV1same00001"].Video)
-		waitUntil(t, a, tt, "same-BV loaded", func() bool {
-			return a.bili.player != nil && a.bili.player.detailLoaded
+		waitUntil(t, a, tt, "same-BV episodes visible after empty comments", func() bool {
+			return tt.HasText("同BV-1")
 		})
 		bp := a.bili.player
 

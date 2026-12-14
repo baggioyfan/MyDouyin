@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"douyin/internal/companion"
@@ -98,11 +99,13 @@ func (s *companionState) updateEngine() {
 
 func (s *companionState) onStatus(online bool) {
 	peer, paired := s.client.Paired()
+	if online || s.c.env.settings.Get().TVBoxLocalT3 {
+		s.updateEngine()
+	}
 	s.c.env.events.Emit(EvCompanionStatus, map[string]any{"paired": paired, "online": online, "peerName": peer.Name})
 	if !online {
 		return
 	}
-	s.updateEngine()
 	targetID := peer.ID
 	go func() {
 		ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
@@ -178,7 +181,8 @@ func (o offloadClient) WebEval(ctx context.Context, platform, op, pageURL, js st
 	}
 	out := WebResult{Value: r.Value}
 	for _, ck := range r.Cookies {
-		out.Cookies = append(out.Cookies, webCookie{Name: ck.Name, Value: ck.Value, Domain: ck.Domain, Path: ck.Path})
+		out.Cookies = append(out.Cookies, webCookie{Name: ck.Name, Value: ck.Value, Domain: ck.Domain, Path: ck.Path,
+			Expires: ck.Expires, Secure: ck.Secure, HTTPOnly: ck.HTTPOnly})
 	}
 	return out, nil
 }
@@ -203,6 +207,27 @@ func (c *Core) compDiscover(r *http.Request) (any, error) {
 		peers = []companion.Peer{}
 	}
 	return map[string]any{"peers": peers}, nil
+}
+
+func companionPairMessage(err error) string {
+	if err == nil {
+		return "电脑未返回有效端口，请填写电脑上显示的完整 IP:端口"
+	}
+	msg := strings.ToLower(err.Error())
+	var reason string
+	switch {
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH), strings.Contains(msg, "no route to host"), strings.Contains(msg, "ehostunreach"):
+		reason = "无路由至主机"
+	case errors.Is(err, syscall.ECONNREFUSED), strings.Contains(msg, "connection refused"):
+		reason = "电脑拒绝连接，请确认桌面伴侣已开启"
+	case errors.Is(err, companion.ErrProbeTimeout):
+		reason = "探测电脑超时"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, syscall.ETIMEDOUT), strings.Contains(msg, "i/o timeout"):
+		reason = "连接电脑超时"
+	default:
+		return err.Error()
+	}
+	return reason + "。请确认两端在同一局域网，填写电脑实体网卡的 IP:端口，确认防火墙已放行。可尝试关闭 VPN、代理和路由器的 AP 隔离。"
 }
 
 func (c *Core) compPair(r *http.Request) (any, error) {
@@ -232,7 +257,7 @@ func (c *Core) compPair(r *http.Request) (any, error) {
 			return nil, &Error{
 				Status:  http.StatusBadGateway,
 				Code:    "pair_failed",
-				Message: "连不上这台电脑，请填写电脑上显示的完整 IP:端口，并确认防火墙已放行",
+				Message: companionPairMessage(err),
 				Action:  ActionRetry,
 			}
 		}
@@ -240,7 +265,7 @@ func (c *Core) compPair(r *http.Request) (any, error) {
 	}
 	peer, err := c.comp.client.Pair(r.Context(), host, port, body.Code)
 	if err != nil {
-		return nil, &Error{Status: http.StatusForbidden, Code: "pair_failed", Message: err.Error(), Action: ActionRetry}
+		return nil, &Error{Status: http.StatusForbidden, Code: "pair_failed", Message: companionPairMessage(err), Action: ActionRetry}
 	}
 	c.comp.mu.Lock()
 	c.comp.caps = nil

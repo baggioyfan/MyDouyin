@@ -58,10 +58,20 @@ func (a *app) mobileHistoryOpen() {
 	p := &mobHistPage{loading: true}
 	mobHist = p
 	a.redraw()
+	// The desktop's panel merges server histories with providers captured
+	// before launch, and Hongguo's signed-in cloud history joins the same
+	// way: a watch on the phone shows on the desktop and back.
+	if a.hub == nil {
+		a.openHubLog()
+	}
+	a.hubEnsureWatched()
+	a.hgRestoreAuth()
+	a.hgRefreshHistory()
+	providers := a.hubProviders()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		hubItems := a.mobileHistoryNow(ctx)
+		hubItems := a.mobileHistoryNow(ctx, providers)
 		a.post(func() {
 			if mobHist != p { // the page was left while this was in flight
 				return
@@ -93,16 +103,11 @@ func (a *app) mobileHistoryApply(p *mobHistPage) {
 	p.mu.Unlock()
 }
 
-// mobileHistoryNow is the desktop's hubHistoryNow, with the sources whose
-// history the timeline mentions brought up first, as the panel does: a log
-// that mentions 红果 reads 红果's own history file too, so a watch on the
-// desktop shows on the phone.
-func (a *app) mobileHistoryNow(ctx context.Context) []hub.Item {
-	if a.hub == nil {
-		a.openHubLog()
-	}
-	a.hubEnsureWatched()
-	return a.hubHistoryNow(ctx)
+// mobileHistoryNow is the desktop's hubHistoryNow on the phone: the sources
+// whose history the timeline mentions were brought up first before launch, as
+// the panel does, so a watch on the desktop shows on the phone.
+func (a *app) mobileHistoryNow(ctx context.Context, providers []hub.Provider) []hub.Item {
+	return a.hubHistoryNow(ctx, providers)
 }
 
 // mobileHistoryItems maps timeline entries to what a grid draws.

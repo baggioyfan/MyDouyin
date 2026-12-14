@@ -839,6 +839,9 @@ func (a *app) biliResetAccountViews(b *biliApp) {
 	if b.dynamic != nil {
 		b.dynamic.reset()
 	}
+	if b.liveFollowing != nil {
+		b.liveFollowing.reset()
+	}
 	if b.mine != nil {
 		b.mine.resetAll()
 	}
@@ -848,6 +851,17 @@ func (a *app) biliResetAccountViews(b *biliApp) {
 		}
 	}
 	a.liveReloadPlatformCells("bilibili")
+
+	for _, p := range b.stack {
+		if p.post != nil {
+			p.post.panel = newBiliPostPanel(p.video)
+			a.biliLoadComments(p.post.panel.comments, false)
+		}
+		if p.space != nil && p.space.posts != nil {
+			p.space.posts.resetFeed()
+			a.biliLoadPosts(p.space.posts)
+		}
+	}
 
 	// Immediately upgrade/refresh active player stream, subtitles, video relations,
 	// and comments across the main player and any open child video windows.
@@ -864,7 +878,7 @@ func (a *app) biliResetAccountViews(b *biliApp) {
 		}
 		bp.relLoaded = false
 		a.biliLoadRelations(bp)
-		if bp.comments != nil && bp.comments.aid > 0 {
+		if bp.comments != nil && bp.comments.oid > 0 {
 			a.biliLoadComments(bp.comments, true)
 		}
 	}
@@ -880,6 +894,8 @@ func (a *app) biliResetAccountViews(b *biliApp) {
 				}
 			case biliRootDynamic:
 				a.biliLoadDynamic(true)
+			case biliRootLiveFollowing:
+				a.biliLoadLiveLobby(false)
 			case biliRootPGC:
 				if b.pgcType == biliPGCMine {
 					a.biliLoadPGCActive(true)
@@ -897,6 +913,9 @@ func (a *app) biliClearSignedOutViews(b *biliApp) {
 	}
 	if b.dynamic != nil {
 		b.dynamic.reset()
+	}
+	if b.liveFollowing != nil {
+		b.liveFollowing.reset()
 	}
 	if b.mine != nil {
 		b.mine.resetAll()

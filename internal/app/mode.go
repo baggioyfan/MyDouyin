@@ -303,12 +303,15 @@ func (a *app) ensureHG() *hgApp {
 		res, _ = hg.NewReservationStore("")
 	}
 	h.res = res
-	for _, ch := range hgDiscoverChannels {
-		a.loadHGDiscoverCache(h, ch)
-	}
-	a.hgPrefetchOrbitCovers(h)
-	a.hgPrefetchDiscoverCovers(h, hgDiscoverChannels[0])
 	a.hg = h
+	// Split view can load Discover before the main window checks cloud data.
+	if api := a.hgAccount(); api == nil || !api.LoggedIn() {
+		for _, ch := range hgDiscoverChannels {
+			a.loadHGDiscoverCache(h, ch)
+		}
+		a.hgPrefetchOrbitCovers(h)
+		a.hgPrefetchDiscoverCovers(h, hgDiscoverChannels[0])
+	}
 	return h
 }
 
@@ -347,6 +350,7 @@ func (a *app) reconfigureHG() {
 		return
 	}
 	a.hg.svc, a.hg.cfg, a.hg.err = svc, cfg, ""
+	a.hgAccount()
 	a.hg.initImages(a)
 	a.hgRetryIfErrored()
 }
@@ -713,6 +717,10 @@ func (a *app) ensureFQ() *fqApp {
 	}
 	cfg := a.fqConfig()
 	f := newFQApp(cfg)
+	// Publish a.fq before newSvc(cfg) because reading OS secrets via
+	// mygo.Secrets pumps the native event loop on the main thread and may
+	// trigger a reentrant fqView() frame before newSvc returns.
+	a.fq = f
 	newSvc := a.newFQService
 	if newSvc == nil {
 		newSvc = fq.NewService
@@ -725,7 +733,6 @@ func (a *app) ensureFQ() *fqApp {
 		f.initImages(a)
 		f.reloadLocal()
 	}
-	a.fq = f
 	return f
 }
 
@@ -829,7 +836,7 @@ func (a *app) switchMode(next appMode) {
 	}
 	a.closeAISubSession()
 	a.sheet, a.notes, a.dms = nil, nil, nil
-	a.sugSeq++
+	a.cancelSuggestions()
 	a.ttWeb.layout = false
 	a.shareOpen, a.moreOpen, a.qualityOpen, a.speedOpen, a.volumeOpen, a.dmSettingsOpen = false, false, false, false, false, false
 	a.orbit.hotOpen = false
@@ -909,7 +916,7 @@ func (a *app) switchMode(next appMode) {
 // releaseIdleWebViews destroys background WebViews that have no active eval,
 // login modal, or pinned layout so hidden windows do not keep WebContent alive.
 func (a *app) releaseIdleWebViews() {
-	if a.web.warmIdle() {
+	if a.web.warmIdle() && (a.sheet == nil || !a.signedIn) {
 		a.web.destroy()
 	}
 	if a.ttWeb.warmIdle() {

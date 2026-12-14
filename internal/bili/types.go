@@ -291,8 +291,7 @@ type Video struct {
 	TName          string
 	RcmdReason     string
 	DislikeReasons []DislikeReason
-	// Link is the page of a 关注动态 post that is no video (图文), opened in
-	// the browser; "" for a video, which plays.
+	// Link is the web permalink for a non-video dynamic post.
 	Link string
 	// Dynamic holds the full text, images, and optional forwarded post when
 	// this item came from a Bilibili dynamic feed.
@@ -376,22 +375,26 @@ type DASHStream struct {
 
 // Playback is a resolved playable media stream for one video part.
 type Playback struct {
-	BVID            string
-	CID             int64
-	Quality         int
-	QualityLabel    string
-	AcceptQualities []QualityOption
-	URL             string
-	BackupURLs      []string
-	DASH            *DASHStream
-	FallbackDASH    []*DASHStream // ordered fallback codec/quality candidates if primary DASH fails
-	DurlURL         string        // optional single-file MP4/FLV fallback when present alongside DASH
-	DurlBackupURLs  []string
-	Duration        time.Duration
-	MediaHeaders    map[string]string
-	Loudness        media.LoudnessMeta // from playurl's volume (measured_i, measured_tp)
-	VIPProviderName string             // non-empty when stream was fetched via another saved Big VIP account
-	VIPProviderMID  int64              // MID of the borrowed Big VIP account when VIPProviderName != ""
+	BVID                 string
+	CID                  int64
+	Quality              int
+	QualityLabel         string
+	AcceptQualities      []QualityOption
+	AudioQuality         int
+	AudioQualityLabel    string
+	AudioTracks          []DASHMedia
+	AcceptAudioQualities []QualityOption
+	URL                  string
+	BackupURLs           []string
+	DASH                 *DASHStream
+	FallbackDASH         []*DASHStream // ordered fallback codec/quality candidates if primary DASH fails
+	DurlURL              string        // optional single-file MP4/FLV fallback when present alongside DASH
+	DurlBackupURLs       []string
+	Duration             time.Duration
+	MediaHeaders         map[string]string
+	Loudness             media.LoudnessMeta // from playurl's volume (measured_i, measured_tp)
+	VIPProviderName      string             // non-empty when stream was fetched via another saved Big VIP account
+	VIPProviderMID       int64              // MID of the borrowed Big VIP account when VIPProviderName != ""
 }
 
 // Danmaku is one bullet comment decoded from /x/v2/dm/web/seg.so.
@@ -519,7 +522,9 @@ type HotWord struct {
 // Bilibili dynamic feed post.
 type DynamicPost struct {
 	ID           string
-	Kind         string // "draw", "word", "forward"
+	Kind         string // "draw", "word", "article", "forward"
+	CommentOID   int64
+	CommentType  int
 	Title        string
 	Text         string
 	Topic        string
@@ -543,6 +548,7 @@ type DynamicQuery struct {
 	All         bool
 	IncludeText bool
 	MID         int64
+	Space       bool // public uploader space rather than the following feed
 }
 
 // DynamicUp is a followed uploader of 动态's side panel; Updated when they
@@ -705,7 +711,29 @@ type LiveEvent struct {
 	Popularity uint32
 }
 
-// PGCCategories lists the Bilibili PGC index tabs (番剧/国创/纪录片/电影/电视剧).
+type PGCIndexQuery struct {
+	SeasonType, Page                            int
+	Order, Sort                                 string
+	IsFinish, SeasonStatus, Area, Year, StyleID string
+}
+
+type PGCFilterOption struct {
+	Value string
+	Label string
+}
+
+type PGCFilterGroup struct {
+	Key, Label string
+	Options    []PGCFilterOption
+}
+
+// PGCFilterService extends Service for clients with a filterable catalog.
+type PGCFilterService interface {
+	PGCIndexFiltered(context.Context, PGCIndexQuery) ([]PGCSeason, bool, error)
+	PGCConditions(context.Context, int) ([]PGCFilterGroup, error)
+}
+
+// PGCCategories lists the Bilibili PGC index tabs.
 var PGCCategories = []Partition{
 	{ID: 1, Name: "番剧"},
 	{ID: 4, Name: "国创"},
@@ -785,6 +813,17 @@ type CollectionService interface {
 	CollectionVideos(ctx context.Context, collection Collection) (Collection, []Video, error)
 }
 
+// DynamicCommentService addresses threads outside the video (type 1) namespace.
+type DynamicCommentService interface {
+	CommentsByType(ctx context.Context, commentType int, oid int64, offset string, sortMode int) (CommentPage, error)
+	RepliesByType(ctx context.Context, commentType int, oid, rootRPID int64, page int) (CommentPage, error)
+}
+
+type DynamicCommentInteractions interface {
+	PostCommentByType(ctx context.Context, commentType int, oid, rootRPID, parentRPID int64, message string) (Comment, error)
+	LikeCommentByType(ctx context.Context, commentType int, oid, rpid int64, like bool) error
+}
+
 // Service defines the Bilibili operations consumed by the UI layer.
 type Service interface {
 	// Read feeds & metadata
@@ -853,6 +892,7 @@ type Service interface {
 	SearchPGC(ctx context.Context, keyword string, page int) ([]PGCSeason, bool, error)
 	SearchLive(ctx context.Context, keyword string, page int) ([]LiveRoom, bool, error)
 	LiveRecommend(ctx context.Context, page int) ([]LiveRoom, bool, error)
+	LiveFollowing(ctx context.Context, page int) ([]LiveRoom, bool, error)
 	LiveRoomInfo(ctx context.Context, roomID int64) (LiveRoom, error)
 	LivePlayURL(ctx context.Context, roomID int64, qn int) (LivePlayback, error)
 	LiveDanmuInfo(ctx context.Context, roomID int64) (LiveDanmuInfo, error)

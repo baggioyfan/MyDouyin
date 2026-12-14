@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -213,6 +214,56 @@ func TestSaveCookiesSkipsUnchangedWrite(t *testing.T) {
 	}
 }
 
+func TestSocialWritesWaitForPageSigning(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is needed to execute the WebView script")
+	}
+	w := &fakeWeb{replies: []string{reply(`{"status_code":0,"follow_status":1}`)}}
+	c := &Client{}
+	c.SetWeb(w)
+	if _, err := c.SetFollowed("123", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetLiked("7", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetSaved("7", 0, true); err != nil {
+		t.Fatal(err)
+	}
+	// Android's onPageFinished can precede both script initialization and
+	// the ticket guard's transition from starting to ready.
+	script := `
+const document = {readyState: 'complete'}, window = {};
+let ready = false, calls = 0;
+setTimeout(() => {
+  window.bdms = {};
+  window.ucSecureConsumerSDK = {getStatus: () => ({state: ready ? 'ready' : 'starting'})};
+  setTimeout(() => { ready = true; }, 120);
+}, 10);
+const fetch = async () => {
+  calls++;
+  if (!ready) throw Error('POST before signing ready');
+  return {status: 200, text: async () => '{"status_code":0}', headers: {get: () => null}};
+};
+Promise.all([ (async () => {` + strings.Join(w.scripts, `})(), (async () => {`) + `})() ]).then(results => {
+  if (calls !== 3 || results.some(r => r.code !== 0)) throw Error('expected three signed POSTs');
+}).catch(e => { console.error(e.message); process.exitCode = 1; });`
+	if out, err := exec.CommandContext(t.Context(), node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("write scripts: %v: %s", err, out)
+	}
+}
+
+func TestFollowEmptyForbidden(t *testing.T) {
+	w := &fakeWeb{replies: []string{`{"http":403,"text":""}`}}
+	c := &Client{}
+	c.SetWeb(w)
+	_, err := c.SetFollowed("123", "", true)
+	if err == nil || !strings.Contains(err.Error(), "403") || strings.HasSuffix(err.Error(), "：") {
+		t.Fatalf("empty refusal: %v", err)
+	}
+}
+
 func TestSetFollowedThroughWeb(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	c := &Client{}
@@ -332,10 +383,15 @@ func TestLiveRoomShareThroughWeb(t *testing.T) {
 		t.Fatalf("empty live WebRID PageURL = %q", got)
 	}
 
+	receipt := func(body pb) string {
+		b, _ := json.Marshal(map[string]imSendReply{"receipt": {HTTP: 200, Body: body}})
+		return string(b)
+	}
 	w := &fakeWeb{
 		replies: []string{
-			`{"ok":true,"dry":true,"reply":"演练：发送已拦下"}`,
-			`{"ok":true,"dry":false,"reply":"OK"}`,
+			`{"dry":true,"reply":"演练：发送已拦下"}`,
+			receipt(pb(nil).bytes(6, pb(nil).bytes(100, pb(nil).uint(1, 123)))),
+			receipt(pb(nil).bytes(6, pb(nil).bytes(100, pb(nil).uint(3, 3).str(6, `{"status_code":8610}`)))),
 		},
 		cookies: []Cookie{{Name: "sessionid", Value: "s"}},
 	}
@@ -387,5 +443,8 @@ func TestLiveRoomShareThroughWeb(t *testing.T) {
 	}
 	if got := c.cookies().cookie; got != "sessionid=s" {
 		t.Fatalf("cookies after ShareTo = %q", got)
+	}
+	if err := c.ShareTo(room, Sharee{ID: "u1", Name: "甲"}, false); err == nil || !strings.Contains(err.Error(), "私信发送受限（8610）") {
+		t.Fatalf("restricted share = %v", err)
 	}
 }

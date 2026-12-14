@@ -218,10 +218,17 @@ class TouchShortVideoScaleUiTest {
         composeRule.runOnIdle {
             pb.prepareEpisodeSwitch()
             pb.onVideoSize(VideoSize(1920, 1080))
-            pb.applyOpenedState(first.copy(sessionId = "next", currentEpisodeIndex = 1), request)
+            pb.applyOpenedState(first.copy(sessionId = "next", currentEpisodeIndex = 1), request.copy(episodeIndex = 1))
         }
         expect(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT)
         composeRule.runOnIdle { pb.onVideoSize(VideoSize(1920, 1080)) }
+        expect(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT)
+        val other = first.copy(sessionId = "other", id = "hg-scale-2")
+        composeRule.runOnIdle {
+            pb.prepareSwitch(MediaCard(other.source, other.id))
+            pb.applyOpenedState(other, request.copy(id = other.id))
+            pb.onVideoSize(VideoSize(1920, 1080))
+        }
         expect(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
         composeRule.runOnIdle {
             pb.applyOpenedState(first.copy(sessionId = "vertical"), request)
@@ -236,6 +243,47 @@ class TouchShortVideoScaleUiTest {
         }
         expect(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
         composeRule.runOnIdle { vm.intent(UiIntent.ClosePlayer) }
+        expect(original)
+    }
+
+    @Test
+    @Config(qualifiers = "sw412dp-w412dp-h915dp-port-xhdpi")
+    fun douyinFeedKeepsEntryOrientationAndLimitsManualRotationToOneCard() {
+        val vm = createReadyVm()
+        val pb = vm.playback
+        val activity = composeRule.activity
+        val original = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+        activity.requestedOrientation = original
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) }
+        }
+        fun expect(request: Int) = composeRule.runOnIdle { assertEquals(request, activity.requestedOrientation) }
+        val first = PlaySession(sessionId = "first", source = Mode.DOUYIN, id = "1", streamUrl = "")
+        val request = PlayRequest(first.source, first.id)
+        composeRule.runOnIdle {
+            vm.intent(UiIntent.PlayShort)
+            pb.applyOpenedState(first, request)
+            pb.onVideoSize(VideoSize(1920, 1080))
+        }
+        expect(original)
+        composeRule.onNodeWithText("横屏").performClick()
+        expect(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+        composeRule.runOnIdle { pb.applyOpenedState(first.copy(sessionId = "hd"), request.copy(quality = "hd")) }
+        expect(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+        composeRule.runOnIdle { pb.prepareSwitch(MediaCard(Mode.DOUYIN, first.id)) }
+        expect(original)
+        composeRule.runOnIdle {
+            pb.applyOpenedState(first.copy(sessionId = "repeat"), request)
+            pb.onVideoSize(VideoSize(1920, 1080))
+        }
+        expect(original)
+        composeRule.onNodeWithText("横屏").performClick()
+        expect(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+        composeRule.runOnIdle {
+            pb.prepareSwitch(MediaCard(Mode.DOUYIN, "2"))
+            pb.applyOpenedState(first.copy(sessionId = "second", id = "2"), PlayRequest(Mode.DOUYIN, "2"))
+            pb.onVideoSize(VideoSize(1920, 1080))
+        }
         expect(original)
     }
 

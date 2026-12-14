@@ -9,18 +9,27 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/ui/video"
 )
 
 // mp4Sound tracks this decoder's errors. The audio mixer's Err is for the
 // output device, and a streaming voice treats decoder errors like EOF.
 type mp4Sound struct {
 	*AudioDecoder
-	first  []float32
-	frame  int64
-	failed atomic.Bool
-	ended  atomic.Bool
-	proxy  *mp4Split // nil for a file decoded entirely by Source Reader
+	first   []float32
+	frame   int64
+	failed  atomic.Bool
+	ended   atomic.Bool
+	proxy   *mp4Split // nil for a file decoded entirely by Source Reader
+	onClose func()
+}
+
+func (d *mp4Sound) Close() error {
+	err := d.AudioDecoder.Close()
+	if d.onClose != nil {
+		d.onClose()
+	}
+	return err
 }
 
 func (d *mp4Sound) Read(samples []float32) (int, error) {
@@ -83,10 +92,10 @@ func openProxiedVideo(ctx context.Context, original string, release func(), vod 
 			return l
 		}
 	}
+	stop := context.AfterFunc(ctx, release)
+	defer stop()
 	if openSplit != nil {
-		stop := context.AfterFunc(ctx, release)
 		l := openSplit()
-		stop()
 		if err := ctx.Err(); err != nil {
 			if l != nil {
 				l.Close()
@@ -109,6 +118,11 @@ func openProxiedVideo(ctx context.Context, original string, release func(), vod 
 		release()
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		release()
+		vp.Close()
+		return nil, err
+	}
 	l := newLive(vp, release, vod, opts)
 	l.route = route
 	l.diagRoute = route
@@ -117,7 +131,7 @@ func openProxiedVideo(ctx context.Context, original string, release func(), vod 
 		// native: the same playlist, its segments served whole once the
 		// split sound fails (restoreNative, #259)
 		l.split = &splitAudio{split: route.split, base: base + "audio.ts", native: original}
-		// // fork mygo (12-05) lacks 0.2.99's video.OnUnseen; restore when the fork carries it (see go.mod note)
+		video.OnUnseen(vp, func() { l.onVideoUnseen(vp) })
 	}
 	return l, nil
 }
@@ -145,10 +159,10 @@ func openMP4Split(original, base string, release func(), opts StreamOptions, s *
 		return nil
 	}
 	l := newLive(vp, release, true, opts)
-	l.split = &splitAudio{mp4: d, p: audio.NewPlayer(d), native: original}
+	l.split = &splitAudio{mp4: d, p: newAudioPlayer(d), native: original}
 	l.split.p.SetPreservesPitch(true)
 	l.split.attachEnd(l)
-	// // fork mygo (12-05) lacks 0.2.99's video.OnUnseen; restore when the fork carries it (see go.mod note)
+	video.OnUnseen(vp, func() { l.onVideoUnseen(vp) })
 	vp.SetVolume(l.volumeLocked()) // l is not shared yet
 	return l
 }
