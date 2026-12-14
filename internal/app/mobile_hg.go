@@ -176,6 +176,38 @@ func (a *app) mobileHGRoot(c *ui.Context, key string) {
 	}
 }
 
+// mobileHGWallToggle is the 列表/网格 switch the poster walls keep (#689):
+// what the pill says is where a tap goes, and the choice is kept in the
+// settings, so the next launch opens the wall the way it was left.
+func (a *app) mobileHGWallToggle(c *ui.Context) {
+	ui.Row(c.Key("mob-hg-wall-bar")).Width(mob.w - mobS(32)).Padding(mobS(4), mobS(16)).
+		Justify(ui.End).Children(func() {
+		ui.Row(c.Key("mob-hg-wall-toggle")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(14)).
+			AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.08)).OnClick(func() {
+			a.hgCompactList = !a.hgCompactList
+			a.saveSettings()
+			a.redraw()
+		}).Children(func() {
+			label := "列表"
+			if a.hgCompactList {
+				label = "网格"
+			}
+			ui.Text(c, label).FontSize(mobS(12)).TextColor(mobRail)
+		})
+	})
+}
+
+// mobileHGWall is 榜单, 上新 and 筛选's series wall: the grid of 3:4 posters,
+// or the compact list the switch (#689) asks for. The shape is the posters'
+// own either way -- the list keeps the same 3:4 at a fixed width.
+func (a *app) mobileHGWall(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollState) {
+	if a.hgCompactList {
+		mobileGridList(c, items, im, st, mobCovers34)
+		return
+	}
+	mobileGrid(c, items, im, st, mobCovers34)
+}
+
 // mobileHGFilter is 分类: one pill row per dimension 红果 offers, over the
 // series that match. 红果 builds the panel per genre, so picking a genre is
 // what asks for the rest of the dimensions again.
@@ -222,7 +254,8 @@ func (a *app) mobileHGFilter(c *ui.Context) {
 				a.redraw()
 			})
 		}
-		a.mobilePagedGrid(c, &mobHG.filter, &mobHG.filtScroll, "正在加载…", a.mobileHGFilterPage)
+		a.mobileHGWallToggle(c)
+		a.mobilePagedGrid(c, &mobHG.filter, &mobHG.filtScroll, "正在加载…", a.mobileHGFilterPage, a.mobileHGWall)
 	})
 }
 
@@ -388,7 +421,10 @@ func (a *app) mobileHGRank(c *ui.Context) {
 	case len(items) == 0:
 		a.mobileLoading(c, "正在加载榜单…")
 	default:
-		mobileGrid(c, items, im, &mobHG.rankScroll, mobCovers34)
+		ui.Column(c.Key("mob-hg-rank")).Grow(1).Children(func() {
+			a.mobileHGWallToggle(c)
+			a.mobileHGWall(c, items, im, &mobHG.rankScroll)
+		})
 	}
 }
 
@@ -447,7 +483,10 @@ func (a *app) mobileHGNew(c *ui.Context) {
 	case len(items) == 0:
 		a.mobileLoading(c, "正在加载上新…")
 	default:
-		mobileGrid(c, items, im, &mobHG.newScroll, mobCovers34)
+		ui.Column(c.Key("mob-hg-new")).Grow(1).Children(func() {
+			a.mobileHGWallToggle(c)
+			a.mobileHGWall(c, items, im, &mobHG.newScroll)
+		})
 	}
 }
 

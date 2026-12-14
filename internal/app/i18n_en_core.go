@@ -444,6 +444,10 @@ var enTextCore = map[string]string{
 	// ../app/web.go
 	"抖音页面没载入":             "The Douyin page didn't load",
 	"抖音页面没打开":             "The Douyin page isn't open",
+	"抖音页面没有回答 cookie":      "The Douyin page didn't answer with cookies",
+	"抖音页面还没有登录 cookie":     "The Douyin page isn't signed in yet",
+	"登录页面还没打开":             "The sign-in page isn't open yet",
+	"登录页面没有回答 cookie":      "The sign-in page didn't answer with cookies",
 	"当前为轻量签名页":            "This is a lightweight signing page",
 	"WebKit 的 cookie 没读全": "Couldn't read all WebKit cookies",
 	// (shown from other packages and runtime)

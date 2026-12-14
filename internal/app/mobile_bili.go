@@ -310,7 +310,7 @@ func (a *app) mobileBiliLivePlay(r bili.LiveRoom) func() {
 }
 
 // mobilePagedGrid is the shape every paged root shares: fetch, then a grid.
-func (a *app) mobilePagedGrid(c *ui.Context, l *mobList, st *ui.ScrollState, loadingMsg string, fetch func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error)) {
+func (a *app) mobilePagedGrid(c *ui.Context, l *mobList, st *ui.ScrollState, loadingMsg string, fetch func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error), draw ...func(*ui.Context, []mobileItem, *images, *ui.ScrollState)) {
 	im := a.mobileImages()
 	loading, errMsg, items, loaded, more, cursor := l.snapshot()
 	if !loaded && !loading && errMsg == "" {
@@ -334,7 +334,14 @@ func (a *app) mobilePagedGrid(c *ui.Context, l *mobList, st *ui.ScrollState, loa
 		if more && !loading && cursor != "" && mobileGridFoot(st, mob.h-mobileChromeH()) {
 			mobileFetch(a, l, cursor, fetch)
 		}
-		mobileGrid(c, items, im, st, mobCovers43)
+		// A source may hand its own wall in: the shape of the grid is its
+		// business (红果's posters are 3:4, a cover's 4:3), and so is a
+		// layout switch over it (#689).
+		if len(draw) > 0 && draw[0] != nil {
+			draw[0](c, items, im, st)
+		} else {
+			mobileGrid(c, items, im, st, mobCovers43)
+		}
 	}
 }
 

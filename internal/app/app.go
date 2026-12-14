@@ -765,6 +765,7 @@ type app struct {
 	hgNextSeasonOff      bool   // a season's last episode ends there, not on the next season's first (#189)
 	hgSourceReader       bool   // Media Engine here rejected 红果's HEVC: open episodes with Source Reader (#52)
 	hgDenseGrid          bool   // 红果's series grids show smaller cards, more to a screen (#199)
+	hgCompactList        bool   // 红果's poster walls take the compact list, one drama a row (#689)
 	hgSignerURLBox       ui.Handle
 	hgSignerTokenBox     ui.Handle
 	hgSignerURLFocused   bool

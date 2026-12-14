@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -283,6 +284,51 @@ func mobileGridCell(c *ui.Context, it mobileItem, im *images, colW float32, shap
 		}
 		if below != "" {
 			ui.Text(c, below).FontSize(mobS(12)).TextColor(pal.faint).MaxLines(1)
+		}
+	})
+}
+
+// mobileGridList is the compact list a poster wall may take in place of the
+// grid (#689): one drama a row, its cover at a fixed width on the left and
+// what the poster alone cannot say -- badge, who made it, the score -- beside
+// it. A phone scrolling a wall of dramas reads a list faster than it scans a
+// grid, which is why the native apps keep the switch.
+func mobileGridList(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollState, shape mobShape) {
+	pad := mobS(16)
+	cw := mobS(66)
+	scroll := ui.Scroll(c.Key("mob-grid-list")).Grow(1).Padding(pad, pad).Gap(mobS(4))
+	if st != nil {
+		scroll = scroll.TrackScroll(st)
+	}
+	scroll.Children(func() {
+		for i := range items {
+			it := items[i]
+			ui.Row(c.Key("mob-listrow-" + it.key)).Width(mob.w - 2*pad).Height(cw/shape.ratio()).
+				Gap(mobS(12)).AlignItems(ui.Center).OnClick(func() {
+				if it.open != nil {
+					it.open()
+				}
+			}).Children(func() {
+				ui.Box(c).Width(cw).Height(cw / shape.ratio()).Radius(mobS(8)).Clip().Background(pal.well).Children(func() {
+					mobileCover(c, it.cover, im)
+				})
+				ui.Column(c).Grow(1).Gap(mobS(4)).Children(func() {
+					ui.Text(c, it.title).FontSize(mobS(14.5)).TextColor(pal.text).MaxLines(2)
+					parts := make([]string, 0, 3)
+					if it.badge != "" {
+						parts = append(parts, it.badge)
+					}
+					if it.author != "" {
+						parts = append(parts, it.author)
+					}
+					if it.desc != "" {
+						parts = append(parts, it.desc)
+					}
+					if len(parts) > 0 {
+						ui.Text(c, strings.Join(parts, " · ")).FontSize(mobS(12)).TextColor(pal.faint).MaxLines(1)
+					}
+				})
+			})
 		}
 	})
 }
