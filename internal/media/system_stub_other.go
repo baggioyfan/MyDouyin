@@ -180,3 +180,36 @@ func (w *WarmVideo) OpenContext(context.Context, bool) (*Live, error) {
 }
 
 func (w *WarmVideo) Close() {}
+
+// 0.3.13's playback asks its engine how it really is: whether a preloaded
+// head can still be handed over, whether it came through the Source Reader,
+// and whether the loopback proxy is being quietly blocked. The phone's engine
+// is the platform's own player, so none of these exist here and every answer
+// is the flat one.
+func (l *Live) CanPreload(time.Duration, time.Duration) bool        { return false }
+func (l *Live) UsedSourceReader() bool                              { return false }
+func (l *Live) LoopbackMediaUnreached() bool                        { return false }
+func (l *Live) LoopbackStallDiagnostic(string) (string, string)     { return "", "" }
+func (l *Live) SourcePlayer() *SourcePlayer                         { return nil }
+func (w *WarmVideo) Ready() bool                                    { return false }
+
+// SourcePlayer is the Source Reader's engine, a desktop decoder. The phone
+// never has one, but the engine's type switch still names the type and takes
+// a nil from SourcePlayer above, so a shell that can never exist stands in
+// for it.
+type SourcePlayer struct{}
+
+func (p *SourcePlayer) Draw(c *ui.Context) ui.Element { return ui.Box(c) }
+func (p *SourcePlayer) Play()                         {}
+func (p *SourcePlayer) Pause()                        {}
+func (p *SourcePlayer) Playing() bool                 { return false }
+func (p *SourcePlayer) Close()                        {}
+func (p *SourcePlayer) Err() error                    { return nil }
+func (p *SourcePlayer) Size() (int, int)              { return 0, 0 }
+func (p *SourcePlayer) Position() time.Duration       { return 0 }
+func (p *SourcePlayer) Duration() time.Duration       { return 0 }
+func (p *SourcePlayer) PictureCount() uint64          { return 0 }
+func (p *SourcePlayer) Ready() bool                   { return false }
+func (p *SourcePlayer) Ended() bool                   { return false }
+func (p *SourcePlayer) Buffering() bool               { return false }
+func (p *SourcePlayer) Muted() bool                   { return false }
