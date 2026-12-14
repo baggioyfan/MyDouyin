@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"douyin/internal/hg"
 	"douyin/internal/hub"
 	"douyin/internal/media"
+	"douyin/internal/screen"
 )
 
 // The phone's player. A page hands it a mobilePlayable -- the stream a source's
@@ -845,6 +847,14 @@ func (a *app) mobilePlayClose() {
 	if surf != nil {
 		surf.close()
 	}
+	// The side gestures may have taken the screen's brightness away from the
+	// system's own: a player that leaves owes it back, or the phone stays dim
+	// with the app closed.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = screen.Restore(ctx)
+	}()
 	a.redraw()
 }
 
@@ -1186,6 +1196,162 @@ func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 		ui.Box(c).Width(mob.w).Height(h).Shrink(0)
 		a.mobileSwipePage(c, next, hasNext, h, endNext)
 	})
+	// The sides, over the pages: the left third of the video drags the
+	// screen's brightness and the right third the media's volume, as a
+	// phone's own player has it, and the middle stays the pager's. A press
+	// that does not move is still the play/pause switch, wherever it lands.
+	a.mobileSideZone(c, -1, toggle)
+	a.mobileSideZone(c, 1, toggle)
+}
+
+// mobSideState is the side gestures' state: the values the phone last said it
+// holds, the drag in hand, and when the indicator last moved. The values are
+// read off the phone once, on the first drag, and each set answers with what
+// the phone took, so the next drag starts where the last left off.
+type mobSideState struct {
+	atL, atR ui.Point // the zones' drag offsets, zero at rest
+	bright   float64  // the screen's brightness, 0..1, as the phone last said
+	appliedB float64  // the brightness last asked of the phone
+	live     float64  // the brightness the drag in hand is on now
+	vol      int      // the media volume, as the phone last said
+	volMax   int      // how far it goes
+	appliedV int      // the volume last asked of the phone
+	liveV    int      // the volume the drag in hand is on now
+	read     bool     // the phone has answered once
+	baseB    float64  // the brightness the drag in hand started from
+	baseV    int      // the volume it started from
+	fresh    bool     // the drag in hand has not taken its base yet
+	held     int      // the side held: 0 none, -1 left, +1 right
+	showSide int      // the side the pill belongs to, which outlives the drag
+	showAt   time.Time
+}
+
+var mobSide mobSideState
+
+// mobileSideZone is one of the player's side gestures. A vertical drag there
+// moves its value a page's height at a time -- brightness on the left, media
+// volume on the right -- and a press that does not move is the play/pause
+// switch. The phone is asked only when the value has moved a step of its own,
+// so a drag costs a handful of round trips, not one a frame.
+func (a *app) mobileSideZone(c *ui.Context, side int, toggle func()) {
+	h := mob.h
+	if h <= 0 {
+		h = mobS(mobMinBodyH)
+	}
+	key, left := "mob-side-left", float32(0)
+	at := &mobSide.atL
+	if side > 0 {
+		key, left, at = "mob-side-right", 2*(mob.w/3), &mobSide.atR
+	}
+	box := ui.Box(c.Key(key)).Absolute().Top(0).Bottom(0).Left(left).
+		Width(mob.w / 3).Draggable(at, ui.DraggableOptions{Axis: ui.Vertical})
+	_, _, held := box.Dragged()
+	box.OnClick(func() {
+		toggle()
+		c.Invalidate()
+	})
+	if held {
+		mobSide.held, mobSide.showAt, mobSide.showSide = side, time.Now(), side
+		if mobSide.fresh {
+			mobSide.fresh = false
+			mobSide.baseB, mobSide.baseV = mobSide.bright, mobSide.vol
+			mobSide.live, mobSide.liveV = mobSide.bright, mobSide.vol
+			if !mobSide.read {
+				a.screenRead()
+			}
+		}
+		dy := -at.Y // up is more, as both gestures have it
+		if mobSide.read {
+			if side < 0 {
+				v := min(max(mobSide.baseB+float64(dy)/float64(h), 0.01), 1)
+				mobSide.live = v
+				if d := v - mobSide.appliedB; d >= 0.02 || d <= -0.02 {
+					mobSide.appliedB = v
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+						defer cancel()
+						_ = screen.SetBrightness(ctx, v)
+					}()
+				}
+			} else {
+				mx := mobSide.volMax
+				if mx <= 0 {
+					mx = 15
+				}
+				v := min(max(int(math.Round(float64(mobSide.baseV)+float64(dy)/float64(h)*float64(mx))), 0), mx)
+				mobSide.liveV = v
+				if v != mobSide.appliedV {
+					mobSide.appliedV = v
+					go func() {
+						ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+						defer cancel()
+						_ = screen.SetVolume(ctx, v)
+					}()
+				}
+			}
+		}
+	} else {
+		if at.Y != 0 {
+			at.Y = 0
+			c.Invalidate()
+		}
+		if mobSide.held == side {
+			mobSide.held = 0
+			mobSide.fresh = true
+		}
+	}
+	// The pill while the finger is down, and a moment after it lifted, so a
+	// drag that ends still says where it left the value.
+	if mobSide.held == side ||
+		(mobSide.showSide == side && time.Since(mobSide.showAt) < 900*time.Millisecond) {
+		label := ""
+		if side < 0 {
+			label = fmt.Sprintf("亮度 %d%%", int(math.Round(mobSide.live*100)))
+		} else {
+			mx := mobSide.volMax
+			if mx <= 0 {
+				mx = 15
+			}
+			label = fmt.Sprintf("音量 %d/%d", mobSide.liveV, mx)
+		}
+		ui.Column(c.Key(key + "-ind")).Absolute().Left(left).Width(mob.w / 3).
+			Top(h/2 - mobS(60)).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Radius(mobS(16)).Padding(mobS(6), mobS(12)).
+				Background(ui.RGBA(0, 0, 0, 0.6)).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, label).FontSize(mobS(13)).TextColor(white)
+			})
+		})
+	}
+}
+
+// screenRead asks the phone what its brightness and volume are, once, so the
+// first drag starts from where the phone actually is rather than from a guess.
+func (a *app) screenRead() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		b, errB := screen.Brightness(ctx)
+		v, errV := screen.Volume(ctx)
+		a.post(func() {
+			if errB == nil && b.Value >= 0 {
+				mobSide.bright, mobSide.appliedB, mobSide.live = b.Value, b.Value, b.Value
+				// A drag already in hand started from the guess: it starts
+				// from the answer instead.
+				if mobSide.held != 0 {
+					mobSide.baseB = b.Value
+				}
+			}
+			if errV == nil && v.Max > 0 {
+				mobSide.vol, mobSide.volMax = v.Value, v.Max
+				mobSide.appliedV, mobSide.liveV, mobSide.baseV = v.Value, v.Value, v.Value
+				if mobSide.held != 0 {
+					mobSide.baseV = v.Value
+				}
+			}
+			mobSide.read = errB == nil || errV == nil
+			a.redraw()
+		})
+	}()
 }
 
 // mobileSwipeStep is the video a pager offset asks for at a page height: +1 for

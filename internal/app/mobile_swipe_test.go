@@ -22,11 +22,12 @@ func swipeView(toggled *int) func(c *ui.Context) {
 // swipeStart sets the frame the grip measures itself against and puts the pager
 // on the video, then hands back what to restore.
 func swipeStart(h float32) func() {
-	prevMob, prevSwipe := mob, mobSwipe
+	prevMob, prevSwipe, prevSide := mob, mobSwipe, mobSide
 	mob.w, mob.h = 393, h
 	mobSwipe.h, mobSwipe.gen, mobSwipe.want = h, 0, 0
 	mobSwipe.at = ui.Point{Y: -h}
-	return func() { mob, mobSwipe = prevMob, prevSwipe }
+	mobSide = mobSideState{}
+	return func() { mob, mobSwipe, mobSide = prevMob, prevSwipe, prevSide }
 }
 
 // TestMobilePlayerSwipeAsksForTheNextVideo pins what a finger on the video
@@ -228,5 +229,68 @@ func TestMobilePlayerSwipeWalksEpisodes(t *testing.T) {
 	tt.Frame()
 	if played != 0 {
 		t.Fatalf("a swipe down played episode %d, want the first (0)", played)
+	}
+}
+
+// TestMobileSideZonesTapAndKeepOffThePager pins the player's sides: a tap on
+// them is the play/pause switch like a tap anywhere on the video, a drag on
+// them is their own value's and never the pager's pages, and the phone
+// answering nothing (as it does off a handset) leaves the gesture harmless.
+func TestMobileSideZonesTapAndKeepOffThePager(t *testing.T) {
+	resetMobileFrame(t)
+	defer swipeStart(852)()
+
+	var toggled int
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			(&app{}).mobileSwipeStage(c, func() { toggled++ })
+		})
+	}, 393, 852)
+	tt.Frame()
+
+	// A tap on the left side is the switch, as a tap on the video is.
+	tt.ClickAt(60, 400)
+	if toggled != 1 {
+		t.Fatalf("a tap on the left side switched %d times, want 1", toggled)
+	}
+	toggled = 0
+	tt.ClickAt(340, 400)
+	if toggled != 1 {
+		t.Fatalf("a tap on the right side switched %d times, want 1", toggled)
+	}
+
+	// A vertical drag on the right side is the volume's, not the pager's: the
+	// pages never move, and the switch does not fire either.
+	toggled = 0
+	tt.FingerDown(340, 600)
+	for i := 1; i <= 6; i++ {
+		tt.Advance(50 * time.Millisecond)
+		tt.FingerMove(340, 600-float32(i)*45)
+		tt.Frame()
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.FingerUp(340, 330)
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if toggled != 0 {
+		t.Fatalf("a drag on the right side was taken as a tap")
+	}
+	if mobSwipe.want != 0 {
+		t.Fatalf("a drag on the side asked the pager for a step: %d", mobSwipe.want)
+	}
+
+	// And the middle is still the pager's: a swipe there asks for the next.
+	tt.FingerDown(196, 600)
+	for i := 1; i <= 6; i++ {
+		tt.Advance(50 * time.Millisecond)
+		tt.FingerMove(196, 600-float32(i)*45)
+		tt.Frame()
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.FingerUp(196, 330)
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if mobSwipe.want != 1 {
+		t.Fatalf("a swipe in the middle asked for %d, want 1", mobSwipe.want)
 	}
 }
