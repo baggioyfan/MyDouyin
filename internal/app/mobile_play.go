@@ -321,7 +321,7 @@ var mobSwipe struct {
 func (a *app) mobileSwipeSettle() {
 	if d := mobSwipe.want; d != 0 {
 		mobSwipe.want = 0
-		a.mobilePlayStep(d)
+		a.mobileSwipeGo(d)
 	}
 	mobPlay.mu.Lock()
 	gen := mobPlay.gen
@@ -330,6 +330,48 @@ func (a *app) mobileSwipeSettle() {
 		mobSwipe.gen, mobSwipe.h = gen, mob.h
 		mobSwipe.at = ui.Point{Y: -mob.h}
 	}
+}
+
+// mobileSwipeGo takes the step a let-go asked for and goes there: a playback
+// that belongs to a series -- 选集 in hand, no feed under it -- walks its
+// episodes, so a swipe is 上一集/下一集; a feed's video walks the feed it came
+// from, as the native feeds do.
+func (a *app) mobileSwipeGo(delta int) {
+	mobPlay.mu.Lock()
+	feed := mobPlay.queue != nil
+	mobPlay.mu.Unlock()
+	if feed {
+		a.mobilePlayStep(delta)
+		return
+	}
+	a.mobilePlayEpStep(delta)
+}
+
+// mobSwipeFace is one page's face either side of the video: its cover and the
+// word the page says about it, when it has one.
+type mobSwipeFace struct {
+	cover string
+	tag   string
+}
+
+// mobileSwipeFace reads the page delta steps away. A feed's video is its own
+// poster; a series' episode is the series' cover carrying the episode's name,
+// so a finger sees which 集 it is pulling in.
+func (a *app) mobileSwipeFace(delta int) (mobSwipeFace, bool) {
+	mobPlay.mu.Lock()
+	feed, eps, ep, cover := mobPlay.queue != nil, mobPlay.eps, mobPlay.ep, mobPlay.cover
+	mobPlay.mu.Unlock()
+	if feed {
+		if it, ok := a.mobilePlayNeighbour(delta); ok {
+			return mobSwipeFace{cover: it.cover}, true
+		}
+		return mobSwipeFace{}, false
+	}
+	i := ep + delta
+	if i < 0 || i >= len(eps) {
+		return mobSwipeFace{}, false
+	}
+	return mobSwipeFace{cover: cover, tag: eps[i].label}, true
 }
 
 // mobPlayTick is how often the player's page is built again while a stream
@@ -1091,8 +1133,16 @@ func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 	if h <= 0 {
 		h = mobS(mobMinBodyH)
 	}
-	prev, hasPrev := a.mobilePlayNeighbour(-1)
-	next, hasNext := a.mobilePlayNeighbour(1)
+	prev, hasPrev := a.mobileSwipeFace(-1)
+	next, hasNext := a.mobileSwipeFace(1)
+	// The words the ends say: a series' ends are its own first and last 集.
+	mobPlay.mu.Lock()
+	feed, hasEps := mobPlay.queue != nil, len(mobPlay.eps) > 0
+	mobPlay.mu.Unlock()
+	endPrev, endNext := "已经是第一个", "已经是最后一个"
+	if !feed && hasEps {
+		endPrev, endNext = "已经是第一集", "已经是最后一集"
+	}
 	// A fifth of a page is a wish; anything less is a finger that brushed the
 	// video. The middle point is where it rests, so a small drag comes back.
 	wish := h / 5
@@ -1131,10 +1181,10 @@ func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 		}
 	}
 	col.Children(func() {
-		a.mobileSwipePage(c, prev, hasPrev, h, "已经是第一个")
+		a.mobileSwipePage(c, prev, hasPrev, h, endPrev)
 		// The page playing: an empty box, so the surface under it shows.
 		ui.Box(c).Width(mob.w).Height(h).Shrink(0)
-		a.mobileSwipePage(c, next, hasNext, h, "已经是最后一个")
+		a.mobileSwipePage(c, next, hasNext, h, endNext)
 	})
 }
 
@@ -1153,9 +1203,10 @@ func mobileSwipeStep(at, h float32) int {
 	return 0
 }
 
-// mobileSwipePage is one of the pages either side of the video: the neighbour's
-// poster, or the end of the feed saying so rather than a black screen.
-func (a *app) mobileSwipePage(c *ui.Context, it mobileItem, ok bool, h float32, end string) {
+// mobileSwipePage is one of the pages either side of the video: the
+// neighbour's cover -- a feed's own poster, a series' cover with the episode's
+// name on it -- or the end of the walk saying so rather than a black screen.
+func (a *app) mobileSwipePage(c *ui.Context, f mobSwipeFace, ok bool, h float32, end string) {
 	ui.Box(c).Width(mob.w).Height(h).Shrink(0).Clip().Background(mobInk).
 		Children(func() {
 			if !ok {
@@ -1165,7 +1216,13 @@ func (a *app) mobileSwipePage(c *ui.Context, it mobileItem, ok bool, h float32, 
 					})
 				return
 			}
-			mobileCover(c, it.cover, a.mobileImages())
+			mobileCover(c, f.cover, a.mobileImages())
+			if f.tag != "" {
+				ui.Column(c).Absolute().Left(0).Right(0).Bottom(mobS(72)).
+					AlignItems(ui.Center).Children(func() {
+					ui.Text(c, f.tag).FontSize(mobS(14)).FontWeight(600).TextColor(white)
+				})
+			}
 		})
 }
 
@@ -1435,9 +1492,9 @@ func mobKeyWordW(c *ui.Context, word string) float32 {
 }
 
 // mobilePlayEpStep plays the episode before or after the one in hand, which is
-// what the two arrows beside 播放 are for. The desktop's series player keeps
-// the same pair; a phone's bar had only the swipe, which walks the feed the
-// video came from rather than the series it belongs to.
+// what the two arrows beside 播放 are for and what a swipe on a series asks
+// for: the feed's pager walks a feed's videos, and a series' pager walks the
+// episodes it belongs to.
 func (a *app) mobilePlayEpStep(delta int) {
 	mobPlay.mu.Lock()
 	i := mobPlay.ep + delta

@@ -160,3 +160,73 @@ func TestMobileQueueSkipsWhatCannotPlay(t *testing.T) {
 		t.Fatalf("a swipe back from the first video landed somewhere")
 	}
 }
+
+// TestMobilePlayerSwipeWalksEpisodes pins what a swipe does on a series in
+// hand -- 红果's 选集, no feed under it: the pages either side are its
+// episodes, 上集 and 下集, each named what the sheet names it, and a let-go
+// on one plays it. The feed's pager had this gesture; a series' playback had
+// neither page nor step, and a swipe on it did nothing.
+func TestMobilePlayerSwipeWalksEpisodes(t *testing.T) {
+	resetMobileFrame(t)
+	defer swipeStart(852)()
+
+	played := -1
+	eps := []mobEpRef{
+		{label: "第 1 集", play: func() { played = 0 }},
+		{label: "第 2 集", play: func() { played = 1 }},
+		{label: "第 3 集", play: func() { played = 2 }},
+	}
+	mobPlay.mu.Lock()
+	mobPlay.open, mobPlay.queue = true, nil
+	mobPlay.eps, mobPlay.ep = eps, 1
+	mobPlay.mu.Unlock()
+
+	var toggled int
+	tt := ui.NewTester(func(c *ui.Context) {
+		a := &app{}
+		a.mobileSwipeSettle()
+		ui.Column(c).Fill().Children(func() {
+			a.mobileSwipeStage(c, func() { toggled++ })
+		})
+	}, 393, 852)
+	tt.Frame()
+
+	// The pages either side are the episodes before and after, named.
+	if !tt.HasText("第 1 集") || !tt.HasText("第 3 集") {
+		t.Fatalf("the pages either side read %q, want 第 1 集 and 第 3 集", tt.Texts())
+	}
+
+	// A swipe up is 下一集.
+	tt.FingerDown(196, 600)
+	for i := 1; i <= 6; i++ {
+		tt.Advance(50 * time.Millisecond)
+		tt.FingerMove(196, 600-float32(i)*45)
+		tt.Frame()
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.FingerUp(196, 330)
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if toggled != 0 {
+		t.Fatalf("a swipe was taken as a tap: the video paused instead of moving on")
+	}
+	if played != 2 {
+		t.Fatalf("a swipe up played episode %d, want the third (2)", played)
+	}
+
+	// And a swipe down, 上一集. The episode in hand has not moved (the test's
+	// play does not reopen the player), so down is still the first one.
+	tt.FingerDown(196, 300)
+	for i := 1; i <= 6; i++ {
+		tt.Advance(50 * time.Millisecond)
+		tt.FingerMove(196, 300+float32(i)*45)
+		tt.Frame()
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.FingerUp(196, 570)
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if played != 0 {
+		t.Fatalf("a swipe down played episode %d, want the first (0)", played)
+	}
+}
