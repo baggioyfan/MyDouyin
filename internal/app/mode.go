@@ -441,6 +441,9 @@ func (a *app) ensureBili() *biliApp {
 	}
 	cfg := a.biliConfig()
 	b := newBiliApp(cfg)
+	if a.biliSidebar.hidden["home"] {
+		b.root = a.firstBiliRoot()
+	}
 	newSvc := a.newBiliService
 	if newSvc == nil {
 		newSvc = func(c bili.Config) bili.Service {
@@ -1706,7 +1709,7 @@ var builtinModeAbout = [int(modePlugin)]modeAboutInfo{
 	modeRenren:   {"人人", "人人视频 · 美剧韩剧 · 弹幕"},
 	modeTVBox:    {"MyTV", "TVBox 订阅 · T4 / CMS · 直播"},
 	modeFanqie:   {"番茄", "番茄小说 · 书架 · 阅读"},
-	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音"},
+	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音 · Twitch"},
 	modeXimalaya: {"喜马拉雅", "喜马拉雅 · 有声书 · 播客 · 榜单"},
 }
 
