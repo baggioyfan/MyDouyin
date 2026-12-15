@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"io"
-	"net/http"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -35,34 +33,26 @@ var mobSync struct {
 }
 
 // syncGet is download for a file of this device's choosing: the folder's
-// answer of nothing there is not an error -- it is a first run.
+// answer of nothing there is not an error -- it is a first run. The cap is
+// generous: the hub log and the fanqie shelf both stay far under it, and a
+// bigger file means something wrote through the folder that is not ours.
 func (d davClient) syncGet(ctx context.Context, name string) ([]byte, bool, error) {
-	dir, err := d.collection(ctx, false)
+	dav := d.dav()
+	dir, err := dav.Collection(ctx, false)
 	if err != nil {
 		return nil, false, err
 	}
-	resp, err := d.do(ctx, http.MethodGet, dir.JoinPath(name), nil, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-		data, err := io.ReadAll(resp.Body)
-		return data, true, err
-	case http.StatusNotFound:
-		return nil, false, nil
-	}
-	return nil, false, davError("下载", resp.StatusCode)
+	return dav.GetOptional(ctx, dir.JoinPath(name), 16<<20)
 }
 
 // syncPut is upload for a file of this device's choosing.
 func (d davClient) syncPut(ctx context.Context, name string, data []byte) error {
-	dir, err := d.collection(ctx, true)
+	dav := d.dav()
+	dir, err := dav.Collection(ctx, true)
 	if err != nil {
 		return err
 	}
-	return d.put(ctx, dir.JoinPath(name), data)
+	return dav.Put(ctx, dir.JoinPath(name), data)
 }
 
 // mobileSyncAuto is the quiet round: a pull shortly after the app runs, then
