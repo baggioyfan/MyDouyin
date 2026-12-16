@@ -51,7 +51,7 @@ func TestProbeAudioPlayinfo(t *testing.T) {
 	if len(tones) > 0 {
 		tone = tones[0].ID
 	}
-	st, err := svc.AudioPlayInfo(ctx, book.SourceID, book.BookID, items[0].ItemID, tone)
+	st, err := svc.ListenAudioStream(ctx, book.SourceID, book.BookID, items[0].ItemID, tone)
 	if err != nil {
 		t.Fatalf("playinfo: %v", err)
 	}

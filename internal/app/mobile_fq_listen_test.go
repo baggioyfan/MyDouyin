@@ -228,11 +228,11 @@ func TestMobileFQVoiceSettingsOnPlayerPage(t *testing.T) {
 // the default tone has no sound, the reading voices do.
 type fqStubAudio struct {
 	asked []string
-	tones []fq.AudioTone
+	tones []fq.ListenTone
 	fail  map[string]bool
 }
 
-func (s *fqStubAudio) AudioPlayInfo(_ context.Context, _, bookID, itemID, toneID string) (*fq.AudioStream, error) {
+func (s *fqStubAudio) ListenAudioStream(_ context.Context, _, bookID, itemID, toneID string) (*fq.AudioStream, error) {
 	s.asked = append(s.asked, toneID)
 	if s.fail != nil && s.fail[toneID] {
 		return nil, errors.New("fq: audio playinfo: NO_THIS_TONE")
@@ -240,7 +240,7 @@ func (s *fqStubAudio) AudioPlayInfo(_ context.Context, _, bookID, itemID, toneID
 	return &fq.AudioStream{ItemID: itemID, URL: "https://example.invalid/" + toneID, ToneID: toneID}, nil
 }
 
-func (s *fqStubAudio) AudioTones(context.Context, string, string) []fq.AudioTone {
+func (s *fqStubAudio) AudioTones(context.Context, string, string) []fq.ListenTone {
 	return s.tones
 }
 
@@ -263,7 +263,7 @@ func TestMobileFQListenAsksReadingVoiceFirst(t *testing.T) {
 func TestMobileFQListenWalksPastADeadVoice(t *testing.T) {
 	a := &app{}
 	svc := &fqStubAudio{
-		tones: []fq.AudioTone{{ID: "74", Label: "成熟大叔音升级版"}, {ID: "6", Label: "温柔淑女音"}},
+		tones: []fq.ListenTone{{ID: "74", Label: "成熟大叔音升级版"}, {ID: "6", Label: "温柔淑女音"}},
 		fail:  map[string]bool{"1": true, "74": true},
 	}
 	stream, tone, err := a.mobileFQListenStream(context.Background(), svc, "700000", "800000")
@@ -279,7 +279,7 @@ func TestMobileFQListenWalksPastADeadVoice(t *testing.T) {
 // own list, and it never gives up the default reader voice.
 func TestMobileFQListenReadingTones(t *testing.T) {
 	a := &app{}
-	svc := &fqStubAudio{tones: []fq.AudioTone{{ID: "0"}, {ID: "1", Label: "默认"}, {ID: "64", Label: "成熟大叔"}}}
+	svc := &fqStubAudio{tones: []fq.ListenTone{{ID: "0"}, {ID: "1", Label: "默认"}, {ID: "64", Label: "成熟大叔"}}}
 	got := strings.Join(a.mobileFQListenTones(context.Background(), svc, "700000"), ",")
 	if got != "1,64" {
 		t.Fatalf("tones %q, want 1,64", got)
@@ -305,7 +305,7 @@ func TestMobileFQListenTonePicker(t *testing.T) {
 	a.mobileFQListenStart()
 	mobFQL.mode = "smart"
 	mobFQL.tone = "1"
-	mobFQL.tones = []fq.AudioTone{
+	mobFQL.tones = []fq.ListenTone{
 		{ID: "1", Label: "甜美少女音", Note: "感染力"},
 		{ID: "6", Label: "温柔淑女音", Note: "温暖"},
 	}
@@ -349,7 +349,7 @@ func TestMobileFQListenVoicesOncePerBook(t *testing.T) {
 	t.Cleanup(func() {
 		mobFQL.tones, mobFQL.tonesFor = nil, ""
 	})
-	svc := &fqStubAudio{tones: []fq.AudioTone{{ID: "0", Label: "默认音色"}, {ID: "1", Label: "甜美少女音"}}}
+	svc := &fqStubAudio{tones: []fq.ListenTone{{ID: "0", Label: "默认音色"}, {ID: "1", Label: "甜美少女音"}}}
 	got := fqListenVoices(context.Background(), svc, "b1")
 	if len(got) != 1 || got[0].Label != "甜美少女音" {
 		t.Fatalf("voices %+v, want just the named one", got)

@@ -67,7 +67,7 @@ var mobFQL struct {
 	// 智能朗读's own voice: the id the ear picked, and the book's list of
 	// them with their real names, loaded once per book.
 	tone     string
-	tones    []fq.AudioTone
+	tones    []fq.ListenTone
 	tonesFor string // the book the list belongs to
 	pickOpen bool   // the 音色 sheet covers the player
 
@@ -197,7 +197,7 @@ func (a *app) mobileFQListenStream(ctx context.Context, svc fqAudioSource, bookI
 		if i >= 3 {
 			break
 		}
-		stream, err := svc.AudioPlayInfo(ctx, "fq", bookID, itemID, tone)
+		stream, err := svc.ListenAudioStream(ctx, "fq", bookID, itemID, tone)
 		log.Printf("fq listen: %s/%s tone %s -> err=%v stream=%v", bookID, itemID, tone, err, stream != nil)
 		if err == nil && stream != nil {
 			return stream, tone, nil
@@ -251,9 +251,9 @@ func (a *app) mobileFQListenTones(ctx context.Context, svc fqAudioSource, bookID
 // fqListenVoices is the book's 智能朗读 voices with their names. It is a
 // pure fetch: the resolve runs it on a background goroutine, so the session's
 // own copy is only ever written back on the frame thread.
-func fqListenVoices(ctx context.Context, svc fqAudioSource, bookID string) []fq.AudioTone {
+func fqListenVoices(ctx context.Context, svc fqAudioSource, bookID string) []fq.ListenTone {
 	tones := svc.AudioTones(ctx, "fq", bookID)
-	named := make([]fq.AudioTone, 0, len(tones))
+	named := make([]fq.ListenTone, 0, len(tones))
 	for _, t := range tones {
 		if id := strings.TrimSpace(t.ID); id != "" && id != "0" {
 			named = append(named, t)
@@ -323,8 +323,8 @@ func fqListenAudioError(err error) string {
 // fqAudioSource is the slice of the fq service the player asks for sound: the
 // chapter's stream by tone, and the voices a book offers.
 type fqAudioSource interface {
-	AudioPlayInfo(ctx context.Context, sourceID, bookID, itemID, toneID string) (*fq.AudioStream, error)
-	AudioTones(ctx context.Context, sourceID, bookID string) []fq.AudioTone
+	ListenAudioStream(ctx context.Context, sourceID, bookID, itemID, toneID string) (*fq.AudioStream, error)
+	AudioTones(ctx context.Context, sourceID, bookID string) []fq.ListenTone
 }
 
 // mobileFQListenPlay loads and starts the session's chapter at index i.
