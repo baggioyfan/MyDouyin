@@ -670,7 +670,7 @@ func (a *app) hubOpenItem(it hub.Item) {
 	case hub.Hongguo:
 		a.switchMode(modeHongguo)
 	case hub.Bili:
-		a.switchMode(modeBili)
+		a.switchMainMode(modeBili)
 	case hub.YouTube:
 		a.switchMode(modeYouTube)
 	case hub.Renren:
@@ -795,7 +795,7 @@ func (a *app) hubOpenNative(src hub.Source, q string) {
 		a.switchMode(modeHongguo)
 		a.hgSearch(q)
 	case hub.Bili:
-		a.switchMode(modeBili)
+		a.switchMainMode(modeBili)
 		a.biliSearch(q)
 	case hub.YouTube:
 		a.switchMode(modeYouTube)
