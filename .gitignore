@@ -12,3 +12,5 @@ signing/
 
 # local scratch: release APKs and upstream clones
 .tmp/
+
+.gocache/

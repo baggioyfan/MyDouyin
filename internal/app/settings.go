@@ -41,6 +41,7 @@ type settings struct {
 	SkipLive              bool          `json:"skipLive,omitempty"`
 	HideDouyinHot         bool          `json:"hideDouyinHot,omitempty"`
 	SkipAds               bool          `json:"skipAds,omitempty"`      // 推荐 skips what Douyin marks an ad, 带货 among them (#183)
+	DouyinFilter          dyFilter      `json:"douyinFilter,omitzero"`  // how far SkipAds goes, and 推荐流过滤与屏蔽 (#908, #909)
 	QuietLikes            bool          `json:"quietLikes,omitempty"`   // 点赞不计入通知红点 (#766)
 	LoudnessNorm          bool          `json:"loudnessNorm,omitempty"` // 音量均衡
 	Danmaku               bool          `json:"danmaku"`
@@ -75,12 +76,19 @@ type settings struct {
 	DockOrder             []string      `json:"dockOrder,omitempty"`   // Douyin's sidebar order by dyDockID; nil for default (#449)
 	HiddenDock            []string      `json:"hiddenDock,omitempty"`  // Douyin's hidden sidebar entries (#449)
 	HiddenDouyinPickTabs  []int         `json:"hiddenDouyinPickTabs,omitempty"`
+	PickLayout            string        `json:"pickLayout,omitempty"`        // 精选's first card: "" big, "auto" or "uniform" (#906)
+	FeedView              string        `json:"feedView,omitempty"`          // 推荐: "" one video at a time, "grid" as covers (#907)
+	PickPreview           string        `json:"pickPreview,omitempty"`       // 精选's previews: "" on, "hover" or "off" (#913)
+	DyCoverPreviewOff     bool          `json:"dyCoverPreviewOff,omitempty"` // a right click on a Douyin cover opens its menu, not the preview (#917)
 	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
 	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
 	HGDirect              *bool         `json:"hgDirect,omitempty"`
 	HGSignerURL           string        `json:"hgSignerURL,omitempty"`
 	HGSignerToken         string        `json:"hgSignerToken,omitempty"`
+	HGNewKind             int           `json:"hgNewKind,omitempty"`
+	HGRankContent         string        `json:"hgRankContent,omitempty"`
+	HGOrbitSource         int           `json:"hgOrbitSource,omitempty"`
 	HGFeedScope           string        `json:"hgFeedScope,omitempty"`           // what 红果刷剧 plays: "" for all, 真人剧 or 漫剧
 	HGFeedEpisodes        bool          `json:"hgFeedEpisodes,omitempty"`        // 刷剧's navigation goes to the next episode, not drama
 	HGWheelAction         string        `json:"hgWheelAction,omitempty"`         // "volume" or "episode" (default)
@@ -97,6 +105,9 @@ type settings struct {
 	DownloadCover         bool          `json:"downloadCover,omitempty"`         // 下载时保存封面 (#473)
 	DownloadDanmakuSub    bool          `json:"downloadDanmakuSub,omitempty"`    // 下载时保存字幕与弹幕 (#473)
 	DownloadDanmakuFormat string        `json:"downloadDanmakuFormat,omitempty"` // 弹幕保存格式: "", "both", "ass", or "xml" (#473)
+	SubtitleSidebar       bool          `json:"subtitleSidebar,omitempty"`       // 启用侧栏字幕列表 (#920)
+	DownloadWithSubtitles bool          `json:"downloadWithSubtitles,omitempty"` // 下载视频时同步下载可用字幕 (#921)
+	AISubAutoCache        bool          `json:"aiSubAutoCache,omitempty"`        // AI 字幕识别完成后自动缓存为本地 .srt (#921)
 	ProxyURL              string        `json:"proxyUrl,omitempty"`              // TikTok's proxy, http(s):// or socks5://; "" finds the system's
 	TikTokRegion          string        `json:"tiktokRegion,omitempty"`          // e.g. "US", "JP", "GB"
 	Subtitles             *bool         `json:"subtitles,omitempty"`             // nil or true shows WebVTT subtitles on TikTok
@@ -113,6 +124,7 @@ type settings struct {
 	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`        // 切换视频时显示文案 in 沉浸播放 (#765)
 	KeepIdleCaption       bool          `json:"keepIdleCaption,omitempty"`       // 空闲时保留标题 in 沉浸播放 (#795)
 	ClearScreen           bool          `json:"clearScreen,omitempty"`           // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
+	ClearDanmaku          bool          `json:"clearDanmaku,omitempty"`          // 清屏时保留弹幕, as the bar's 弹幕 or B left it in 清屏 (#902)
 	CommentsBelow         bool          `json:"commentsBelow,omitempty"`         // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	CommentsHeight        float32       `json:"commentsHeight,omitempty"`        // their height there, as the divider left it; 0 for the default
 	CommentsWidth         float32       `json:"commentsWidth,omitempty"`         // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
@@ -141,14 +153,15 @@ type settings struct {
 	BiliGridDensity        string `json:"biliGridDensity,omitempty"`        // default large
 	BiliDynamicGridDensity string `json:"biliDynamicGridDensity,omitempty"` // default medium
 
-	BiliWatchLayout       string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
-	BiliWindowMode        string `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
-	BiliFocusMainOnReturn bool   `json:"biliFocusMainOnReturn,omitempty"`
-	BiliNoHoverPreview    bool   `json:"biliNoHoverPreview,omitempty"`
-	LiveWindowSize        [2]int `json:"liveWindowSize,omitzero"`
-	BiliWindowSize        [2]int `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
-	BiliRightClick        string `json:"biliRightClick,omitempty"`  // a right click on the picture: a biliRightAction, "" for none (#361)
-	BiliRightDouble       string `json:"biliRightDouble,omitempty"` // a right double click on it
+	BiliWatchLayout       string         `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
+	BiliWindowMode        string         `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
+	BiliFocusMainOnReturn bool           `json:"biliFocusMainOnReturn,omitempty"`
+	BiliNoHoverPreview    bool           `json:"biliNoHoverPreview,omitempty"`
+	LiveWindowSize        [2]int         `json:"liveWindowSize,omitzero"`
+	LiveRoomDelays        map[string]int `json:"liveRoomDelays,omitempty"`  // MyLive per-room playback delay in seconds (1..30)
+	BiliWindowSize        [2]int         `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
+	BiliRightClick        string         `json:"biliRightClick,omitempty"`  // a right click on the picture: a biliRightAction, "" for none (#361)
+	BiliRightDouble       string         `json:"biliRightDouble,omitempty"` // a right double click on it
 
 	// 空降助手 (#278): off with no server until the user fills one in, and
 	// each category's policy where not its default.
@@ -236,6 +249,7 @@ func (s settings) equal(other settings) bool {
 		maps.Equal(s.IsolatedSearch, other.IsolatedSearch) &&
 		s.SkipLive == other.SkipLive &&
 		s.SkipAds == other.SkipAds &&
+		s.DouyinFilter.equal(other.DouyinFilter) &&
 		s.QuietLikes == other.QuietLikes &&
 		s.HideDouyinHot == other.HideDouyinHot &&
 		s.LoudnessNorm == other.LoudnessNorm &&
@@ -275,12 +289,17 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.DockOrder, other.DockOrder) &&
 		slices.Equal(s.HiddenDock, other.HiddenDock) &&
 		slices.Equal(s.HiddenDouyinPickTabs, other.HiddenDouyinPickTabs) &&
+		s.PickLayout == other.PickLayout && s.FeedView == other.FeedView &&
+		s.PickPreview == other.PickPreview && s.DyCoverPreviewOff == other.DyCoverPreviewOff &&
 		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
 		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
 		d1 == d2 &&
 		s.HGSignerURL == other.HGSignerURL &&
 		s.HGSignerToken == other.HGSignerToken &&
+		s.HGNewKind == other.HGNewKind &&
+		s.HGRankContent == other.HGRankContent &&
+		s.HGOrbitSource == other.HGOrbitSource &&
 		s.HGFeedScope == other.HGFeedScope &&
 		s.HGFeedEpisodes == other.HGFeedEpisodes &&
 		s.HGWheelAction == other.HGWheelAction &&
@@ -294,6 +313,7 @@ func (s settings) equal(other settings) bool {
 		s.DownloadDir == other.DownloadDir &&
 		s.DownloadCover == other.DownloadCover &&
 		s.DownloadDanmakuSub == other.DownloadDanmakuSub &&
+		s.SubtitleSidebar == other.SubtitleSidebar && s.DownloadWithSubtitles == other.DownloadWithSubtitles && s.AISubAutoCache == other.AISubAutoCache &&
 		normalizeDanmakuFormat(s.DownloadDanmakuFormat) == normalizeDanmakuFormat(other.DownloadDanmakuFormat) &&
 		s.ProxyURL == other.ProxyURL &&
 		s.TikTokRegion == other.TikTokRegion &&
@@ -313,6 +333,7 @@ func (s settings) equal(other settings) bool {
 		s.RevealOnSwitch == other.RevealOnSwitch &&
 		s.KeepIdleCaption == other.KeepIdleCaption &&
 		s.ClearScreen == other.ClearScreen &&
+		s.ClearDanmaku == other.ClearDanmaku &&
 		s.CommentsBelow == other.CommentsBelow &&
 		s.CommentsHeight == other.CommentsHeight &&
 		s.CommentsWidth == other.CommentsWidth &&
@@ -338,6 +359,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
 		s.LiveWindowSize == other.LiveWindowSize &&
+		maps.Equal(normalizeLiveRoomDelays(s.LiveRoomDelays), normalizeLiveRoomDelays(other.LiveRoomDelays)) &&
 		s.BiliWindowSize == other.BiliWindowSize &&
 		s.BiliSponsor == other.BiliSponsor &&
 		s.BiliSponsorServer == other.BiliSponsorServer &&
@@ -615,6 +637,7 @@ func (a *app) loadSettings(file string) {
 	a.isolatedSearch = maps.Clone(s.IsolatedSearch)
 	a.dmOffBy = negated(s.DanmakuByMode)
 	a.setSkipLive(s.SkipLive)
+	a.dyf.rules = s.DouyinFilter
 	a.setSkipAds(s.SkipAds)
 	a.quietLikes = s.QuietLikes
 	a.hideDouyinHot = s.HideDouyinHot
@@ -647,6 +670,12 @@ func (a *app) loadSettings(file string) {
 	a.modes, a.dockOff = parseModeLayoutWithRegistry(s.ModeOrder, s.HiddenModes, reg), s.EdgeDockOff
 	a.dyDock = parseDyDockLayout(s.DockOrder, s.HiddenDock)
 	a.setHiddenPickTabs(s.HiddenDouyinPickTabs)
+	a.setPickLayout(pickLayout(s.PickLayout))
+	a.setGridPreview(gridPreview(s.PickPreview))
+	a.dyPreview.off = s.DyCoverPreviewOff
+	if s.FeedView != a.saved.FeedView { // read anew, as a restored backup is: the view it had before stays otherwise
+		a.setFeedGrid(s.FeedView == "grid")
+	}
 	a.biliSidebar = biliDockCatalog.parse(s.BiliDockOrder, s.HiddenBiliDock)
 	a.hgDirect = hgDirect
 	a.hgSignerURL = strings.TrimSpace(s.HGSignerURL)
@@ -660,6 +689,21 @@ func (a *app) loadSettings(file string) {
 	a.hgSourceReader = s.HGSourceReader
 	a.hgDenseGrid = s.HGDenseGrid
 	a.hgCompactList = s.HGCompactList
+	if s.HGNewKind < 0 || s.HGNewKind > int(hgNewKindComic) {
+		s.HGNewKind = 0
+	}
+	if s.HGOrbitSource < 0 || s.HGOrbitSource > int(hgOrbitTrack) {
+		s.HGOrbitSource = 0
+	}
+	// Content IDs accepted by the Hongguo SDK's ShortRankQuery.
+	switch s.HGRankContent {
+	case "all", "human", "comic_series_rank", "ai_playlet", "series_album":
+	default:
+		s.HGRankContent = ""
+	}
+	a.settingsSave.hgNewKind = hgNewKindFilter(s.HGNewKind)
+	a.settingsSave.hgRankContent = s.HGRankContent
+	a.settingsSave.hgOrbitSource = hgOrbitSource(s.HGOrbitSource)
 	a.settingsSave.hgTrackWaterfall = s.HGTrackWaterfall
 	if a.hg != nil {
 		a.hg.trackWaterfall = s.HGTrackWaterfall
@@ -669,6 +713,7 @@ func (a *app) loadSettings(file string) {
 	setDownloadDir(s.DownloadDir)
 	a.dl.saveCover = s.DownloadCover
 	a.dl.saveDanmakuSub = s.DownloadDanmakuSub
+	a.subPanel.sidebar, a.subPanel.dlSubs, a.subPanel.aiCache = s.SubtitleSidebar, s.DownloadWithSubtitles, s.AISubAutoCache
 	if strings.TrimSpace(s.DownloadDanmakuFormat) != "" {
 		a.dl.danmakuFormat = normalizeDanmakuFormat(s.DownloadDanmakuFormat)
 	} else {
@@ -758,6 +803,7 @@ func (a *app) loadSettings(file string) {
 	a.revealOnSwitch = s.RevealOnSwitch
 	a.keepIdleCaption = s.KeepIdleCaption
 	a.setClear(s.ClearScreen)
+	a.clearDanmaku = s.ClearDanmaku
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
 	a.biliDrawerW = max(0, s.BiliDrawerWidth)
 	a.dockLabels = s.DockLabels
@@ -788,6 +834,7 @@ func (a *app) loadSettings(file string) {
 	a.settingsSave.biliFocusMainOnReturn = s.BiliFocusMainOnReturn
 	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
 	a.settingsSave.liveWindowSize = s.LiveWindowSize
+	a.settingsSave.liveRoomDelays = normalizeLiveRoomDelays(s.LiveRoomDelays)
 	a.settingsSave.biliWindowSize = s.BiliWindowSize
 	a.sponsor.on, a.sponsor.server, a.sponsor.policy = s.BiliSponsor, s.BiliSponsorServer, loadSponsorPolicy(s.BiliSponsorPolicy)
 	a.fqFontSize = clampFQFontSize(s.FQFontSize)
@@ -903,6 +950,7 @@ func (a *app) current() settings {
 		IsolatedSearch:        maps.Clone(a.isolatedSearch),
 		SkipLive:              a.skipLive,
 		SkipAds:               a.skipAds,
+		DouyinFilter:          a.dyf.rules,
 		QuietLikes:            a.quietLikes,
 		HideDouyinHot:         a.hideDouyinHot,
 		LoudnessNorm:          a.loudnessNorm,
@@ -940,12 +988,19 @@ func (a *app) current() settings {
 		DockOrder:             dockOrder,
 		HiddenDock:            hiddenDock,
 		HiddenDouyinPickTabs:  slices.Clone(a.hiddenPickTabs),
+		PickLayout:            string(a.pickLayout),
+		PickPreview:           string(a.gridPreview),
+		DyCoverPreviewOff:     a.dyPreview.off,
+		FeedView:              onOff(a.feedGrid(), "grid", ""),
 		BiliDockOrder:         biliOrder,
 		HiddenBiliDock:        hiddenBili,
 		EdgeDockOff:           a.dockOff,
 		HGDirect:              &hgDirect,
 		HGSignerURL:           strings.TrimSpace(a.hgSignerURL),
 		HGSignerToken:         strings.TrimSpace(a.hgSignerToken),
+		HGNewKind:             int(a.settingsSave.hgNewKind),
+		HGRankContent:         a.settingsSave.hgRankContent,
+		HGOrbitSource:         int(a.settingsSave.hgOrbitSource),
 		HGFeedScope:           a.hgFeedScope,
 		HGFeedEpisodes:        a.hgFeedEpisodes,
 		HGWheelAction:         onOff(a.hgWheelVolume, "volume", "episode"),
@@ -962,6 +1017,9 @@ func (a *app) current() settings {
 		DownloadCover:         a.dl.saveCover,
 		DownloadDanmakuSub:    a.dl.saveDanmakuSub,
 		DownloadDanmakuFormat: a.dl.danmakuFormat,
+		SubtitleSidebar:       a.subPanel.sidebar,
+		DownloadWithSubtitles: a.subPanel.dlSubs,
+		AISubAutoCache:        a.subPanel.aiCache,
 		ProxyURL:              a.proxyURL,
 		TikTokRegion:          region,
 		Subtitles:             subs,
@@ -980,6 +1038,7 @@ func (a *app) current() settings {
 		RevealOnSwitch:        a.revealOnSwitch,
 		KeepIdleCaption:       a.keepIdleCaption,
 		ClearScreen:           a.clear,
+		ClearDanmaku:          a.clearDanmaku,
 		CommentsBelow:         a.commentsBelow,
 		CommentsHeight:        a.commentsH,
 		CommentsWidth:         a.commentsW,
@@ -1010,6 +1069,7 @@ func (a *app) current() settings {
 		BiliFocusMainOnReturn: a.settingsSave.biliFocusMainOnReturn,
 		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
 		LiveWindowSize:        a.settingsSave.liveWindowSize,
+		LiveRoomDelays:        normalizeLiveRoomDelays(a.settingsSave.liveRoomDelays),
 		BiliWindowSize:        a.settingsSave.biliWindowSize,
 
 		BiliSponsor:       a.sponsor.on,
@@ -1053,7 +1113,10 @@ type settingsWriter struct {
 	fqCommentsLayout string
 	fqParaBubblesOff bool
 
-	// Hongguo track layout preference persisted across restarts (#509).
+	// Hongguo preferences available before ensureHG initializes a.hg.
+	hgNewKind        hgNewKindFilter
+	hgRankContent    string
+	hgOrbitSource    hgOrbitSource
 	hgTrackWaterfall bool
 
 	// Hold-forward temporary playback speed persisted across restarts (#518).
@@ -1064,6 +1127,7 @@ type settingsWriter struct {
 	biliFocusMainOnReturn bool
 	biliNoHoverPreview    bool
 	liveWindowSize        [2]int
+	liveRoomDelays        map[string]int
 	biliWindowSize        [2]int
 }
 
@@ -1113,6 +1177,7 @@ func (a *app) saveSettings() {
 	}
 	s.DanmakuBlock = slices.Clone(s.DanmakuBlock)
 	s.KeyBindings = maps.Clone(s.KeyBindings)
+	s.LiveRoomDelays = maps.Clone(s.LiveRoomDelays)
 	a.saved = s
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -2053,6 +2118,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.setSkipAds(on)
 				}
 			})
+			a.dyFilterSettings(s)
 			qualityRow := func(key, title, label, cur string, choices []string, set func(string)) {
 				s.row(title, "所选档位不可用时优先选择较低档位，播放栏显示实际档位", func() {
 					if cur == "" {
@@ -2089,6 +2155,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.setHideDouyinHot(on)
 				}
 			})
+			a.gridLayoutRows(s)
 			for _, dir := range a.lv.store.Folders {
 				s.row(dir, "本地视频目录", func() {
 					if ui.Button(c.Key("local-remove:"+dir), tl("移除")).Clicked() {
@@ -2244,6 +2311,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			s.row("动态卡片密度", "控制 B 站关注动态页每行卡片列数（默认 4 列）", func() {
 				density("dynamic", "biliDynamicGridDensity", "动态卡片密度选择")
 			})
+			a.biliCDNSection(s)
 			s.row("视频卡片悬停预览", "鼠标停在封面上时静音播放视频片段", func() {
 				on := !a.settingsSave.biliNoHoverPreview
 				if ui.Switch(c.Key("biliHoverPreview"), &on).Label(tl("视频卡片悬停预览开关")).Changed() {
@@ -2538,6 +2606,12 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		}
 		aiReady := a.aiSub.cfg.Ready()
 		aiPill := onOff(aiReady, "已配置", "未配置")
+		s.row("启用侧栏字幕列表", "播放器侧栏显示「字幕」，列出全部字幕，可搜索、点击跳转", func() {
+			ui.Switch(c.Key("subtitleSidebar"), &a.subPanel.sidebar).Label(tl("启用侧栏字幕列表开关"))
+		})
+		s.row("AI 字幕识别完成后自动缓存为本地 .srt", "视频播放到结尾且识别完整时保存，再次播放直接载入，不再重复识别", func() {
+			ui.Switch(c.Key("aiSubAutoCache"), &a.subPanel.aiCache).Label(tl("AI 字幕自动缓存开关"))
+		})
 		s.disclosure("aisub", "AI 实时字幕接口", "语音识别与翻译可使用 API 或本地模型", aiPill, aiReady, &a.settingsAISubOpen, func() {
 			a.aiSubRows(c, s.row)
 		})
@@ -2551,6 +2625,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		})
 		s.row("下载时保存字幕与弹幕", "同时保存可用的 .srt 字幕与 .ass / .xml 弹幕到视频同目录，获取失败不影响视频下载", func() {
 			ui.Switch(c.Key("downloadDanmakuSub"), &a.dl.saveDanmakuSub).Label(tl("下载时保存字幕与弹幕开关"))
+		})
+		s.row("下载视频时同步下载可用字幕", "抖音、TikTok 与 B 站视频有字幕时，同时保存同名 .srt 到视频旁，不含弹幕", func() {
+			ui.Switch(c.Key("downloadWithSubtitles"), &a.subPanel.dlSubs).Label(tl("下载视频时同步下载可用字幕开关"))
 		})
 		s.row("弹幕保存格式", "ASS 可被 PotPlayer / MPV / VLC / Jellyfin / Emby 自动加载，XML 供内置离线播放与归档工具使用", func() {
 			cur := "ASS + XML"
@@ -3283,6 +3360,9 @@ func (a *app) updateRows(c *ui.Context, row func(string, string, func())) {
 				}
 				if ui.Button(c.Key("diag-issue"), tl("一键反馈")).Clicked() {
 					a.openFeedbackIssue()
+				}
+				if ui.Button(c.Key("github-home"), tl("GitHub 主页")).Clicked() {
+					a.openInBrowser("https://github.com/margbug01/MyDouyin")
 				}
 			})
 		})

@@ -67,9 +67,12 @@ import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.pickId
 import dev.margbug.mydouyin.tv.player.DANMAKU_LINES
+import dev.margbug.mydouyin.tv.player.MOBILE_DATA_MAX_HEIGHTS
+import dev.margbug.mydouyin.tv.player.mobileDataQualityLabel
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.danmakuLinesLabel
 import dev.margbug.mydouyin.tv.ui.AppViewModel
+import dev.margbug.mydouyin.tv.ui.InterfaceMode
 import dev.margbug.mydouyin.tv.ui.ModeGroup
 import dev.margbug.mydouyin.tv.ui.ModeIcon
 import dev.margbug.mydouyin.tv.ui.TouchScreenOrientation
@@ -209,6 +212,14 @@ internal fun orientationPicker(vm: AppViewModel): SettingsPicker = SettingsPicke
     onSelect = { vm.chooseTouchOrientation(TouchScreenOrientation.fromId(it)) },
 )
 
+internal fun interfaceModePicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
+    title = "界面模式",
+    message = "平板也能用 TV 遥控界面；TV 设置「通用与播放」里随时可以切回",
+    options = InterfaceMode.entries.map { PickerOption(it.id, it.label, it.hint) },
+    selected = vm.interfaceMode.id,
+    onSelect = { vm.chooseInterfaceMode(InterfaceMode.fromId(it)) },
+)
+
 internal fun videoScalePicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
     title = "短视频画面缩放",
     message = "调整抖音与 TikTok 竖屏视频的默认填充方式",
@@ -240,6 +251,17 @@ internal fun speedPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
     onSelect = { key ->
         PlaybackController.SPEEDS.firstOrNull { speedLabel(it) == key }?.let { sp -> vm.updateSettings { it.copy(defaultSpeed = sp) } }
     },
+)
+
+/** #875: a cap on the quality videos start in while on mobile data; Wi-Fi keeps each platform's own pick. */
+internal fun mobileDataQualityPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
+    title = "流量时清晰度",
+    message = "用手机流量播放时，视频最高从这一档开始；Wi‑Fi 下不受影响，播放中仍可手动切换",
+    options = MOBILE_DATA_MAX_HEIGHTS.map { h ->
+        PickerOption(h.toString(), mobileDataQualityLabel(h), if (h == 0) "和 Wi‑Fi 一样，按各平台设置" else null)
+    },
+    selected = vm.mobileDataMaxHeight.toString(),
+    onSelect = { key -> key.toIntOrNull()?.let(vm::chooseMobileDataMaxHeight) },
 )
 
 internal fun tapToPausePicker(vm: AppViewModel): SettingsPicker = SettingsPicker(

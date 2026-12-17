@@ -69,6 +69,9 @@ class CoreClient(
 ) {
     private val api: HttpUrl = endpoint.apiBaseUrl.trimEnd('/').toHttpUrl()
 
+    /** The quality cap [play] asks for when a request names no quality: 0 for none (#875). */
+    @Volatile var playMaxHeight: () -> Int = { 0 }
+
     /**
      * OkHttp client that signs every request to the core's own host:port. It only talks to the core on
      * loopback, so it skips the system proxy (a Wi-Fi or VPN proxy cannot reach this device's 127.0.0.1).
@@ -199,9 +202,11 @@ class CoreClient(
     // --- playback ---
 
     suspend fun play(request: PlayRequest): PlaySession {
-        val body = if (request.source == Mode.HONGGUO && legacyHevcDecoder) {
-            request.copy(extra = JsonObject(request.extra + ("legacyHevc" to JsonPrimitive(true))))
-        } else request
+        val cap = if (request.quality.isEmpty() && request.maxHeight == null) playMaxHeight() else 0
+        val capped = if (cap > 0) request.copy(maxHeight = cap) else request
+        val body = if (capped.source == Mode.HONGGUO && legacyHevcDecoder) {
+            capped.copy(extra = JsonObject(capped.extra + ("legacyHevc" to JsonPrimitive(true))))
+        } else capped
         return post(v1("play"), body)
     }
     suspend fun closePlay(sessionId: String) {
@@ -217,7 +222,16 @@ class CoreClient(
         return get<DanmakuPage>(url).items
     }
 
+    /** Fetches a session's seek preview frames from its [PlaySession.seekPreviewEndpoint] (#861). */
+    suspend fun seekPreview(endpoint: String): SeekPreview = get(resolve(endpoint).newBuilder())
+
     suspend fun subtitleText(url: String): String = text(resolve(url))
+
+    /** Sends [text] to the Douyin live room [id]; returns the line Douyin took, for the room's chat (#864). */
+    suspend fun sendLiveComment(source: Mode, id: String, text: String): DanmakuItem {
+        val result: LiveCommentResult = post(v1("live", "comment"), LiveCommentRequest(source, id, text))
+        return result.item
+    }
 
     /** Opens a live danmaku stream; the caller closes the returned socket. */
     fun danmakuSocket(wsEndpoint: String, listener: WebSocketListener): WebSocket =
@@ -258,10 +272,21 @@ class CoreClient(
         get<DiskListing>(v1("tvbox", "disk", "list").addQueryParameter("sourceId", sourceId).addQueryParameter("path", path)).entries
     suspend fun liveGroups(): List<LiveGroup> = get<LiveGroups>(v1("tvbox", "live", "groups")).groups
 
-    /** An empty [item] is where the book was left, else its first chapter. */
-    suspend fun readChapter(book: String, item: String = ""): ReadChapter =
-        get(v1("fanqie", "chapter").addQueryParameter("book", book).addQueryParameter("item", item))
-    suspend fun saveReadProgress(p: ReadProgress) { post<ReadProgress, Map<String, Boolean>>(v1("fanqie", "progress"), p) }
+    /** An empty [item] is where the book was left, else its first chapter. Literal
+     * segments keep TestCoreRoutesCoverKotlinClientPaths able to see both families. */
+    suspend fun readChapter(book: String, item: String = "", source: Mode = Mode.FANQIE): ReadChapter =
+        if (source == Mode.WEREAD) {
+            get(v1("weread", "chapter").addQueryParameter("book", book).addQueryParameter("item", item))
+        } else {
+            get(v1("fanqie", "chapter").addQueryParameter("book", book).addQueryParameter("item", item))
+        }
+    suspend fun saveReadProgress(p: ReadProgress, source: Mode = Mode.FANQIE) {
+        if (source == Mode.WEREAD) {
+            post<ReadProgress, Map<String, Boolean>>(v1("weread", "progress"), p)
+        } else {
+            post<ReadProgress, Map<String, Boolean>>(v1("fanqie", "progress"), p)
+        }
+    }
     suspend fun fanqieAudioTones(book: String): FanqieAudioTones =
         get(v1("fanqie", "audio", "tones").addQueryParameter("book", book))
     suspend fun fanqieAudioPlay(book: String, item: String, tone: Long = 0L): FanqieAudioPlay =

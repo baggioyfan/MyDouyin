@@ -96,12 +96,16 @@ class Mode private constructor(
         val LIVE: Mode = builtin("live", "MyLive", "聚合直播", 0xFF10B981, false, R.drawable.mode_live)
         val FANQIE: Mode = builtin("fanqie", "MyFanqie", "番茄小说", 0xFFFA541C, false, R.drawable.mode_fanqie)
         val XIMALAYA: Mode = builtin("ximalaya", "MyXimalaya", "喜马拉雅", 0xFFF86442, false, R.drawable.mode_ximalaya)
+        val WEREAD: Mode = builtin("weread", "MyWXRead", "微信读书", 0xFF1E88E5, false, R.drawable.mode_weread)
         val DONGPIAN: Mode = builtin("dongpian", "MyDongpian", "懂片帝", 0xFF6366F1, false, R.drawable.mode_dongpian)
 
         /** Canonical built-in mode list in default order. */
         val entries: List<Mode> = listOf(
-            TVBOX, BILI, HONGGUO, RENREN, YOUTUBE, DOUYIN, TIKTOK, LIVE, FANQIE, XIMALAYA, DONGPIAN,
+            TVBOX, BILI, HONGGUO, RENREN, YOUTUBE, DOUYIN, TIKTOK, LIVE, FANQIE, XIMALAYA, WEREAD, DONGPIAN,
         )
+
+        /** Preinstalled plugins among [entries]: they can be uninstalled, and are then not among the core's modes (#879). */
+        val removable: Set<Mode> = setOf(DONGPIAN)
 
         /** Interns and returns a [Mode] for any built-in or runtime plugin [id]. */
         fun of(id: String): Mode {
@@ -359,6 +363,8 @@ data class PlayRequest(
     val audioTrack: String = "",
     /** Keeps the older live sessions playing beside this live one (a live grid); null is omitted. */
     val keepLive: Boolean? = null,
+    /** On mobile data, the most lines a video may start in when [quality] names none (#875); null is omitted. */
+    val maxHeight: Int? = null,
 )
 
 enum class StreamType { HLS, DASH, PROGRESSIVE }
@@ -457,6 +463,8 @@ data class PlaySession(
     val actions: PlayActions = PlayActions(),
     val nextCard: MediaCard? = null,
     val videoCodec: String = "",
+    /** Where the seek preview frames come from ([SeekPreview]), "" when there are none (#861). */
+    val seekPreviewEndpoint: String = "",
 ) {
     val streamKind: StreamType
         get() = when (streamType.lowercase()) {
@@ -755,6 +763,56 @@ val MediaCard.hongguoSubscribeItemId: String
 
 @Serializable
 data class DanmakuPage(val items: List<DanmakuItem> = emptyList())
+
+/**
+ * A video's seek preview (#861): [count] frames of [width]×[height] laid out [cols]×[rows] to a
+ * sprite sheet, the sheets at [sheets] in order. A moment's frame is the last of [timesMs] at or
+ * before it, or with [timesMs] empty the one every [intervalMs].
+ */
+@Serializable
+data class SeekPreview(
+    val sheets: List<String> = emptyList(),
+    val count: Int = 0,
+    val cols: Int = 0,
+    val rows: Int = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val intervalMs: Long = 0,
+    val timesMs: List<Long> = emptyList(),
+) {
+    /** The frame for [positionMs]: its sheet and its box in the sheet's pixels; null where there is none. */
+    fun frameAt(positionMs: Long): SeekFrame? {
+        if (count <= 0 || cols <= 0 || rows <= 0 || width <= 0 || height <= 0) return null
+        val i = when {
+            timesMs.isNotEmpty() -> {
+                var lo = 0
+                var hi = timesMs.size // first index whose time is past positionMs
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (timesMs[mid] > positionMs) hi = mid else lo = mid + 1
+                }
+                lo - 1
+            }
+            intervalMs > 0 -> (positionMs / intervalMs).toInt()
+            else -> return null
+        }.coerceIn(0, count - 1)
+        val perSheet = cols * rows
+        val sheet = sheets.getOrNull(i / perSheet)?.takeIf { it.isNotEmpty() } ?: return null
+        val k = i % perSheet
+        return SeekFrame(sheet, k % cols * width, k / cols * height, width, height, cols * width)
+    }
+}
+
+/** One seek preview frame: [x], [y], [width], [height] in pixels of a [sheetWidth]-wide sheet at [url]. */
+data class SeekFrame(val url: String, val x: Int, val y: Int, val width: Int, val height: Int, val sheetWidth: Int)
+
+/** `POST /api/v1/live/comment`: a plain-text comment for the Douyin live room [id] of [source] (#864). */
+@Serializable
+data class LiveCommentRequest(val source: Mode, val id: String, val text: String)
+
+/** The comment as Douyin took it, for the room's chat. */
+@Serializable
+data class LiveCommentResult(val item: DanmakuItem)
 
 @Serializable
 data class HistoryResponse(val items: List<MediaCard> = emptyList())

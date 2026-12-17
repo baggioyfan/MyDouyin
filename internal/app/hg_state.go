@@ -108,6 +108,10 @@ type hgSeriesList struct {
 	err     hg.ErrorInfo
 	list    ui.ListState
 	gen     int
+	// footRows is how many card rows were above the grid's foot when it was
+	// last built; until a frame lays it out below new rows, where it showed
+	// before says nothing about where it is now.
+	footRows int
 }
 
 func newHGSeriesList() *hgSeriesList {
@@ -125,6 +129,7 @@ func (l *hgSeriesList) reset() {
 	l.stale = false
 	l.err = hg.ErrorInfo{}
 	l.list = ui.ListState{}
+	l.footRows = 0
 }
 
 func (l *hgSeriesList) appendUnique(items []hg.Series) int {
@@ -215,11 +220,12 @@ type hgApp struct {
 	err  string
 	img  *images
 
-	root       hgRootKind
-	stack      []*hgPage
-	orbit      hgOrbitState
-	share      *hgShare
-	shareChats func() ([]dy.Chat, error)
+	root               hgRootKind
+	stack              []*hgPage
+	categoriesRestored bool
+	orbit              hgOrbitState
+	share              *hgShare
+	shareChats         func() ([]dy.Chat, error)
 
 	// Discover
 	discChannel string
@@ -484,6 +490,12 @@ func (a *app) hgPop() {
 	}
 }
 
+func (a *app) hgSaveCategories() {
+	if err := a.flushSettings(); err != nil {
+		a.toast = "设置没存上：" + err.Error()
+	}
+}
+
 func (a *app) hgSelectRoot(r hgRootKind) {
 	h := a.ensureHG()
 	h.trackWaterfall = a.hgTrackWaterfallValue()
@@ -501,6 +513,12 @@ func (a *app) hgSelectRoot(r hgRootKind) {
 	if h.root != r {
 		h.discardStack()
 		h.root = r
+		if r == hgRootNew && h.newDate != "" {
+			// An empty date asks the service for today's releases.
+			h.newDate = ""
+			a.hgLoadNewReleases(true)
+			return
+		}
 		a.hgEnsureRootLoaded()
 		if r == hgRootTrack {
 			a.hgRefreshCloud()
@@ -539,6 +557,12 @@ func (a *app) hgEnsureRootLoaded() {
 	h := a.hg
 	if h == nil || h.svc == nil {
 		return
+	}
+	if !h.categoriesRestored {
+		h.newFilter.kind = a.settingsSave.hgNewKind
+		h.rankContent = a.settingsSave.hgRankContent
+		h.orbit.source = a.settingsSave.hgOrbitSource
+		h.categoriesRestored = true
 	}
 	switch h.root {
 	case hgRootOrbit:
@@ -938,6 +962,11 @@ func (a *app) hgSearchWithFilter(query string, filter hg.SearchFilter, forceFilt
 	a.cancelSuggestions()
 	h := a.ensureHG()
 	a.query = q
+	if top := h.top(); top != nil && top.kind == hgPagePlayer {
+		// The results open in the drama's place, as in the other modes,
+		// not over it still playing (#899).
+		a.hgLeavePlayerPage()
+	}
 	p := h.top()
 	if p == nil || p.search == nil {
 		p = &hgPage{kind: hgPageSearch}
@@ -1027,6 +1056,8 @@ func (a *app) hgSelectRankContent(rc hg.RankContent) {
 		return
 	}
 	h.rankContent = rc.ID
+	a.settingsSave.hgRankContent = rc.ID
+	a.hgSaveCategories()
 	board := ""
 	for _, rb := range rc.Boards {
 		if rb.Selected {

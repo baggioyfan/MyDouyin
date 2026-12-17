@@ -83,7 +83,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -353,27 +352,42 @@ fun DanmakuLayer(
     val measurer = rememberTextMeasurer(cacheSize = 256)
     val held by rememberUpdatedState(paused && !live)
     LaunchedEffect(session.sessionId, live) {
+        // Every display frame (120 Hz where the screen runs it) on a smoothed clock, as iOS's engine.
+        val smoother = DanmakuClockSmoother()
         while (true) {
-            withFrameMillis { }
-            val pos = if (live) SystemClock.uptimeMillis() else pb.positionMs()
+            val frameNanos = withFrameNanos { it }
+            val pos = when {
+                live -> SystemClock.uptimeMillis()
+                held -> pb.positionMs().also { smoother.reset() }
+                else -> {
+                    val rate = if (pb.isPlaying) pb.player?.playbackParameters?.speed ?: 1f else 0f
+                    smoother.sample(pb.positionMs(), rate, frameNanos)
+                }
+            }
             if (!held) now = pos
             bullets = pb.danmaku.tick(pos, held)
         }
     }
     val baseSp = baseSp * settings.danmakuFontScale
+    val opacity = settings.danmakuOpacity
+    // Each bullet is laid out once while it is on screen; frames only move it.
+    val layouts = remember(baseSp, opacity, LocalDensity.current) { HashMap<Bullet, TextLayoutResult>() }
     Canvas(modifier.fillMaxWidth().fillMaxHeight(settings.danmakuArea).clipToBounds()) {
         val lineH = baseSp.sp.toPx() * 1.45f
         pb.danmaku.laneCount = danmakuLanes(size.height, lineH, settings.danmakuLines)
+        if (layouts.size > bullets.size) layouts.keys.retainAll(bullets.toHashSet())
         bullets.forEach { b ->
-            val layout: TextLayoutResult = measurer.measure(
-                b.text,
-                TextStyle(
-                    color = Color(b.color).copy(alpha = settings.danmakuOpacity),
-                    fontSize = (baseSp * (b.size / 25f).coerceIn(0.7f, 1.6f)).sp,
-                    fontWeight = FontWeight.Medium,
-                    shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(1.5f, 1.5f), 3f),
-                ),
-            )
+            val layout: TextLayoutResult = layouts.getOrPut(b) {
+                measurer.measure(
+                    b.text,
+                    TextStyle(
+                        color = Color(b.color).copy(alpha = opacity),
+                        fontSize = (baseSp * (b.size / 25f).coerceIn(0.7f, 1.6f)).sp,
+                        fontWeight = FontWeight.Medium,
+                        shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(1.5f, 1.5f), 3f),
+                    ),
+                )
+            }
             val w = layout.size.width.toFloat()
             val x = when (b.kind) {
                 BulletKind.SCROLL -> size.width - (now - b.startMs).toFloat() / pb.danmaku.scrollMs * (size.width + w)
@@ -1525,6 +1539,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 )
             }
             // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
+            // Hongguo's frame carries its own captions and cast cards, so there it waits for ← / 菜单 (#886).
             val canShowProgress = session != null && !session.isLive
             var seekRevision by remember(session?.sessionId) { mutableIntStateOf(0) }
             val progress = if (canShowProgress) rememberPlaybackProgress(pb, session.sessionId, seekRevision) else PlaybackProgress(0L, 0L)
@@ -1535,7 +1550,8 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 pb.seekTo(targetMs)
                 seekRevision++
             }
-            val chrome = rememberChromeVisible(vm, pinned = docked || drawer || options || pointerSeekMs != null)
+            val autoChrome = rememberChromeVisible(vm, pinned = docked || drawer || options || pointerSeekMs != null)
+            val chrome = if (session?.source == Mode.HONGGUO) docked else autoChrome
             val infoShown = !drawer && !options && chrome && !cleanScreen
 
             ShortVideoStage(

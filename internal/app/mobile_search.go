@@ -215,7 +215,7 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 				return nil, "", false, fmt.Errorf("抖音客户端未就绪")
 			}
 			if cursor == "" || mobSearch.pager == nil {
-				mobSearch.pager = a.c.Search(q)
+				mobSearch.pager = a.c.Search(q, dy.SearchFilter{})
 			}
 			vids, err := mobSearch.pager()
 			if err != nil {
