@@ -107,6 +107,11 @@ func (l *Live) BytesProgress() (int64, time.Time) { return 0, time.Time{} }
 // Ended answers false: the stub player never reports completion.
 func (l *Live) Ended() bool { return false }
 
+// DelayBuffering answers false: the playback delay (live_delay) lives in the
+// desktop loopback engine, and a phone's stub player never buffers behind the
+// live edge.
+func (l *Live) DelayBuffering() bool { return false }
+
 // Loudness levelling (issue #21) is driven by the desktop engine that plays the
 // sound. On a phone the URL goes to MediaPlayer, which mixes its own audio, so
 // there is nothing here to level -- the calls are taken and ignored.
