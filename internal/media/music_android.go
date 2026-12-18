@@ -38,12 +38,12 @@ type Music struct {
 	closed bool
 }
 
-// httpRangeReader is an io.ReadSeeker over an HTTP URL: every read lands at
+// musicRangeReader is an io.ReadSeeker over an HTTP URL: every read lands at
 // wherever the last seek put it, as a Range request. The size is learned from
 // the first answer that says it (Content-Range on a ranged probe, or
 // Content-Length on a plain one) and stands in for a Seek to the end, which
 // the decoders ask for to find a file's tail.
-type httpRangeReader struct {
+type musicRangeReader struct {
 	url    string
 	header http.Header
 	client *http.Client
@@ -52,8 +52,8 @@ type httpRangeReader struct {
 	size int64 // -1 until the server says
 }
 
-func newHTTPRangeReader(ctx context.Context, source string, headers map[string]string, client *http.Client) (*httpRangeReader, error) {
-	r := &httpRangeReader{url: source, header: http.Header{}, client: client, size: -1}
+func newMusicRangeReader(ctx context.Context, source string, headers map[string]string, client *http.Client) (*musicRangeReader, error) {
+	r := &musicRangeReader{url: source, header: http.Header{}, client: client, size: -1}
 	for k, v := range headers {
 		r.header.Set(k, v)
 	}
@@ -93,7 +93,7 @@ func contentRangeTotal(v string) (int64, bool) {
 	return 0, false
 }
 
-func (r *httpRangeReader) Read(p []byte) (int, error) {
+func (r *musicRangeReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
@@ -147,7 +147,7 @@ func (r *httpRangeReader) Read(p []byte) (int, error) {
 	return total, err
 }
 
-func (r *httpRangeReader) Seek(offset int64, whence int) (int64, error) {
+func (r *musicRangeReader) Seek(offset int64, whence int) (int64, error) {
 	switch whence {
 	case io.SeekStart:
 		r.pos = offset
@@ -173,7 +173,7 @@ func (r *httpRangeReader) Seek(offset int64, whence int) (int64, error) {
 // probeSize asks the first byte for the size, the way the opening probe did,
 // for a seek to the end that arrives before any read said how long the file
 // is.
-func (r *httpRangeReader) probeSize() error {
+func (r *musicRangeReader) probeSize() error {
 	req, err := http.NewRequest(http.MethodGet, r.url, nil)
 	if err != nil {
 		return err
@@ -217,7 +217,7 @@ func OpenAudio(ctx context.Context, source string, opts StreamOptions) (*Music, 
 	if client == nil {
 		client = http.DefaultClient
 	}
-	r, err := newHTTPRangeReader(ctx, source, opts.Headers, client)
+	r, err := newMusicRangeReader(ctx, source, opts.Headers, client)
 	if err != nil {
 		return nil, err
 	}
