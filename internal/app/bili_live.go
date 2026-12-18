@@ -1301,35 +1301,18 @@ func (a *app) biliLiveVolumeButton(c *ui.Context, lp *biliLivePlayer) {
 	if a.muted || a.volume == 0 {
 		icon = iconMuted
 	}
-	btn := iconButton(c.Key("blive-volume"), icon, 17, white, "音量").HandleInput(volumeWheel(a.nudgeVolume))
+	btn := iconButton(c.Key("blive-volume"), icon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
 	if btn.Clicked() {
 		lp.volumeOpen = !lp.volumeOpen
 		if lp.volumeOpen {
 			lp.qualityOpen, lp.dmSettingsOpen = false, false
 		}
 	}
-	barMenu(c, "blive-volume-menu", btn, &lp.volumeOpen, 48, func() {
-		ui.Text(c, tl(fmt.Sprint(int(math.Round(a.loudness()*100))))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center).Margin(4, 0)
-		const knob, track = 14, 4
-		v := a.volume
-		if a.muted {
-			v = 0
-		}
-		sl := ui.SliderBase(c.Key("blive-volume-slider"), &v, 0, 1).Vertical().Size(knob+12, 110).PaddingY(knob / 2).Step(0.01).
-			AlignSelf(ui.Center).FocusRing(false).Label(tl("音量大小"))
-		if sl.Changed() {
+	a.volumeMenu(c, "blive-volume-menu", btn, &lp.volumeOpen, a.nudgeVolume, func() {
+		if v, ok := a.volumeControl(c, "blive-volume", "音量大小", a.loudness(), new(bool)); ok {
 			a.setVolume(v, false)
 			lp.applyVolume(a.sound(modeBili))
 		}
-		accent := pal.accent
-		sl.Draw(func(p *ui.Painter, r ui.Rect) {
-			top, foot := r.Y+knob/2, r.Y+r.H-knob/2
-			x := r.X + (r.W-track)/2
-			y := foot - (foot-top)*float32(v)
-			p.Fill(ui.Rect{X: x, Y: top - track/2, W: track, H: foot - top + track}, ui.RGBA(255, 255, 255, 0.2), track/2)
-			p.Fill(ui.Rect{X: x, Y: y, W: track, H: foot - y + track/2}, accent, track/2)
-			p.Fill(ui.Rect{X: r.X + (r.W-knob)/2, Y: y - knob/2, W: knob, H: knob}, white, knob/2)
-		})
 		m := iconButton(c.Key("blive-mute"), onOff(a.muted, iconMuted, iconVolume), 15, vid.text, onOff(a.muted, "取消静音", "静音")).AlignSelf(ui.Center)
 		if m.Clicked() {
 			if a.volume == 0 {
@@ -1338,7 +1321,7 @@ func (a *app) biliLiveVolumeButton(c *ui.Context, lp *biliLivePlayer) {
 			a.setVolume(a.volume, !a.muted)
 			lp.applyVolume(a.sound(modeBili))
 		}
-	})
+	}, nil)
 }
 
 func (a *app) biliLiveDrawer(c *ui.Context, b *biliApp, lp *biliLivePlayer, showAnchor bool) {

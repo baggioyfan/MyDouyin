@@ -36,14 +36,22 @@ type ytWatchLater interface {
 	RemoveFromWatchLater(ctx context.Context, videoID string) error
 }
 
+// ytPlaylists is the account's own playlists, YouTube's collect folders.
+type ytPlaylists interface {
+	Playlists(ctx context.Context, videoID string) ([]yt.OwnPlaylist, error)
+	SetInPlaylist(ctx context.Context, playlistID, videoID string, in bool) error
+	CreatePlaylist(ctx context.Context, title string, private bool, videoID string) (yt.OwnPlaylist, error)
+}
+
 const ytTimeout = 25 * time.Second
 
 // ytMode is MyYouTube: yt's InnerTube client, signing through ytSigner.
 type ytMode struct {
 	base
-	e    *env
-	svc  yt.Service
-	sign *ytSigner
+	e      *env
+	svc    yt.Service
+	sign   *ytSigner
+	stream func(*PlayScope, context.Context, string, media.StreamOptions, bool) (string, error)
 
 	allowAV1, preferH264 bool
 
@@ -63,7 +71,7 @@ func newYTMode(e *env) (adapter, error) {
 	}
 	svc := newYTService(cfg)
 	return &ytMode{
-		e: e, svc: svc, sign: newYTSigner(e, svc),
+		e: e, svc: svc, sign: newYTSigner(e, svc), stream: (*PlayScope).Stream,
 		allowAV1: av1, preferH264: !av1,
 		devCodes: map[string]string{}, comments: map[string]string{}, replies: map[string]string{},
 	}, nil
@@ -273,11 +281,70 @@ func (m *ytMode) card(v yt.Video) MediaCard {
 	}
 	if v.IsLive {
 		c.Badge = "直播"
+	} else if v.PlaylistID == "" {
+		c.ProgressSec, c.DurationSec = m.progress(v.ID, v.DurationSec, v.WatchedPercent)
 	}
 	if v.IsShort {
 		c.Aspect = Aspect9x16
 	}
 	return c
+}
+
+func (m *ytMode) progress(id string, duration, percent int) (int, int) {
+	var it hub.Item
+	if m.e != nil {
+		it, _ = m.e.hub.Get(hubSource(ModeYouTube), id)
+	}
+	if !it.Live && it.Progress > 0 {
+		if duration <= 0 {
+			duration = int(it.Duration / time.Second)
+		}
+		pos := int(it.Progress / time.Second)
+		if duration > 0 {
+			pos = min(pos, duration)
+		}
+		return pos, duration
+	}
+	if duration > 0 && percent > 0 && percent <= 100 {
+		return int(int64(duration) * int64(percent) / 100), duration
+	}
+	return 0, duration
+}
+
+func (m *ytMode) Report(_ context.Context, r ProgressReport) error {
+	id := yt.ExtractVideoID(r.ID)
+	if id == "" || r.Card.IsLive || r.PositionSec < 0 || r.DurationSec < 0 {
+		return nil
+	}
+	log := m.e.hub
+	src := hubSource(ModeYouTube)
+	it, found := log.Get(src, id)
+	pos, duration := r.PositionSec, r.DurationSec
+	if duration == 0 {
+		duration = int(it.Duration / time.Second)
+	}
+	if duration > 0 && (r.Finished || pos > duration) {
+		pos = duration
+	}
+	// Core.progress records player sessions before dispatching Report asynchronously.
+	// A delayed callback must not move a newer seek back to the old position.
+	if r.SessionID != "" && found && r.PositionSec > 0 && int(it.Progress/time.Second) != r.PositionSec {
+		return nil
+	}
+	if pos > 0 && (int(it.Progress/time.Second) != pos || int(it.Duration/time.Second) != duration) {
+		record := hub.Item{
+			Source: src, ID: id, Title: r.Card.Title, Author: r.Card.Author, Cover: rawCover(r.Card.Cover),
+			Progress: time.Duration(pos) * time.Second, Duration: time.Duration(duration) * time.Second,
+		}
+		if r.SessionID != "" {
+			record.WatchedAt = it.WatchedAt
+		}
+		log.Record(record)
+	}
+	if r.Flush || r.Finished || r.SessionID == "" {
+		return log.Flush()
+	}
+	return nil
 }
 
 func joinNonEmpty(sep string, parts ...string) string {
@@ -537,6 +604,9 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 		Qualities: []Quality{}, Routes: []RouteRef{}, Episodes: []Episode{}, Subtitles: []Subtitle{},
 	}
 	if !ws.IsLive {
+		pos, duration := m.progress(id, d.DurationSec, d.WatchedPercent)
+		s.DurationSec = duration
+		s.ResumePositionSec = resumeSec(pos, duration)
 		for i, ch := range d.Chapters {
 			end := d.DurationSec
 			if i+1 < len(d.Chapters) {
@@ -548,7 +618,7 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	s.setVolumeGain(ws.Loudness)
 	opts := media.StreamOptions{Headers: m.svc.MediaHeaders(), Client: m.svc.MediaClient(), Loudness: ws.Loudness}
 	if ws.IsLive && ws.HLSManifestURL != "" {
-		u, err := scope.Stream(ctx, ws.HLSManifestURL, opts, false)
+		u, err := m.stream(scope, ctx, ws.HLSManifestURL, opts, false)
 		if err != nil {
 			return PlaySession{}, m.err(err)
 		}
@@ -568,7 +638,7 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 		return PlaySession{}, m.err(err)
 	}
 	opts.SABR = m.sabrSource(ws, vf, af, solved, po)
-	u, err := scope.Stream(ctx, "", opts, !ws.IsLive)
+	u, err := m.stream(scope, ctx, "", opts, !ws.IsLive)
 	if err != nil {
 		return PlaySession{}, m.err(err)
 	}
@@ -800,8 +870,14 @@ func (m *ytMode) Interact(ctx context.Context, in Interaction) (PlayActions, err
 		}
 		err = m.svc.SetSubscribed(ctx, ch, in.On)
 		act.Followed = in.On
-	case "collect": // 稍后观看
-		if in.On {
+	case "collect": // 稍后观看, or the playlist FolderID names
+		if in.FolderID != "" && in.FolderID != yt.WatchLaterID {
+			pl, ok := m.svc.(ytPlaylists)
+			if !ok {
+				return PlayActions{}, ErrUnsupported("YouTube 暂不能收藏到播放列表")
+			}
+			err = pl.SetInPlaylist(ctx, in.FolderID, in.ID, in.On)
+		} else if in.On {
 			err = m.svc.AddToWatchLater(ctx, in.ID)
 		} else if wl, ok := m.svc.(ytWatchLater); ok {
 			err = wl.RemoveFromWatchLater(ctx, in.ID)
@@ -816,6 +892,47 @@ func (m *ytMode) Interact(ctx context.Context, in Interaction) (PlayActions, err
 		return PlayActions{}, m.err(err)
 	}
 	return act, nil
+}
+
+// CollectFolders is 稍后观看 and the account's playlists, each saying
+// whether it holds video id.
+func (m *ytMode) CollectFolders(ctx context.Context, id string) ([]CollectFolder, error) {
+	pl, ok := m.svc.(ytPlaylists)
+	if !ok {
+		return nil, ErrUnsupported("YouTube 暂不能收藏到播放列表")
+	}
+	if !m.svc.HasSession() {
+		return nil, ErrNeedLogin("登录 YouTube 后选择播放列表")
+	}
+	ctx, cancel := context.WithTimeout(ctx, ytTimeout)
+	defer cancel()
+	lists, err := pl.Playlists(ctx, id)
+	if err != nil {
+		return nil, m.err(err)
+	}
+	out := make([]CollectFolder, len(lists))
+	for i, l := range lists {
+		out[i] = CollectFolder{ID: l.ID, Title: l.Title, Private: l.Private, Contains: l.Contains}
+	}
+	return out, nil
+}
+
+// CreateCollectFolder makes a playlist, holding req.ID when it names a video.
+func (m *ytMode) CreateCollectFolder(ctx context.Context, req CollectFolderCreate) (CollectFolder, error) {
+	pl, ok := m.svc.(ytPlaylists)
+	if !ok {
+		return CollectFolder{}, ErrUnsupported("YouTube 暂不能新建播放列表")
+	}
+	if !m.svc.HasSession() {
+		return CollectFolder{}, ErrNeedLogin("登录 YouTube 后新建播放列表")
+	}
+	ctx, cancel := context.WithTimeout(ctx, ytTimeout)
+	defer cancel()
+	l, err := pl.CreatePlaylist(ctx, req.Title, req.Private, req.ID)
+	if err != nil {
+		return CollectFolder{}, m.err(err)
+	}
+	return CollectFolder{ID: l.ID, Title: l.Title, Private: l.Private, Contains: l.Contains}, nil
 }
 
 func (m *ytMode) Auth(context.Context) AuthState {

@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 
@@ -202,7 +201,6 @@ var modeMeta = map[Mode]ModeInfo{
 	ModeLive:     {ID: ModeLive, Name: "MyLive", Label: "聚合直播", Group: plugin.GroupLiveHub, AccentColor: "#10B981"},
 	ModeFanqie:   {ID: ModeFanqie, Name: "MyFanqie", Label: "番茄小说", Group: plugin.GroupReadListen, AccentColor: "#FA541C"},
 	ModeXimalaya: {ID: ModeXimalaya, Name: "MyXimalaya", Label: "喜马拉雅", Group: plugin.GroupReadListen, AccentColor: "#F86442"},
-	ModeWeread:   {ID: ModeWeread, Name: "MyWXRead", Label: "微信读书", Group: plugin.GroupReadListen, AccentColor: "#38BDF8"},
 }
 
 func pluginModeInfo(m plugin.Manifest) ModeInfo {
@@ -225,9 +223,10 @@ func pluginModeInfo(m plugin.Manifest) ModeInfo {
 		Group:        m.EffectiveGroup(),
 		AccentColor:  m.EffectiveAccent(),
 		IsVertical:   m.IsVertical,
-		Capabilities: slices.Clone(m.Capabilities),
+		Capabilities: m.EffectiveCapabilities(),
 		IconURL:      iconURL,
 		IsPlugin:     true,
+		Layout:       m.Layout,
 	}
 }
 
@@ -243,7 +242,6 @@ var sessionFiles = map[Mode]string{
 	ModeTikTok:   "TikTok/cookies.json",
 	ModeFanqie:   "Douyin/fanqie/fanqie-session.json",
 	ModeXimalaya: "Douyin/ximalaya-session.json",
-	ModeWeread:   "Douyin/weread/weread-session.json",
 }
 
 // hubSource maps a mode to the hub's source; they share their ids.

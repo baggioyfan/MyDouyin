@@ -96,12 +96,13 @@ class Mode private constructor(
         val LIVE: Mode = builtin("live", "MyLive", "聚合直播", 0xFF10B981, false, R.drawable.mode_live)
         val FANQIE: Mode = builtin("fanqie", "MyFanqie", "番茄小说", 0xFFFA541C, false, R.drawable.mode_fanqie)
         val XIMALAYA: Mode = builtin("ximalaya", "MyXimalaya", "喜马拉雅", 0xFFF86442, false, R.drawable.mode_ximalaya)
+        // Keep the legacy icon and reader identity. The market now controls membership via /modes.
         val WEREAD: Mode = builtin("weread", "MyWXRead", "微信读书", 0xFF1E88E5, false, R.drawable.mode_weread)
         val DONGPIAN: Mode = builtin("dongpian", "MyDongpian", "懂片帝", 0xFF6366F1, false, R.drawable.mode_dongpian)
 
         /** Canonical built-in mode list in default order. */
         val entries: List<Mode> = listOf(
-            TVBOX, BILI, HONGGUO, RENREN, YOUTUBE, DOUYIN, TIKTOK, LIVE, FANQIE, XIMALAYA, WEREAD, DONGPIAN,
+            TVBOX, BILI, HONGGUO, RENREN, YOUTUBE, DOUYIN, TIKTOK, LIVE, FANQIE, XIMALAYA, DONGPIAN,
         )
 
         /** Preinstalled plugins among [entries]: they can be uninstalled, and are then not among the core's modes (#879). */
@@ -521,7 +522,31 @@ data class InteractRequest(
     val action: InteractAction,
     val on: Boolean = true,
     val authorId: String = "",
+    /** The [CollectFolder] a collect goes to; null is the mode's default (YouTube: 稍后观看). */
+    val folderId: String? = null,
 )
+
+/** YouTube's 稍后观看 playlist ID (yt.WatchLaterID), the folder a collect without one goes to. */
+const val WATCH_LATER_FOLDER = "WL"
+
+/**
+ * A folder a video can be collected into, such as one of YouTube's playlists (#758): GET
+ * /modes/{mode}/folders?id= lists them for a video, [contains] saying whether each holds it.
+ */
+@Serializable
+data class CollectFolder(
+    val id: String,
+    val title: String = "",
+    val private: Boolean = false,
+    val contains: Boolean = false,
+)
+
+@Serializable
+data class CollectFoldersResponse(val folders: List<CollectFolder> = emptyList())
+
+/** POST /modes/{mode}/folders: a new folder named [title], holding video [id] when one is given. */
+@Serializable
+data class CollectFolderCreate(val title: String, val private: Boolean = false, val id: String = "")
 
 @Serializable
 data class Comment(

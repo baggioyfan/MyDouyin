@@ -89,18 +89,7 @@ func (a *app) ytDock(c *ui.Context, y *ytApp, winH float32) {
 			on := len(y.stack) == 0 && y.root == it.root
 			if dockRow(c, "yt-dock:"+it.key, it.icon, it.label, on, pal.accent, look, "") {
 				if on {
-					switch it.root {
-					case ytRootHome:
-						a.ytLoadHome(true)
-					case ytRootExplore:
-						a.ytLoadExplore(y.exploreIdx, true)
-					case ytRootSubs:
-						a.ytLoadSubs(true)
-					case ytRootLive:
-						a.ytLoadLive(true)
-					case ytRootMine:
-						a.ytLoadMine(y.mineTab, true)
-					}
+					a.ytReloadActive()
 				} else {
 					a.ytSelectRoot(it.root)
 				}
@@ -302,11 +291,11 @@ func (a *app) ytExploreView(c *ui.Context, y *ytApp) {
 		ui.ScrollHorizontal(c.Key("yt-explore-pills")).Grow(1).Height(38).Gap(8).AlignItems(ui.Center).Children(func() {
 			for i, ch := range yt.ExploreChannels {
 				if a.biliPill(c, fmt.Sprintf("ytexp:%d", i), ch.Name, y.exploreIdx == i) {
-					y.exploreIdx = i
 					l := y.exploreFeed(i)
-					if !l.loaded && !l.loading {
+					if y.exploreIdx == i || !l.loaded && !l.loading { // pressed again, anew (#1010)
 						a.ytLoadExplore(i, true)
 					}
+					y.exploreIdx = i
 				}
 			}
 		})
@@ -373,12 +362,12 @@ func (a *app) ytMineView(c *ui.Context, y *ytApp) {
 	ui.Column(c.Key("yt-mine-head-wrap")).FillWidth().Children(func() {
 		ui.Row(c.Key("yt-mine-head")).Height(44).Padding(0, inset+barGutter, 0, inset).Gap(22).AlignItems(ui.Center).Children(func() {
 			for i, lbl := range tabs {
-				if a.biliUnderlineTab(c, fmt.Sprintf("ytmine:%d", i), lbl, y.mineTab == i) && y.mineTab != i {
-					y.mineTab = i
+				if a.biliUnderlineTab(c, fmt.Sprintf("ytmine:%d", i), lbl, y.mineTab == i) {
 					l := y.mineFeed(i)
-					if !l.loaded && !l.loading {
+					if y.mineTab == i || !l.loaded && !l.loading { // pressed again, anew (#1010)
 						a.ytLoadMine(i, true)
 					}
+					y.mineTab = i
 				}
 			}
 			ui.Spacer(c)

@@ -271,6 +271,7 @@ private fun ReadyRoot(vm: AppViewModel) {
             ModalKind.SLEEP_TIMER -> SleepTimerModal(vm)
             ModalKind.CONTEXT_MENU -> ContextMenuModal(vm, remote.returnTo)
             ModalKind.DYNAMIC_POST -> DynamicPostModal(vm)
+            ModalKind.COLLECT_FOLDERS -> CollectFoldersModal(vm)
         }
     }
     WebLoginDialog(vm)
@@ -969,7 +970,7 @@ private fun LoginModal(vm: AppViewModel) {
 }
 
 @Composable
-private fun ToastHost(toast: ToastUi?, modifier: Modifier, bottomExtra: Dp = 0.dp) {
+internal fun ToastHost(toast: ToastUi?, modifier: Modifier, bottomExtra: Dp = 0.dp) {
     val isTv = LocalIsTv.current
     AnimatedVisibility(
         toast != null,

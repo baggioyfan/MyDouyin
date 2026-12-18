@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -72,6 +73,8 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/modes/{mode}/comments", c.postComment)
 	mode("POST /api/v1/modes/{mode}/comments/like", c.likeComment)
 	mode("GET /api/v1/modes/{mode}/emotes", c.emotes)
+	mode("GET /api/v1/modes/{mode}/folders", c.collectFolders)
+	mode("POST /api/v1/modes/{mode}/folders", c.createCollectFolder)
 	h("GET /api/v1/search", c.search)
 	mode("GET /api/v1/search/suggest", c.suggest)
 	h("DELETE /api/v1/search/recent", c.forgetSearch)
@@ -100,8 +103,12 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/tvbox/disk/list", c.tvDiskList)
 	mode("GET /api/v1/tvbox/live/groups", c.tvLiveGroups)
 	mode("GET /api/v1/fanqie/chapter", c.fqChapter)
-	mode("GET /api/v1/weread/chapter", c.wrChapter)
-	mode("POST /api/v1/weread/progress", c.wrProgress)
+	// Legacy pre-plugin weread routes: forward to the generic chapter endpoints
+	// so older TV clients keep working once the weread plugin is installed.
+	mux.HandleFunc("GET /api/v1/weread/chapter", c.handle(c.legacyWeReadChapter))
+	mux.HandleFunc("POST /api/v1/weread/progress", c.handle(c.legacyWeReadProgress))
+	mux.HandleFunc("GET /api/v1/modes/{mode}/chapter", c.handle(c.modeChapter))
+	mux.HandleFunc("POST /api/v1/modes/{mode}/progress", c.handle(c.modeProgress))
 	mode("POST /api/v1/fanqie/progress", c.fqProgress)
 	mode("GET /api/v1/fanqie/audio/tones", c.fqAudioTones)
 	mode("GET /api/v1/fanqie/audio/play", c.fqAudioPlay)
@@ -154,7 +161,13 @@ func (c *Core) handle(fn endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		v, err := fn(r)
 		if err != nil {
-			writeError(w, asError(err))
+			e := asError(err)
+			// A refused write or login is what a report needs (#864); polling GETs would bury it.
+			// The message is the core's own answer: never the request's body.
+			if r.Method != http.MethodGet {
+				log.Printf("core: %s %s -> %d %s: %s", r.Method, r.URL.Path, e.Status, e.Code, e.Message)
+			}
+			writeError(w, e)
 			return
 		}
 		writeJSON(w, http.StatusOK, v)
@@ -281,8 +294,74 @@ func (c *Core) detail(r *http.Request) (any, error) {
 	return d, nil
 }
 
+// chapterServer is implemented by adapters serving long-form text chapters
+// (fanqie/weread built-ins and reader-capable plugins).
+type chapterServer interface {
+	Chapter(ctx context.Context, bookID, itemID string) (ReadChapter, error)
+	SaveProgress(ctx context.Context, p ReadProgress) error
+}
+
+// legacyWeReadChapter serves the pre-plugin /api/v1/weread/chapter route by
+// forwarding to the weread mode's generic chapter handler.
+func (c *Core) legacyWeReadChapter(r *http.Request) (any, error) {
+	r2 := r.Clone(r.Context())
+	*r2.URL = *r.URL
+	r2.SetPathValue("mode", "weread")
+	return c.modeChapter(r2)
+}
+
+func (c *Core) legacyWeReadProgress(r *http.Request) (any, error) {
+	r2 := r.Clone(r.Context())
+	*r2.URL = *r.URL
+	r2.SetPathValue("mode", "weread")
+	return c.modeProgress(r2)
+}
+
+// modeChapter serves GET /api/v1/modes/{mode}/chapter for any text mode.
+func (c *Core) modeChapter(r *http.Request) (any, error) {
+	_, a, err := c.pathMode(r)
+	if err != nil {
+		return nil, err
+	}
+	cs, ok := a.(chapterServer)
+	if !ok {
+		return nil, ErrUnsupported("该模式不支持章节阅读")
+	}
+	q := r.URL.Query()
+	return cs.Chapter(r.Context(), q.Get("book"), q.Get("item"))
+}
+
+// modeProgress serves POST /api/v1/modes/{mode}/progress for text modes.
+func (c *Core) modeProgress(r *http.Request) (any, error) {
+	_, a, err := c.pathMode(r)
+	if err != nil {
+		return nil, err
+	}
+	cs, ok := a.(chapterServer)
+	if !ok {
+		return nil, ErrUnsupported("该模式不支持章节阅读")
+	}
+	var p ReadProgress
+	if err := decodeBody(r, &p); err != nil {
+		return nil, err
+	}
+	if err := cs.SaveProgress(r.Context(), p); err != nil {
+		return nil, err
+	}
+	return map[string]bool{"ok": true}, nil
+}
+
+// resumeSec is where a video stopped at pos of dur seconds goes on from when opened again:
+// from the start when it barely began (5s) or is played through (its last 5%, at least 5s).
+func resumeSec(pos, dur int) int {
+	if pos <= 5 || (dur > 0 && dur-pos <= max(5, dur/20)) {
+		return 0
+	}
+	return pos
+}
+
 // fillResume puts the hub's record of the item into a detail the site
-// gave no resume point for.
+// gave no resume point for, unless that record starts over (resumeSec).
 func (c *Core) fillResume(m Mode, d *Detail) {
 	if d.ResumePositionSec > 0 || d.Card.ID == "" || (m == ModeHongguo && d.Card.Episode > 0) {
 		return
@@ -291,7 +370,11 @@ func (c *Core) fillResume(m Mode, d *Detail) {
 	if !ok {
 		return
 	}
-	d.ResumePositionSec = int(it.Progress.Seconds())
+	pos := resumeSec(int(it.Progress.Seconds()), int(it.Duration.Seconds()))
+	if pos == 0 {
+		return
+	}
+	d.ResumePositionSec = pos
 	for _, rt := range d.Routes {
 		for _, ep := range rt.Episodes {
 			if (it.Ref != 0 && ep.Ref == it.Ref) || (it.Ref == 0 && it.Episode > 0 && ep.Index == it.Episode-1) {

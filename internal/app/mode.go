@@ -113,10 +113,17 @@ func parseBuiltinAppMode(s string) (appMode, bool) {
 	return modeDouyin, false
 }
 
+// legacyModeNames maps names that settings saved for former built-in modes
+// to the plugin that replaced them.
+var legacyModeNames = map[string]string{
+	"myweread": "weread", // MyWXRead's desktop face, now only the weread plugin
+}
+
 func parseModeWith(s string, reg *plugin.Registry) appMode {
 	if m, ok := parseBuiltinAppMode(s); ok {
 		return m
 	}
+	s = legacyModeName(s)
 	if reg != nil {
 		if pm, ok := reg.FindByAlias(s); ok {
 			internPluginManifest(pm)
@@ -868,7 +875,7 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 	a.ttWeb.layout = false
 	a.shareOpen, a.moreOpen, a.qualityOpen, a.speedOpen, a.volumeOpen, a.dmSettingsOpen = false, false, false, false, false, false
 	a.orbit.hotOpen = false
-	a.group.open = false
+	a.group.open, a.cmShare = false, nil
 	a.picViewer.open = false
 	if a.liveChat != nil {
 		a.liveChat.gifts.open = false
@@ -918,6 +925,9 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 	a.resumeMainMode(next, returning)
 	if a.isShortVideo() && len(a.pages) > 0 {
 		a.paused = a.cur().paused
+		if len(a.pages) == 1 { // back on a root's covers kept from long ago (#1010)
+			a.refreshStale(a.cur())
+		}
 		a.fill()
 	}
 	if a.mode != modeXimalaya && a.xmBgActive() {
@@ -1377,18 +1387,28 @@ func parseModeLayout(order, hidden []string) modeLayout {
 	return parseModeLayoutWithRegistry(order, hidden, nil)
 }
 
+// legacyModeName trims a saved mode name and renames a former built-in mode
+// to its plugin, so saved order and hiding carry over.
+func legacyModeName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if id, ok := legacyModeNames[strings.ToLower(s)]; ok {
+		return id
+	}
+	return s
+}
+
 func parseModeLayoutWithRegistry(order, hidden []string, reg *plugin.Registry) modeLayout {
 	l := modeLayout{reg: reg}
 	seenOrder := map[string]bool{}
 	for _, raw := range order {
-		s := strings.TrimSpace(raw)
+		s := legacyModeName(raw)
 		if s != "" && !seenOrder[s] {
 			seenOrder[s] = true
 			l.order = append(l.order, s)
 		}
 	}
 	for _, raw := range hidden {
-		s := strings.TrimSpace(raw)
+		s := legacyModeName(raw)
 		if s != "" {
 			if l.hidden == nil {
 				l.hidden = map[string]bool{}
@@ -1486,6 +1506,7 @@ func (a *app) enterMode(m appMode) {
 		}
 	case modeYouTube:
 		a.ensureYT()
+		a.ytRefreshStale()
 		a.ytEnsureActiveLoaded()
 		a.ytPrewarm()
 	case modeRenren:
@@ -1614,6 +1635,9 @@ func (a *app) brandSwitcher(c *ui.Context) {
 			ui.Text(c, tl(a.windowTitle())).FontSize(16).FontWeight(700).TextColor(pal.text).SingleLine()
 			ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(onOff(a.brandMenuOpen || b.Hovered(), pal.text, pal.muted))
 		})
+		if a.keyHint.shown {
+			keyBadgeText(c, b, "modes", modeKeysName)
+		}
 		if b.Hovered() && !a.brandMenuOpen && len(sibs) > 0 {
 			a.brandHoverAt = now
 			showSibs = true

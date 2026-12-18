@@ -1473,7 +1473,7 @@ func hubItemSub(it hub.Item) string {
 		parts = append(parts, s)
 	}
 	if it.Episode > 0 {
-		if it.Source == hub.Fanqie {
+		if it.Source == hub.Fanqie || it.Source == hub.Weread {
 			parts = append(parts, fmt.Sprintf("第 %d 章", it.Episode))
 		} else {
 			parts = append(parts, fmt.Sprintf("第 %d 集", it.Episode))

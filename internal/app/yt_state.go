@@ -63,6 +63,9 @@ type ytVideoList struct {
 	err     string
 	list    ui.ListState
 	gen     int
+	// loadedAt is when its first page came: a root list shown again
+	// listStaleAfter later loads anew (#1010).
+	loadedAt time.Time
 }
 
 func newYTVideoList() *ytVideoList {
@@ -79,6 +82,7 @@ func (l *ytVideoList) reset() {
 	l.loading = false
 	l.err = ""
 	l.list = ui.ListState{}
+	l.loadedAt = time.Time{}
 }
 
 func (l *ytVideoList) appendUnique(items []yt.Video) int {
@@ -254,7 +258,75 @@ func (a *app) ytSelectRoot(root ytRootKind) {
 	}
 	y.stack = nil
 	y.root = root
+	a.ytRefreshStale()
 	a.ytEnsureActiveLoaded()
+}
+
+// activeList is the list the root page shows.
+func (y *ytApp) activeList() *ytVideoList {
+	switch y.root {
+	case ytRootExplore:
+		return y.exploreFeed(y.exploreIdx)
+	case ytRootSubs:
+		return y.subs
+	case ytRootLive:
+		return y.live
+	case ytRootMine:
+		return y.mineFeed(y.mineTab)
+	}
+	return y.home
+}
+
+// ytReloadActive loads the root page's list anew, from its top.
+func (a *app) ytReloadActive() {
+	y := a.yt
+	if y == nil {
+		return
+	}
+	switch y.root {
+	case ytRootHome:
+		a.ytLoadHome(true)
+	case ytRootExplore:
+		a.ytLoadExplore(y.exploreIdx, true)
+	case ytRootSubs:
+		a.ytLoadSubs(true)
+	case ytRootLive:
+		a.ytLoadLive(true)
+	case ytRootMine:
+		a.ytLoadMine(y.mineTab, true)
+	}
+}
+
+// ytRefreshStale loads the root page's list anew where it shows and was
+// loaded listStaleAfter ago or more, as on coming back to YouTube (#1010).
+// A page over the root, as a video playing, keeps it as it is.
+func (a *app) ytRefreshStale() {
+	y := a.yt
+	if y == nil || y.top() != nil {
+		return
+	}
+	l := y.activeList()
+	if l.loading || l.err != "" || l.loadedAt.IsZero() || a.clockNow().Sub(l.loadedAt) < listStaleAfter {
+		return
+	}
+	a.ytReloadActive()
+}
+
+// ytRefreshKey is F5 and ⌘R (Ctrl+R) in YouTube (#1010): the list or the
+// search showing loads anew, as its 刷新 does; a video playing plays on.
+func (a *app) ytRefreshKey() {
+	y := a.yt
+	if y == nil || y.svc == nil {
+		return
+	}
+	switch top := y.top(); {
+	case top == nil:
+		a.ytReloadActive()
+	case top.kind == ytPageSearch:
+		a.ytSearch(top.query)
+	case top.kind == ytPageChannel && top.channel != nil:
+		a.ytLoadChannel(top.channel, true)
+	}
 }
 
 func (a *app) ytPop() {
@@ -347,6 +419,9 @@ func (a *app) ytLoadFeed(l *ytVideoList, reset bool, fetchFn func(ctx context.Co
 					l.err = err.Error()
 				}
 				return
+			}
+			if l.loadedAt.IsZero() {
+				l.loadedAt = a.clockNow()
 			}
 			added := l.appendUnique(page.Items)
 			l.cont = page.Continuation

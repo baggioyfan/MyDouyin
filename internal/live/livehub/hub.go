@@ -33,14 +33,17 @@ type DouyinWSSigner func(ctx context.Context, realRoomID, userUniqueID, stub str
 type DouyinChatSender func(ctx context.Context, webRID, text string) (dy.LiveMessage, error)
 
 type Config struct {
-	HTTPClient   *http.Client
-	FollowsPath  string
-	HuyaCookies  func() string
-	DouyuCookies func() string
-	Bili         bili.Service
-	Douyin       *dy.Client
-	DouyinWSSign DouyinWSSigner
-	DouyinChat   DouyinChatSender
+	HTTPClient *http.Client
+	// OverseasHTTPClient reaches the overseas platforms (live.Overseas)
+	// through the overseas proxy; nil uses HTTPClient.
+	OverseasHTTPClient *http.Client
+	FollowsPath        string
+	HuyaCookies        func() string
+	DouyuCookies       func() string
+	Bili               bili.Service
+	Douyin             *dy.Client
+	DouyinWSSign       DouyinWSSigner
+	DouyinChat         DouyinChatSender
 }
 
 type Hub struct {
@@ -74,6 +77,10 @@ func New(cfg Config) (*Hub, error) {
 			return nil, err
 		}
 	}
+	overseas := cfg.OverseasHTTPClient
+	if overseas == nil {
+		overseas = hc
+	}
 	hyProv := huya.NewProvider(hc, cfg.HuyaCookies)
 	dyuCli := douyu.NewClient(hc, cfg.DouyuCookies)
 
@@ -83,7 +90,7 @@ func New(cfg Config) (*Hub, error) {
 		huya:         hyProv,
 		huyaCookies:  cfg.HuyaCookies,
 		douyu:        dyuCli,
-		twitch:       twitch.NewClient(hc),
+		twitch:       twitch.NewClient(overseas),
 		bili:         cfg.Bili,
 		dy:           cfg.Douyin,
 		douyinWSSign: cfg.DouyinWSSign,
@@ -756,7 +763,12 @@ func (p *douyinProvider) ResolveStream(ctx context.Context, req live.StreamReque
 	v, err := p.h.dy.LiveRoom(ctx, webRID)
 	referer := "https://live.douyin.com/"
 	headers := map[string]string{"Referer": referer, "User-Agent": live.DesktopUA}
-	if errors.Is(err, dy.ErrLiveEnded) || v.Live == nil || v.Live.Ended {
+	// Only Douyin saying the room ended is 未开播: a request it refused or
+	// that failed says nothing of the room, and stays an error to retry (#947).
+	if err != nil && !errors.Is(err, dy.ErrLiveEnded) {
+		return live.StreamPlan{}, err
+	}
+	if err != nil || v.Live == nil || v.Live.Ended {
 		return live.StreamPlan{
 			Platform: live.PlatformDouyin,
 			RoomID:   webRID,
@@ -766,9 +778,6 @@ func (p *douyinProvider) ResolveStream(ctx context.Context, req live.StreamReque
 			Referer:  referer,
 			Headers:  headers,
 		}, nil
-	}
-	if err != nil {
-		return live.StreamPlan{}, err
 	}
 
 	streams := make([]dy.LiveStream, 0, len(v.Live.Streams))

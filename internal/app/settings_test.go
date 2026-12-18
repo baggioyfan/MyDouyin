@@ -333,10 +333,10 @@ func TestKeyBindingSettings(t *testing.T) {
 	tvClickScrolled(t, a, tt, "修改加速的快捷键")
 	tt.Frame()
 	tt.Key(ui.Shift, ui.KeyUnknown)
-	tt.Key(0, ui.KeyW)
+	tt.Key(ui.Shift, ui.KeySlash)
 	tt.Frame()
-	if a.keyRec == nil || !tt.HasText("W 留给了「上一个/下一个」") {
-		t.Fatalf("W while recording: %q", tt.Texts())
+	if a.keyRec == nil || !tt.HasText("Shift + / 留给了「快捷键列表」") {
+		t.Fatalf("? while recording: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyJ)
 	tt.Frame()
@@ -1221,5 +1221,30 @@ func TestSettingsLoadFailureDoesNotClobberExistingFile(t *testing.T) {
 	b.loadSettings(file)
 	if !b.autoNext || b.orbit.theme != "dark" || b.volume != 0.66 {
 		t.Fatalf("unreadable primary did not recover from backup: autoNext=%v theme=%q volume=%v", b.autoNext, b.orbit.theme, b.volume)
+	}
+}
+
+func TestSaveSettingsTimerDoesNotRecreateRemovedDir(t *testing.T) {
+	origDelay := settingsSaveDelay
+	settingsSaveDelay = 20 * time.Millisecond
+	t.Cleanup(func() { settingsSaveDelay = origDelay })
+
+	parent := t.TempDir()
+	root := filepath.Join(parent, "case")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "Douyin", "settings.json")
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, settingsFile: file})
+	a.autoNext = true
+	a.saveSettings()
+
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("debounced save recreated removed directory %s (stat err=%v)", root, err)
 	}
 }

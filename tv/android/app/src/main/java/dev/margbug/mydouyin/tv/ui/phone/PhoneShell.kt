@@ -166,7 +166,7 @@ internal fun PhoneShell(
         }
 
         AnimatedVisibility(
-            visible = !immersive,
+            visible = !immersive || (vm.mode == Mode.HONGGUO && !vm.cleanScreenChromeHidden),
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
@@ -319,6 +319,7 @@ private fun PhoneBrowseHeader(vm: AppViewModel, modifier: Modifier = Modifier) {
                         )
                     }
                 }
+                DouyinRecommendViewToggle(vm)
                 if (vm.mode == Mode.DOUYIN) {
                     PhoneIconButton(
                         icon = PhoneIcons.Message,

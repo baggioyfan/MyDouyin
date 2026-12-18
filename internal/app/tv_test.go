@@ -431,9 +431,17 @@ func newTVTestApp(t *testing.T, svc tvbox.Service) (*app, *ui.Tester, *tvOpened)
 			return players{vp: fp}, nil
 		},
 	})
+	stubOfflineServices(a)
 	a.openHubLog()
 	tt := newTester(a)
-	t.Cleanup(func() { a.tvClose() })
+	t.Cleanup(func() {
+		a.tvClose()
+		a.hgClose()
+		a.settingsSave.cancel()
+		if a.hub != nil {
+			_ = a.hub.Flush()
+		}
+	})
 	return a, tt, opened
 }
 
@@ -3208,7 +3216,7 @@ func tvOpenSettings(t *testing.T, a *app, tt *ui.Tester) {
 // is on screen, then clicks it.
 func tvClickScrolled(t *testing.T, a *app, tt *ui.Tester, label string) {
 	t.Helper()
-	for range 40 {
+	for range 60 {
 		err := tt.Click(label)
 		if err == nil {
 			return

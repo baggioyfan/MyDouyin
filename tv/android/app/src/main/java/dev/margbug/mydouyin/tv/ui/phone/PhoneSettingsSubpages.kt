@@ -72,6 +72,7 @@ import dev.margbug.mydouyin.tv.player.mobileDataQualityLabel
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.danmakuLinesLabel
 import dev.margbug.mydouyin.tv.ui.AppViewModel
+import dev.margbug.mydouyin.tv.ui.HongguoStart
 import dev.margbug.mydouyin.tv.ui.InterfaceMode
 import dev.margbug.mydouyin.tv.ui.ModeGroup
 import dev.margbug.mydouyin.tv.ui.ModeIcon
@@ -194,6 +195,14 @@ internal fun defaultModePicker(vm: AppViewModel): SettingsPicker {
     )
 }
 
+internal fun hongguoStartPicker(vm: AppViewModel) = SettingsPicker(
+    title = "红果默认进入页",
+    message = "下次启动或切换到红果时打开",
+    options = HongguoStart.entries.map { PickerOption(it.channel, it.label) },
+    selected = vm.hongguoStart.channel,
+    onSelect = { id -> HongguoStart.entries.find { it.channel == id }?.let(vm::chooseHongguoStart) },
+)
+
 internal fun orientationPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
     title = "屏幕方向",
     message = "浏览页面的屏幕方向；横屏视频全屏播放时仍会自动旋转",
@@ -266,7 +275,7 @@ internal fun mobileDataQualityPicker(vm: AppViewModel): SettingsPicker = Setting
 
 internal fun tapToPausePicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
     title = "暂停手势",
-    message = "调整播放画面点击时的暂停方式",
+    message = "调整播放画面点击时的暂停方式。抖音等能点赞的短视频始终单击暂停、双击点赞",
     options = TapToPause.entries.map { mode -> PickerOption(mode.name, mode.label) },
     selected = vm.settings.tapToPause.name,
     onSelect = { name ->
@@ -280,6 +289,14 @@ internal fun youtubeQualityPicker(vm: AppViewModel): SettingsPicker = SettingsPi
     options = YOUTUBE_QUALITIES.map { q -> PickerOption(q.toString(), youtubeQualityLabel(q)) },
     selected = vm.settings.youtubeQuality.toString(),
     onSelect = { key -> key.toIntOrNull()?.let { q -> vm.updateSettings { it.copy(youtubeQuality = q) } } },
+)
+
+internal fun douyinGridAspectPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
+    title = "推荐网格卡片比例",
+    message = "抖音「推荐」多视频网格的卡片形状",
+    options = DouyinGridAspect.entries.map { PickerOption(it.key, it.label) },
+    selected = vm.douyinGridAspect.key,
+    onSelect = { key -> vm.updateDouyinGridAspect(DouyinGridAspect.of(key)) },
 )
 
 internal fun danmakuLinesPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
@@ -854,6 +871,38 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                     add {
                         LaunchedEffect(Unit) { vm.loadDouyinChannelCatalog() }
                         SettingsSwitchRow(PhoneIcons.Search, "隐藏抖音热搜", s.hideDouyinHot) { hide -> set { it.copy(hideDouyinHot = hide) } }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.Grid,
+                            "抖音「推荐」多视频网格",
+                            vm.douyinRecommendGrid,
+                            subtitle = "关闭时为单视频沉浸流",
+                        ) { on -> if (on != vm.douyinRecommendGrid) vm.toggleDouyinRecommendGrid() }
+                    }
+                    add {
+                        SettingsValueRow(
+                            PhoneIcons.Maximize,
+                            "推荐网格卡片比例",
+                            vm.douyinGridAspect.label,
+                            subtitle = "横屏时封面居中裁切，不拉伸",
+                        ) { openPicker(douyinGridAspectPicker(vm)) }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.EyeOff,
+                            "推荐过滤直播",
+                            vm.douyinRecommendHidesLive,
+                            subtitle = "「推荐」只留视频和图文，「直播」栏目照常显示直播间",
+                        ) { on -> vm.updateDouyinRecommendHidesLive(on) }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.Comment,
+                            "评论区左右滑手势",
+                            vm.commentSwipeGestures,
+                            subtitle = "右滑退出评论区，左滑进入作者主页",
+                        ) { on -> vm.updateCommentSwipeGestures(on) }
                     }
                     vm.douyinChannelCatalog.forEach { tab ->
                         add {

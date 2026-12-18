@@ -9,9 +9,9 @@ import (
 	"douyin/internal/dy"
 )
 
-// #738: TA的作品 opened by F or the avatar finds the video playing, so ↓ and
-// ↑ go through the author's videos rather than 推荐, and Esc goes back to
-// 推荐 at the video it left.
+// #955: F and the avatar only show the grid. Selecting the current cover
+// starts the author's sequence and preserves #738's Esc return to 推荐.
+// With 打开「TA的作品」时优先切换作者作品 on, the grid takes ↓ (TestWorksStep1003*).
 func TestAuthorWorksOpenedBrowsesTheAuthor(t *testing.T) {
 	t.Parallel()
 	base := time.Unix(1786357800, 0).Unix()
@@ -28,7 +28,7 @@ func TestAuthorWorksOpenedBrowsesTheAuthor(t *testing.T) {
 			rec.list[1].v = dy.Video{ID: "rec1", AuthorID: "other", Author: "别人"}
 			rec.list[2].v = dy.Video{ID: "rec2", AuthorID: "other2", Author: "别人2"}
 			ready(t, rec.list[0])
-			a := withRoots(&app{c: c, pages: []*page{rec}, posted: make(chan func(), 256)})
+			a := withRoots(&app{c: c, pages: []*page{rec}, worksStepOff: true, posted: make(chan func(), 256)})
 			tt := newTester(a)
 			pump := func(what string, want func() bool) {
 				t.Helper()
@@ -59,8 +59,19 @@ func TestAuthorWorksOpenedBrowsesTheAuthor(t *testing.T) {
 				t.Fatal(err)
 			}
 			pump("TA的作品 to find w1", func() bool {
-				return a.sheet != nil && a.sheet.tab == sheetTabAuthor && a.sheet.author.located
+				return a.sheet != nil && a.sheet.tab == sheetTabAuthor && tt.HasText("播放中")
 			})
+			tt.Advance(videoSheetMotion.Duration)
+			key(ui.KeyDown)
+			if a.cur() != rec || playing() != "rec1" {
+				t.Fatalf("↓ after opening the grid played %q on %q, want rec1 on 推荐", playing(), a.cur().title)
+			}
+			key(ui.KeyUp)
+			pump("return to w1", func() bool { return tt.HasText("播放中") })
+			tt.Advance(videoSheetMotion.Duration)
+			if err := tt.Click("作品w1"); err != nil {
+				t.Fatal(err)
+			}
 
 			for _, want := range []string{"w2", "w3"} {
 				key(ui.KeyDown)

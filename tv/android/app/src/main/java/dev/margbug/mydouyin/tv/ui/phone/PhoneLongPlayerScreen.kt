@@ -86,7 +86,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -127,7 +126,9 @@ import dev.margbug.mydouyin.tv.player.DanmakuLayer
 import dev.margbug.mydouyin.tv.player.LiveGridMode
 import dev.margbug.mydouyin.tv.player.LiveTile
 import dev.margbug.mydouyin.tv.player.MultiLivePlayerPool
+import dev.margbug.mydouyin.tv.player.PipButton
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.player.SpeedBoostBadge
 import dev.margbug.mydouyin.tv.player.StageTap
 import dev.margbug.mydouyin.tv.player.SubtitleLayer
 import dev.margbug.mydouyin.tv.player.TouchLock
@@ -147,7 +148,9 @@ import dev.margbug.mydouyin.tv.remote.RemoteKey
 import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.LocalFillsScreen
+import dev.margbug.mydouyin.tv.ui.LocalInMultiWindow
 import dev.margbug.mydouyin.tv.ui.SleepTimerPreset
+import dev.margbug.mydouyin.tv.ui.TouchScreenOrientation
 import dev.margbug.mydouyin.tv.ui.sleepTimerButtonLabel
 import dev.margbug.mydouyin.tv.ui.designsystem.LocalOnAccent
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSwipeBackRulesEffect
@@ -214,9 +217,9 @@ internal fun phoneLongStageHeight(width: Dp, screenHeight: Dp, videoAspect: Floa
 internal fun phoneLongFullscreenRotates(videoAspect: Float, smallestWidthDp: Int): Boolean =
     videoAspect > 1.05f && smallestWidthDp in 1..599
 
-/** A phone held landscape is always fullscreen; a tablet only when asked. */
-internal fun phoneLongIsFullscreen(inPlace: Boolean, landscape: Boolean, tablet: Boolean): Boolean =
-    inPlace || landscape && !tablet
+/** Only AUTO needs an explicit portrait request to leave sensor-driven landscape. */
+internal fun phoneLongExitRotation(pref: TouchScreenOrientation): Boolean? =
+    if (pref == TouchScreenOrientation.AUTO) false else null
 
 /** How far a full-width horizontal pan scrubs: the whole of a short video, a quarter (2 min or more) of a long one. */
 internal fun stageScrubSpanMs(durationMs: Long): Long = when {
@@ -295,8 +298,13 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
 
     val tablet = config.smallestScreenWidthDp >= 600
     val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var inPlaceFullscreen by rememberSaveable { mutableStateOf(false) }
-    val fullscreen = phoneLongIsFullscreen(inPlaceFullscreen, landscape, tablet)
+    // Locked phones start fullscreen but toggle the details panel in place, like tablets.
+    val lockedLandscape = vm.touchOrientation == TouchScreenOrientation.LANDSCAPE
+    // A floating or split window cannot turn either: fullscreen fills it in place (#969).
+    val multiWindow = LocalInMultiWindow.current
+    val turns = !lockedLandscape && !multiWindow
+    var inPlaceFullscreen by rememberSaveable(lockedLandscape) { mutableStateOf(lockedLandscape && !tablet) }
+    val fullscreen = inPlaceFullscreen || landscape && !tablet && turns
     LaunchedEffect(inPlaceFullscreen) { fills.value = inPlaceFullscreen }
     DisposableEffect(activity, fullscreen, appDark) {
         val window = activity?.window
@@ -379,6 +387,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
 
     // The detail carries what the play session does not: description, tags, related, the author's profile.
     val card = vm.currentPlayerCard()
+    val station = card.isAudioStation()
     var detail by remember(session?.source, session?.id) { mutableStateOf<Detail?>(null) }
     LaunchedEffect(session?.source, session?.id) {
         val c = vm.client ?: return@LaunchedEffect
@@ -405,13 +414,13 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     }
     fun enterFullscreen() {
         haptics.tap()
-        if (phoneLongFullscreenRotates(pb.videoAspect, config.smallestScreenWidthDp) && !grid) pb.manualLandscape = true
+        if (turns && phoneLongFullscreenRotates(pb.videoAspect, config.smallestScreenWidthDp) && !grid) pb.manualLandscape = true
         else inPlaceFullscreen = true
     }
     fun exitFullscreen() {
         haptics.tap()
         inPlaceFullscreen = false
-        if (landscape && !tablet) pb.manualLandscape = false
+        if (landscape && !tablet && !multiWindow) pb.manualLandscape = phoneLongExitRotation(vm.touchOrientation)
     }
     BackHandler(enabled = fullscreen && sheet == null) { exitFullscreen() }
     // iOS: no swipe back in landscape or full screen, nor under a sheet.
@@ -449,7 +458,13 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                     LiveGrid(vm, pool, onAdd = { sheet = LongSheet.Channels(addToGrid = true) }, onActiveTap = { if (hud) hud = false else pokeHud() })
                 } else {
                     TouchPlayerSurface(pb, Modifier.fillMaxSize())
-                    StageCover(vm, session, card)
+                    if (station) {
+                        val cover = vm.sessionCoverUrl(session).ifBlank { card?.cover.orEmpty() }
+                        RadioStage(
+                            radioStageInfo(session, card, cover, pb.isPlaying, pb.buffering),
+                            LocalAccent.current, vm.settings.oledPureBlack, Modifier.matchParentSize(),
+                        )
+                    } else StageCover(vm, session, card)
                     DanmakuLayer(
                         pb, vm.settings, state.live,
                         Modifier.align(Alignment.TopCenter).padding(top = if (fullscreen) 12.dp else 4.dp),
@@ -492,9 +507,10 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                             onLongPress = haptics::longPress,
                         )
                     }
-                    StageStatus(vm, pb, state.live, Modifier.align(Alignment.Center))
+                    // A station's card already says it is connecting or buffering; only an error covers it.
+                    if (!station || pb.error != null) StageStatus(vm, pb, state.live, Modifier.align(Alignment.Center))
                     if (pb.boosted) {
-                        StagePill("2.0x 倍速播放中 ▶▶", Modifier.align(Alignment.TopCenter).padding(top = if (fullscreen) 56.dp else 44.dp))
+                        SpeedBoostBadge(Modifier.align(Alignment.TopCenter).padding(top = if (fullscreen) 56.dp else 44.dp))
                     }
                     (scrub ?: barPreviewMs?.let { ms -> ScrubState(position.value, ms, pb.durationMs(), session?.chapters?.let { ch -> ch.getOrNull(ch.activeChapterIndex(ms))?.title }) })?.let {
                         ScrubPill(it, seekPreview, if (fullscreen) 176.dp else 120.dp, Modifier.align(Alignment.Center))
@@ -862,21 +878,6 @@ private fun StageTextButton(label: String, onClick: () -> Unit, active: Boolean 
         label, style = PhoneTypography.label, color = if (active) LocalAccent.current else Color.White, maxLines = 1,
         modifier = Modifier.clip(CircleShape).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
     )
-}
-
-/** A rounded window with a smaller one in its corner, the platform's picture-in-picture glyph. */
-@Composable
-private fun PipButton(onClick: () -> Unit) {
-    Box(
-        Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = "画中画" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.size(20.dp)) {
-            val stroke = 1.8.dp.toPx()
-            drawRoundRect(Color.White, topLeft = Offset(stroke / 2, size.height * 0.15f), size = Size(size.width - stroke, size.height * 0.7f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(stroke))
-            drawRoundRect(Color.White, topLeft = Offset(size.width * 0.5f, size.height * 0.48f), size = Size(size.width * 0.36f, size.height * 0.26f), cornerRadius = CornerRadius(1.5.dp.toPx()))
-        }
-    }
 }
 
 @Composable

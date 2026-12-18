@@ -69,7 +69,8 @@ type liveCell struct {
 
 	pl               players
 	surface          nativeSurface
-	videoFit         string // "contain" or "cover"
+	videoFit         string      // "contain" or "cover"
+	zoom             dyZoomState // Ctrl/Cmd+Wheel or a pinch, panned by a drag (#933)
 	activeURL        string
 	activeProto      string // "FLV" or "HLS"
 	fallbackStage    int    // Bili line attempt index, otherwise primary FLV / H.264 / HLS
@@ -312,6 +313,7 @@ func (cell *liveCell) clearRoom() {
 	cell.chatSending = false
 	cell.echoed = nil
 	cell.menuOpen = ""
+	cell.zoom = dyZoomState{}
 }
 
 const liveMaxVolume = media.MaxVolumeGain
@@ -321,7 +323,9 @@ func (cell *liveCell) applyVolume(gain float64, muted bool) {
 		return
 	}
 	effGain := gain
-	if muted {
+	// A detached window's cell keeps its own sound, but not under 全局静音
+	// (#981); the hub's cells have it from a.sound already.
+	if muted || cell.owner != nil && cell.owner.app.globalMute {
 		effGain = 0
 	}
 	if cell.pl.live != nil {
@@ -539,6 +543,16 @@ func (a *app) liveExitFullScreen() {
 	if l := a.ml; l != nil && l.fullscreenRestoresGrid {
 		l.maximizedSlot = -1
 		l.fullscreenRestoresGrid = false
+	}
+}
+
+// liveToggleTheater is the cell bar's 网页全屏.
+func (a *app) liveToggleTheater() {
+	if a.fullScreen() && a.win == nil {
+		a.winFS = false
+		a.theater = true
+	} else {
+		a.toggleTheater()
 	}
 }
 
@@ -944,6 +958,7 @@ func (a *app) liveOpenRoomForCell(cell *liveCell, platform livepkg.Platform, roo
 		cell.coverURL = cover
 	}
 	if !sameRoom {
+		cell.zoom = dyZoomState{}
 		cell.category = ""
 		cell.state = livepkg.StateUnknown
 		cell.plan = livepkg.StreamPlan{}
@@ -1135,7 +1150,7 @@ func (a *app) liveStartStream(cell *liveCell, cands []liveStreamCand) {
 		SupportsHEVC: !cell.forceFlvFallback && liveSupportsHEVC(),
 	}
 	forceFallback := cell.forceFlvFallback
-	hc := l.mediaClient
+	hc := l.streamClient(cell.platform)
 	native := a.win != nil && media.NativeAvailable
 	openFn := a.openLiveStream
 	if openFn == nil {
@@ -2152,12 +2167,45 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 	bounds := stage.Bounds()
 	// A click focuses the cell, not pausing it; a double click toggles
 	// fullscreen (1x1 or already fullscreen) or maximizes in multi-cell
-	// grid; the wheel turns its sound.
+	// grid; the wheel turns its sound. Ctrl/Cmd+Wheel and a pinch zoom the
+	// picture, as on Douyin's stage, and zoomed in, a drag moves it (#933).
+	zoom := &cell.zoom
 	stage.HandleInput(func(ev ui.InputEvent) bool {
+		if a.zoomWheel(ev) {
+			return true
+		}
+		if z := zoom.level(); hasRoom {
+			if next, ok := wheelZoom(ev, z); ok {
+				if next != z {
+					zoom.zoomTo(next)
+					a.toast = zoomToast(zoom.level())
+				}
+				return true
+			}
+		}
+		// A room's own window is its picture alone: it has no 网页全屏.
+		var theater func()
+		if lw == nil {
+			theater = func() {
+				l.focusCell(cell)
+				a.liveToggleTheater()
+			}
+		}
+		if overPicture := ev.Y < bounds.H-liveCellBarHeight && !(inFullScreen && ev.Y <= 48); hasRoom && overPicture &&
+			a.pictureClickInput(ev, func() {
+				if lw != nil {
+					lw.toggleFullScreen()
+				} else {
+					a.liveToggleFullScreen(slotIdx)
+				}
+			}, theater) {
+			return true
+		}
 		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 			l.focusCell(cell)
 			// A second click on a control belongs to that button.
 			if ev.Clicks == 2 && hasRoom && ev.Y < bounds.H-liveCellBarHeight {
+				zoom.dragging = false
 				if lw != nil {
 					lw.toggleFullScreen()
 				} else if a.fullScreen() || l.layout.visibleCount() == 1 {
@@ -2167,8 +2215,24 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 				}
 				return true
 			}
+			overControls := ev.Y >= bounds.H-liveCellBarHeight || inFullScreen && ev.Y <= 48
+			if hasRoom && zoom.zoomed() && !overControls {
+				zoom.dragX, zoom.dragY, zoom.dragging = ev.X, ev.Y, true
+				return true
+			}
 		}
-		if d, ok := wheelVolume(ev); ok && hasRoom {
+		if zoom.dragging && ev.Button == 0 {
+			switch ev.Kind {
+			case ui.InputPointerMove, ui.InputPointerUp:
+				if !ev.Canceled {
+					zoom.pan(ev.X-zoom.dragX, ev.Y-zoom.dragY)
+				}
+				zoom.dragX, zoom.dragY = ev.X, ev.Y
+				zoom.dragging = ev.Kind == ui.InputPointerMove
+				return true
+			}
+		}
+		if d, ok := a.wheelVolume(ev); ok && hasRoom {
 			if lw != nil {
 				lw.nudge(d)
 			} else {
@@ -2178,6 +2242,9 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 		}
 		return false
 	})
+	if hasRoom && zoom.zoomed() {
+		stage.Cursor(onOff(zoom.dragging, ui.CursorGrabbing, ui.CursorGrab))
+	}
 	if lw != nil {
 		stage.ContextMenu(lw.menu)
 	} else if hasRoom {
@@ -2220,7 +2287,11 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 		}
 		if cell.pl.vp != nil {
 			fit := onOff(cell.isCover(), ui.Cover, ui.Contain)
-			cell.surface.video(c, cell.pl.vp, cell.isCover(), stage, 0).Fill().Fit(fit)
+			if zoom.zoomed() {
+				renderScaledVideoWithPan(c, &cell.surface, cell.pl.vp, fit, zoom.zoom, &zoom.panX, &zoom.panY, stage, 0)
+			} else {
+				cell.surface.video(c, cell.pl.vp, cell.isCover(), stage, 0).Fill().Fit(fit)
+			}
 		} else if cell.state == livepkg.StateLive && !cell.loading && cell.errMsg == "" && !cell.paused {
 			// Rich broadcast stage backdrop when live plan succeeded without an attached OS decoder (e.g. headless render).
 			pCol := livePlatformColor(cell.platform)
@@ -2547,6 +2618,11 @@ func (a *app) liveCellBar(c *ui.Context, l *liveApp, cell *liveCell, paneKey str
 		}
 		if live {
 			a.liveCellVolumeControl(c, l, cell, paneKey)
+			if z := cell.zoom.level(); cell.zoom.zoomed() && !inPip &&
+				chip(c.Key(paneKey+"-zoom"), fmt.Sprintf("%.0f%%", z*100), true).Label(tl("重置缩放")).Tooltip(tl("重置缩放")).Clicked() {
+				l.focusCell(cell)
+				cell.zoom.zoomTo(dyZoomMin)
+			}
 			if !narrow && !inPip {
 				fitLbl := onOff(cell.isCover(), "适应画面", "铺满去黑边")
 				if chip(c.Key(paneKey+"-fit"), onOff(cell.isCover(), "铺满", "适应"), cell.isCover()).Label(tl(fitLbl)).Tooltip(tl(fitLbl)).Clicked() {
@@ -2560,12 +2636,7 @@ func (a *app) liveCellBar(c *ui.Context, l *liveApp, cell *liveCell, paneKey str
 			theater := a.theater && !a.fullScreen()
 			if lw == nil && w >= 295 && iconButton(c.Key(paneKey+"-theater"), onOff(theater, iconUnfill, iconFillWindow), 15, white, onOff(theater, "退出网页全屏 (Y)", "网页全屏 (Y)")).Clicked() {
 				l.focusCell(cell)
-				if a.fullScreen() && a.win == nil {
-					a.winFS = false
-					a.theater = true
-				} else {
-					a.toggleTheater()
-				}
+				a.liveToggleTheater()
 			}
 			full := a.fullScreen()
 			if lw != nil {
@@ -2929,7 +3000,12 @@ func (a *app) liveCellLineMenu(c *ui.Context, l *liveApp, cell *liveCell, paneKe
 func (a *app) liveCellVolumeControl(c *ui.Context, l *liveApp, cell *liveCell, paneKey string) {
 	_, muted := a.liveGainForCell(cell)
 	silent := muted || cell.volume == 0
-	b := iconButton(c.Key(paneKey+"-mute"), onOff(silent, iconMuted, iconVolume), 17, white, onOff(silent, "取消静音", "静音"))
+	nudge := func(d float64) {
+		l.focusCell(cell)
+		a.liveSetVolumeForCell(cell, cell.volume+d) // as the wheel over the picture
+	}
+	b := iconButton(c.Key(paneKey+"-mute"), onOff(silent, iconMuted, iconVolume), 17, white, onOff(silent, "取消静音", "静音")).
+		HandleInput(a.volumeWheel(nudge))
 	if b.Clicked() {
 		l.focusCell(cell)
 		a.liveToggleMuteForCell(cell)
@@ -2940,7 +3016,7 @@ func (a *app) liveCellVolumeControl(c *ui.Context, l *liveApp, cell *liveCell, p
 	} else {
 		cell.volumeRect, cell.volumeHeld = ui.Rect{}, false
 	}
-	barMenuRect(c, paneKey+"-vmenu", b, &open, 48, func() {
+	a.volumeMenu(c, paneKey+"-vmenu", b, &open, nudge, func() {
 		v := onOff(silent, 0, cell.volume)
 		ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(v*100)))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center).Margin(4, 0)
 		if volumeSlider(c.Key(paneKey+"-vslider"), &v, liveMaxVolume, 0.05, "画面音量", &cell.volumeHeld) {

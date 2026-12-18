@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +36,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
@@ -379,6 +382,8 @@ internal fun TopPill(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+internal const val HEART_BURST_TAG = "short_heart_burst"
+
 /** A heart popped at a tap, tilted, rising and fading out. */
 internal data class HeartBurst(val id: Long, val at: Offset, val tilt: Float)
 
@@ -398,6 +403,7 @@ internal fun HeartBurstView(burst: HeartBurst, onDone: () -> Unit) {
     Box(
         Modifier.offset { IntOffset((burst.at.x - half).roundToInt(), (burst.at.y - half - p * half).roundToInt()) }
             .size(side)
+            .testTag(HEART_BURST_TAG)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -409,45 +415,47 @@ internal fun HeartBurstView(burst: HeartBurst, onDone: () -> Unit) {
     }
 }
 
-/** Hongguo's translucent bar under the caption: 选集 · 全N集 | 详情 ›. */
+/** The swipe feed opens the drama, the standalone player opens its episodes. */
 @Composable
-internal fun DramaBar(total: Int, onEpisodes: () -> Unit, onDetail: () -> Unit, modifier: Modifier = Modifier) {
+internal fun DramaBar(
+    session: PlaySession,
+    embedded: Boolean,
+    onEpisodes: () -> Unit,
+    onOptions: () -> Unit,
+    onDetail: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val total = session.episodes.size
     Row(
         modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x21FFFFFF))
             .border(0.5.dp, Color(0x1FFFFFFF), RoundedCornerShape(10.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.weight(1f).height(36.dp).clickable(role = Role.Button, onClick = onEpisodes).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PhoneIcon(PhoneIcons.ListIcon, null, Modifier.size(15.dp), tint = Color.White)
-            PhoneText(if (total > 0) "选集 · 全${total}集" else "选集", style = PhoneTypography.label.copy(fontSize = 13.sp), color = Color.White, maxLines = 1)
+        val style = PhoneTypography.label.copy(fontSize = 13.sp)
+        if (embedded || total > 1) {
+            val label = when {
+                !embedded -> "第 ${session.currentEpisodeIndex + 1} / $total 集"
+                total > 0 -> "选集 · 全${total}集"
+                else -> "看剧"
+            }
+            PhoneText(
+                label,
+                Modifier.weight(1f).clickable(role = Role.Button, onClick = onEpisodes).padding(horizontal = 8.dp, vertical = 8.dp),
+                style = style, color = Color.White, maxLines = 1,
+            )
+            Box(Modifier.width(0.5.dp).height(16.dp).background(Color(0x29FFFFFF)))
         }
+        PhoneText(
+            if (session.qualities.isEmpty()) "倍速" else "画质倍速",
+            Modifier.clickable(role = Role.Button, onClick = onOptions).padding(8.dp),
+            style = style, color = Color.White, maxLines = 1,
+        )
         Box(Modifier.width(0.5.dp).height(16.dp).background(Color(0x29FFFFFF)))
         PhoneText(
             "详情 ›",
-            Modifier.clickable(role = Role.Button, onClick = onDetail).padding(horizontal = 14.dp, vertical = 9.dp),
-            style = PhoneTypography.label.copy(fontSize = 13.sp),
-            color = Color.White,
+            Modifier.clickable(role = Role.Button, onClick = onDetail).padding(8.dp),
+            style = style, color = Color.White, maxLines = 1,
         )
-    }
-}
-
-/** The binge player's episode under the drama's title: 第 X / Y 集 ⌄, opening the episode sheet. */
-@Composable
-internal fun EpisodeTag(episode: Int, total: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier.clip(CircleShape).background(Color(0x33FFFFFF))
-            .semantics { contentDescription = "选集" }
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        PhoneText("第 $episode / $total 集", style = onVideo(PhoneTypography.label.copy(fontSize = 13.sp, fontFeatureSettings = "tnum")), maxLines = 1)
-        PhoneIcon(PhoneIcons.ChevronDown, null, Modifier.size(12.dp), tint = Color.White)
     }
 }
 
@@ -494,6 +502,8 @@ internal class ShortMoreActions(
     val onSpeed: (Float) -> Unit,
     val onScale: (VideoScaleMode) -> Unit,
     val onToggleClean: () -> Unit,
+    val autoplayNext: Boolean?,
+    val onAutoplayNext: (Boolean) -> Unit,
     val onDownload: (() -> Unit)?,
     val onDownloadCover: (() -> Unit)?,
     val onShare: () -> Unit,
@@ -504,7 +514,13 @@ internal class ShortMoreActions(
     val sleepLabel: String = "定时",
 )
 
-/** Share / more: quality, speed, picture, clean screen, offline download, cover, system share, 不感兴趣. */
+private class SheetActionItem(val icon: ImageVector, val label: String, val onClick: () -> Unit)
+
+/**
+ * Share / more: quality, speed, picture, clean screen, offline download, cover, system share, 不感兴趣.
+ * Portrait packs the actions four to a row; a short (landscape) screen puts them all on one smaller row,
+ * and the body scrolls so 画质 and 倍速 are never cut off (#882).
+ */
 @Composable
 internal fun PhoneShortMoreSheet(
     session: PlaySession,
@@ -515,22 +531,29 @@ internal fun PhoneShortMoreSheet(
     onDismiss: () -> Unit,
 ) {
     val tokens = MyDouyinColors.current
+    val compact = LocalConfiguration.current.screenHeightDp in 1 until 480
     PhoneBottomSheet(onDismiss = onDismiss, containerColor = overVideoSheetColor()) {
         val sheet = this
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                SheetAction(PhoneIcons.Share, "分享", Modifier.weight(1f)) { sheet.dismiss(actions.onShare) }
-                actions.onDownload?.let { SheetAction(PhoneIcons.Download, "离线下载", Modifier.weight(1f)) { sheet.dismiss(it) } }
-                actions.onDownloadCover?.let { SheetAction(PhoneIcons.Download, "下载封面", Modifier.weight(1f)) { sheet.dismiss(it) } }
-                SheetAction(PhoneIcons.EyeOff, if (clean) "退出清屏" else "清屏", Modifier.weight(1f)) { sheet.dismiss(actions.onToggleClean) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                actions.onDislike?.let { SheetAction(PhoneIcons.Close, "不感兴趣", Modifier.weight(1f)) { sheet.dismiss(it) } }
-                actions.onRefresh?.let { SheetAction(PhoneIcons.Refresh, "刷新推荐", Modifier.weight(1f)) { sheet.dismiss(it) } }
-                SheetAction(PhoneIcons.Timer, if (actions.sleepLabel == "定时") "定时关闭" else actions.sleepLabel, Modifier.weight(1f)) { sheet.dismiss(actions.onSleepTimer) }
-                if (actions.onDislike == null) Spacer(Modifier.weight(1f))
-                if (actions.onRefresh == null) Spacer(Modifier.weight(1f))
-                Spacer(Modifier.weight(1f))
+        val items = listOfNotNull(
+            SheetActionItem(PhoneIcons.Share, "分享", actions.onShare),
+            actions.onDownload?.let { SheetActionItem(PhoneIcons.Download, "离线下载", it) },
+            actions.onDownloadCover?.let { SheetActionItem(PhoneIcons.Download, "下载封面", it) },
+            SheetActionItem(PhoneIcons.EyeOff, if (clean) "退出清屏" else "清屏", actions.onToggleClean),
+            actions.onDislike?.let { SheetActionItem(PhoneIcons.Close, "不感兴趣", it) },
+            actions.onRefresh?.let { SheetActionItem(PhoneIcons.Refresh, "刷新推荐", it) },
+            SheetActionItem(PhoneIcons.Timer, if (actions.sleepLabel == "定时") "定时关闭" else actions.sleepLabel, actions.onSleepTimer),
+        )
+        val perRow = if (compact) items.size else 4
+        Column(
+            Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp).padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
+        ) {
+            items.chunked(perRow).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    row.forEach { item -> SheetAction(item.icon, item.label, compact, Modifier.weight(1f)) { sheet.dismiss(item.onClick) } }
+                    repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
             if (session.qualities.isNotEmpty()) {
                 SheetSection("画质")
@@ -543,6 +566,9 @@ internal fun PhoneShortMoreSheet(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PlaybackController.SPEEDS.forEach { s -> PhoneChip("${s}×", s == speed, { sheet.dismiss { actions.onSpeed(s) } }) }
                 }
+            }
+            actions.autoplayNext?.let { enabled ->
+                PhoneChip("自动连播下一集", enabled, { sheet.dismiss { actions.onAutoplayNext(!enabled) } })
             }
             SheetSection("画面缩放")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -564,14 +590,14 @@ private fun ColumnScope.SheetSection(title: String) {
 }
 
 @Composable
-private fun SheetAction(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+private fun SheetAction(icon: ImageVector, label: String, compact: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val tokens = MyDouyinColors.current
     Column(
-        modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick).padding(vertical = 6.dp),
+        modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick).padding(vertical = if (compact) 2.dp else 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
     ) {
-        Box(Modifier.size(48.dp).clip(CircleShape).background(tokens.well), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(if (compact) 40.dp else 48.dp).clip(CircleShape).background(tokens.well), contentAlignment = Alignment.Center) {
             PhoneIcon(icon, null, Modifier.size(22.dp), tint = tokens.textPrimary)
         }
         PhoneText(label, style = PhoneTypography.meta, color = tokens.textSecondary, maxLines = 1)

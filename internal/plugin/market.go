@@ -108,6 +108,18 @@ func SeedMarketItems() []MarketItem {
 			}
 		}
 	}
+	var wxrPNG []byte
+	var wxrCaps []string
+	wxrVer := "0.1.0"
+	if sub, err := fs.Sub(builtinFS, "builtin/weread"); err == nil {
+		if m, merr := readManifestFromFS(sub, true, ""); merr == nil {
+			wxrPNG = m.PNGBytes
+			wxrCaps = slices.Clone(m.Capabilities)
+			if strings.TrimSpace(m.Version) != "" {
+				wxrVer = strings.TrimSpace(m.Version)
+			}
+		}
+	}
 	return []MarketItem{
 		{
 			ID:            "dongpian",
@@ -181,6 +193,24 @@ func SeedMarketItems() []MarketItem {
 			Official:      true,
 			IconPNG:       xhsPNG,
 		},
+		{
+			ID:            "weread",
+			Name:          "MyWXRead",
+			Label:         "微信读书",
+			LabelEn:       "WeRead",
+			Version:       wxrVer,
+			Author:        "MyDouyin Official",
+			Description:   "微信读书：微信扫码登录，书架与阅读进度和网页/App 同步，榜单分类与搜索，EPUB/TXT 正文与插图，付费章试读，书评",
+			DescriptionEn: "WeChat Read: WeChat QR sign-in, shelf and reading progress synced with the web and app, rankings, categories and search, EPUB/TXT chapters with pictures, paid-chapter previews, book reviews",
+			Group:         GroupReadListen,
+			AccentColor:   "#1B6FF2",
+			Capabilities:  wxrCaps,
+			Tags:          []string{"官方精选", "微信读书", "电子书", "进度同步", "扫码登录", "书评"},
+			TagsEn:        []string{"Official", "WeRead", "Ebooks", "Progress Sync", "QR Login", "Reviews"},
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/weread-" + wxrVer + ".mdp",
+			Official:      true,
+			IconPNG:       wxrPNG,
+		},
 	}
 }
 
@@ -238,6 +268,10 @@ func FetchMarket(ctx context.Context, client *http.Client, extraSources []string
 			}
 			if idx, exists := byID[it.ID]; exists {
 				prev := items[idx]
+				if prev.Official && strings.TrimSpace(prev.Version) != "" && strings.TrimSpace(it.Version) != "" &&
+					CompareVersions(prev.Version, it.Version) > 0 {
+					continue
+				}
 				if len(it.IconPNG) == 0 {
 					it.IconPNG = prev.IconPNG
 				}
@@ -304,6 +338,15 @@ func FetchMarketIndex(ctx context.Context, client *http.Client, indexURL string)
 // specified), falling back to the embedded official bundle if an official item's
 // remote CDN package is temporarily offline or not yet uploaded.
 func PullMarketItem(ctx context.Context, client *http.Client, item MarketItem) (Bundle, error) {
+	if item.Official {
+		if seedM, _, ok := embeddedSeedPlugin(item.ID, ""); ok &&
+			strings.TrimSpace(seedM.Version) != "" && strings.TrimSpace(item.Version) != "" &&
+			CompareVersions(seedM.Version, item.Version) > 0 {
+			if seed, ok := BuiltinBundle(item.ID); ok {
+				return seed, nil
+			}
+		}
+	}
 	hc := marketHTTPClient(client)
 	dl := strings.TrimSpace(item.DownloadURL)
 	if dl != "" {
