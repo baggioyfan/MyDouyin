@@ -284,6 +284,12 @@ var mobBars bool
 var mobSuspend bool
 
 func (a *app) mobileView(c *ui.Context) {
+	// Every frame arms the settings save, as the desktop view does: a phone
+	// changes settings in place (倍速, 画质, toggles) and never runs the
+	// desktop view, so without this nothing but the few handlers that call
+	// saveSettings themselves reached settings.json -- a speed picked in the
+	// player was forgotten as soon as the app was restarted (2026-12-19).
+	defer a.saveSettings()
 	a.mobileTheme(c)
 	// The phone's back gesture walks the app's own stack before the app is
 	// left, as a native app does.
