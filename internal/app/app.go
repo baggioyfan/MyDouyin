@@ -234,12 +234,13 @@ type page struct {
 	done         bool // next returned its last page
 	msg          string
 	order        worksSort
-	paused       bool       // playback state while another page is open
-	authorID     string     // an author's works, where is_top is meaningful
-	replays      bool       // this creator's 直播回放 grid
-	worksFeed    *sheetFeed // TA的作品 feed backing this page, for bidirectional newer-works paging (#567)
-	worksDetour  bool       // stepped into from the page under it while TA的作品 showed: off that tab, a step goes back to it (#1003)
-	covers       coverShape // the shape of the covers Douyin serves this list, which its cards take
+	paused       bool         // playback state while another page is open
+	authorID     string       // an author's works, where is_top is meaningful
+	replays      bool         // this creator's 直播回放 grid
+	worksFeed    *sheetFeed   // TA的作品 feed backing this page, for bidirectional newer-works paging (#567)
+	worksDetour  bool         // stepped into from the page under it while TA的作品 showed: off that tab, a step goes back to it (#1003)
+	covers       coverShape   // the shape of the covers Douyin serves this list, which its cards take
+	related      *relatedSpot // 相关推荐 played from its list there: what it fetches goes through that spot's filter (#1041)
 
 	restart func() dy.Pager[dy.Video] // a root's list from the top, as refresh takes it; nil goes on with next
 	// loadedAt is when the list's first batch came since it was last
@@ -497,6 +498,8 @@ type app struct {
 	speedStep      float64            // 调速步进, one of speedSteps; 0 for the default
 	volumeStepPct  int                // 音量步进 in percent; 0 defaults to 10
 	wheelStepPct   int                // 滚轮音量步进 in percent (#1000), apart from the keys'; 0 defaults to 10
+	seekStepSec    int                // 快进 / 快退步进 in seconds (#1046); 0 defaults to 5
+	holdForward    holdForward        // 长按前进键行为 (#1045)
 	volumeBoost    bool               // 超 100% 音量增益: the volume goes up to volumeMaxPct (#922)
 	volumeMaxPct   int                // that ceiling, one of volumeMaxSteps
 	keys           keyBindings        // every action's keys (shortcuts.go); zero for the defaults
@@ -505,6 +508,7 @@ type app struct {
 	speedBits      atomic.Uint64      // speed for the decoders
 	speedDue       time.Time          // when the speed the keys set reaches the players; zero once it has
 	fwd            forward            // → held down (shortcuts.go)
+	keyAt          keyTimes           // when each action's keys last ran it, for onKey's repeats (#1042)
 	autoNext       bool               // 连播: the next video once one ends, rather than again
 	biliAutoNext   bool               // B 站连播: the next part, episode or list entry once one ends (#949)
 	reverseNext    bool               // 倒序连播: in an author's works or a 合集, 连播 goes up the list (#229)
@@ -519,6 +523,7 @@ type app struct {
 	blurClick      blurResumeClick    // absorbs the window-activating click after cameBack auto-resumes (#510)
 	blurPip        bool               // 小窗 opened as the app was left, closed as it comes back
 	skipLive       bool               // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
+	liveStay       bool               // 连播刷到直播间: stay on a live room rather than skip it after liveSkipWait (#1020)
 	skipAds        bool               // 跳过广告带货: skip Douyin's ads in 推荐 (#183)
 	dyf            dyFilterState      // how far 跳过广告带货 goes, and 推荐流过滤与屏蔽 (#908, #909; dy_filter.go)
 	quietLikes     bool               // 点赞不计入通知红点: the bell counts no likes (#766)
@@ -552,6 +557,12 @@ type app struct {
 	keepIdleCaption bool // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)
 	turnToastsOff   bool // 点赞 / 收藏操作提示 off: a like or a save turns its icon without the toast saying so (#976)
 	worksStepOff    bool // 打开「TA的作品」时优先切换作者作品 off: the wheel and keys step the feed until 正在播放 locates the video (#1003)
+
+	// 影视剧集自动换线路 off: a line that fails or shows no picture stays
+	// until the user picks another (#1064).
+	dramaAutoLineOff bool
+
+	commentFindPrefs commentFindPrefs // 评论区查找's 加载更多 and 自动加载更多评论 (#1048)
 
 	// 界面快捷键提示浮层 (#1004): off, ? only opens 设置 → 快捷键; the keys that
 	// show the hints, and one held.
@@ -678,12 +689,15 @@ type app struct {
 
 	// threeCol is 竖屏宽屏三栏布局 (#982); threeColLeftW the left column's
 	// width as its edge left it, 0 for sideW's; threeColLeft what it shows,
-	// 相关推荐 or 合集; threeColOn whether the last frame laid out three.
-	threeCol      bool
-	threeColLeftW float32
-	threeColDrag  sideDrag
-	threeColLeft  sheetTab
-	threeColOn    bool
+	// 相关推荐 or 合集; threeColOn whether the last frame laid out three;
+	// threeColOpened whether they opened the comments open now, the user
+	// not having opened, closed or switched them since (#1039).
+	threeCol       bool
+	threeColLeftW  float32
+	threeColDrag   sideDrag
+	threeColLeft   sheetTab
+	threeColOn     bool
+	threeColOpened bool
 
 	dockAwayMode         dockAwayMode
 	dockFrameRect        dockFrameMetrics
@@ -2533,7 +2547,20 @@ func (a *app) togglePipAlwaysOnTop() {
 }
 
 // minSpeed and maxSpeed bound the speed; the menus' speeds are presets in it.
-const minSpeed, maxSpeed = 0.25, 4.0
+const minSpeed = 0.25
+
+var maxSpeed = fastestSpeed(runtime.GOOS)
+
+// fastestSpeed is the fastest goos's players keep the picture moving at.
+// Above 3x, 3.01x already, Windows' IMFMediaEngine shows key frames alone,
+// a picture every second or more for a Douyin video, as its clock and sound
+// run on: it stops at the speed menu's 3x there (#1043).
+func fastestSpeed(goos string) float64 {
+	if goos == "windows" {
+		return 3
+	}
+	return 4
+}
 
 // setSpeed plays m's videos at s, kept within the bounds to the hundredth,
 // and the ones to come; the other modes keep their own (#217). What is not a
@@ -2848,8 +2875,11 @@ type sheetFeed struct {
 	startCursor int64 // where it begins, 0 its start: 合集's episodes skipped, a late one opened; TA的作品's publish time in ms, 正在播放 jumped (jumpWorks)
 	page        *page
 
-	// TA的作品's: its author, asked for once and filled in when Douyin
-	// answers (loadAuthorProfile), and where the grid is scrolled to.
+	// TA的作品's: the video it opened beside, whose author's works it lists
+	// whichever video plays beside it later (worksOf), its author asked for
+	// once and filled in when Douyin answers (loadAuthorProfile), and where
+	// the grid is scrolled to.
+	of      dy.Video
 	profile *dy.User
 	list    ui.ListState
 	auto    autoPager
@@ -2883,6 +2913,16 @@ func (f *sheetFeed) canLoadNewer() bool {
 	return f != nil && f.prev != nil && !f.prevDone
 }
 
+// worksOf is the video whose author TA的作品 lists: the one it opened beside,
+// not the 共创 of another author's that plays from among those works
+// (#1055); sh's own video before it opens.
+func (sh *sheet) worksOf() dy.Video {
+	if f := sh.author; f != nil && f.of.AuthorID != "" {
+		return f.of
+	}
+	return sh.v
+}
+
 // feed is the videos of tab t, made empty the first time.
 func (sh *sheet) feed(t sheetTab) *sheetFeed {
 	var f **sheetFeed
@@ -2898,6 +2938,9 @@ func (sh *sheet) feed(t sheetTab) *sheetFeed {
 	}
 	if *f == nil {
 		*f = &sheetFeed{}
+		if t == sheetTabAuthor {
+			(*f).of = sh.v
+		}
 		if t == sheetTabMix && sh.v.Mix.Episode > 15 {
 			(*f).startCursor = int64(sh.v.Mix.Episode - 4)
 		}
@@ -2922,6 +2965,14 @@ func (f *sheetFeed) videos() (vs []dy.Video, busy, done bool, msg string) {
 		}
 	}
 	return f.items, p.fetching, p.done || p.next == nil, p.msg
+}
+
+// lists reports whether the video with id is among f's.
+func (f *sheetFeed) lists(id string) bool {
+	if workIndex(f.items, id) >= 0 {
+		return true
+	}
+	return f.page != nil && slices.ContainsFunc(f.page.list, func(s *slot) bool { return s.v.ID == id })
 }
 
 // thread is a comment's replies, shown under it while open, loaded a page
@@ -2964,12 +3015,21 @@ func (a *app) toggleVideoSheet(s *slot, tab sheetTab) {
 	if s.v.Live != nil || !a.tabShows(tab, s.v) || a.threeColTab(tab) {
 		return
 	}
+	a.threeColOpened = false // the user's now (#1039)
 	switch {
 	case a.sheet == nil:
 		a.notes, a.dms = nil, nil
 		a.sheet = a.videoSheet(s)
 		a.showSheetTab(a.sheet, tab)
-	case a.sheet.tab == tab: // closed, three columns open the comments again (#982)
+	case tab == sheetTabAuthor && a.sheet.author != nil && a.sheet.worksOf().AuthorID != s.v.AuthorID:
+		// TA的作品 kept the works of the author they were stepped through,
+		// a 共创 of another's playing from among them: asked for, it is the
+		// playing video's own author's (#1055).
+		a.sheet.author = nil
+		a.pickSheetTab(a.sheet, tab)
+	case a.sheet.tab == tab && a.threeColOn: // three columns keep it, back on 评论 (#982)
+		a.pickSheetTab(a.sheet, sheetTabComments)
+	case a.sheet.tab == tab:
 		a.sheet = nil
 	default:
 		a.pickSheetTab(a.sheet, tab)
@@ -2997,8 +3057,10 @@ func (a *app) followSheet(s *slot, prev *sheet) {
 	if prev.mix != nil && prev.v.Mix.ID != "" && prev.v.Mix.ID == sh.v.Mix.ID {
 		sh.mix = prev.mix
 	}
-	if prev.author != nil && prev.v.AuthorID != "" && prev.v.AuthorID == sh.v.AuthorID {
-		sh.author = prev.author
+	if f := prev.author; f != nil && (prev.worksOf().AuthorID != "" && prev.worksOf().AuthorID == sh.v.AuthorID || f.lists(sh.v.ID)) {
+		// A 共创 among the works stepped through keeps them, though Douyin
+		// names another of its makers its author (#1055).
+		sh.author = f
 	}
 	a.showSheetTab(sh, prev.tab)
 }
@@ -3037,6 +3099,7 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 // fades out before t fades in. A press before it has faded goes to its own
 // tab from the one still on screen.
 func (a *app) pickSheetTab(sh *sheet, t sheetTab) {
+	a.threeColOpened = false // the user's now (#1039)
 	shown := sh.shown()
 	a.showSheetTab(sh, t)
 	sh.from, sh.fading = shown, shown != sh.tab
@@ -3050,20 +3113,21 @@ func (sh *sheet) shown() sheetTab { return onOff(sh.fading, sh.from, sh.tab) }
 // author share that feed (followSheet), so they don't ask again.
 func (a *app) loadAuthorProfile(sh *sheet) {
 	f := sh.feed(sheetTabAuthor)
-	if f.profile != nil || sh.v.AuthorID == "" {
+	by := sh.worksOf()
+	if f.profile != nil || by.AuthorID == "" {
 		return
 	}
 	var get func(string) (dy.User, error)
 	switch {
 	case a.isTikTok() && a.tt != nil:
-		tt, handle := a.tt, sh.v.AuthorHandle
+		tt, handle := a.tt, by.AuthorHandle
 		get = func(id string) (dy.User, error) { return tt.ProfileWithHandle(id, handle) }
 	case !a.isTikTok() && a.c != nil:
 		get = a.c.Profile
 	default:
 		return
 	}
-	u, id := &dy.User{}, sh.v.AuthorID
+	u, id := &dy.User{}, by.AuthorID
 	f.profile = u
 	go func() {
 		if got, err := get(id); err == nil {
@@ -3235,9 +3299,10 @@ func (a *app) moreReplies(th *thread) {
 // client. The logged-in user's own works come back none asked for as
 // another's (MyPosts).
 func (a *app) feedPager(sh *sheet, t sheetTab, start int64) dy.Pager[dy.Video] {
+	by := sh.worksOf().AuthorID
 	if a.isTikTok() {
 		if t == sheetTabAuthor && a.tt != nil {
-			return a.tt.Posts(sh.v.AuthorID)
+			return a.tt.Posts(by)
 		}
 		return nil
 	}
@@ -3248,10 +3313,10 @@ func (a *app) feedPager(sh *sheet, t sheetTab, start int64) dy.Pager[dy.Video] {
 	case sheetTabMix:
 		return a.c.MixVideosFrom(sh.v.Mix.ID, start)
 	case sheetTabAuthor:
-		if sh.v.AuthorID == a.me.ID {
-			return a.c.MyPostsFrom(sh.v.AuthorID, start)
+		if by == a.me.ID {
+			return a.c.MyPostsFrom(by, start)
 		}
-		return a.c.PostsFrom(sh.v.AuthorID, start)
+		return a.c.PostsFrom(by, start)
 	case sheetTabRelated:
 		return a.c.Related(sh.v.ID)
 	}
@@ -3261,13 +3326,14 @@ func (a *app) feedPager(sh *sheet, t sheetTab, start int64) dy.Pager[dy.Video] {
 // newerWorksPager pages upward from afterMs toward newer videos of sh's author
 // on Douyin; nil on TikTok or without a client.
 func (a *app) newerWorksPager(sh *sheet, afterMs, ceilMs, hintSpanMs int64) func() ([]dy.Video, bool, error) {
-	if a.isTikTok() || a.c == nil || sh == nil || sh.v.AuthorID == "" {
+	if a.isTikTok() || a.c == nil || sh == nil || sh.worksOf().AuthorID == "" {
 		return nil
 	}
-	if sh.v.AuthorID == a.me.ID {
-		return a.c.MyPostsNewer(sh.v.AuthorID, afterMs, ceilMs, hintSpanMs)
+	by := sh.worksOf().AuthorID
+	if by == a.me.ID {
+		return a.c.MyPostsNewer(by, afterMs, ceilMs, hintSpanMs)
 	}
-	return a.c.PostsNewer(sh.v.AuthorID, afterMs, ceilMs, hintSpanMs)
+	return a.c.PostsNewer(by, afterMs, ceilMs, hintSpanMs)
 }
 
 const worksPreloadNewer = 4
@@ -3524,6 +3590,11 @@ func (a *app) playSheetVideo(sh *sheet, t sheetTab, i int) {
 	}
 	vs, _, _, _ := f.videos()
 	p := &page{title: "相关推荐", idx: i, next: f.next, done: f.done || f.next == nil, fetching: f.busy}
+	if t == sheetTabRelated { // i is of the list as shown
+		at := a.relatedSpotOf(sh)
+		vs, _ = a.relatedShown(sh, vs)
+		p.related = &at
+	}
 	if q := f.page; q != nil { // played before, from a page since left
 		p.next, p.done, p.fetching = q.next, q.done || q.next == nil, q.fetching
 	}
@@ -3534,7 +3605,7 @@ func (a *app) playSheetVideo(sh *sheet, t sheetTab, i int) {
 	case sheetTabMix:
 		p.title = mixTitle + sh.v.Mix.Name
 	case sheetTabAuthor:
-		p.title, p.authorID, p.worksFeed = "@"+sh.v.Author, sh.v.AuthorID, f
+		p.title, p.authorID, p.worksFeed = "@"+sh.worksOf().Author, sh.worksOf().AuthorID, f
 	}
 	a.open(p)
 	if t == sheetTabRelated {
@@ -3808,6 +3879,16 @@ func (a *app) escape() {
 		}
 		return
 	}
+	// Three columns keep the comments open, reopening them the next frame:
+	// TA的作品 goes back to 评论, and 评论 goes back past them (#1044).
+	if a.sheet != nil && a.threeColOn {
+		if a.sheet.tab != sheetTabComments {
+			a.pickSheetTab(a.sheet, sheetTabComments)
+		} else {
+			a.back()
+		}
+		return
+	}
 	if a.sheet != nil || a.notes != nil || a.dms != nil {
 		a.sheet, a.notes, a.dms = nil, nil, nil
 		return
@@ -3879,7 +3960,8 @@ func (a *app) skips(p *page, v dy.Video) bool {
 // filters reports whether p leaves anything out, which can empty a batch:
 // 推荐 always leaves out what it showed before (feed_seen.go).
 func (a *app) filters(p *page) bool {
-	return a.skipsLive(p) || a.skipsAds(p) || (p != nil && p == a.feed)
+	return a.skipsLive(p) || a.skipsAds(p) || a.orientIn(p) != dyOrientAny ||
+		p != nil && (p == a.feed || p.related != nil && a.dyf.rules.Related != dyRelatedFilter{})
 }
 
 // setSkipLive enables or disables automatic skipping of live rooms across mixed
@@ -4751,7 +4833,10 @@ func (a *app) prepare(s *slot) {
 		}
 	}
 	var preload *media.WarmVideo
-	refreshForbidden := a.mode == modeDouyin && !isLocalVideo(v)
+	refetch := a.videoRefetch(v)
+	// Taken here, as refetch is: a mode switch writes a.mode and a.tt on
+	// this thread while the goroutine below builds.
+	vod := a.vodOptionsFunc()
 	if v.Live == nil && a.preload.matches(s, videoQuality(v, quality).URL) {
 		preload = a.preload.asset
 		a.preload = nextVideo{}
@@ -4761,8 +4846,8 @@ func (a *app) prepare(s *slot) {
 		var freshAt time.Time
 		var liveRefreshErr error
 		var refreshedVideo *dy.Video
-		if cached && v.Live == nil && v.ID != "" && v.PlayURL == "" && a.c != nil {
-			if fv, ferr := a.c.Video(v.ID); ferr == nil && fv.PlayURL != "" {
+		if cached && v.Live == nil && v.ID != "" && v.PlayURL == "" && refetch != nil {
+			if fv, ferr := refetch(v.ID); ferr == nil && fv.PlayURL != "" {
 				v = fv
 				refreshedVideo = &fv
 			}
@@ -4804,7 +4889,7 @@ func (a *app) prepare(s *slot) {
 		var pl players
 		err := liveRefreshErr
 		if err == nil {
-			pl, err = a.build(ctx, v, quality, resume, from, preload)
+			pl, err = a.build(ctx, v, vod, quality, resume, from, preload)
 		}
 		if err != nil && liveFallbackFetch != nil && v.Live != nil && ctx.Err() == nil {
 			rctx, rcancel := context.WithTimeout(ctx, 6*time.Second)
@@ -4820,17 +4905,18 @@ func (a *app) prepare(s *slot) {
 				lv := *fv.Live
 				v.Live = &lv
 				v.Qualities = fv.Qualities
-				pl, err = a.build(ctx, v, quality, resume, 0, nil)
+				pl, err = a.build(ctx, v, vod, quality, resume, 0, nil)
 			}
 		}
-		// Signed CDN addresses can expire in a long-lived feed too. Preflight
-		// already tried the backup URLs. Refresh the detail at most once.
-		expired := refreshForbidden && errors.Is(err, media.ErrSourceForbidden)
-		if err != nil && (cached || expired) && refreshedVideo == nil && v.Live == nil && v.ID != "" && a.c != nil && ctx.Err() == nil {
-			if fv, ferr := a.c.Video(v.ID); ferr == nil && fv.PlayURL != "" {
+		// Signed CDN addresses can expire in a long-lived feed too, Douyin's
+		// and TikTok's (#1063). Preflight already tried the backup URLs.
+		// Refresh the detail at most once.
+		expired := errors.Is(err, media.ErrSourceForbidden)
+		if err != nil && (cached || expired) && refreshedVideo == nil && v.Live == nil && v.ID != "" && refetch != nil && ctx.Err() == nil {
+			if fv, ferr := refetch(v.ID); ferr == nil && fv.PlayURL != "" {
 				v = fv
 				refreshedVideo = &fv
-				pl, err = a.build(ctx, v, quality, resume, from, nil)
+				pl, err = a.build(ctx, v, vod, quality, resume, from, nil)
 			}
 		}
 		a.post(func() {
@@ -5077,8 +5163,9 @@ func (a *app) openLiveCandidate(ctx context.Context, url string, native bool) (p
 	return pl, nil
 }
 
-// build opens v; a live room from the stream of its liveCandidates at from.
-func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time.Duration, from int, preload *media.WarmVideo) (pl players, err error) {
+// build opens v; a live room from the stream of its liveCandidates at from;
+// an on-demand video with vod, a.vodOptionsFunc taken on the UI thread.
+func (a *app) build(ctx context.Context, v dy.Video, vod func(dy.Video) media.StreamOptions, quality string, resume time.Duration, from int, preload *media.WarmVideo) (pl players, err error) {
 	if preload != nil {
 		defer preload.Close()
 	}
@@ -5125,7 +5212,7 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 		return players{}, lastErr
 	}
 	vq := videoQuality(v, quality)
-	url, opts := vq.URL, a.vodOptions(v)
+	url, opts := vq.URL, vod(v)
 	opts.FallbackSources = vq.BackupURLs
 	if len(v.ReplayAudioURLs) > 0 {
 		// A regular MP4 preload holds only the video track. Let the DASH
@@ -5548,9 +5635,10 @@ func (a *app) stepLocatedWorks(p *page, d int, now time.Time) bool {
 		next = a.feedPager(sh, sheetTabAuthor, f.startCursor)
 		f.next = next
 	}
+	by := sh.worksOf()
 	wp := &page{
-		title:       "@" + sh.v.Author,
-		authorID:    sh.v.AuthorID,
+		title:       "@" + by.Author,
+		authorID:    by.AuthorID,
 		worksFeed:   f,
 		worksDetour: !f.located, // 正在播放 pressed, the works play on with the panel closed (#567)
 		idx:         target,
@@ -5563,10 +5651,10 @@ func (a *app) stepLocatedWorks(p *page, d int, now time.Time) bool {
 	}
 	for _, v := range vs {
 		if v.AuthorID == "" {
-			v.AuthorID = sh.v.AuthorID
+			v.AuthorID = by.AuthorID
 		}
 		if v.Author == "" {
-			v.Author = sh.v.Author
+			v.Author = by.Author
 		}
 		wp.list = append(wp.list, &slot{v: v})
 	}

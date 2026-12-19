@@ -340,9 +340,7 @@ internal fun TouchPlayerHeader(
             // A floating window cannot turn: 全屏 fills it with the picture instead (#969).
             onFullScreen?.let { HeaderChip("全屏", it) }
         } else if (activity != null) {
-            HeaderChip(if (landscape) "竖屏" else "横屏") {
-                pb.manualLandscape = !landscape
-            }
+            HeaderChip(if (landscape) "竖屏" else "横屏") { pb.turnLandscape(!landscape) }
         }
     }
 }
@@ -584,22 +582,31 @@ internal fun swipeStep(dragPx: Float, thresholdPx: Float): Int? = when {
 internal const val SHORT_SLIDE_MS = 280
 
 /**
- * The vertical feed's slide between cards (#792). One player surface stays bound, so the stage itself moves: it
- * follows the finger with the neighbor card's cover in the gap, and after any one-card step (swipe, key, autoplay)
+ * Where the vertical stage is: page [index] of a list whose page at any index is [keyAt], with [key] the one on
+ * screen. A feed's pages are its queue's cards; a drama played on its own pages through its episodes (#1069).
+ */
+internal class SlidePage(val index: Int, val key: Any?, val keyAt: (Int) -> Any?)
+
+/** The queue's cards as pages. */
+internal fun PlaybackQueue.slidePage(): SlidePage = SlidePage(index, current) { cards.getOrNull(it) }
+
+/**
+ * The vertical feed's slide between pages (#792). One player surface stays bound, so the stage itself moves: it
+ * follows the finger with the neighbor page in the gap, and after any one-page step (swipe, key, autoplay)
  * the new stage slides in from the side it came from. The step is never held back for the animation, so the next
  * video starts loading the moment the finger lifts.
  */
 @Stable
 internal class ShortSlide(
     private val scope: CoroutineScope,
-    private val queue: () -> PlaybackQueue?,
-    /** Whether a step that way lands on another card of the queue, not on an episode or past the end. */
+    private val page: () -> SlidePage?,
+    /** Whether a step that way lands on another page, not past the end. */
     private val slidesTo: (Int) -> Boolean,
 ) {
     private val settled = Animatable(0f)
     private var drag by mutableFloatStateOf(0f)
     private var shownIndex = -1
-    private var shownCard: Any? = null
+    private var shownKey: Any? = null
 
     /** The stage's height in px, the distance of one card. */
     var height = 0f
@@ -622,16 +629,16 @@ internal class ShortSlide(
         }
     }
 
-    /** Slides the new card in after a one-card step; another change of card (a new list) lands at once. */
+    /** Slides the new page in after a one-page step; another change of page (a new list) lands at once. */
     suspend fun follow(): Boolean {
-        val q = queue()
-        val index = q?.index ?: -1
-        val card = q?.current
-        if (index == shownIndex && card === shownCard) return false
-        val wasShown = shownCard != null
-        val d = if (q != null && q.cards.getOrNull(shownIndex) === shownCard) index - shownIndex else 0
+        val p = page()
+        val index = p?.index ?: -1
+        val key = p?.key
+        if (index == shownIndex && key == shownKey) return false
+        val wasShown = shownKey != null
+        val d = if (p != null && shownKey != null && p.keyAt(shownIndex) == shownKey) index - shownIndex else 0
         shownIndex = index
-        shownCard = card
+        shownKey = key
         if (!wasShown) return false
         if (abs(d) != 1) {
             settled.snapTo(0f)

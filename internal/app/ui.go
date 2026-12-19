@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
@@ -610,6 +611,8 @@ func (a *app) view(c *ui.Context) {
 		refresh = a.refreshKey
 	case modeYouTube:
 		refresh = a.ytRefreshKey
+	default:
+		refresh = a.pluginReadingRefreshKey()
 	}
 	if refresh != nil && !modalOpen && !textFocused {
 		key := func() {
@@ -915,6 +918,10 @@ func (a *app) view(c *ui.Context) {
 		a.ytVerifyDialog(c)
 		a.ytDownloadDialogs(c)
 	}
+	if a.mode == modeLive {
+		a.ytLoginDialog(c)
+		a.ytAccountDialog(c)
+	}
 	if a.mode == modeRenren {
 		a.rrLoginDialog(c)
 		a.rrAccountDialog(c)
@@ -970,10 +977,7 @@ func (a *app) pageBody(c *ui.Context, p *page, beside bool) {
 		}
 		switch {
 		case p == a.picks:
-			ui.Row(c).AlignItems(ui.Start).Children(func() {
-				a.tabsRow(c)
-				a.pickLayoutSelect(c)
-			})
+			a.tabsRow(c)
 		case p == a.live:
 			a.liveCategoriesRow(c)
 		case p == a.lv.page:
@@ -1241,10 +1245,14 @@ func (a *app) usersRow(c *ui.Context, us []dy.User, rooms []dy.Video) {
 			live[v.AuthorID] = true
 			a.followLiveAvatar(c.Key(v.Live.WebRID), v)
 		}
+		seen := make(map[string]bool, len(us))
 		for _, u := range us {
-			if u.ID != "" && live[u.ID] {
+			// An account Douyin lists twice (its follows paged as they
+			// changed) shows once: two would share the key "u:"+ID.
+			if u.ID != "" && (live[u.ID] || seen[u.ID]) {
 				continue
 			}
+			seen[u.ID] = true
 			b := ui.ButtonBase(c.Key("u:"+u.ID)).Column().Width(68).Padding(6, 2).Gap(6).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(tl(u.Name))
 			if b.Hovered() {
 				b.Background(pal.hover)
@@ -1567,7 +1575,7 @@ func (a *app) topBar(c *ui.Context, p *page) {
 // tabsRow is 精选's categories, the one shown marked, scrolling sideways
 // where the window is too narrow for them.
 func (a *app) tabsRow(c *ui.Context) {
-	ui.ScrollHorizontal(c.Key("tabs")).Grow(1).MinWidth(0).Height(40+barGutter).Padding(0, 24, barGutter, 24).Gap(22).AlignItems(ui.Center).Children(func() {
+	ui.ScrollHorizontal(c.Key("tabs")).MinWidth(0).Height(40+barGutter).Padding(0, 24, barGutter, 24).Gap(22).AlignItems(ui.Center).Children(func() {
 		for _, t := range dy.VisibleTabs(a.hiddenPickTabs) {
 			b := ui.ButtonBase(c.Key(t.Name)).Column().Gap(5).AlignItems(ui.Center).FocusRing(false).Label(tl(t.Name))
 			on := t.ID == a.tab
@@ -1645,7 +1653,7 @@ func (a *app) grid(c *ui.Context, p *page) {
 	// 精选's first video spans span columns and two rows; the next ones take
 	// the rest of those two rows, side to a row.
 	span, side, bigH := 0, 0, float32(0)
-	if p == a.picks && a.pickHero(cols) && len(p.list) > 0 {
+	if a.picksLayout(p) && a.pickHero(cols) && len(p.list) > 0 {
 		bigH = 2*(colW/p.covers.ratio()+63) + 26
 		span = bigSpan(cols, colW, bigH)
 		side = cols - span
@@ -1805,6 +1813,7 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 			if previewing {
 				a.mainVideo.video(c, s.vp, true, viewport, 10).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
 				previewControls(c, &a.pickPrev.paused, &a.pickPrev.sound, a.sync)
+				a.dislikeButton(c, p, i, b.Hovered())
 				return
 			}
 			if b.Hovered() {
@@ -1849,13 +1858,13 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 	return b
 }
 
-// bigCard is 精选's first video, width by height, playing silent once
-// loaded, its cover until then, with its author and text over it. A card
-// wider than 4:3 takes the 16:9 cover 精选 has for most videos: its 4:3
-// one would be stretched across it more than twice.
+// bigCard is 精选's first video, and 推荐's 与精选一致, width by height,
+// 精选's playing silent once loaded, its cover until then, with its author
+// and text over it. A card wider than 4:3 takes the 16:9 cover 精选 has for
+// most videos: its 4:3 one would be stretched across it more than twice.
 func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, viewport ui.Element) {
 	v := s.v
-	cover := v.Cover
+	cover := a.cardCover(p, v)
 	if v.WideCover != "" && width/height > 4.0/3 {
 		cover = v.WideCover
 	}
@@ -1885,6 +1894,7 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 		if previewing {
 			previewControls(c, &a.pickPrev.paused, &a.pickPrev.sound, a.sync)
 		}
+		a.dislikeButton(c, p, 0, b.Hovered())
 	})
 	if b.Hovered() {
 		a.hoverPick(c, p, 0)
@@ -2720,7 +2730,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 	hovered := false
 	col.Children(func() {
 		if s.coCreatorsOpen && len(s.v.CoCreators) > 0 {
-			hovered = a.coCreatorList(c, p, s.v.CoCreators) || hovered
+			hovered = a.coCreatorList(c, p, s.v) || hovered
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			name := "@" + s.v.Author
@@ -2738,11 +2748,12 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				a.openAuthorHandle(p, s.v.Author, s.v.AuthorID, s.v.AuthorHandle)
 			}
 			if n := len(s.v.CoCreators); n > 0 {
-				cb := ui.ButtonBase(c.Key("co-creators")).Height(22).PaddingX(8).Radius(11).Center().FocusRing(false).Shrink(0).
-					Label(tl(onOff(s.coCreatorsOpen, "收起共创作者", "查看共创作者")))
+				cb := ui.ButtonBase(c.Key("co-creators")).Row().Gap(4).AlignItems(ui.Center).Height(22).PaddingX(8).Radius(11).FocusRing(false).Shrink(0).
+					Cursor(ui.CursorPointer).Label(tl(onOff(s.coCreatorsOpen, "收起共创作者", "查看共创作者")))
 				cb.Background(ui.RGBA(255, 255, 255, onOff[float32](cb.Hovered() || s.coCreatorsOpen, 0.28, 0.16)))
 				cb.Children(func() {
-					ui.Text(c, tl(fmt.Sprintf("共创 %d", n))).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+					ui.Icon(c, iconFriends).Size(13, 13).TextColor(white)
+					ui.Text(c, tl(fmt.Sprintf("共创 · %d人", n+1))).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
 				})
 				hovered = hovered || cb.Hovered()
 				if cb.Clicked() {
@@ -5282,7 +5293,7 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet, panelW float32) (resizing b
 	}
 	panel := a.panelWidth(ui.Column(c.Key("comments")).Radius(12).Clip().Background(pal.raised), panelW)
 	panel.Children(func() {
-		a.sheetTabsRow(c, sh)
+		a.sheetTabsRow(c, sh, panelW)
 		dissolve := ui.Animation{Duration: 150 * time.Millisecond, Ease: smoothstep, NonMotion: true}
 		body := ui.Column(c.Key("sheet-body")).Grow(1).MinHeight(0)
 		vis := body.AnimateTo("vis", onOff[float32](sh.fading, 0, 1), dissolve)
@@ -5324,53 +5335,110 @@ func (a *app) commentPanel(c *ui.Context, sh *sheet, panelW float32) (resizing b
 // smoothstep eases a motion in and out.
 func smoothstep(x float32) float32 { return x * x * (3 - 2*x) }
 
-// sheetTabsRow is the panel's tabs and its close button. The tab asked for
-// is marked at once, under a bar that slides to it from the one before.
-func (a *app) sheetTabsRow(c *ui.Context, sh *sheet) {
-	const padB, barW = 6, 14
+// sheetTabGap is how far apart the panel's tabs are, sheetTabMinGap the
+// least they close to in a narrow panel, and sheetTabLeast the least of 评论
+// left before the other labels end in … too (#1033).
+const sheetTabGap, sheetTabMinGap, sheetTabLeast = 24, 8, 40
+
+// sheetTabsShown are the tabs atop sh in the order they show: those its
+// video has, less the left column's in three columns (#982).
+func (a *app) sheetTabsShown(sh *sheet) []sheetTab {
+	var tabs []sheetTab
+	for _, t := range sheetTabOrder {
+		if a.tabShows(t, sh.v) && !(a.threeColOn && (t == sheetTabMix || t == sheetTabRelated)) {
+			tabs = append(tabs, t)
+		}
+	}
+	return tabs
+}
+
+// sheetTabsRow is the tabs atop a panel panelW wide and its close button.
+// The tab asked for is marked at once, under a bar that slides to it from
+// the one before. Short of room, the gaps between the tabs close up, then
+// 评论 drops its count and then ends in …, and only then do the other labels;
+// the buttons at the right keep their size (#1033).
+func (a *app) sheetTabsRow(c *ui.Context, sh *sheet, panelW float32) {
+	const padL, padR, padB, barW, fontSize = 14, 8, 6, 14, 13.5
 	showFind := a.mode == modeDouyin && sh.tab == sheetTabComments
-	row := ui.Row(c.Key("sheet-tabs")).Padding(10, 8, padB, 14).Gap(onOff[float32](showFind, 6, 12)).AlignItems(ui.Center)
+	showClose := !a.threeColOn // three columns keep the comments: F or the avatar again goes back to them
+	tabs := a.sheetTabsShown(sh)
+	panelTabKeys(a, c, tabs, sh.tab, func(t sheetTab) { a.pickSheetTab(sh, t) })
+	counted := sh.total > 0
+	label := func(t sheetTab) string {
+		if t == sheetTabComments && counted {
+			return sheetTabs[t].label + " " + count(sh.total)
+		}
+		return sheetTabs[t].label
+	}
+	measure := func(t sheetTab) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: tl(label(t)), Size: fontSize, Weight: onOff(sh.tab == t, 700, 500)})
+		return w
+	}
+	labelsW := func() (w float32) {
+		for _, t := range tabs {
+			w += measure(t)
+		}
+		return w
+	}
+	// The tabs' room: the row less its padding and the buttons at the right,
+	// each iconButton's icon and 16 around it, 6 before it.
+	room := panelW - padL - padR - onOff[float32](showFind, 6+15+16, 0) - onOff[float32](showClose, 6+16+16, 0)
+	gaps, labels := float32(max(len(tabs)-1, 1)), labelsW()
+	if counted && labels+gaps*sheetTabMinGap > room {
+		counted = false
+		labels = labelsW()
+	}
+	gap := min(sheetTabGap, max(sheetTabMinGap, (room-labels-1)/gaps)) // 1 for the measures' rounding
+	over := labels + gaps*gap - room
+	commentsGive := over > 0 && measure(sheetTabComments)-over >= sheetTabLeast
+
+	row := ui.Row(c.Key("sheet-tabs")).Padding(10, padR, padB, padL).Gap(6).AlignItems(ui.Center)
 	row.Children(func() {
 		barX := float32(-1)
-		for _, t := range sheetTabOrder {
-			if !a.tabShows(t, sh.v) || a.threeColOn && (t == sheetTabMix || t == sheetTabRelated) { // the left column's (#982)
-				continue
-			}
-			label := sheetTabs[t].label
-			if t == sheetTabComments && sh.total > 0 {
-				label += " " + count(sh.total)
-			}
-			on := sh.tab == t
-			b := ui.ButtonBase(c.Key(t)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tl(label)).Cursor(ui.CursorPointer)
-			b.Children(func() {
-				color := pal.muted
-				switch {
-				case on:
-					color = pal.strong
-				case b.Hovered():
-					color = pal.text
-				}
-				ui.Text(c, tl(label)).FontSize(13.5).FontWeight(onOff(on, 700, 500)).TextColor(color).SingleLine()
-				ui.Box(c).Width(barW).Height(2) // where the bar runs under it
-			})
-			if on {
-				if bb, rb := b.Bounds(), row.Bounds(); bb.W > 0 && rb.W > 0 {
-					barX = bb.X - rb.X + (bb.W-barW)/2
+		ui.Row(c.Key("sheet-tab-list")).Grow(1).MinWidth(0).Clip().Gap(gap).AlignItems(ui.Center).Children(func() {
+			for _, t := range tabs {
+				text := label(t)
+				on := sh.tab == t
+				b := ui.ButtonBase(c.Key(t)).Column().Gap(4).AlignItems(ui.Stretch).FocusRing(false).Label(tl(text)).Cursor(ui.CursorPointer)
+				if over > 0 && (t == sheetTabComments || !commentsGive) {
+					b.Shrink(1).MinWidth(0) // its text ends in …
 				} else {
-					c.AnimationFrame() // laid out this frame: the bar shows in the next
+					b.Shrink(0)
+				}
+				b.Children(func() {
+					color := pal.muted
+					switch {
+					case on:
+						color = pal.strong
+					case b.Hovered():
+						color = pal.text
+					}
+					ui.Text(c, tl(text)).FontSize(fontSize).FontWeight(onOff(on, 700, 500)).TextColor(color).SingleLine().Ellipsis("…").MinWidth(0)
+					ui.Box(c).Width(barW).Height(2) // where the bar runs under it
+				})
+				if on {
+					if bb, rb := b.Bounds(), row.Bounds(); bb.W > 0 && rb.W > 0 {
+						barX = bb.X - rb.X + (bb.W-barW)/2
+					} else {
+						c.AnimationFrame() // laid out this frame: the bar shows in the next
+					}
+				}
+				if b.Clicked() && !on {
+					a.pickSheetTab(sh, t)
 				}
 			}
-			if b.Clicked() && !on {
-				a.pickSheetTab(sh, t)
+		})
+		if showFind {
+			find := iconButton(c.Key("find"), iconSearch, 15, pal.muted, "评论区查找")
+			if find.Shrink(0); find.Clicked() {
+				sh.openCommentFind(c)
 			}
 		}
-		ui.Box(c).Grow(1)
-		if showFind && iconButton(c.Key("find"), iconSearch, 15, pal.muted, "评论区查找").Clicked() {
-			sh.openCommentFind(c)
-		}
-		// Three columns keep the comments: F or the avatar again goes back to them.
-		if !a.threeColOn && iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭评论").Clicked() {
-			a.sheet = nil
+		if showClose {
+			x := iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭评论")
+			if x.Shrink(0); x.Clicked() {
+				a.sheet = nil
+			}
 		}
 		if barX < 0 {
 			return
@@ -5444,6 +5512,7 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 	}
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		listFoot(c)
+		a.scrollables.addList(&sh.list)
 		ui.List(c.Key("comment-list"), &sh.list, len(sh.rows), func(i int) {
 			r := sh.rows[i]
 			switch r.kind {
@@ -5538,14 +5607,22 @@ func (a *app) commentAvatar(c *ui.Context, cm dy.Comment, size float32) {
 // and when and where from, in its text size, beside its reply and like buttons.
 func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32, reply bool, rootID string) {
 	nameSize := size - 2
-	nameBtn := func(key, name, id, handle string) {
+	authorMarks := sh.findMarks(cm.ID, findAuthor, cm.Author)
+	// name is the author's, or starts with it, where the find marks it.
+	nameText := func(name string, marks []findMark, ink ui.Color) ui.Element {
+		if len(marks) == 0 {
+			return ui.Text(c, tl(name)).FontSize(nameSize).TextColor(ink).SingleLine()
+		}
+		return ui.RichText(c, markSpans(name, 0, marks, plainSpans)...).FontSize(nameSize).TextColor(ink).Label(tl(name)).SingleLine()
+	}
+	nameBtn := func(key, name, id, handle string, marks []findMark) {
 		if id == "" {
-			ui.Text(c, tl(name)).FontSize(nameSize).TextColor(pal.muted).SingleLine().Shrink(1).MinWidth(0)
+			nameText(name, marks, pal.muted).Shrink(1).MinWidth(0)
 			return
 		}
 		b := ui.ButtonBase(c.Key(key)).Radius(4).FocusRing(false).Cursor(ui.CursorPointer).Shrink(1).MinWidth(0).Label(tl(name))
 		b.Children(func() {
-			ui.Text(c, tl(name)).FontSize(nameSize).TextColor(onOff(b.Hovered(), pal.strong, pal.muted)).SingleLine()
+			nameText(name, marks, onOff(b.Hovered(), pal.strong, pal.muted))
 		})
 		if b.Clicked() {
 			a.openAuthorHandle(a.cur(), name, id, handle)
@@ -5561,16 +5638,16 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 		if cm.ReplyTo != "" {
 			who += " ▸ " + cm.ReplyTo
 		}
-		ui.Text(c, tl(who)).FontSize(nameSize).TextColor(pal.muted).SingleLine()
+		nameText(who, authorMarks, pal.muted)
 	} else {
 		ui.Row(c.Key("who")).Gap(4).AlignItems(ui.Center).Children(func() {
-			nameBtn("author:"+cm.ID, cm.Author, cm.AuthorID, cm.AuthorHandle)
+			nameBtn("author:"+cm.ID, cm.Author, cm.AuthorID, cm.AuthorHandle, authorMarks)
 			if byAuthor(cm.AuthorID, cm.AuthorHandle) {
 				biliTag(c, "作者", white, pal.accent)
 			}
 			if cm.ReplyTo != "" {
 				ui.Text(c, "▸").FontSize(nameSize).TextColor(pal.faint)
-				nameBtn("replyto:"+cm.ID, cm.ReplyTo, cm.ReplyToID, "")
+				nameBtn("replyto:"+cm.ID, cm.ReplyTo, cm.ReplyToID, "", nil)
 				if byAuthor(cm.ReplyToID, "") {
 					biliTag(c, "作者", white, pal.accent)
 				}
@@ -5714,12 +5791,35 @@ func (a *app) emojiSpans(text string, size float32, weight int) ([]ui.Span, emoj
 	return entry.spans, pics
 }
 
+// emojiRuns makes the spans of a text a piece at a time, as emojiSpans
+// does, offset counting the runes of the pieces so far: it keeps each
+// piece's emoji pictures in pics at their rune in the whole.
+func (a *app) emojiRuns(size float32, pics emojiPics, offset *int) func(string) []ui.Span {
+	return func(text string) []ui.Span {
+		spans, images := a.emojiSpans(text, size, 0)
+		for pos, bmp := range images {
+			pics[*offset+pos] = bmp
+		}
+		for _, span := range spans {
+			*offset += utf8.RuneCountInString(span.Text)
+		}
+		return spans
+	}
+}
+
 // commentBody is a comment's text, with the emoji it names drawn in it, as
-// Douyin's, then its pictures.
+// Douyin's, and the find's occurrences marked, then its pictures.
 func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32) {
-	if len(cm.Links) != 0 {
+	marks := sh.findMarks(cm.ID, findText, cm.Text)
+	switch {
+	case len(cm.Links) != 0:
 		a.commentRichText(c, sh, cm, size)
-	} else if cm.Text != "" {
+	case cm.Text == "":
+	case len(marks) != 0:
+		pics, offset := emojiPics{}, 0
+		spans := markSpans(cm.Text, 0, marks, a.emojiRuns(size, pics, &offset))
+		ui.RichText(c, spans...).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).Label(tl(cm.Text)).DrawObjects(pics.draw).Selectable()
+	default:
 		spans, pics := a.emojiSpans(cm.Text, size, 0)
 		if len(pics) == 0 {
 			ui.Text(c, tl(cm.Text)).FontSize(size).LineHeight(cmLineHeight).TextColor(pal.text).Selectable()
@@ -5855,10 +5955,18 @@ func (a *app) mixHead(c *ui.Context, sh *sheet) {
 
 // sheetVideoList is 合集 or 相关推荐 beside the comments, in rows as B 站's
 // (sideRow) in a panel panelW wide, the one playing tinted; a row pressed
-// plays it.
+// plays it. 相关推荐 shows what its filter keeps (#1041), and stops loading
+// on its own once 连续过滤暂停上限 videos in a row at its end are left out.
 func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float32) {
 	f := sh.feed(t)
 	vs, busy, done, msg := f.videos()
+	loaded := len(vs)
+	if t == sheetTabRelated {
+		var run int
+		if vs, run = a.relatedShown(sh, vs); run >= a.dyf.rules.skipCap() && !done && msg == "" {
+			msg = relatedPaused
+		}
+	}
 	// Ask for the next page as scrolling nears the end, as TA的作品 does: a
 	// page only appends rows, so they keep their keys and the list its place.
 	f.list.KeepOffset = true
@@ -5870,14 +5978,15 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 	}
 	f.list.NearEnd = 2
 	f.list.EndReached = func(last int) {
-		if !busy && !done && msg == "" && len(vs) > 0 {
+		if !busy && !done && msg == "" && loaded > 0 {
 			a.moreFeed(sh, t)
 		}
 	}
+	a.scrollables.addList(&f.list)
 	ui.List(c.Key(t), &f.list, len(vs)+1, func(i int) {
 		if i == len(vs) {
 			ui.Column(c).Padding(0, 0, listFade, 0).Children(func() {
-				a.feedFoot(c, sh, t, len(vs), busy, done, msg)
+				a.feedFoot(c, sh, t, len(vs), loaded, busy, done, msg)
 			})
 			return
 		}
@@ -5901,15 +6010,17 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 // feedFoot ends a tab's videos: loading, why they failed, the press for
 // more, or what the tab says with none. Scrolling near the end loads the
 // next page, and so does the end staying in view, as under a first page
-// too short to scroll (autoPager); 更多 is for when that stops.
-func (a *app) feedFoot(c *ui.Context, sh *sheet, t sheetTab, n int, busy, done bool, msg string) {
+// too short to scroll (autoPager); 更多 is for when that stops. n videos
+// show of the loaded ones, which a filter may leave fewer (#1041): a page
+// it empties still counts as one loaded, and 更多 stays.
+func (a *app) feedFoot(c *ui.Context, sh *sheet, t sheetTab, n, loaded int, busy, done bool, msg string) {
 	foot := ui.Row(c).Padding(12, 0).Justify(ui.Center).Children(func() {
 		switch {
 		case busy:
 			ui.Text(c, tl("载入中…")).FontSize(12).TextColor(pal.faint)
 		case msg != "":
 			ui.Text(c, tl(msg)).FontSize(12).TextColor(pal.faint)
-		case !done && n > 0:
+		case !done && loaded > 0:
 			if ui.Button(c.Key("more"), tl("更多")).Clicked() {
 				a.moreFeed(sh, t)
 			}
@@ -5917,7 +6028,7 @@ func (a *app) feedFoot(c *ui.Context, sh *sheet, t sheetTab, n int, busy, done b
 			ui.Text(c, tl(sheetTabs[t].empty)).FontSize(12).TextColor(pal.faint)
 		}
 	})
-	sh.feed(t).auto.load(c, foot, n, !busy && !done && msg == "", func() { a.moreFeed(sh, t) })
+	sh.feed(t).auto.load(c, foot, loaded, !busy && !done && msg == "", func() { a.moreFeed(sh, t) })
 }
 
 // subLine is a side row's second line: lead (who posted it, or the
@@ -5986,6 +6097,7 @@ func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 	}
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		listFoot(c)
+		a.scrollables.addList(&f.list)
 		ui.List(c.Key(sheetTabAuthor), &f.list, end+1, func(row int) {
 			switch row {
 			case 0:
@@ -6002,7 +6114,7 @@ func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 				})
 			case end:
 				ui.Column(c).Padding(0, 0, listFade, 0).Children(func() {
-					a.feedFoot(c, sh, sheetTabAuthor, len(vs), busy, done, msg)
+					a.feedFoot(c, sh, sheetTabAuthor, len(vs), len(vs), busy, done, msg)
 				})
 			default:
 				i := 3 * (row - 1)
@@ -6232,7 +6344,7 @@ func (a *app) locatePlaying(sh *sheet, f *sheetFeed, vs []dy.Video, busy, done b
 // away from their page, how many follow them and have liked their videos,
 // and the press that follows them, where that is someone else on Douyin.
 func (a *app) worksHead(c *ui.Context, sh *sheet, u *dy.User) {
-	v := sh.v
+	v := sh.worksOf()
 	ui.Row(c).Padding(10, 12, 12, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 		who := ui.ButtonBase(c.Key("works-who")).Row().Gap(10).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).
 			Justify(ui.Start).FocusRing(false).Cursor(ui.CursorPointer).Label(tl("查看 " + v.Author + " 的主页"))
@@ -6380,26 +6492,36 @@ func chip(c *ui.Context, label string, on bool) ui.Element {
 	return b.Children(func() { ui.Text(c, tl(label)).FontSize(12.5).FontWeight(600).TextColor(color) })
 }
 
-// coCreatorList shows a video's 共创 over its author's line, each with their
-// part in it, and opens one's works as the author's name does (#760). It
-// reports whether the pointer is over one, which keeps the caption up.
-func (a *app) coCreatorList(c *ui.Context, p *page, cs []dy.CoCreator) (hovered bool) {
-	ui.Row(c.Key("co-creator-list")).Wrap().Gap(6).Children(func() {
-		for _, cc := range cs {
-			b := ui.ButtonBase(c.Key("co:"+cc.ID)).Row().Gap(6).AlignItems(ui.Center).Height(28).Padding(0, 10, 0, 4).Radius(14).
-				FocusRing(false).Cursor(ui.CursorPointer).Label(tl("@" + cc.Name))
-			b.Background(ui.RGBA(0, 0, 0, onOff[float32](b.Hovered(), 0.55, 0.38)))
-			b.Children(func() {
-				a.avatar(c, vid, cc.Avatar, cc.Name, 20)
-				ui.Text(c, tl(cc.Name)).FontSize(12.5).FontWeight(600).TextColor(white).SingleLine()
-				if cc.Role != "" {
-					ui.Text(c, tl(cc.Role)).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.6)).SingleLine()
-				}
-			})
-			hovered = hovered || b.Hovered()
-			if b.Clicked() {
-				a.openAuthorHandle(p, cc.Name, cc.ID, "")
+// coCreatorList shows everyone who made v, a 共创, over its author's line:
+// its author first, marked 主作者, then each 共创 with their part in it.
+// A press opens that one's works as the author's name does (#760, #1055).
+// It reports whether the pointer is over one, which keeps the caption up.
+func (a *app) coCreatorList(c *ui.Context, p *page, v dy.Video) (hovered bool) {
+	maker := func(key, id, handle, name, avatar, mark, role string) {
+		b := ui.ButtonBase(c.Key(key)).Row().Gap(6).AlignItems(ui.Center).Height(28).Padding(0, 10, 0, 4).Radius(14).
+			FocusRing(false).Cursor(ui.CursorPointer).Label(tl("@" + name))
+		b.Background(ui.RGBA(0, 0, 0, onOff[float32](b.Hovered(), 0.55, 0.38)))
+		b.Children(func() {
+			a.avatar(c, vid, avatar, name, 20)
+			ui.Text(c, tl(name)).FontSize(12.5).FontWeight(600).TextColor(white).SingleLine()
+			if mark != "" {
+				ui.Box(c).Height(16).PaddingX(5).Radius(4).Center().Background(vid.accent).Children(func() {
+					ui.Text(c, tl(mark)).FontSize(10.5).FontWeight(700).TextColor(white).SingleLine()
+				})
 			}
+			if role != "" {
+				ui.Text(c, tl(role)).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.6)).SingleLine()
+			}
+		})
+		hovered = hovered || b.Hovered()
+		if b.Clicked() {
+			a.openAuthorHandle(p, name, id, handle)
+		}
+	}
+	ui.Row(c.Key("co-creator-list")).Wrap().Gap(6).Children(func() {
+		maker("co-author", v.AuthorID, v.AuthorHandle, v.Author, v.Avatar, "主作者", v.AuthorRole)
+		for _, cc := range v.CoCreators {
+			maker("co:"+cc.ID, cc.ID, "", cc.Name, cc.Avatar, "", cmp.Or(cc.Role, "共创"))
 		}
 	})
 	return hovered

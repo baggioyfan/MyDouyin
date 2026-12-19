@@ -285,11 +285,13 @@ type ytPlayer struct {
 	session *yt.WatchSession
 	detail  yt.VideoDetail
 
-	wantHeight int // 0 = auto
-	streamItag int // eligible for an SDR retry if nonzero
+	wantHeight int  // 0 = auto
+	streamItag int  // eligible for an SDR retry if nonzero
+	streamAV1  bool // what plays is AV1, played again in H.264 should it fail before a picture
 	curHeight  int
 	curFPS     int
 	heights    []int
+	av1Heights []int // the heights the video has that need AV1, which this system does not decode
 
 	pl       players
 	stream   extStream // what pl plays, as 外部播放 hands it over
@@ -358,6 +360,8 @@ type ytPlayer struct {
 
 	// Local hub timeline reporting (throttled on per-frame ticks)
 	lastHubWall time.Time
+
+	sponsor biliSponsor // YouTube's 空降助手, by video ID (yt_sponsor.go)
 }
 
 func (yp *ytPlayer) isLive() bool {
@@ -454,6 +458,7 @@ func (yp *ytPlayer) releasePlayer() {
 	yp.pl.close()
 	yp.pl = players{}
 	yp.streamItag = 0
+	yp.streamAV1 = false
 	yp.loading = false
 	yp.seeking = false
 }
@@ -508,6 +513,7 @@ func (yp *ytPlayer) pauseMedia() {
 
 // jump is a seek the user asked for: the stage shows when it waits for data.
 func (yp *ytPlayer) jump(t time.Duration) {
+	yp.sponsor.seekedTo(t)
 	yp.seekMedia(t)
 	yp.seekWait.start()
 }
@@ -684,6 +690,9 @@ func (a *app) ytUpdatePlayback(yp *ytPlayer, at, dur time.Duration) {
 	}
 	yp.lastAt = at
 	yp.resume = at
+	if a.ytSponsorTick(yp, at) {
+		return
+	}
 	if yp.ended(at, dur) {
 		yp.finished = true
 		yp.paused = true
@@ -805,6 +814,21 @@ func (a *app) ytRetrySDR(yp *ytPlayer, rejectedItag int, resume time.Duration, e
 	return true
 }
 
+// ytRetryWithoutAV1 plays yp again in H.264 when its AV1 stream failed
+// before a picture: the system said it decodes AV1 and did not, and 1080p
+// beats a black screen (#1072). AV1 stays off until the next launch.
+func (a *app) ytRetryWithoutAV1(yp *ytPlayer, failed bool, resume time.Duration) bool {
+	y := a.yt
+	if !failed || y == nil || !y.cfg.AllowAV1 {
+		return false
+	}
+	log.Printf("youtube: AV1 failed before its first picture, H.264 from now on")
+	y.cfg.AllowAV1 = false
+	a.ytLoadPlayback(yp, resume, 0)
+	yp.status = "AV1 解码失败，正在改用 H.264…"
+	return true
+}
+
 func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag int) {
 	y := a.yt
 	if y == nil || y.svc == nil || yp == nil || yp.video.ID == "" {
@@ -846,7 +870,6 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 	}
 	prepFn := a.prepareYTSABR
 	if prepFn == nil {
-		a.ytWeb.a = a
 		a.ytWeb.open() // robots.txt loads while the watch page downloads
 		prepFn = func(c context.Context, s yt.Service, ws *yt.WatchSession) (string, []byte, error) {
 			return a.ytWeb.PrepareSABR(c, s, ws)
@@ -902,6 +925,10 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 				yp.video.DurationText = ws.Detail.DurationText
 			}
 			yp.heights = yt.AvailableHeights(ws.Formats, allowAV1)
+			yp.av1Heights = nil
+			if !allowAV1 {
+				yp.av1Heights = yt.AV1OnlyHeights(ws.Formats)
+			}
 			yp.audioTracks = yt.AvailableAudioTracks(ws.Formats)
 			yp.subtitles = ws.Subtitles
 			yp.status = "正在准备原生播放流…"
@@ -974,9 +1001,11 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 			selH       int
 			selFPS     int
 			selItag    int
+			selAV1     bool
+			av1Failed  bool
 			selAudioID string
 		)
-		if ws.IsLive && ws.HLSManifestURL != "" {
+		if ws.PlaysHLS() {
 			opts := media.StreamOptions{
 				Headers:  svc.MediaHeaders(),
 				Client:   svc.MediaClient(),
@@ -994,7 +1023,9 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 						return f.IsVideo && (f.IsHDR || f.Itag == rejectedItag)
 					})
 				}
-				vFmt, aFmt := yt.PickFormatsWithAudio(formats, wantH, wantAudio, preferH264, ytPickAV1(allowAV1, wantH))
+				// Windows carries AV1 in one muxed fMP4 stream, which a broadcast cannot have.
+				av1 := ytPickAV1(allowAV1, wantH) && !(ws.IsLive && runtime.GOOS == "windows")
+				vFmt, aFmt := yt.PickFormatsWithAudio(formats, wantH, wantAudio, preferH264, av1)
 				if vFmt == nil {
 					if rejectedItag != 0 {
 						err = errors.New("当前显示输出没有兼容的 SDR 视频轨")
@@ -1003,6 +1034,7 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 					}
 				} else {
 					selH, selFPS = vFmt.Res(), vFmt.FPS
+					selAV1 = strings.HasPrefix(strings.ToLower(vFmt.Codecs), "av01")
 					if rejectedItag == 0 {
 						selItag = vFmt.Itag
 					}
@@ -1033,6 +1065,7 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 						}
 						stream = extStream{opts: opts, live: ws.IsLive}
 						pl, err = openFn(ctx, "", opts, native)
+						av1Failed = err != nil && selAV1
 						if errors.Is(err, media.ErrSABRLiveUnsupported) {
 							err = errors.New("Windows 版暂不支持播放 YouTube 直播，可点击「浏览器打开」观看")
 						}
@@ -1057,13 +1090,14 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 				yp.cancel = nil
 				cancel()
 				pl.close()
-				if !a.ytRetrySDR(yp, selItag, resume, err) {
+				if !a.ytRetrySDR(yp, selItag, resume, err) && !a.ytRetryWithoutAV1(yp, av1Failed, resume) {
 					yp.errMsg = err.Error()
 				}
 				return
 			}
 			yp.pl, yp.stream = pl, stream
 			yp.streamItag = selItag
+			yp.streamAV1 = selAV1
 			yp.curHeight = selH
 			yp.curFPS = selFPS
 			yp.curAudioTrackID = selAudioID
@@ -1108,7 +1142,6 @@ func (a *app) ytSABRSource(svc yt.Service, ws *yt.WatchSession, vFmt, aFmt *yt.F
 		Duration:        time.Duration(ws.Detail.DurationSec) * time.Second,
 		Live:            ws.IsLive,
 		OnMintPo: func(mctx context.Context) ([]byte, error) {
-			a.ytWeb.a = a
 			return a.ytWeb.MintPoToken(mctx, svc, ws.VideoID)
 		},
 		OnBackoff: onBackoff,
@@ -1119,7 +1152,6 @@ func (a *app) ytSABRSource(svc yt.Service, ws *yt.WatchSession, vFmt, aFmt *yt.F
 			if jsURL == "" {
 				return origN, nil
 			}
-			a.ytWeb.a = a
 			return a.ytWeb.SolveN(sctx, svc, jsURL, origN)
 		},
 		OnReload: func(rctx context.Context, _ string) (media.SABRReloadResult, error) {
@@ -1672,7 +1704,8 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		dur := yp.duration()
 		if yp.pl.vp != nil && yp.errMsg == "" {
 			if err := yp.pl.vp.Err(); err != nil && !errors.Is(err, io.EOF) {
-				if !a.ytRetrySDR(yp, yp.streamItag, at, err) {
+				if !a.ytRetrySDR(yp, yp.streamItag, at, err) &&
+					!a.ytRetryWithoutAV1(yp, yp.streamAV1 && !videoPictureReady(yp.pl.vp), at) {
 					yp.errMsg = err.Error()
 					yp.releasePlayer()
 				}
@@ -1785,6 +1818,9 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 			a.miniProgress(c, "yt-mini-progress", yp.at, dur, !yp.paused, alpha, pal.accent)
 		}
 		yp.hud.overlayHovered = a.ytStagePopovers(c, yp)
+		if !a.clear {
+			a.ytSponsorOverlay(c, yp, at, alpha > 0.05)
+		}
 		a.boostBadge(c)
 		a.stageIndicator(c)
 	})
@@ -1831,9 +1867,11 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			}
 			return false
 		})
+		marks := a.ytSponsorMarks(yp, dur)
 		bar.Children(func() {
 			ui.Box(c).Absolute().Left(0).Right(0).Top(5).Height(4).Radius(2).Background(ui.RGBA(255, 255, 255, 0.25))
 			if w > 0 {
+				ytDrawSponsorMarks(c, marks, w, 5, 4)
 				fillW := w * frac
 				ui.Box(c).Absolute().Left(0).Top(5).Width(fillW).Height(4).Radius(2).Background(pal.accent)
 				// Chapter divider ticks.
@@ -1856,6 +1894,9 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				}
 				hoverAt := time.Duration(float64(dur) * float64(pointer))
 				text := formatClock(hoverAt)
+				if name := sponsorMarkAt(marks, pointer, w); name != "" {
+					text += " · " + tl(name)
+				}
 				if ch := ytCurrentChapter(yp.detail.Chapters, int(hoverAt.Seconds())); ch != "" {
 					text += " · " + ch
 				}
@@ -2007,12 +2048,33 @@ func (a *app) ytStagePopovers(c *ui.Context, yp *ytPlayer) bool {
 				}
 			}
 			if yp.wantHeight > 0 && yp.curHeight > 0 && !slices.Contains(yp.heights, yp.wantHeight) {
-				ui.Text(c, tl("本片没有 "+yt.QualityLabel(yp.wantHeight, 0)+"，已回退到 "+yt.QualityLabel(yp.curHeight, 0))).
-					FontSize(11).TextColor(ui.RGBA(255, 255, 255, 0.6)).Padding(4, 10, 4, 10)
+				note := "本片没有 " + yt.QualityLabel(yp.wantHeight, 0) + "，已回退到 " + yt.QualityLabel(yp.curHeight, 0)
+				if slices.Contains(yp.av1Heights, yp.wantHeight) {
+					note = "本机不能硬解 AV1，" + yt.QualityLabel(yp.wantHeight, 0) + " 已回退到 " + yt.QualityLabel(yp.curHeight, 0)
+				}
+				ui.Text(c, tl(note)).FontSize(11).TextColor(ui.RGBA(255, 255, 255, 0.6)).Padding(4, 10, 4, 10)
 			}
 			addOpt(0, "自动")
 			for _, h := range yp.heights {
 				addOpt(h, yt.QualityLabel(h, 0))
+			}
+			if len(yp.av1Heights) > 0 {
+				ui.Text(c, tl(yt.QualityLabel(yp.av1Heights[0], 0)+" 需要 AV1 硬解："+ytAV1Requirement())).
+					FontSize(11).TextColor(ui.RGBA(255, 255, 255, 0.6)).Padding(4, 10, 4, 10)
+				if runtime.GOOS == "windows" {
+					btn := ui.ButtonBase(c.Key("ytq:av1-store")).Height(28).PaddingX(10).Radius(6).
+						Justify(ui.Start).AlignItems(ui.Center).FocusRing(false).Label(tl("安装 AV1 扩展"))
+					if btn.Hovered() {
+						btn.Background(ui.RGBA(255, 255, 255, 0.10))
+					}
+					btn.Children(func() {
+						ui.Text(c, tl("安装 AV1 扩展")).FontSize(12.5).TextColor(pal.accent).SingleLine()
+					})
+					if btn.Clicked() {
+						yp.qualityOpen = false
+						_ = openExternalBrowser(av1StoreURL)
+					}
+				}
 			}
 		})
 	}
@@ -2349,13 +2411,21 @@ func (a *app) ytDrawer(c *ui.Context, y *ytApp, yp *ytPlayer, width float32) {
 		} else if yp.drawerTab == subPanelTab {
 			yp.drawerTab = ytDrawerTabComments
 		}
+		pick := func(idx int) {
+			yp.drawerTab = idx
+			if idx == ytDrawerTabComments && yp.comments != nil && !yp.comments.loaded && !yp.comments.loading && yp.comments.token != "" {
+				a.ytLoadComments(yp, true)
+			}
+		}
+		ids := make([]int, len(tabs))
+		for i, tb := range tabs {
+			ids[i] = tb.idx
+		}
+		panelTabKeys(a, c, ids, yp.drawerTab, pick)
 		ui.Row(c.Key("yt-drawer-tabs")).Height(42).PaddingX(14).Gap(onOff[float32](hasQueue || a.subPanel.sidebar, 10, 18)).AlignItems(ui.Center).Children(func() {
 			for _, tb := range tabs {
 				if a.biliUnderlineTab(c, "yt-dtab:"+tb.key, tb.label, yp.drawerTab == tb.idx) {
-					yp.drawerTab = tb.idx
-					if tb.idx == ytDrawerTabComments && yp.comments != nil && !yp.comments.loaded && !yp.comments.loading && yp.comments.token != "" {
-						a.ytLoadComments(yp, true)
-					}
+					pick(tb.idx)
 				}
 			}
 		})
@@ -2408,6 +2478,7 @@ func (a *app) ytDrawerVideos(c *ui.Context, y *ytApp, yp *ytPlayer, width float3
 		return
 	}
 	list.KeepOffset = true
+	a.scrollables.addList(list)
 	ui.List(c.Key(key), list, len(items), func(i int) {
 		v := items[i]
 		var cover *ui.Bitmap
@@ -2448,6 +2519,7 @@ func (a *app) ytDrawerChapters(c *ui.Context, yp *ytPlayer, width float32) {
 	chaps := yp.detail.Chapters
 	curSec := int(yp.at().Seconds())
 	yp.chapList.KeepOffset = true
+	a.scrollables.addList(&yp.chapList)
 	ui.List(c.Key("yt-chap-list"), &yp.chapList, len(chaps), func(i int) {
 		ch := chaps[i]
 		nextStart := math.MaxInt
@@ -2472,6 +2544,7 @@ func (a *app) ytDrawerComments(c *ui.Context, y *ytApp, yp *ytPlayer) {
 	}
 	n := len(cf.items)
 	cf.list.KeepOffset = true
+	a.scrollables.addList(&cf.list)
 	ui.List(c.Key("yt-cm-list"), &cf.list, n+1, func(i int) {
 		if i >= n-2 && cf.hasMore && !cf.loading && cf.err == "" && cf.cont != "" {
 			a.ytLoadComments(yp, false)
@@ -2613,6 +2686,21 @@ func formatClock(d time.Duration) string {
 // decodes AV1 in hardware: M3 and later Macs, and Windows with the AV1 Video
 // Extension and a GPU that decodes it, through the muxed fMP4 bridge.
 func ytSupportsAV1Hardware() bool { return media.SABRSupportsAV1() }
+
+// av1StoreURL opens Microsoft's free "AV1 Video Extension" in the Store.
+const av1StoreURL = "ms-windows-store://pdp/?ProductId=9MVZQVXJBQ9V&mode=mini"
+
+// ytAV1Requirement is what this system needs to decode AV1, and so to play
+// YouTube's 2K and 4K (#1072).
+func ytAV1Requirement() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "显卡需能解码 AV1，并装有 AV1 视频扩展"
+	case "darwin":
+		return "需要 M3 或更新芯片的 Mac"
+	}
+	return "需要显卡能解码 AV1"
+}
 
 // ytQualities are the heights 固定画质 offers, 自动 first, as the quality
 // menu names them.
