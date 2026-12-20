@@ -26,6 +26,7 @@ import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.LocalIsTv
+import dev.margbug.mydouyin.tv.ui.PREF_TV_SHORT_PROGRESS_HIDDEN
 import dev.margbug.mydouyin.tv.ui.SettingsPane
 import dev.margbug.mydouyin.tv.ui.TouchScreenOrientation
 import dev.margbug.mydouyin.tv.ui.TvPlayerClockMode
@@ -79,6 +80,14 @@ class PlayerClockAndOrientationTest {
             compose.onNodeWithText(mode.label).assertIsDisplayed()
             assertEquals(mode, loadTvPlayerClockMode(prefs))
         }
+        // #1157: the TV short feed's bottom progress line can stay hidden.
+        list.performScrollToNode(hasText("短视频底部进度条"))
+        compose.onNodeWithText("显示").assertIsDisplayed()
+        compose.onNodeWithText("短视频底部进度条").performClick()
+        compose.onNodeWithText("隐藏").assertIsDisplayed()
+        assertEquals(true, prefs.getBoolean(PREF_TV_SHORT_PROGRESS_HIDDEN, false))
+        compose.runMain { tv = false }
+        compose.onNodeWithText("短视频底部进度条").assertDoesNotExist()
     }
 
     private fun play(source: Mode, id: String) {

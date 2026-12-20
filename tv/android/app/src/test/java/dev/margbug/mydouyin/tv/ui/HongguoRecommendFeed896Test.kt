@@ -69,6 +69,7 @@ class HongguoRecommendFeed896Test {
                 }
                 path == "/api/v1/modes/hongguo/channels" ->
                     PhoneTestCore.json("""{"channels":[{"id":"recommend","title":"推荐","kind":"grid"}]}""")
+                path == "/api/v1/settings" && req.method == "PUT" -> PhoneTestCore.json(body)
                 path == "/api/v1/modes/hongguo/feed" -> PhoneTestCore.json(CoreJson.encodeToString(FeedPage(items = cards)))
                 path.endsWith(".mp4") -> PhoneTestCore.json("", code = 404)
                 else -> null
@@ -111,6 +112,35 @@ class HongguoRecommendFeed896Test {
 
     private fun episode(vm: AppViewModel) = vm.playback.session?.currentEpisodeIndex
 
+    private fun settingsSaves() = core.requests.count { it.first.method == "PUT" && it.first.requestUrl!!.encodedPath == "/api/v1/settings" }
+
+    private fun autoplay(vm: AppViewModel, on: Boolean) {
+        val saves = settingsSaves()
+        compose.runMain { vm.updateSettings { it.copy(autoplayNext = on) } }
+        core.await { settingsSaves() > saves }
+        compose.idleMain()
+        assertEquals(on, vm.settings.autoplayNext)
+    }
+
+    @Test fun withAutoplayOnTheFeedPlaysTheNextEpisodeThenTheNextDrama() {
+        val vm = recommendFeed()
+        assertTrue("自动连播 is on by default", vm.settings.autoplayNext)
+        core.await { vm.playback.player != null }
+
+        compose.runMain { vm.onPlaybackEnded() }
+        core.await { episode(vm) == 1 && vm.playback.player != null }
+        assertEquals("the same drama plays on (#1144)", "h0", vm.playback.session?.id)
+        assertEquals(0, vm.playbackQueue?.index)
+        assertEquals(Player.REPEAT_MODE_OFF, vm.playback.player?.repeatMode)
+
+        compose.runMain { vm.playEpisode(2) }
+        core.await { episode(vm) == 2 }
+        compose.runMain { vm.onPlaybackEnded() }
+        core.await { vm.playback.session?.id == "h1" }
+        assertEquals("after its last episode the feed goes on to the next drama", 1, vm.playbackQueue?.index)
+        assertEquals("hongguo/recommend", vm.embeddedFeedKey)
+    }
+
     @Test fun recommendFeedSwipesFromDramaToDramaWithTheSlideAndLoopsEachOne() {
         val vm = recommendFeed()
         // The next drama warms before the swipe, and the warm pool and the prefetch share its one /play.
@@ -138,8 +168,9 @@ class HongguoRecommendFeed896Test {
         core.await { feedLoads() > loads }
         assertEquals("a swipe down on the first drama reloads the feed", 0, vm.playbackQueue?.index)
 
-        // A drama's end loops in the feed (iOS `playbackEnded`): no episode 2, no next drama.
+        // With 自动连播 off a drama's end loops in the feed (iOS `playbackEnded`): no episode 2, no next drama.
         core.await { vm.playback.player != null }
+        autoplay(vm, false)
         compose.runMain { vm.onPlaybackEnded() }
         compose.idleMain()
         assertEquals(Player.REPEAT_MODE_ONE, vm.playback.player?.repeatMode)
@@ -155,9 +186,11 @@ class HongguoRecommendFeed896Test {
         val playing = vm.playback.session?.sessionId
 
         // Even after the drama looped once in the feed, opening binge clears REPEAT_MODE_ONE so episode end advances.
+        autoplay(vm, false)
         compose.runMain { vm.onPlaybackEnded() }
         compose.idleMain()
         assertEquals(Player.REPEAT_MODE_ONE, vm.playback.player?.repeatMode)
+        autoplay(vm, true)
 
         compose.onNodeWithText("选集 · 全3集").performClick()
         core.await { vm.remote is RemoteState.ShortFeed }

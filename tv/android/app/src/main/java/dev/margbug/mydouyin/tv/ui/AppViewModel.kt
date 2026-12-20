@@ -106,6 +106,7 @@ import dev.margbug.mydouyin.tv.player.StepSessionPlayer
 import dev.margbug.mydouyin.tv.player.albumQueue
 import dev.margbug.mydouyin.tv.player.feedQueue
 import dev.margbug.mydouyin.tv.player.isLowRamDevice
+import dev.margbug.mydouyin.tv.player.skipsSponsors
 import dev.margbug.mydouyin.tv.player.listenTitleFor
 import dev.margbug.mydouyin.tv.player.metadata
 import dev.margbug.mydouyin.tv.player.normalizeReaderAudioSpeed
@@ -195,6 +196,8 @@ data class FeedState(
     /** A first page is being re-fetched behind the one on screen. */
     val refreshing: Boolean = false,
     val hongguoThemes: FilterGroup? = null,
+    /** The page a new filter replaces: its filter rows stay up, focus and all, while the next loads (#1162). */
+    val previous: FeedPage? = null,
 )
 
 data class CommentsState(
@@ -386,6 +389,7 @@ internal const val YOUTUBE_SUBS = "subs"
 internal const val PREF_THEME_MODE = "themeMode"
 internal const val PREF_TOUCH_ORIENTATION = "touchOrientation"
 internal const val PREF_TV_PLAYER_CLOCK = "tvPlayerClock"
+internal const val PREF_TV_SHORT_PROGRESS_HIDDEN = "tvShortProgressHidden"
 internal const val PREF_INTERFACE_MODE = "interfaceMode"
 
 /** Which interface shows: the detected one, or the one 设置 › 界面模式 forces (#898). */
@@ -782,8 +786,8 @@ internal fun nextPlaybackAfterEnd(
 }
 
 /**
- * On a phone a single short video starts over at its end instead of moving on (iOS: shorts loop like
- * the apps they come from); dramas, series with a next card and live rooms keep advancing.
+ * With 自动连播 off, a single short video on a phone starts over at its end instead of moving on (iOS: shorts
+ * loop like the apps they come from); dramas, series with a next card and live rooms keep advancing.
  */
 internal fun loopsOnPhone(session: PlaySession): Boolean =
     !session.isLive && session.episodes.size <= 1 && session.source != Mode.HONGGUO && session.playableNextCard() == null
@@ -1165,6 +1169,14 @@ class AppViewModel internal constructor(
         modePreferences.edit().putBoolean(PREF_YOUTUBE_SPONSOR_BLOCK, on).apply()
     }
 
+    /** Saves B站空降助手's server; Core says what is wrong with an address it cannot ask (#1140). */
+    fun saveBiliSponsorServer(raw: String) = saveSettings({ it.copy(biliSponsorServer = raw.trim()) }) {
+        showToast(if (raw.isBlank()) "已清除空降助手服务器" else "空降助手服务器已保存")
+    }
+
+    /** Whether 空降助手 skips and colors [s]'s segments: YouTube's switch here, B站's in the core settings (#1140). */
+    internal fun skipsSponsors(s: PlaySession): Boolean = skipsSponsors(s, youtubeSponsorBlock, settings)
+
     /** A phone's 9:16 browse grid in two big columns instead of three compact ones (#813), switched in its top bar. */
     var shortCoversLarge by mutableStateOf(modePreferences.getBoolean(PREF_SHORT_COVERS_LARGE, false))
         private set
@@ -1327,13 +1339,22 @@ class AppViewModel internal constructor(
 
     fun cycleTvPlayerClockMode() = chooseTvPlayerClockMode(TvPlayerClockMode.next(tvPlayerClockMode))
 
+    /** The TV short feed's bottom progress line stays off while playing, as 清屏 leaves it (#1157). */
+    var tvShortProgressHidden by mutableStateOf(modePreferences.getBoolean(PREF_TV_SHORT_PROGRESS_HIDDEN, false))
+        private set
+
+    fun toggleTvShortProgressHidden() {
+        tvShortProgressHidden = !tvShortProgressHidden
+        modePreferences.edit().putBoolean(PREF_TV_SHORT_PROGRESS_HIDDEN, tvShortProgressHidden).apply()
+    }
+
     var interfaceMode by mutableStateOf(InterfaceMode.fromId(modePreferences.getString(PREF_INTERFACE_MODE, null)))
         private set
 
     fun chooseInterfaceMode(mode: InterfaceMode) {
         // One press of the TV settings' 界面模式 goes from 自动适配 to 触屏模式: say where the remote turns it back (#1029).
         if (mode == InterfaceMode.TOUCH && interfaceMode != mode && detectIsTvDevice(getApplication<Application>())) {
-            showToast("已切换为触屏模式，可在「设置 → 界面模式」用遥控器选回 TV 遥控模式")
+            showToast("已切换为触屏模式，可在「设置 › 界面模式」用遥控器选回 TV 遥控模式")
         }
         modePreferences.edit().putString(PREF_INTERFACE_MODE, mode.id).apply()
         interfaceMode = mode
@@ -1943,10 +1964,10 @@ class AppViewModel internal constructor(
     private fun showError(e: Throwable, prefix: String = "") {
         val detail = (e as? CoreException)?.detail
         val hint = when (detail?.action) {
-            ErrorAction.LOGIN -> "（到 设置 → 平台与账号 扫码登录）"
+            ErrorAction.LOGIN -> "（到 设置 › 平台与账号 扫码登录）"
             ErrorAction.PROXY -> if (detail.code == "youtube_verification") "" else "（需要代理：手机扫码助手里填写）"
             ErrorAction.COMPANION -> if (detail.code == NEED_LOCAL_T3) "（需要桌面伴侣，或在设置开启本机解析 T3）" else "（需要桌面伴侣在线）"
-            else -> if (detail?.code == NEED_SOURCE) "（MyTV → 片源，或用手机扫码助手粘贴订阅）" else ""
+            else -> if (detail?.code == NEED_SOURCE) "（MyTV › 片源，或用手机扫码助手粘贴订阅）" else ""
         }
         showToast(prefix + (detail?.message ?: e.message ?: "出错了") + hint, ToastLevel.ERROR)
     }
@@ -2227,7 +2248,11 @@ class AppViewModel internal constructor(
             val first = settings.douyinPickTabs.firstOrNull { it.pickId !in settings.hiddenDouyinPickTabs }
             if (first == null || first.value.isEmpty()) requested - "tab" else requested + ("tab" to first.value)
         } else requested
-        val pending = FeedState(Load.Loading, filter, hongguoThemes = feeds[key]?.hongguoThemes)
+        val shown = feeds[key]
+        val pending = FeedState(
+            Load.Loading, filter, hongguoThemes = shown?.hongguoThemes,
+            previous = shown?.load?.valueOrNull ?: shown?.previous,
+        )
         if (feeds[key] == pending) return
         feeds[key] = pending
         viewModelScope.launch {
@@ -3438,9 +3463,9 @@ class AppViewModel internal constructor(
         if (sleepTimer.onMediaEnded()) return
         val s = playback.session ?: return
         val inShortFeed = inShortFeed
-        // On a phone a single short video loops, as the apps it comes from (iOS); a drama binges on, except
-        // in the embedded feed, where every page loops and the next drama is a swipe away (iOS `playbackEnded`).
-        if (touchRouting && inShortFeed && (loopsOnPhone(s) || (inEmbeddedFeed && !s.isLive))) {
+        // With 自动连播 off, a phone short loops, as the apps it comes from (iOS), and so does every page of the
+        // embedded feed, the next drama a swipe away (iOS `playbackEnded`). With it on, the feed moves on (#1144).
+        if (touchRouting && inShortFeed && !settings.autoplayNext && (loopsOnPhone(s) || (inEmbeddedFeed && !s.isLive))) {
             playback.player?.let {
                 it.repeatMode = Player.REPEAT_MODE_ONE
                 it.seekTo(0)
@@ -3449,7 +3474,13 @@ class AppViewModel internal constructor(
             return
         }
         if (touchRouting && inShortFeed && s.source == Mode.HONGGUO && !settings.autoplayNext) return
-        when (val action = nextPlaybackAfterEnd(s, isShortFeed = inShortFeed, autoplayNext = settings.autoplayNext)) {
+        val action = nextPlaybackAfterEnd(s, isShortFeed = inShortFeed, autoplayNext = settings.autoplayNext)
+        // The embedded feed plays a drama's episodes on, then goes on to its next card as a swipe would.
+        if (inShortFeed && inEmbeddedFeed && settings.autoplayNext && action !is EndOfPlaybackAction.Episode) {
+            stepQueue(+1)
+            return
+        }
+        when (action) {
             EndOfPlaybackAction.None -> Unit
             is EndOfPlaybackAction.Episode -> playEpisode(action.index)
             is EndOfPlaybackAction.NextCard -> advanceToNextCard(s, action.card, inShortFeed, action.seasonTransition)
@@ -4374,6 +4405,9 @@ class AppViewModel internal constructor(
     fun clearInput() = setSearchText("")
     fun toggleKeyboard() = edit(search.toggleLayout())
 
+    /** The search box has focus, so the keys a keyboard types go into it, not to T9 (#1203). */
+    var searchFieldFocused = false
+
     private fun edit(next: SearchUi) {
         val typed = next.text != search.text
         if (!typed) {
@@ -4895,7 +4929,7 @@ class AppViewModel internal constructor(
             showToast("打不开系统权限页，正在尝试直接调用安装器…")
             installUpdate(force = true)
         } else {
-            showToast("请在系统设置 → 安全里允许 MyDouyin 安装未知应用")
+            showToast("请在系统设置 › 安全里允许 MyDouyin 安装未知应用")
         }
     }
 
@@ -5379,7 +5413,7 @@ class AppViewModel internal constructor(
         val p = pairing ?: return
         if (p.busy) return
         val code = when (d) {
-            "⌫" -> p.code.dropLast(1)
+            "删除" -> p.code.dropLast(1)
             else -> (p.code + d).take(6)
         }
         pairing = p.copy(code = code, error = "")

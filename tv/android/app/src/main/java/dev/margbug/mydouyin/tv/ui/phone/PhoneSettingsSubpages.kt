@@ -914,6 +914,19 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                 if (Mode.BILI !in hidden) add {
                     SettingsValueRow(PhoneIcons.Headphones, "B 站默认最高音质", biliAudioTierLabel(s.biliAudioQuality)) { openPicker(biliAudioPicker(vm)) }
                 }
+                if (Mode.BILI !in hidden) add {
+                    SettingsSwitchRow(
+                        PhoneIcons.SkipForward,
+                        "B 站空降助手",
+                        s.biliSponsor,
+                        subtitle = when {
+                            !s.biliSponsor -> "按社区标注跳过广告、片头与片尾，需先填写服务器"
+                            s.biliSponsorServer.isEmpty() -> "请先在下方填写服务器"
+                            else -> "自动跳过广告、片头与片尾，并在进度条上标出片段"
+                        },
+                    ) { on -> set { it.copy(biliSponsor = on) } }
+                }
+                if (Mode.BILI !in hidden && s.biliSponsor) add { BiliSponsorEditor(vm) }
                 if (Mode.YOUTUBE !in hidden) {
                     add {
                         SettingsValueRow(
@@ -1062,6 +1075,37 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                     }
                     SectionFooter("账号凭证只保存在本机，或通过局域网客厅伴侣加密同步。")
                 }
+            }
+        }
+    }
+}
+
+/** B站空降助手's server (#1140): a SponsorBlock-compatible one, none by default since bsbsb.top stopped (#1108). */
+@Composable
+private fun BiliSponsorEditor(vm: AppViewModel) {
+    val saved = vm.settings.biliSponsorServer
+    var draft by remember(saved) { mutableStateOf(saved) }
+    val dirty = draft.trim() != saved
+    val tokens = MyDouyinColors.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PhoneText("空降助手服务器", style = PhoneTypography.body.copy(fontWeight = FontWeight.Medium), maxLines = 1)
+        PhoneText(
+            "兼容 SponsorBlock 协议。原公共服务器 bsbsb.top 已停服，请填自建或可用的服务器；连不上时视频照常播放，只是不跳过。",
+            style = PhoneTypography.meta,
+            color = tokens.textSecondary,
+        )
+        SettingsTextField(
+            value = draft,
+            onValueChange = { draft = it },
+            placeholder = "https://",
+            onDone = { if (dirty) vm.saveBiliSponsorServer(draft) },
+            keyboardType = KeyboardType.Uri,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (dirty) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PhonePrimaryButton(label = "保存", onClick = { vm.saveBiliSponsorServer(draft) }, height = 34.dp)
+                PhoneSecondaryButton(label = "还原", onClick = { draft = saved }, height = 34.dp)
             }
         }
     }

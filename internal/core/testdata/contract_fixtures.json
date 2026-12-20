@@ -1219,6 +1219,8 @@
     "backgroundPlayback": true,
     "incognito": true,
     "refreshOnEnter": true,
+    "biliSponsor": true,
+    "biliSponsorServer": "https://bsb.example.com",
     "douyinPickTabs": [
       {
         "value": "",

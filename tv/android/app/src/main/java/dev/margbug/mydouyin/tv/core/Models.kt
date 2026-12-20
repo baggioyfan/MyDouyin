@@ -1205,6 +1205,10 @@ data class TvSettings(
     val incognito: Boolean = false,
     /** 抖音, 红果短剧 and TikTok load anew each time one is switched to, not where they were left (#1154). */
     val refreshOnEnter: Boolean = false,
+    /** B站空降助手 (#1140): Core asks [biliSponsorServer], a SponsorBlock-compatible server, for the segments to skip. */
+    val biliSponsor: Boolean = false,
+    /** Empty until the user sets one: bsbsb.top stopped in 2026-12 (#1108). */
+    val biliSponsorServer: String = "",
 )
 
 /** What 继续观看 / 观看记录 say while [TvSettings.incognito] hides them (#1151). */

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"douyin/internal/bili"
@@ -116,6 +117,12 @@ type Settings struct {
 	// RefreshOnEnter has 抖音, 红果短剧 and TikTok load anew each time one is
 	// switched to, instead of going on where it was left (#1154).
 	RefreshOnEnter bool `json:"refreshOnEnter"`
+	// BiliSponsor is B站空降助手 (#1140): Play asks BiliSponsorServer, a
+	// SponsorBlock-compatible server for Bilibili, for the segments to skip,
+	// as the desktop's fields of the same names do. bsbsb.top stopped in
+	// 2026-12 (#1108), so there is no default server.
+	BiliSponsor       bool   `json:"biliSponsor"`
+	BiliSponsorServer string `json:"biliSponsorServer"`
 }
 
 var defaultSettings = Settings{
@@ -127,6 +134,9 @@ var defaultSettings = Settings{
 }
 
 // settingsStore keeps Settings in a file, written whole on each change.
+// Its modes are reconciled once the core knows them all, plugins included:
+// reconciling against the built-ins alone would forget every plugin the user
+// has seen or hidden (#1149).
 type settingsStore struct {
 	path string
 	mu   sync.Mutex
@@ -135,7 +145,7 @@ type settingsStore struct {
 }
 
 func openSettings(path string) *settingsStore {
-	st := &settingsStore{path: path, s: defaultSettings, all: append([]Mode(nil), AllModes...)}
+	st := &settingsStore{path: path, s: defaultSettings}
 	if b, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(b, &st.s) // a damaged file leaves the defaults
 		var legacy struct {
@@ -165,7 +175,6 @@ func openSettings(path string) *settingsStore {
 	if !slices.Contains(youtubeQualities, st.s.YouTubeQuality) {
 		st.s.YouTubeQuality = 0
 	}
-	reconcileModes(&st.s, st.all)
 	return st
 }
 
@@ -177,6 +186,22 @@ func (st *settingsStore) updateAllModes(all []Mode) {
 	defer st.mu.Unlock()
 	st.all = append([]Mode(nil), all...)
 	reconcileModes(&st.s, st.all)
+}
+
+// installed shows m, a plugin the user just installed, and saves it as seen,
+// so 新增平台默认隐藏 leaves it shown now and after a restart (#1149).
+func (st *settingsStore) installed(m Mode, all []Mode) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.all = append([]Mode(nil), all...)
+	next := cloneSettings(st.s)
+	reconcileModes(&next, st.all)
+	next.HiddenModes = slices.DeleteFunc(next.HiddenModes, func(h Mode) bool { return h == m })
+	if err := st.write(next); err != nil {
+		return err
+	}
+	st.s = next
+	return nil
 }
 
 // reconcileModes normalizes HiddenModes, reconciles newly introduced modes
@@ -290,6 +315,12 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	}
 	if !bili.ValidAudioTier(next.BiliAudioQuality) {
 		return old, old, errBadRequest("未知 B 站音质：" + next.BiliAudioQuality)
+	}
+	next.BiliSponsorServer = strings.TrimSpace(next.BiliSponsorServer)
+	if next.BiliSponsorServer != "" {
+		if err := bili.CheckSponsorServer(next.BiliSponsorServer); err != nil {
+			return old, old, errBadRequest(err.Error())
+		}
 	}
 	if next.DefaultSpeed == 0 {
 		next.DefaultSpeed = defaultSettings.DefaultSpeed

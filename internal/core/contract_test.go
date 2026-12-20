@@ -61,6 +61,8 @@ func contractFixtures() map[string]any {
 	settings.BackgroundPlayback = true
 	settings.Incognito = true
 	settings.RefreshOnEnter = true
+	settings.BiliSponsor = true
+	settings.BiliSponsorServer = "https://bsb.example.com"
 	return map[string]any{
 		"startCoreConfig": Config{
 			DeviceID:        "android-tv-uuid",

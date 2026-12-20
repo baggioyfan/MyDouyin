@@ -60,13 +60,41 @@ func (a *app) keepInTray() bool {
 }
 
 // pauseForTray pauses what plays as the window goes to the tray, unless
-// 缩到托盘时继续播放 keeps it playing, as for music (#362).
+// 缩到托盘时继续播放 keeps it playing, as for music (#362): the player
+// showing, every MyLive room and the split's other side (#1191). Background
+// tabs fall silent while there (trayHushed).
 func (a *app) pauseForTray() {
 	a.blurAutoPause, a.blurResume = false, nil
 	if !a.trayKeepsPlaying {
 		a.pausePlayback()
+		if pause := a.livePlayToggle(); pause != nil {
+			pause()
+		}
+		if sp, ok := a.sidePlayback(); ok && !sp.paused && sp.vp != nil && sp.vp.Playing() {
+			sp.toggle()
+		}
 	}
 	a.syncFollowAway()
+}
+
+// trayHushed reports whether background tabs play silent: the window is in
+// the tray without 缩到托盘时继续播放, or behind 老板键 (#1191).
+func (a *app) trayHushed() bool {
+	return a.inTray && (a.bossHidden || !a.trayKeepsPlaying)
+}
+
+// reopened runs as macOS reopens the app from its Dock icon, Launchpad or
+// Finder. AppKit only brings back a minimized window, so a window hidden in
+// the tray or by 老板键 stayed hidden behind a bare Dock icon (#1191).
+func (a *app) reopened(bool) {
+	a.post(func() {
+		switch {
+		case a.bossHidden:
+			a.bossKey()
+		case a.inTray:
+			a.showFromTray()
+		}
+	})
 }
 
 // minimizedToTray runs as the main window is minimized: with 最小化窗口时缩
@@ -144,6 +172,8 @@ func (a *app) playToggle() func() {
 		if p := a.activePlugin(); p != nil && p.player != nil && !p.player.paused && !p.player.finished {
 			toggle = a.pluginTogglePlay
 		}
+	case a.mode == modeLive:
+		toggle = a.livePlayToggle()
 	}
 	if toggle == nil && a.xmActivelyPlaying() {
 		toggle = a.xmTogglePlay
@@ -401,8 +431,7 @@ func (a *app) pauseOnOpen() func() bool {
 func (a *app) bossKey() {
 	if a.bossHidden {
 		resume := a.bossResume
-		a.showFromTray()
-		mygo.App.Focus() // the app was in the background as the key came
+		a.showFromTray() // which focuses the app, in the background as the key came
 		if resume != nil {
 			resume()
 		}
@@ -697,6 +726,7 @@ func (a *app) hideToTray() bool {
 		log.Printf("settings: flush on hide to tray: %v", err)
 	}
 	a.inTray = true
+	a.browserApplyAllBackgroundVolumes()
 	a.releaseIdleWebViews()
 	a.scheduleHeapTrim()
 	a.syncFollowAway()
@@ -962,6 +992,7 @@ func (a *app) restoreExternalTray() {
 	if a.win != nil {
 		mygo.App.Dock.Show()
 	}
+	a.browserApplyAllBackgroundVolumes()
 	a.syncTray()
 	a.syncFollowAway()
 }
@@ -979,6 +1010,7 @@ func (a *app) showFromTray() {
 	}
 	a.awayMainOff = false
 	a.awayMainMin = a.win != nil && a.win.IsMinimized()
+	a.browserApplyAllBackgroundVolumes()
 	a.syncFollowAway()
 	a.syncTray()
 }

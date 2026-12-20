@@ -253,13 +253,15 @@ class PhoneAudioSessionTest {
         }
     }
 
-    @Test fun aSingleShortLoopsOnThePhoneWhileADramaMovesOn() {
+    @Test fun withAutoplayOffASingleShortLoopsOnThePhoneWhileADramaMovesOn() {
         assertTrue(loopsOnPhone(douyin("d0")))
         assertFalse(loopsOnPhone(douyin("d0").copy(isLive = true)))
         assertFalse(loopsOnPhone(douyin("d0").copy(source = Mode.HONGGUO)))
         assertFalse(loopsOnPhone(douyin("d0").copy(episodes = List(2) { Episode(it) })))
 
         val vm = feedVm()
+        // 自动连播下一集 off (#1144); on, the feed moves on (DouyinAutoplayNext1144Test).
+        core.setState(vm, "settings", vm.settings.copy(autoplayNext = false))
         val fake = FakePlayer(playWhenReady = true)
         compose.runMain {
             attach(vm.playback, fake.proxy)
@@ -270,6 +272,7 @@ class PhoneAudioSessionTest {
         assertEquals(0L, fake.seeks.last())
         assertEquals("the feed stays on the looping video", 0, vm.playbackQueue?.index)
 
+        core.setState(vm, "settings", vm.settings.copy(autoplayNext = true))
         compose.runMain {
             vm.playback.applyOpenedState(douyin("d0").copy(source = Mode.HONGGUO), PlayRequest(Mode.HONGGUO, "d0"))
             vm.onPlaybackEnded()

@@ -878,6 +878,9 @@ struct CoreSettings: Codable, Sendable, Hashable {
     @Lenient var preferredQuality: String = ""
     /// "" (Dolby first), flac, 192k, 132k or 64k.
     @Lenient var biliAudioQuality: String = ""
+    /// B站空降助手 (#1140): Core asks `biliSponsorServer`, a SponsorBlock-compatible server, for segments to skip.
+    @Lenient var biliSponsor: Bool = false
+    @Lenient var biliSponsorServer: String = ""
     @Lenient var hiddenModes: [ModeID] = []
     @Lenient var newModesDisabled: Bool = false
     @Lenient var knownModes: [ModeID] = []

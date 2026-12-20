@@ -469,6 +469,8 @@ class ContractJsonTest {
         assertTrue(s.backgroundPlayback)
         assertTrue(s.incognito)
         assertTrue(s.refreshOnEnter)
+        assertTrue(s.biliSponsor)
+        assertEquals("https://bsb.example.com", s.biliSponsorServer)
         val back = CoreJson.parseToJsonElement(CoreJson.encodeToString(TvSettings.serializer(), s)) as JsonObject
         assertEquals(core.keys, back.keys)
         core.forEach { (k, v) ->
@@ -502,6 +504,8 @@ class ContractJsonTest {
         assertFalse(legacy.backgroundPlayback)
         assertFalse("无痕模式 stays off for settings saved before #1151", legacy.incognito)
         assertFalse("进入时刷新 stays off for settings saved before #1154", legacy.refreshOnEnter)
+        assertFalse("B站空降助手 stays off for settings saved before #1140", legacy.biliSponsor)
+        assertEquals("", legacy.biliSponsorServer)
 
         // Unknown or blank shortVideoScale values coerce safely to FIT_CENTER.
         val unknownScale = CoreJson.decodeFromString(TvSettings.serializer(), """{"shortVideoScale":"future_mode"}""")
