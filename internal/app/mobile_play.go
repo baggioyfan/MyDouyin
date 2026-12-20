@@ -1600,17 +1600,17 @@ func mobPlayIsLive() bool {
 	return strings.Contains(mobPlay.sub, "直播")
 }
 
-// mobSideState is the side gestures' state: the values the phone last said it
-// holds, the drag in hand, and when the indicator last moved. Each drag's
-// start asks the phone again -- a player that left gave the system its
-// brightness back, and volume moves by the side buttons too -- and each set
-// answers with what the phone took, so a drag starts where the phone is now,
-// which in the quiet case is where the last drag left off.
+// mobSideState is the side gestures' state: the values as they now stand, the
+// drag in hand, and when the indicator last moved. Each drag's start asks the
+// phone again -- a player that left gave the system its brightness back, and
+// volume moves by the side buttons too -- but the cache is kept in step with
+// every value sent, so a drag starts from where the last one left off rather
+// than from whatever the phone said before it.
 type mobSideState struct {
-	bright   float64 // the screen's brightness, 0..1, as the phone last said
+	bright   float64 // the screen's brightness, 0..1, as it now stands
 	appliedB float64 // the brightness last asked of the phone
 	live     float64 // the brightness the drag in hand is on now
-	vol      int     // the media volume, as the phone last said
+	vol      int     // the media volume, as it now stands
 	volMax   int     // how far it goes
 	appliedV int     // the volume last asked of the phone
 	liveV    int     // the volume the drag in hand is on now
@@ -1618,6 +1618,8 @@ type mobSideState struct {
 	baseB    float64 // the brightness the drag in hand started from
 	baseV    int     // the volume it started from
 	fresh    bool    // the drag in hand has not taken its base yet
+	moved    bool    // the drag in hand has already moved the value
+	off      float64 // how far the finger has travelled, in page heights (negative down)
 	held     int     // the side held: 0 none, -1 left, +1 right
 	showSide int     // the side the pill belongs to, which outlives the drag
 	showAt   time.Time
@@ -1632,14 +1634,15 @@ var mobSide = mobSideState{fresh: true}
 func (a *app) mobSideBegin(side int, at time.Time) {
 	mobSide.held, mobSide.showSide, mobSide.showAt = side, side, at
 	if mobSide.fresh {
-		mobSide.fresh = false
+		mobSide.fresh, mobSide.moved, mobSide.off = false, false, 0
 		mobSide.baseB, mobSide.baseV = mobSide.bright, mobSide.vol
 		mobSide.live, mobSide.liveV = mobSide.bright, mobSide.vol
 		// Ask the phone on every drag's start: the cached values go stale
 		// whenever anything outside this drag moved them -- the player's own
 		// Restore on close, the side buttons, another app. The answer lands a
-		// frame or two in and re-bases a drag already in hand, so the pill
-		// snaps to the phone's truth.
+		// frame or two in: a drag that has not moved yet takes it as its base,
+		// one already in hand is re-based under the finger's travel
+		// (screenRead), so a late answer never makes the value jump.
 		a.screenRead()
 	}
 }
@@ -1652,13 +1655,17 @@ func (a *app) mobSideDrag(side int, up, h float32) {
 	if !mobSide.read || h <= 0 {
 		return
 	}
+	mobSide.moved = true
+	mobSide.off = float64(up) / float64(h)
 	if side < 0 {
 		// The bottom is 0, not 1%: dragging to the end of the side puts the
 		// screen at its darkest, and the pill says 0%. The endpoints are
 		// always sent even when the step to reach them is under the 2% one,
 		// or the drag would stall at 1% and never arrive.
-		v := min(max(mobSide.baseB+float64(up)/float64(h), 0), 1)
-		mobSide.live = v
+		v := min(max(mobSide.baseB+mobSide.off, 0), 1)
+		// The cache follows the drag: the next drag starts from here, not
+		// from the value the phone held when this one began.
+		mobSide.live, mobSide.bright = v, v
 		d := v - mobSide.appliedB
 		if d >= 0.02 || d <= -0.02 || (v == 0 && mobSide.appliedB != 0) || (v == 1 && mobSide.appliedB != 1) {
 			mobSide.appliedB = v
@@ -1674,8 +1681,8 @@ func (a *app) mobSideDrag(side int, up, h float32) {
 	if mx <= 0 {
 		mx = 15
 	}
-	v := min(max(int(math.Round(float64(mobSide.baseV)+float64(up)/float64(h)*float64(mx))), 0), mx)
-	mobSide.liveV = v
+	v := min(max(int(math.Round(float64(mobSide.baseV)+mobSide.off*float64(mx))), 0), mx)
+	mobSide.liveV, mobSide.vol = v, v
 	if v != mobSide.appliedV {
 		mobSide.appliedV = v
 		go func() {
@@ -1692,6 +1699,27 @@ func (a *app) mobSideEnd(side int, at time.Time) {
 	if mobSide.held == side {
 		mobSide.held = 0
 		mobSide.fresh = true
+		// The drag stops at the value the pill showed, which may be a step
+		// under the 2% one that sends: hand the phone that last value too, so
+		// it and the cache agree with where this drag left off.
+		if side < 0 && mobSide.live != mobSide.appliedB {
+			v := mobSide.live
+			mobSide.appliedB = v
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = screen.SetBrightness(ctx, v)
+			}()
+		}
+		if side > 0 && mobSide.liveV != mobSide.appliedV {
+			v := mobSide.liveV
+			mobSide.appliedV = v
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = screen.SetVolume(ctx, v)
+			}()
+		}
 	}
 	mobSide.showSide, mobSide.showAt = side, at
 }
@@ -1743,20 +1771,29 @@ func (a *app) screenRead() {
 		b, errB := screen.Brightness(ctx)
 		v, errV := screen.Volume(ctx)
 		a.post(func() {
+			// A drag already in hand has moved from the cached value: the
+			// phone's answer is where that value stood when the drag began, so
+			// the base goes under the finger's travel rather than on top of it
+			// and the pill does not jump. A drag that has not moved yet simply
+			// takes the answer as its base.
 			if errB == nil && b.Value >= 0 {
-				mobSide.bright, mobSide.appliedB, mobSide.live = b.Value, b.Value, b.Value
-				// A drag already in hand started from the guess: it starts
-				// from the answer instead.
-				if mobSide.held != 0 {
-					mobSide.baseB = b.Value
+				if mobSide.held != 0 && mobSide.moved {
+					mobSide.baseB = min(max(b.Value-mobSide.off, 0), 1)
+					mobSide.live, mobSide.appliedB = b.Value, b.Value
+				} else {
+					mobSide.live, mobSide.appliedB, mobSide.baseB = b.Value, b.Value, b.Value
 				}
+				mobSide.bright = b.Value
 			}
 			if errV == nil && v.Max > 0 {
-				mobSide.vol, mobSide.volMax = v.Value, v.Max
-				mobSide.appliedV, mobSide.liveV, mobSide.baseV = v.Value, v.Value, v.Value
-				if mobSide.held != 0 {
-					mobSide.baseV = v.Value
+				mobSide.volMax = v.Max
+				if mobSide.held != 0 && mobSide.moved {
+					mobSide.baseV = v.Value - int(math.Round(mobSide.off*float64(v.Max)))
+					mobSide.liveV, mobSide.appliedV = v.Value, v.Value
+				} else {
+					mobSide.liveV, mobSide.appliedV, mobSide.baseV = v.Value, v.Value, v.Value
 				}
+				mobSide.vol = v.Value
 			}
 			mobSide.read = errB == nil || errV == nil
 			a.redraw()

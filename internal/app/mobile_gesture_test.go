@@ -318,3 +318,46 @@ func TestMobileSideBrightnessReachesZero(t *testing.T) {
 		t.Fatalf("the last step ended at live=%v applied=%v, want 0/0", mobSide.live, mobSide.appliedB)
 	}
 }
+
+// TestMobileSideDragStartsFromTheCurrentValue pins where a drag begins: after
+// a drag has taken the brightness down and let go, the next drag starts from
+// that value -- not from the value the phone read before the first drag began,
+// which made every drag jump back to the same starting point.
+func TestMobileSideDragStartsFromTheCurrentValue(t *testing.T) {
+	resetMobileFrame(t)
+	defer swipeStart(852)()
+	prev := mobSide
+	defer func() { mobSide = prev }()
+
+	a := &app{}
+	// The phone answered 50% when the first drag began.
+	mobSide = mobSideState{read: true, bright: 0.5, baseB: 0.5, appliedB: 0.5, live: 0.5, fresh: true}
+
+	a.mobSideBegin(-1, time.Now())
+	a.mobSideDrag(-1, -0.3*852, 852) // down a third of a page: 50% -> 20%
+	if math.Abs(mobSide.live-0.2) > 0.001 {
+		t.Fatalf("first drag ended at %v, want 0.2", mobSide.live)
+	}
+	a.mobSideEnd(-1, time.Now())
+
+	a.mobSideBegin(-1, time.Now())
+	a.mobSideDrag(-1, -0.05*852, 852) // a little further down: 20% -> 15%
+	if math.Abs(mobSide.live-0.15) > 0.001 {
+		t.Fatalf("second drag started from %v, want 0.15 (the current value 0.2 less 0.05)", mobSide.live)
+	}
+	a.mobSideEnd(-1, time.Now())
+
+	// The volume drags the same way: from where the last one left it.
+	mobSide = mobSideState{read: true, vol: 9, volMax: 15, baseV: 9, appliedV: 9, liveV: 9, fresh: true}
+	a.mobSideBegin(1, time.Now())
+	a.mobSideDrag(1, -0.2*852, 852) // down a fifth: 9 -> 6
+	if mobSide.liveV != 6 {
+		t.Fatalf("first volume drag ended at %d, want 6", mobSide.liveV)
+	}
+	a.mobSideEnd(1, time.Now())
+	a.mobSideBegin(1, time.Now())
+	a.mobSideDrag(1, -0.1*852, 852) // 6 -> 4.5 rounds to 5 or 4
+	if mobSide.liveV != 5 && mobSide.liveV != 4 {
+		t.Fatalf("second volume drag started from %d, want 5 or 4 (the current value 6 less 1.5)", mobSide.liveV)
+	}
+}
