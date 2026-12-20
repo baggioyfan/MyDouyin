@@ -1653,9 +1653,14 @@ func (a *app) mobSideDrag(side int, up, h float32) {
 		return
 	}
 	if side < 0 {
-		v := min(max(mobSide.baseB+float64(up)/float64(h), 0.01), 1)
+		// The bottom is 0, not 1%: dragging to the end of the side puts the
+		// screen at its darkest, and the pill says 0%. The endpoints are
+		// always sent even when the step to reach them is under the 2% one,
+		// or the drag would stall at 1% and never arrive.
+		v := min(max(mobSide.baseB+float64(up)/float64(h), 0), 1)
 		mobSide.live = v
-		if d := v - mobSide.appliedB; d >= 0.02 || d <= -0.02 {
+		d := v - mobSide.appliedB
+		if d >= 0.02 || d <= -0.02 || (v == 0 && mobSide.appliedB != 0) || (v == 1 && mobSide.appliedB != 1) {
 			mobSide.appliedB = v
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

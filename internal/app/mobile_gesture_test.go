@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -275,5 +276,45 @@ func TestMobileBackUnlocksBeforeLeavingThePlayer(t *testing.T) {
 	pressBack(a)
 	if mobPlay.open {
 		t.Fatalf("a second back left the player open")
+	}
+}
+
+// TestMobileSideBrightnessReachesZero pins the bottom of the brightness drag:
+// pulling the left side down to the end puts the value at 0, not at the 1% the
+// drag used to stop at, and the indicator says 0% -- and the step to the last
+// percent is sent even though it is smaller than the drag's 2% one.
+func TestMobileSideBrightnessReachesZero(t *testing.T) {
+	resetMobileFrame(t)
+	defer swipeStart(852)()
+	prev := mobSide
+	defer func() { mobSide = prev }()
+	// The phone has answered: the drag starts from half brightness.
+	mobSide = mobSideState{read: true, bright: 0.5, baseB: 0.5, appliedB: 0.5, live: 0.5, fresh: false}
+	mobSide.held = -1
+
+	a := &app{}
+	// A full page down would be -1; -0.6 puts the target under zero.
+	a.mobSideDrag(-1, -600, 852)
+	if mobSide.live != 0 {
+		t.Fatalf("the brightness drag stopped at %v, want 0", mobSide.live)
+	}
+	if mobSide.appliedB != 0 {
+		t.Fatalf("the phone was left at %v instead of 0: the last step under 2%% was skipped", mobSide.appliedB)
+	}
+	if got := int(math.Round(mobSide.live * 100)); got != 0 {
+		t.Fatalf("the indicator reads %d%%, want 0%%", got)
+	}
+
+	// The other end is still 1.
+	a.mobSideDrag(-1, 600, 852)
+	if mobSide.live != 1 || mobSide.appliedB != 1 {
+		t.Fatalf("dragging up stopped at live=%v applied=%v, want 1/1", mobSide.live, mobSide.appliedB)
+	}
+	// A drag that starts 1.5% above zero reaches 0 by a step under the 2% one:
+	// the endpoint is sent anyway rather than stalling at 1.5%.
+	mobSide = mobSideState{read: true, bright: 0.015, baseB: 0.5, appliedB: 0.015, live: 0.015, fresh: false}
+	a.mobSideDrag(-1, -430, 852)
+	if mobSide.live != 0 || mobSide.appliedB != 0 {
+		t.Fatalf("the last step ended at live=%v applied=%v, want 0/0", mobSide.live, mobSide.appliedB)
 	}
 }

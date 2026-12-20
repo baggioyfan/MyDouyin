@@ -42,8 +42,11 @@ class ScreenPlugin : MyGoPlugin {
                     }
                     reply.success(r)
                 } else {
+                    // 0 is the darkest the window can ask for: a drag to the
+                    // end of the side reaches it and the screen goes as dim as
+                    // the panel allows, not a stop 1% above it.
                     val lp = w.attributes
-                    lp.screenBrightness = v.toFloat().coerceIn(0.01f, 1.0f)
+                    lp.screenBrightness = v.toFloat().coerceIn(0f, 1.0f)
                     w.attributes = lp
                     reply.success(null)
                 }
