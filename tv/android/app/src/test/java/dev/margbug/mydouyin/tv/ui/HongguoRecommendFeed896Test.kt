@@ -77,11 +77,8 @@ class HongguoRecommendFeed896Test {
     }
 
     @After fun tearDown() {
-        compose.runOnIdle { vms.forEach { it.playback.close() } }
-        repeat(20) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(10)
-        }
+        compose.runMain { vms.forEach { it.playback.close() } }
+        repeat(2) { ShadowLooper.idleMainLooper() }
         core.stop()
     }
 
@@ -143,8 +140,8 @@ class HongguoRecommendFeed896Test {
 
         // A drama's end loops in the feed (iOS `playbackEnded`): no episode 2, no next drama.
         core.await { vm.playback.player != null }
-        compose.runOnIdle { vm.onPlaybackEnded() }
-        compose.waitForIdle()
+        compose.runMain { vm.onPlaybackEnded() }
+        compose.idleMain()
         assertEquals(Player.REPEAT_MODE_ONE, vm.playback.player?.repeatMode)
         assertEquals("h0", vm.playback.session?.id)
         assertEquals(0, episode(vm))
@@ -153,13 +150,13 @@ class HongguoRecommendFeed896Test {
 
     @Test fun dramaBarOpensTheDramaAloneWhereSwipesStepEpisodesAndBackReturnsToTheFeed() {
         val vm = recommendFeed()
-        compose.runOnIdle { vm.stepShortFeed(1) }
+        compose.runMain { vm.stepShortFeed(1) }
         core.await { vm.playback.session?.id == "h1" && vm.playback.player != null }
         val playing = vm.playback.session?.sessionId
 
         // Even after the drama looped once in the feed, opening binge clears REPEAT_MODE_ONE so episode end advances.
-        compose.runOnIdle { vm.onPlaybackEnded() }
-        compose.waitForIdle()
+        compose.runMain { vm.onPlaybackEnded() }
+        compose.idleMain()
         assertEquals(Player.REPEAT_MODE_ONE, vm.playback.player?.repeatMode)
 
         compose.onNodeWithText("选集 · 全3集").performClick()
@@ -177,7 +174,7 @@ class HongguoRecommendFeed896Test {
         core.await { episode(vm) == 0 }
         assertEquals("h1", vm.playback.session?.id)
 
-        compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        compose.runMain { vm.onKey(KeyInput(RemoteKey.BACK)) }
         core.await { vm.remote is RemoteState.Browse && vm.playbackQueue?.feedKey == "hongguo/recommend" && vm.playback.session?.id == "h1" }
         assertEquals("back lands on the feed at the same drama", 1, vm.playbackQueue?.index)
     }
@@ -192,7 +189,7 @@ class HongguoRecommendFeed896Test {
         swipe(up = false)
         core.await { episode(vm) == 1 }
 
-        compose.runOnIdle { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        compose.runMain { vm.onKey(KeyInput(RemoteKey.BACK)) }
         core.await { vm.remote is RemoteState.Browse && vm.playbackQueue?.feedKey == "hongguo/recommend" && vm.playback.session?.id == "h0" }
         assertEquals(0, vm.playbackQueue?.index)
     }

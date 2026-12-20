@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -26,6 +27,9 @@ func TestDesktopLiveFollowsStayPersistedButHiddenOnTV(t *testing.T) {
 	m.dy = nil
 	store := m.hub.Follows()
 	twitchServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read the query, or the server may close the connection the next
+		// POST reuses, which fails it with EOF and leaves Twitch offline.
+		_, _ = io.Copy(io.Discard, r.Body)
 		_, _ = w.Write([]byte(`{"data":{"user":{"login":"example","stream":{"title":"Twitch"}}}}`))
 	}))
 	defer twitchServer.Close()

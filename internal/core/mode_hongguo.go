@@ -116,43 +116,12 @@ func (h *hongguoMode) isFavorited(seriesID string) bool {
 	h.mu.Lock()
 	_, cloud := h.cloudFavs[seriesID]
 	h.mu.Unlock()
-	if cloud && h.signedIn() {
-		return true
-	}
-	if e, ok := h.hist.Get(seriesID); !ok || e.EpisodeIndex == 0 {
-		return false
-	}
-	return len(h.favoriteIDs(seriesID)) > 0
+	return cloud && h.signedIn()
 }
 
 func (h *hongguoMode) cachedSeasons(id string) []hg.Season {
 	seasons, _ := h.seasons.get(id)
 	return seasons
-}
-
-// A collapsed card can represent several local and account favorites.
-func (h *hongguoMode) favoriteIDs(seriesID string) []string {
-	favorites := h.hist.Favorites()
-	if h.signedIn() {
-		h.mu.Lock()
-		for _, s := range h.cloudFavs {
-			favorites = append(favorites, hgTrackMetadata(hg.WatchEntry{}, s))
-		}
-		h.mu.Unlock()
-	}
-	if len(favorites) == 0 {
-		return nil
-	}
-	resumes := hg.FavoriteResumes(favorites, h.hist.Recent(), h.cachedSeasons)
-	var ids []string
-	for _, f := range favorites {
-		if f.SeriesID == seriesID || resumes[f.SeriesID].SeriesID == seriesID {
-			if !slices.Contains(ids, f.SeriesID) {
-				ids = append(ids, f.SeriesID)
-			}
-		}
-	}
-	return ids
 }
 
 // syncCloudHistory pulls the signed-in account's watch history at most once
@@ -257,6 +226,14 @@ func (h *hongguoMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if name, ok := hgDiscoverChannel[ch]; ok {
 		var p hg.Page[hg.Series]
 		var err error
+		var synced sync.WaitGroup
+		if ch == hgChRecommend && h.signedIn() {
+			synced.Go(func() {
+				hctx, cancel := context.WithTimeout(ctx, hgCloudHydrateBudget)
+				defer cancel()
+				_ = h.syncCloudHistory(hctx, false)
+			})
+		}
 		theme := q.Filter.Get("theme")
 		if ch == hgChDiscover && theme != "" && theme != "all" {
 			key, value, ok := strings.Cut(theme, ":")
@@ -271,6 +248,10 @@ func (h *hongguoMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 			return FeedPage{}, hgError(err)
 		}
 		more := p.HasMore && p.Cursor != "" && p.Cursor != q.Cursor
+		if ch == hgChRecommend {
+			synced.Wait()
+			p.Items = h.unwatchedFirst(p.Items)
+		}
 		out := FeedPage{Items: h.cards(p.Items), NextCursor: hgNext(more, p.Cursor), HasMore: more}
 		if ch == hgChDiscover && theme == "all" && q.Cursor == "" {
 			panelCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -315,6 +296,24 @@ func hgThemeFilters(rows []hg.FilterRow) []FilterGroup {
 		return nil
 	}
 	return []FilterGroup{{Key: "theme", Label: "题材", Options: options}}
+}
+
+// unwatchedFirst puts the dramas watched, here or on any device of the
+// account, after the rest: 刷剧 plays those not seen yet first, as the
+// desktop's hgFeedPick does (#1122).
+func (h *hongguoMode) unwatchedFirst(ss []hg.Series) []hg.Series {
+	if h.hist == nil {
+		return ss
+	}
+	var fresh, seen []hg.Series
+	for _, s := range ss {
+		if e, ok := h.hist.Get(s.ID); ok && e.EpisodeIndex > 0 {
+			seen = append(seen, s)
+		} else {
+			fresh = append(fresh, s)
+		}
+	}
+	return append(fresh, seen...)
 }
 
 func hgNext(more bool, cursor string) string {
@@ -410,6 +409,10 @@ type hgMergedFav struct {
 	contentType int
 	inHG        bool
 	inFQ        bool
+	// resume is a later season of a followed drama, watched but not
+	// followed: listed beside the seasons followed so a click resumes it
+	// (#937), never standing in for them (#1078).
+	resume bool
 }
 
 func (h *hongguoMode) hydrateFanqieVideoFavorites(ctx context.Context, fqSvc *fq.Service, favs []fq.CloudVideoFavorite) []fq.CloudVideoFavorite {
@@ -570,19 +573,19 @@ func (h *hongguoMode) trackFavorites(ctx context.Context, signedIn bool, sourceF
 	for _, rec := range records {
 		favorites = append(favorites, rec.entry)
 	}
+	resumes := map[string]hgMergedFav{}
 	for id, latest := range hg.FavoriteResumes(favorites, h.hist.Recent(), h.cachedSeasons) {
-		if id == latest.SeriesID {
+		if _, followed := records[latest.SeriesID]; followed || id == latest.SeriesID {
 			continue
 		}
-		rec := records[id]
-		delete(records, id)
-		if existing, ok := records[latest.SeriesID]; ok {
-			rec.shelfIndex = min(existing.shelfIndex, rec.shelfIndex)
-			rec.contentType = cmp.Or(existing.contentType, rec.contentType)
+		rec, origin := resumes[latest.SeriesID], records[id]
+		if !rec.resume || origin.shelfIndex < rec.shelfIndex {
+			rec.shelfIndex = origin.shelfIndex
 		}
-		rec.entry = latest
-		records[latest.SeriesID] = rec
+		rec.entry, rec.contentType, rec.inHG, rec.resume = latest, cmp.Or(rec.contentType, origin.contentType), true, true
+		resumes[latest.SeriesID] = rec
 	}
+	maps.Copy(records, resumes)
 	fqFavs := h.loadFanqieVideoFavorites(ctx)
 	if cloudErr != nil && len(local) == 0 && len(fqFavs) == 0 {
 		return nil, nil, cloudErr
@@ -610,7 +613,7 @@ func (h *hongguoMode) trackFavorites(ctx context.Context, signedIn bool, sourceF
 			EpisodeCount: vf.EpisodeCount,
 		})
 		rec.contentType = cmp.Or(rec.contentType, vf.ContentType)
-		rec.inFQ = true
+		rec.inFQ, rec.resume = true, false
 		records[vf.SeriesID] = rec
 	}
 
@@ -619,13 +622,26 @@ func (h *hongguoMode) trackFavorites(ctx context.Context, signedIn bool, sourceF
 		if sourceFilter != "fanqie" && a.shelfIndex != b.shelfIndex {
 			return cmp.Compare(a.shelfIndex, b.shelfIndex)
 		}
+		if a.resume != b.resume { // A drama resumes ahead of its seasons followed.
+			if a.resume {
+				return -1
+			}
+			return 1
+		}
 		return cmp.Or(b.entry.UpdatedAt.Compare(a.entry.UpdatedAt), strings.Compare(a.entry.SeriesID, b.entry.SeriesID))
 	})
+	favCard := func(r hgMergedFav) MediaCard {
+		card := h.entryCard(r.entry)
+		if r.resume {
+			card.Subtitle = strings.TrimSuffix("续看 · "+card.Subtitle, " · ")
+		}
+		return card
+	}
 	hasFQ := slices.ContainsFunc(ordered, func(r hgMergedFav) bool { return r.inFQ })
 	if !hasFQ {
 		out := make([]MediaCard, 0, len(ordered))
 		for _, r := range ordered {
-			out = append(out, h.entryCard(r.entry))
+			out = append(out, favCard(r))
 		}
 		return out, nil, nil
 	}
@@ -651,7 +667,7 @@ func (h *hongguoMode) trackFavorites(ctx context.Context, signedIn bool, sourceF
 				continue
 			}
 		}
-		card := h.entryCard(r.entry)
+		card := favCard(r)
 		if r.contentType > 0 {
 			card.Extra["contentType"] = r.contentType
 		}
@@ -673,6 +689,9 @@ func (h *hongguoMode) trackFavorites(ctx context.Context, signedIn bool, sourceF
 }
 
 func (h *hongguoMode) trackRecent(ctx context.Context, signedIn bool) ([]MediaCard, error) {
+	if h.e.hub.Paused() { // 无痕模式 hides 最近观看 with 继续观看 (#1151)
+		return []MediaCard{}, nil
+	}
 	var cloudErr error
 	if signedIn {
 		cloudErr = h.syncCloudHistory(ctx, true)
@@ -1018,6 +1037,15 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 		}()
 	}
 	s, eps, err = h.seriesAndEpisodes(ctx, q.ID)
+	// 相关 needs nothing of the account's history: it loads while that syncs,
+	// where a page opened 45 s after the last sync waited for both (#1122).
+	var (
+		related []MediaCard
+		seasons []hg.Season
+	)
+	if err == nil {
+		related, seasons = h.relatedWorks(ctx, s)
+	}
 	wg.Wait()
 	if err != nil {
 		return Detail{}, err
@@ -1040,8 +1068,7 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 		d.ResumePositionSec = int(hist.ResumePosition(eps[idx]).Seconds())
 		d.Card.Episode, d.Card.ProgressSec = idx+1, d.ResumePositionSec
 	}
-	var seasons []hg.Season
-	d.Related, seasons = h.relatedWorks(ctx, s)
+	d.Related = related
 	if len(seasons) >= 2 {
 		items := make([]map[string]any, 0, len(seasons))
 		for i, sn := range seasons {
@@ -1254,6 +1281,18 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 		return PlaySession{}, err
 	}
 	syncWG.Wait()
+	// A drama of several seasons, as the SDK's Seasons tells one, loads them
+	// beside the stream for the player's 第 N/M 季, cached for the next
+	// episode and the detail page (#1122); one of a single season asks nothing.
+	seasonsDone := make(chan []hg.Season, 1)
+	if s.MultiSeason || s.AlbumID != "" && s.AlbumID != "0" {
+		go func() {
+			ss, _ := h.listSeasons(context.WithoutCancel(ctx), s.ID)
+			seasonsDone <- ss
+		}()
+	} else {
+		seasonsDone <- nil
+	}
 	if len(eps) == 0 {
 		if s.IsUpcoming() {
 			return PlaySession{}, ErrUnsupported("这部剧还没上线")
@@ -1292,6 +1331,7 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 		Actions: PlayActions{CanCollect: true, Collected: h.isFavorited(s.ID), FavoriteCount: s.FollowCount},
 	}
 	out.Subtitle = out.Episodes[idx].Title
+	out.Drama = &DramaInfo{Score: s.Score}
 	quality := req.Quality
 	if quality == "" {
 		legacyHEVC, _ := req.Extra["legacyHevc"].(bool)
@@ -1333,8 +1373,19 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 	} else if next, ok := h.nextSeasonCard(ctx, s.ID); ok {
 		out.NextCard = &next
 	}
+	// Seasons slower than the stream show from the next episode on.
+	select {
+	case ss := <-seasonsDone:
+		if i := slices.IndexFunc(ss, func(sn hg.Season) bool { return strings.TrimSpace(sn.SeriesID) == s.ID }); i >= 0 && len(ss) > 1 {
+			out.Drama.SeasonNumber, out.Drama.SeasonCount = i+1, len(ss)
+		}
+	case <-time.After(hgSeasonGrace):
+	}
 	return out, nil
 }
+
+// hgSeasonGrace is how long a stream ready waits on the seasons.
+const hgSeasonGrace = 500 * time.Millisecond
 
 // hgNextSeasonTimeout bounds the best-effort season lookup on a season's final episode.
 const hgNextSeasonTimeout = 3 * time.Second
@@ -1578,32 +1629,22 @@ func (h *hongguoMode) Interact(ctx context.Context, in Interaction) (PlayActions
 	if err != nil {
 		return PlayActions{}, err
 	}
-	ids := []string{s.ID}
-	if !in.On {
-		if originals := h.favoriteIDs(s.ID); len(originals) > 0 {
-			ids = originals
+	// A season is followed by its own id only: never by another season of
+	// its drama (#1078).
+	if h.hist.IsFavorited(s.ID) != in.On {
+		if _, err := h.hist.ToggleFavorite(s); err != nil {
+			return PlayActions{}, err
 		}
 	}
-	for _, id := range ids {
-		target := s
-		if id != s.ID {
-			target = hg.Series{ID: id}
+	if h.signedIn() {
+		_, _ = h.acct.SetCloudFavorite(ctx, s.ID, in.On)
+		h.mu.Lock()
+		if in.On {
+			h.cloudFavs[s.ID] = s
+		} else {
+			delete(h.cloudFavs, s.ID)
 		}
-		if h.hist.IsFavorited(id) != in.On {
-			if _, err := h.hist.ToggleFavorite(target); err != nil {
-				return PlayActions{}, err
-			}
-		}
-		if h.signedIn() {
-			_, _ = h.acct.SetCloudFavorite(ctx, id, in.On)
-			h.mu.Lock()
-			if in.On {
-				h.cloudFavs[id] = s
-			} else {
-				delete(h.cloudFavs, id)
-			}
-			h.mu.Unlock()
-		}
+		h.mu.Unlock()
 	}
 	return PlayActions{CanCollect: true, Collected: h.isFavorited(s.ID), FavoriteCount: s.FollowCount}, nil
 }

@@ -250,6 +250,10 @@ type ChannelInfo struct {
 	SubCountText string
 	Description  string
 	Subscribed   bool
+	// Tabs are the tabs the channel's page offers, on a first page; Tab is
+	// the one Videos are from.
+	Tabs         []ChannelTab
+	Tab          ChannelTab
 	Videos       []Video
 	Continuation string
 }

@@ -2402,6 +2402,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 			a.boostBadge(c)
 			a.stageIndicator(c)
 		}
+		a.drawStageClock(c, full, alpha)
 		a.biliSponsorOverlay(c, bp, at, wantControls)
 		a.biliResumeHintOverlay(c, bp, wantControls)
 		subBottom := onOff(wantControls, float32(78), 28)
@@ -3931,7 +3932,7 @@ func (a *app) biliPictureInput(bp *biliPlayer) func(ui.InputEvent) bool {
 		if single == biliRightNone && double == biliRightNone {
 			return left(ev)
 		}
-		if ev.Kind == ui.InputPointerUp && !ev.Canceled {
+		if ev.Kind == ui.InputPointerUp && !ev.Canceled && !a.gesture.took {
 			a.biliRightGen++
 			switch {
 			case ev.Clicks == 2 && double != biliRightNone:

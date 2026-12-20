@@ -932,58 +932,13 @@ func (c *Client) Comments(ctx context.Context, token string) (CommentPage, error
 	return parseCommentsResponse(doc), nil
 }
 
+// Channel returns a channel's uploads (its 视频 tab), with whether the
+// account follows it on the first page.
 func (c *Client) Channel(ctx context.Context, channelID, continuation string) (ChannelInfo, error) {
-	body := map[string]any{"browseId": channelID, "params": "EgZ2aWRlb3PyBgQKAjoA"} // Videos tab
-	if continuation != "" {
-		body = map[string]any{"continuation": continuation}
-	}
-	doc, err := c.postInnerTube(ctx, "browse", body)
+	info, err := c.ChannelTab(ctx, channelID, ChannelVideos, continuation)
 	if err != nil {
 		return ChannelInfo{}, err
 	}
-	info := ChannelInfo{ID: channelID}
-	if md := asMap(getPath(doc, "metadata", "channelMetadataRenderer")); md != nil {
-		info.Name = asString(md["title"])
-		info.Description = asString(md["description"])
-		info.Avatar = bestThumbnail(md["avatar"])
-		if vanity := asString(md["vanityChannelUrl"]); vanity != "" {
-			if idx := strings.LastIndex(vanity, "/"); idx >= 0 {
-				info.Handle = vanity[idx+1:]
-			}
-		}
-	}
-	if ph := asMap(getPath(doc, "header", "pageHeaderRenderer", "content", "pageHeaderViewModel")); ph != nil {
-		if n := textOf(getPath(ph, "title", "dynamicTextViewModel", "text")); n != "" {
-			info.Name = n
-		}
-		if av := bestThumbnail(getPath(ph, "image", "decoratedAvatarViewModel", "avatar", "avatarViewModel", "image")); av != "" {
-			info.Avatar = av
-		}
-		if bn := bestThumbnail(getPath(ph, "banner", "imageBannerViewModel", "image")); bn != "" {
-			info.Banner = bn
-		}
-		for _, row := range asSlice(getPath(ph, "metadata", "contentMetadataViewModel", "metadataRows")) {
-			for _, part := range asSlice(getPath(row, "metadataParts")) {
-				t := textOf(getPath(part, "text"))
-				if strings.HasPrefix(t, "@") && info.Handle == "" {
-					info.Handle = t
-				} else if (strings.Contains(t, "subscriber") || strings.Contains(t, "订阅")) && info.SubCountText == "" {
-					info.SubCountText = t
-				}
-			}
-		}
-	} else if ch := asMap(getPath(doc, "header", "c4TabbedHeaderRenderer")); ch != nil {
-		if n := asString(ch["title"]); n != "" {
-			info.Name = n
-		}
-		if av := bestThumbnail(ch["avatar"]); av != "" {
-			info.Avatar = av
-		}
-		if sc := textOf(ch["subscriberCountText"]); sc != "" {
-			info.SubCountText = sc
-		}
-	}
-	info.Videos, info.Continuation = collectVideosAndContinuation(doc)
 	if continuation == "" && c.hasOAuth() {
 		if tv, err := c.postTVInnerTube(ctx, "browse", map[string]any{"browseId": channelID}); err == nil {
 			info.Subscribed = tvSubscribed(tv, channelID)

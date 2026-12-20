@@ -90,7 +90,7 @@ class DouyinQualityPreference835Test {
                 val path = request.requestUrl!!.encodedPath
                 if (request.method == "DELETE") {
                     closed += path.substringAfterLast('/')
-                    return MockResponse().setBody("{}")
+                    return MockResponse().addHeader("Connection", "close").setBody("{}")
                 }
                 if (path == "/api/v1/settings") {
                     if (request.method == "PUT") {
@@ -98,9 +98,9 @@ class DouyinQualityPreference835Test {
                         core = CoreJson.decodeFromString(TvSettings.serializer(), body)
                         saved += core
                     }
-                    return MockResponse().setBody(CoreJson.encodeToString(TvSettings.serializer(), core))
+                    return MockResponse().addHeader("Connection", "close").setBody(CoreJson.encodeToString(TvSettings.serializer(), core))
                 }
-                if (path != "/api/v1/play") return MockResponse().setResponseCode(404)
+                if (path != "/api/v1/play") return MockResponse().addHeader("Connection", "close").setResponseCode(404)
                 val req = CoreJson.decodeFromString<PlayRequest>(request.body.readUtf8())
                 plays += req
                 val (names, active) = when {
@@ -112,7 +112,7 @@ class DouyinQualityPreference835Test {
                     "sid-${req.id}-$active-${plays.size}", req.source, req.id, streamUrl = videoUrl,
                     isLive = req.id.startsWith("live:"), qualities = names.map { QualityOption(it, it, it == active) },
                 )
-                return MockResponse().setBody(CoreJson.encodeToString(session))
+                return MockResponse().addHeader("Connection", "close").setBody(CoreJson.encodeToString(session))
             }
         }
         server.start()
@@ -137,10 +137,7 @@ class DouyinQualityPreference835Test {
         server.shutdown()
     }
 
-    private fun waitFor(condition: () -> Boolean) = compose.waitUntil(5_000) {
-        ShadowLooper.idleMainLooper()
-        condition()
-    }
+    private fun waitFor(condition: () -> Boolean) = compose.awaitMain(5_000) { condition() }
 
     private val activeQuality get() = vm.playback.session?.qualities?.firstOrNull { it.active }?.id
 
@@ -230,9 +227,17 @@ class DouyinQualityPreference835Test {
         waitFor { core.preferredQuality == "最高画质" }
         feed("dy-1", "dy-2", "dy-3")
         assertEquals("1080P", activeQuality)
-        val collector = checkNotNull(vm.playback.player).analyticsCollector
-        collector.onVideoDecoderInitialized("OMX.MTK.VIDEO.DECODER.AVC", 0, 0)
-        collector.onVideoInputFormatChanged(Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).setWidth(1080).setHeight(1920).build(), null)
+        fun splitOnMtk() {
+            val collector = checkNotNull(vm.playback.player).analyticsCollector
+            collector.onVideoDecoderInitialized("OMX.MTK.VIDEO.DECODER.AVC", 0, 0)
+            collector.onVideoInputFormatChanged(Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).setWidth(1080).setHeight(1920).build(), null)
+        }
+        // Software decoding keeps 1080P first (#1030); with no software decoder here the MTK one answers again.
+        val hardware = vm.playback.player
+        splitOnMtk()
+        waitFor { vm.playback.player != null && vm.playback.player !== hardware }
+        assertEquals("1080P", activeQuality)
+        splitOnMtk()
         waitFor { vm.playback.session?.id == "dy-1" && activeQuality == "720P" }
         repeat(2) { step ->
             vm.onKey(KeyInput(RemoteKey.DOWN))
@@ -259,7 +264,7 @@ class DouyinQualityPreference835Test {
             compose.onNodeWithText(row).performClick()
             waitFor(check)
         }
-        compose.waitForIdle()
+        compose.idleMain()
         compose.onNode(hasScrollToIndexAction() and vertical).performScrollToNode(hasText("抖音直播清晰度"))
         assertTrue(compose.onAllNodes(hasText("最高画质"), useUnmergedTree = true).fetchSemanticsNodes().size >= 2)
     }

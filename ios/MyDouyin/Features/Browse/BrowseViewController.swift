@@ -178,6 +178,8 @@ final class BrowseViewController: UIViewController {
         case loading
         case loadingMore
         case empty(String)
+        /// MyLive's followed rooms are empty or offline: how to add one (#1111).
+        case noLiveRooms
         case failed(message: String, action: CoreErrorAction)
     }
 
@@ -257,6 +259,7 @@ final class BrowseViewController: UIViewController {
     private let browseHeaderHairline = UIView()
     private let browseTopRow = UIView()
     private let browseModePill = FloatingModePillButton()
+    private let browseSidebarButton = FloatingHeaderActionButton()
     private let browseRightActionsStack = UIStackView()
     private let browseQuickActionButton = FloatingHeaderActionButton()
     private let browseSearchButton = FloatingHeaderActionButton()
@@ -279,6 +282,7 @@ final class BrowseViewController: UIViewController {
     private let immersiveTopScrim = TopGradientScrimView()
     private let immersiveTopBar = UIView()
     private let immersiveModePill = ImmersiveModePillButton()
+    private let immersiveSidebarButton = UIButton(type: .system)
     private var immersiveChannelCollectionView: UICollectionView!
     private let immersiveSearchButton = UIButton(type: .system)
 
@@ -340,6 +344,7 @@ final class BrowseViewController: UIViewController {
         setupBottomTabVeil()
         setupFloatingBrowseHeader()
         setupImmersiveSwipeChrome()
+        refreshSidebarRevealButton()
         reloadForActiveMode(scrollToTop: false)
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: BrowseViewController, _) in
@@ -385,6 +390,12 @@ final class BrowseViewController: UIViewController {
             self,
             selector: #selector(handleHongguoDidSync),
             name: .myDouyinHongguoDidSync,
+            object: store
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleLiveFollowsDidChange),
+            name: .myDouyinLiveFollowsDidChange,
             object: store
         )
     }
@@ -571,7 +582,17 @@ final class BrowseViewController: UIViewController {
         browseModePill.setContentHuggingPriority(.required, for: .horizontal)
         browseModePill.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         browseModePill.translatesAutoresizingMaskIntoConstraints = false
-        browseTopRow.addSubview(browseModePill)
+
+        browseSidebarButton.configure(symbolName: "sidebar.left", title: nil)
+        browseSidebarButton.accessibilityLabel = "显示侧边栏"
+        browseSidebarButton.addTarget(self, action: #selector(didTapShowSidebar), for: .touchUpInside)
+
+        let browseLeadingStack = UIStackView(arrangedSubviews: [browseSidebarButton, browseModePill])
+        browseLeadingStack.axis = .horizontal
+        browseLeadingStack.alignment = .center
+        browseLeadingStack.spacing = 8
+        browseLeadingStack.translatesAutoresizingMaskIntoConstraints = false
+        browseTopRow.addSubview(browseLeadingStack)
 
         browseQuickActionButton.addTarget(self, action: #selector(didTapModeQuickAction), for: .touchUpInside)
         browseSearchButton.addTarget(self, action: #selector(didTapSearch), for: .touchUpInside)
@@ -632,8 +653,8 @@ final class BrowseViewController: UIViewController {
 
             browseTopRow.bottomAnchor.constraint(equalTo: browseHeaderView.bottomAnchor),
 
-            browseModePill.leadingAnchor.constraint(equalTo: browseTopRow.leadingAnchor),
-            browseModePill.centerYAnchor.constraint(equalTo: browseTopRow.centerYAnchor),
+            browseLeadingStack.leadingAnchor.constraint(equalTo: browseTopRow.leadingAnchor),
+            browseLeadingStack.centerYAnchor.constraint(equalTo: browseTopRow.centerYAnchor),
 
             browseRightActionsStack.trailingAnchor.constraint(equalTo: browseTopRow.trailingAnchor),
             browseRightActionsStack.centerYAnchor.constraint(equalTo: browseTopRow.centerYAnchor),
@@ -674,8 +695,8 @@ final class BrowseViewController: UIViewController {
         switch store.activeMode {
         case .live:
             browseQuickActionButton.isHidden = false
-            browseQuickActionButton.configure(symbolName: "square.grid.2x2", title: "2×2")
-            browseQuickActionButton.accessibilityLabel = "开启 2×2 多宫格同播"
+            browseQuickActionButton.configure(symbolName: "plus", title: "添加")
+            browseQuickActionButton.accessibilityLabel = "添加主播或开启多宫格同播"
         default:
             browseQuickActionButton.isHidden = true
         }
@@ -706,6 +727,7 @@ final class BrowseViewController: UIViewController {
         browseHeaderHairline.alpha = clamped
 
         browseModePill.updateOverlayProgress(clamped)
+        browseSidebarButton.updateOverlayProgress(clamped)
         browseQuickActionButton.updateOverlayProgress(clamped)
         browseSearchButton.updateOverlayProgress(clamped)
         refreshControl.tintColor = (hasCinematicHero && clamped < 0.5) ? .white : Theme.textSecondary
@@ -781,7 +803,27 @@ final class BrowseViewController: UIViewController {
         immersiveModePill.setContentHuggingPriority(.required, for: .horizontal)
         immersiveModePill.setContentCompressionResistancePriority(.required, for: .horizontal)
         immersiveModePill.translatesAutoresizingMaskIntoConstraints = false
-        immersiveTopBar.addSubview(immersiveModePill)
+
+        immersiveSidebarButton.setImage(
+            UIImage(systemName: "sidebar.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)),
+            for: .normal
+        )
+        immersiveSidebarButton.tintColor = .white
+        immersiveSidebarButton.accessibilityLabel = "显示侧边栏"
+        immersiveSidebarButton.layer.shadowColor = UIColor.black.cgColor
+        immersiveSidebarButton.layer.shadowOpacity = 0.45
+        immersiveSidebarButton.layer.shadowRadius = 3
+        immersiveSidebarButton.layer.shadowOffset = CGSize(width: 0, height: 1)
+        immersiveSidebarButton.addTarget(self, action: #selector(didTapShowSidebar), for: .touchUpInside)
+        immersiveSidebarButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        immersiveSidebarButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+
+        let immersiveLeadingStack = UIStackView(arrangedSubviews: [immersiveSidebarButton, immersiveModePill])
+        immersiveLeadingStack.axis = .horizontal
+        immersiveLeadingStack.alignment = .center
+        immersiveLeadingStack.spacing = 4
+        immersiveLeadingStack.translatesAutoresizingMaskIntoConstraints = false
+        immersiveTopBar.addSubview(immersiveLeadingStack)
 
         let immersiveTabLayout = UICollectionViewFlowLayout()
         immersiveTabLayout.scrollDirection = .horizontal
@@ -826,8 +868,8 @@ final class BrowseViewController: UIViewController {
             immersiveTopScrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             immersiveTopScrim.bottomAnchor.constraint(equalTo: immersiveTopBar.bottomAnchor, constant: 22),
 
-            immersiveModePill.leadingAnchor.constraint(equalTo: immersiveTopBar.leadingAnchor),
-            immersiveModePill.centerYAnchor.constraint(equalTo: immersiveTopBar.centerYAnchor),
+            immersiveLeadingStack.leadingAnchor.constraint(equalTo: immersiveTopBar.leadingAnchor),
+            immersiveLeadingStack.centerYAnchor.constraint(equalTo: immersiveTopBar.centerYAnchor),
 
             immersiveSearchButton.trailingAnchor.constraint(equalTo: immersiveTopBar.trailingAnchor),
             immersiveSearchButton.centerYAnchor.constraint(equalTo: immersiveTopBar.centerYAnchor),
@@ -1641,7 +1683,9 @@ final class BrowseViewController: UIViewController {
         if let error = state.error {
             result.append(.status(Self.failure(error)))
         } else if !hasCards {
-            result.append(.status(state.isLoading ? .loading : .empty("这里还没有内容")))
+            let followedLive = mode == .live && !["rec_bili", "rec_dy"].contains(channel.id)
+            let empty: BrowseStatus = followedLive ? .noLiveRooms : .empty("这里还没有内容")
+            result.append(.status(state.isLoading ? .loading : empty))
         } else if state.isLoading || state.hasMore {
             result.append(.status(.loadingMore))
         }
@@ -1773,8 +1817,9 @@ final class BrowseViewController: UIViewController {
         }
 
         if channel.kind == .live {
+            let hasRooms = !items.isEmpty
             appendHero(limit: 3)
-            result.append(.multiLiveCallout)
+            if hasRooms { result.append(.multiLiveCallout) }
             appendShelves()
             if !items.isEmpty {
                 result.append(.liveGrid(title: "全部直播间", items: items))
@@ -1838,8 +1883,9 @@ final class BrowseViewController: UIViewController {
             }
 
         case .liveHub:
+            let hasRooms = !items.isEmpty
             appendHero(limit: 4)
-            result.append(.multiLiveCallout)
+            if hasRooms { result.append(.multiLiveCallout) }
             appendShelves()
             if !items.isEmpty {
                 result.append(.liveGrid(title: "全部直播间", items: items))
@@ -1954,6 +2000,18 @@ final class BrowseViewController: UIViewController {
 
     // MARK: - Actions & Observers
 
+    /// Shows the reveal button while the shell's sidebar is folded away, in both top rows.
+    func refreshSidebarRevealButton() {
+        guard isViewLoaded else { return }
+        let show = mainShell?.showsSidebarRevealButton == true
+        browseSidebarButton.isHidden = !show
+        immersiveSidebarButton.isHidden = !show
+    }
+
+    @objc private func didTapShowSidebar() {
+        mainShell?.setSidebarCollapsed(false, animated: true)
+    }
+
     @objc private func didTapModeSwitcher() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         router.presentModeDeck(from: self)
@@ -1968,7 +2026,7 @@ final class BrowseViewController: UIViewController {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         switch store.activeMode {
         case .live:
-            didTapMultiLive()
+            presentLiveActions()
         default:
             break
         }
@@ -1978,6 +2036,70 @@ final class BrowseViewController: UIViewController {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         store.toggleHongguoLayout()
         reloadFeedContent(scrollToTop: false)
+    }
+
+    /// MyLive's header button: add a room by its link, or watch several at once.
+    private func presentLiveActions() {
+        let sheet = UIAlertController(title: "聚合直播", message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "粘贴链接添加主播", style: .default) { [weak self] _ in
+            self?.presentAddLiveRoom()
+        })
+        sheet.addAction(UIAlertAction(title: "多宫格同播（2×2）", style: .default) { [weak self] _ in
+            self?.didTapMultiLive()
+        })
+        sheet.addAction(UIAlertAction(title: "导入订阅", style: .default) { [weak self] _ in
+            guard let self else { return }
+            BackupTransfer.importFile(.liveFollows, store: self.store, from: self)
+        })
+        sheet.addAction(UIAlertAction(title: "导出订阅", style: .default) { [weak self] _ in
+            guard let self else { return }
+            BackupTransfer.exportFile(.liveFollows, store: self.store, from: self, sourceView: self.browseQuickActionButton)
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        sheet.popoverPresentationController?.sourceView = browseQuickActionButton
+        sheet.popoverPresentationController?.sourceRect = browseQuickActionButton.bounds
+        present(sheet, animated: true)
+    }
+
+    /// Follows the room a pasted link, share text or room number names, as the desktop's
+    /// 添加直播间 does (#1111).
+    private func presentAddLiveRoom() {
+        let alert = UIAlertController(
+            title: "添加主播",
+            message: "粘贴虎牙、斗鱼、B 站、抖音、Twitch 的直播间链接、分享口令或房间号（如 hy:660000）",
+            preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.placeholder = "直播间链接或房间号"
+            field.clearButtonMode = .whileEditing
+            field.autocorrectionType = .no
+            field.autocapitalizationType = .none
+        }
+        let submit = { [weak self, weak alert] (watch: Bool) in
+            let input = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let self, !input.isEmpty else { return }
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let (card, added) = try await self.store.followLive(input: input)
+                    let name = card.author.isEmpty ? card.title : card.author
+                    ToastPresenter.show(added ? "已关注 \(name)" : "\(name) 已在关注列表", in: self)
+                    self.loadChannels(for: .live)
+                    if let key = self.currentFeedKey, key.mode == .live {
+                        self.loadFeed(key, reset: true)
+                    }
+                    if watch {
+                        self.router.openLongPlayer(card: card, episodeIndex: 0, multiLive: false, from: self)
+                    }
+                } catch {
+                    ToastPresenter.show("添加失败：\(error.localizedDescription)", in: self)
+                }
+            }
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "添加并观看", style: .default) { _ in submit(true) })
+        alert.addAction(UIAlertAction(title: "添加", style: .default) { _ in submit(false) })
+        present(alert, animated: true)
     }
 
     /// Opens the 2×2 grid on the first live room on screen.
@@ -2061,6 +2183,20 @@ final class BrowseViewController: UIViewController {
         if let key = currentFeedKey, Self.isHongguoTrack(key) {
             reloadFeedContent(scrollToTop: false)
         }
+    }
+
+    /// Imported follows: MyLive's followed tabs and its groups are stale.
+    @objc private func handleLiveFollowsDidChange() {
+        for key in feedStates.keys where key.mode == .live {
+            feedTasks.removeValue(forKey: key)?.cancel()
+            feedStates[key] = nil
+        }
+        guard store.activeMode == .live else { return }
+        loadChannels(for: .live)
+        if let key = currentFeedKey {
+            loadFeed(key, reset: true)
+        }
+        reloadFeedContent(scrollToTop: false)
     }
 
     private static func isHongguoTrack(_ key: FeedKey) -> Bool {
@@ -2227,7 +2363,11 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                 for: indexPath
             ) as? BrowseStatusCell else { return UICollectionViewCell() }
             cell.statusView.configure(status: status, accent: Theme.accent(for: store.activeMode)) { [weak self] action in
-                self?.performStatusAction(action)
+                if case .noLiveRooms = status {
+                    self?.presentAddLiveRoom()
+                } else {
+                    self?.performStatusAction(action)
+                }
             }
             return cell
 
@@ -3590,6 +3730,12 @@ private final class BrowseStatusView: UIView {
             (spinning, message) = (true, "")
         case .empty(let text):
             (spinning, message, action, actionTitle) = (false, text, .retry, "刷新")
+        case .noLiveRooms:
+            (spinning, message, actionTitle) = (
+                false,
+                "还没有开播的关注主播\n粘贴虎牙、斗鱼、B 站、抖音的直播间链接或房间号来关注，或到「B站热门」「抖音热门」逛逛",
+                "粘贴链接添加主播"
+            )
         case .failed(let text, let failureAction):
             (spinning, message, action) = (false, text, failureAction)
             switch failureAction {

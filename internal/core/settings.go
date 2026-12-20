@@ -99,11 +99,23 @@ type Settings struct {
 	HiddenDouyinPickTabs []int `json:"hiddenDouyinPickTabs,omitempty"`
 	// HideDouyinHot leaves 热搜 out of 抖音's search (#753).
 	HideDouyinHot bool `json:"hideDouyinHot,omitempty"`
+	// HideTVBoxDisk leaves 网盘 out of MyTV's tabs for those who play no
+	// drives (#1152); drives stay in 片源.
+	HideTVBoxDisk bool `json:"hideTvboxDisk,omitempty"`
 	// TapToPause is the phone player's pause tap: double | single.
 	TapToPause string `json:"tapToPause"`
+	// DoubleTapLike makes a double tap like a phone short video that has likes,
+	// whatever TapToPause is (#988). Off, those videos follow TapToPause too (#1095).
+	DoubleTapLike bool `json:"doubleTapLike"`
 	// BackgroundPlayback keeps a phone video's sound playing after the app
 	// leaves the screen, with a media notification.
 	BackgroundPlayback bool `json:"backgroundPlayback"`
+	// Incognito is 无痕模式 (#1151): plays leave no record, here or with the
+	// sites, and 继续观看 / 观看记录 list nothing until it is off again.
+	Incognito bool `json:"incognito"`
+	// RefreshOnEnter has 抖音, 红果短剧 and TikTok load anew each time one is
+	// switched to, instead of going on where it was left (#1154).
+	RefreshOnEnter bool `json:"refreshOnEnter"`
 }
 
 var defaultSettings = Settings{
@@ -111,7 +123,7 @@ var defaultSettings = Settings{
 	DanmakuOpacity: 0.85, DanmakuArea: 0.35, Subtitles: true, SubtitleBilingual: true,
 	SubtitleSize: 1, ShortVideoScale: VideoScaleFitCenter, SkipIntroOutro: true, LoudnessNorm: true,
 	DefaultSpeed: 1, DefaultMode: ModeTVBox, TikTokRegion: "US",
-	TapToPause: TapToPauseDouble,
+	TapToPause: TapToPauseDouble, DoubleTapLike: true,
 }
 
 // settingsStore keeps Settings in a file, written whole on each change.

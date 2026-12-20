@@ -262,10 +262,42 @@ func (b *blurResumeClick) consumeClick(now time.Time) bool {
 	return within
 }
 
+// windowBlurred runs as any window of the app loses the keyboard (#220,
+// #1165). Windows reports no app going inactive, so the app no longer
+// active once things settle is the user gone to another app; a window of
+// its own taking the keyboard is not.
+func (a *app) windowBlurred() {
+	if a.blurAction == blurKeep {
+		return
+	}
+	time.AfterFunc(blurSettle, func() {
+		a.post(func() {
+			if !a.isAppActive() {
+				a.leftApp()
+			}
+		})
+	})
+}
+
+func (a *app) isAppActive() bool {
+	if a.appActive != nil {
+		return a.appActive()
+	}
+	return mygo.App.IsActive()
+}
+
 // leftApp runs as the user goes to another app (#220): with 自动暂停 it
 // pauses what plays, with 自动小窗播放 it plays it on in 小窗, where
 // there is one. 小窗 open already, 老板键 and a quit are left alone.
+// MyBili's video windows pause with 自动暂停 whatever the main window
+// shows (#1165).
 func (a *app) leftApp() {
+	a.clearHeldPlayerKey()
+	if a.blurAction == blurPause && !a.quitting && a.bili != nil {
+		for _, bw := range a.bili.windows {
+			bw.autoPause()
+		}
+	}
 	// The tray decided what plays there as the window went (minimizedToTray).
 	if a.pipOn || a.stealth.hidMain || a.bossHidden || a.inTray || a.quitting {
 		return
@@ -315,6 +347,11 @@ func (a *app) cameBack() {
 	if a.blurPip {
 		a.blurPip = false
 		a.setPip(false)
+	}
+	if a.bili != nil {
+		for _, bw := range a.bili.windows {
+			bw.comeBack()
+		}
 	}
 	a.syncFollowAway()
 	if a.mode.isPlugin() { // back from reading on the phone, perhaps

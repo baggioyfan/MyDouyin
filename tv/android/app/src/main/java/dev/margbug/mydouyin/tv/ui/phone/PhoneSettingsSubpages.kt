@@ -76,6 +76,8 @@ import dev.margbug.mydouyin.tv.player.mobileDataQualityLabel
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.danmakuLinesLabel
 import dev.margbug.mydouyin.tv.ui.AppViewModel
+import dev.margbug.mydouyin.tv.ui.DOUYIN_FILTERED_RUN_CAP
+import dev.margbug.mydouyin.tv.ui.DouyinRecommendOrient
 import dev.margbug.mydouyin.tv.ui.HongguoStart
 import dev.margbug.mydouyin.tv.ui.InterfaceMode
 import dev.margbug.mydouyin.tv.ui.ModeGroup
@@ -111,12 +113,17 @@ import java.net.URI
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** The switch that shows or hides MyTV's 网盘 tab (#1152). */
+internal const val TVBOX_DISK_TAB_SETTING = "MyTV（影视）显示网盘页"
+
 /** The pages 设置 pushes, each with its iOS title. */
 internal enum class SettingsSubpage(val title: String) {
     DANMAKU("弹幕与双语字幕"),
     PLATFORMS("平台显隐与分组"),
     ACCOUNTS("平台账号与代理"),
     PLUGINS("插件市场"),
+    OVERLAY("界面显隐与防烧屏"),
+    GESTURES("四象限自定义手势"),
 }
 
 // ------------------------------------------------------------------ option pickers
@@ -281,7 +288,7 @@ internal fun mobileDataQualityPicker(vm: AppViewModel): SettingsPicker = Setting
 
 internal fun tapToPausePicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
     title = "暂停手势",
-    message = "调整播放画面点击时的暂停方式。抖音等能点赞的短视频始终单击暂停、双击点赞",
+    message = "调整播放画面点击时的暂停方式。开着「双击点赞」时，抖音等能点赞的短视频单击暂停、双击点赞",
     options = TapToPause.entries.map { mode -> PickerOption(mode.name, mode.label) },
     selected = vm.settings.tapToPause.name,
     onSelect = { name ->
@@ -303,6 +310,14 @@ internal fun douyinGridAspectPicker(vm: AppViewModel): SettingsPicker = Settings
     options = DouyinGridAspect.entries.map { PickerOption(it.key, it.label) },
     selected = vm.douyinGridAspect.key,
     onSelect = { key -> vm.updateDouyinGridAspect(DouyinGridAspect.of(key)) },
+)
+
+internal fun douyinRecommendOrientPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
+    title = "推荐画幅",
+    message = "抖音「推荐」沉浸流与网格都按这里过滤，整页被滤掉时自动翻下一页，连续 $DOUYIN_FILTERED_RUN_CAP 条后暂停",
+    options = DouyinRecommendOrient.entries.map { PickerOption(it.key, it.label) },
+    selected = vm.douyinRecommendOrient.key,
+    onSelect = { key -> vm.updateDouyinRecommendOrient(DouyinRecommendOrient.of(key)) },
 )
 
 internal fun danmakuLinesPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
@@ -544,7 +559,7 @@ internal fun SettingsSwitchRow(
 }
 
 @Composable
-private fun SettingsSliderRow(
+internal fun SettingsSliderRow(
     title: String,
     valueLabel: String,
     value: Float,
@@ -591,7 +606,7 @@ internal fun SettingsSubpageHeader(title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SectionFooter(text: String) {
+internal fun SectionFooter(text: String) {
     PhoneText(
         text,
         style = PhoneTypography.meta,
@@ -602,7 +617,7 @@ private fun SectionFooter(text: String) {
 
 /** A pushed settings page: its bar, an optional [pinned] block that does not scroll, then the list. */
 @Composable
-private fun SubpageScaffold(
+internal fun SubpageScaffold(
     title: String,
     onBack: () -> Unit,
     pinned: (@Composable () -> Unit)? = null,
@@ -888,6 +903,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                 if (Mode.HONGGUO !in hidden) add {
                     SettingsValueRow(PhoneIcons.Play, "红果偏好分辨率", hongguoResolutionLabel(s.hongguoResolution)) { openPicker(hongguoResolutionPicker(vm)) }
                 }
+                if (Mode.TVBOX !in hidden) add {
+                    SettingsSwitchRow(
+                        PhoneIcons.Tv,
+                        TVBOX_DISK_TAB_SETTING,
+                        !s.hideTvboxDisk,
+                        subtitle = if (s.hideTvboxDisk) "已隐藏 · 网盘仍可在「片源」里添加和管理" else "影视频道栏显示「网盘」页",
+                    ) { show -> set { it.copy(hideTvboxDisk = !show) } }
+                }
                 if (Mode.BILI !in hidden) add {
                     SettingsValueRow(PhoneIcons.Headphones, "B 站默认最高音质", biliAudioTierLabel(s.biliAudioQuality)) { openPicker(biliAudioPicker(vm)) }
                 }
@@ -947,12 +970,28 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                         ) { on -> vm.updateDouyinRecommendHidesLive(on) }
                     }
                     add {
+                        SettingsValueRow(
+                            PhoneIcons.Maximize,
+                            "推荐画幅",
+                            vm.douyinRecommendOrient.label,
+                            subtitle = "「推荐」只留竖屏或横屏视频；直播、未知尺寸和方形的视频照常显示",
+                        ) { openPicker(douyinRecommendOrientPicker(vm)) }
+                    }
+                    add {
                         SettingsSwitchRow(
                             PhoneIcons.Maximize,
                             "横屏视频自动横屏播放",
                             vm.douyinAutoLandscape,
                             subtitle = "刷到横屏视频时转为横屏，刷回竖屏视频时恢复；屏幕方向为「自动」时生效，小窗不转屏",
                         ) { on -> vm.updateDouyinAutoLandscape(on) }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.EyeOff,
+                            "横屏进入时自动隐藏作者信息",
+                            vm.douyinLandscapeHidesInfo,
+                            subtitle = "横屏时只留画面，轻点画面唤出作者信息与暂停键，再点收起",
+                        ) { on -> vm.updateDouyinLandscapeHidesInfo(on) }
                     }
                     add {
                         SettingsSwitchRow(

@@ -248,6 +248,8 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
                 SettingsSubpage.PLATFORMS -> PhonePlatformManagementPage(vm, pop)
                 SettingsSubpage.ACCOUNTS -> PhoneAccountsProxyPage(vm, pop, openPicker)
                 SettingsSubpage.PLUGINS -> PhonePluginMarketScreen(vm, pop)
+                SettingsSubpage.OVERLAY -> PhoneOverlaySettingsPage(vm, pop, openPicker)
+                SettingsSubpage.GESTURES -> PhoneQuadrantSettingsPage(vm, pop, openPicker)
             }
         }
     }
@@ -339,6 +341,13 @@ private fun SettingsMainList(
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Play, "红果默认进入页", vm.hongguoStart.label) { openPicker(hongguoStartPicker(vm)) }
                 PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.Refresh,
+                    "进入时刷新新内容",
+                    s.refreshOnEnter,
+                    subtitle = if (s.refreshOnEnter) "每次切到抖音、红果短剧、TikTok 都刷新推荐，从新内容开始" else "已关闭 · 切回时接着上次看到的内容",
+                ) { on -> set { it.copy(refreshOnEnter = on) } }
+                PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Maximize, "屏幕方向", vm.touchOrientation.label) { openPicker(orientationPicker(vm)) }
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Tv, "界面模式", vm.interfaceMode.label) { openPicker(interfaceModePicker(vm)) }
@@ -367,11 +376,25 @@ private fun SettingsMainList(
                 SettingsValueRow(PhoneIcons.Pause, "暂停手势", s.tapToPause.label) { openPicker(tapToPausePicker(vm)) }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(
+                    PhoneIcons.Heart,
+                    "双击点赞",
+                    s.doubleTapLike,
+                    subtitle = if (s.doubleTapLike) "抖音等能点赞的短视频单击暂停、双击点赞" else "已关闭 · 短视频也按「暂停手势」暂停",
+                ) { on -> set { it.copy(doubleTapLike = on) } }
+                PhoneHairlineDivider()
+                SettingsSwitchRow(
                     PhoneIcons.Headphones,
                     "后台播放",
                     s.backgroundPlayback,
                     subtitle = "离开应用或锁屏后继续播放声音，通知栏可暂停和切换",
                 ) { on -> set { it.copy(backgroundPlayback = on) } }
+                PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.EyeOff,
+                    "无痕模式",
+                    s.incognito,
+                    subtitle = if (s.incognito) "已开启 · 不再记录观看进度，继续观看与观看记录暂时隐藏" else "开启后停止记录并隐藏继续观看，关闭后旧记录恢复显示",
+                ) { on -> set { it.copy(incognito = on) } }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.SkipForward, "自动连播下一集", s.autoplayNext) { on -> set { it.copy(autoplayNext = on) } }
                 PhoneHairlineDivider()
@@ -381,6 +404,13 @@ private fun SettingsMainList(
                     vm.episodeSwitch.haptics,
                     subtitle = "短剧上下滑切集或自动连播时轻震一下",
                 ) { on -> vm.episodeSwitch.updateHaptics(on) }
+                PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.Subtitles,
+                    "切集显示集数提示",
+                    vm.episodeSwitch.hint,
+                    subtitle = if (vm.episodeSwitch.hint) "短剧切到下一集时在顶部提示「第 N 集」" else "已关闭 · 切集时不再弹出集数提示",
+                ) { on -> vm.episodeSwitch.updateHint(on) }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.SkipBack, "跳过片头片尾", s.skipIntroOutro) { on -> set { it.copy(skipIntroOutro = on) } }
                 PhoneHairlineDivider()
@@ -395,6 +425,16 @@ private fun SettingsMainList(
                 )
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Subtitles, "弹幕与双语字幕", danmakuSummary(s)) { push(SettingsSubpage.DANMAKU) }
+                PhoneHairlineDivider()
+                SettingsValueRow(
+                    PhoneIcons.EyeOff, SettingsSubpage.OVERLAY.title, overlaySummary(vm.phoneOverlay.appearance),
+                    subtitle = "顶部栏、右侧栏与简介的显隐和透明度",
+                ) { push(SettingsSubpage.OVERLAY) }
+                PhoneHairlineDivider()
+                SettingsValueRow(
+                    PhoneIcons.Grid, SettingsSubpage.GESTURES.title, quadrantSummary(vm.phoneOverlay.gestures),
+                    subtitle = "左上、右上、左下、右下各自的双击与长按",
+                ) { push(SettingsSubpage.GESTURES) }
             }
         }
 

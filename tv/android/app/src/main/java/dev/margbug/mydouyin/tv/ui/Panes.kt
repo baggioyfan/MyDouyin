@@ -81,6 +81,7 @@ import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.R
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.CompanionPeer
+import dev.margbug.mydouyin.tv.core.INCOGNITO_HISTORY_NOTE
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
@@ -99,6 +100,7 @@ import dev.margbug.mydouyin.tv.ui.phone.PhoneCompanionScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneLibraryScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneSearchScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneSettingsScreen
+import dev.margbug.mydouyin.tv.ui.phone.TVBOX_DISK_TAB_SETTING
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -765,7 +767,7 @@ fun HistoryPane(vm: AppViewModel) {
             Load.Loading -> StatusMessage("加载中…")
             is Load.Failed -> ErrorPane(vm, h.error, retry = vm::refreshHistory)
             is Load.Ready -> if (h.value.isEmpty()) {
-                StatusMessage("还没有观看记录")
+                StatusMessage(if (vm.settings.incognito) INCOGNITO_HISTORY_NOTE else "还没有观看记录")
             } else {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val columns = if (isTv) 4 else tabletColumns(maxWidth - 12.dp, cardWidth(Aspect.LANDSCAPE), 16.dp)
@@ -1060,6 +1062,13 @@ private fun LazyListScope.generalSettingsItems(
             set { it.copy(shortVideoScale = cycle(VideoScaleMode.entries, it.shortVideoScale)) }
         }
     }
+    item { SettingsHeader("浏览与隐私") }
+    item {
+        SettingRow("进入抖音 / 红果 / TikTok 时刷新新内容", onOff(s.refreshOnEnter)) { set { it.copy(refreshOnEnter = !it.refreshOnEnter) } }
+    }
+    item {
+        SettingRow("无痕模式（停止并隐藏观看记录）", onOff(s.incognito)) { set { it.copy(incognito = !it.incognito) } }
+    }
     item { SettingsHeader("版本与更新") }
     item { SettingRow("当前版本", appVersionLine(LocalContext.current)) { vm.checkUpdate() } }
     item { SettingRow("检查更新", updateLabel(vm.update)) { vm.checkUpdate() } }
@@ -1236,7 +1245,14 @@ private fun LazyListScope.platformAccountSettingsItems(
             set { it.copy(tvboxUseProxy = !it.tvboxUseProxy) }
         }
     }
-    if (Mode.TVBOX !in hidden) item { LocalT3Setting(vm) }
+    if (Mode.TVBOX !in hidden) {
+        item { LocalT3Setting(vm) }
+        item {
+            SettingRow(TVBOX_DISK_TAB_SETTING, if (s.hideTvboxDisk) "关 · 网盘仍在片源里管理" else "开") {
+                set { it.copy(hideTvboxDisk = !it.hideTvboxDisk) }
+            }
+        }
+    }
     if (vis.accountModes.isNotEmpty()) {
         item { SettingsHeader("平台账号") }
         items(vis.accountModes, key = { "acct-${it.id}" }) { m -> // MyTV has no account
@@ -1244,7 +1260,11 @@ private fun LazyListScope.platformAccountSettingsItems(
             val info = vm.modeInfo(m)
             val signedIn = st?.signedIn ?: info.signedIn
             val action = when {
-                signedIn -> listOfNotNull("已登录", st?.account?.takeIf { it.isNotBlank() }, "管理").joinToString(" · ")
+                signedIn -> listOfNotNull(
+                    "已登录",
+                    st?.account?.takeIf { it.isNotBlank() },
+                    if (st?.multiAccount == true) "切换 / 添加账号" else "管理",
+                ).joinToString(" · ")
                 m == Mode.LIVE -> "未导入 · 用手机导入虎牙/斗鱼 Cookie"
                 !isTv && WebLoginSite.forMode(m) != null -> "未登录 · 网页登录"
                 !modeSupportsQrLogin(m, info) -> "未登录 · 手机导入 / 桌面伴侣"
@@ -1594,7 +1614,7 @@ fun CompanionPane(vm: AppViewModel) {
                 }
             }
         }
-        SectionTitle("WebDAV 登录同步")
+        SectionTitle("WebDAV 云同步")
         WebDavSyncSection(
             vm,
             WebDavColors(text = TvColors.text, dim = TvColors.textDim, faint = TvColors.textFaint, field = TvColors.ground, accent = accent),

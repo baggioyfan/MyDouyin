@@ -192,6 +192,8 @@ final class CoreContractTests: XCTestCase {
         _ = try decode(CoreQRPoll.self, "qrPoll")
         _ = try decode(CorePairResult.self, "pairResult")
         _ = try decode(CoreActivateCompanionResult.self, "activateCompanionResult")
+        XCTAssertTrue(try decode(CoreLiveFollowResult.self, "liveFollowResult").added)
+        XCTAssertEqual(try decode(CoreBackupImportResult.self, "backupImportResult"), CoreBackupImportResult(added: 1, updated: 2, skipped: 3))
         // What the app sends must read back as the Go fixture does.
         XCTAssertEqual(try decode(CorePlayRequest.self, "playRequest").audioQuality, "30280")
         XCTAssertEqual(try decode(CoreProgressReport.self, "progressReport").ref, 1001)
@@ -199,6 +201,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(try decode(CoreReadProgress.self, "readProgress").paragraph, 1)
         XCTAssertEqual(try decode(CorePairRequest.self, "pairRequest").port, 43220)
         XCTAssertEqual(try decode(CoreProxyUpdate.self, "proxyUpdate").proxyUrl, "http://127.0.0.1:7890")
+        XCTAssertEqual(try decode(CoreLiveFollowRequest.self, "liveFollowRequest").input, "https://www.huya.com/660000")
     }
 
     // MARK: - Client
@@ -503,6 +506,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(app.preferredQuality, "1080P")
         XCTAssertEqual(app.biliAudioTier, "Hi-Res 无损")
         XCTAssertEqual(app.shortVideoScale, .fitCenter)
+        XCTAssertTrue(app.hideTVBoxDisk)
         XCTAssertEqual(CoreMediaRepository.coreSettings(from: app, base: core), core, "core → app → core keeps every field")
 
         var edited = AppSettings()
@@ -518,6 +522,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(written.biliAudioQuality, "192k")
         XCTAssertEqual(written.hiddenModes, ["youtube", "renren"])
         XCTAssertEqual(written.shortVideoScale, "crop_zoom")
+        XCTAssertFalse(written.hideTvboxDisk, "网盘 shows again (#1152)")
         XCTAssertEqual(written.danmakuBlock, ["剧透"], "fields the app does not show survive")
         XCTAssertEqual(CoreMediaRepository.appSettings(from: written, local: edited), edited, "app → core → app keeps every field")
     }
