@@ -262,8 +262,8 @@ func mobileGridCell(c *ui.Context, it mobileItem, im *images, colW float32, shap
 			it.open()
 		}
 	}).Children(func() {
-		ui.Box(c).Height(colW / shape.ratio()).Radius(mobS(10)).Clip().Background(pal.well).Children(func() {
-			mobileCover(c, it.cover, im)
+		ui.Box(c).Height(colW / shape.ratio()).Radius(mobS(mobRadTile)).Clip().Background(pal.well).Children(func() {
+			mobileCoverArt(c, it.cover, it.title, im, colW*0.34)
 			if it.badge != "" {
 				ui.Row(c).Absolute().Right(mobS(6)).Bottom(mobS(6)).Padding(mobS(2), mobS(6)).Radius(mobS(6)).
 					Background(ui.RGBA(0, 0, 0, 0.55)).Children(func() {
@@ -309,8 +309,8 @@ func mobileGridList(c *ui.Context, items []mobileItem, im *images, st *ui.Scroll
 					it.open()
 				}
 			}).Children(func() {
-				ui.Box(c).Width(cw).Height(cw / shape.ratio()).Radius(mobS(8)).Clip().Background(pal.well).Children(func() {
-					mobileCover(c, it.cover, im)
+				ui.Box(c).Width(cw).Height(cw / shape.ratio()).Radius(mobS(mobRadBadge)).Clip().Background(pal.well).Children(func() {
+					mobileCoverArt(c, it.cover, it.title, im, mobS(26))
 				})
 				ui.Column(c).Grow(1).Gap(mobS(4)).Children(func() {
 					ui.Text(c, it.title).FontSize(mobS(14.5)).TextColor(pal.text).MaxLines(2)
@@ -517,8 +517,8 @@ func mobileStreamPage(c *ui.Context, it mobileItem, w, h float32, im *images) {
 		Clip().Background(mobInk).Children(func() {
 		// The video's slot: the cover fills it until playback lands here.
 		ui.Box(c.Key("mob-stage-" + it.key)).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-			Background(ui.Hex("#141416")).Children(func() {
-			mobileCover(c, it.cover, im)
+			Background(mobTok().well).Children(func() {
+			mobileCoverArt(c, it.cover, it.title, im, mobS(72))
 		})
 		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(h*0.52).
 			Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.82), 180)
@@ -541,7 +541,7 @@ func mobilePlayMark(c *ui.Context) {
 		AlignItems(ui.Center).Justify(ui.Center).HitTest(still).Children(func() {
 		ui.Row(c).Size(mobS(62), mobS(62)).Radius(mobS(31)).Background(ui.RGBA(0, 0, 0, 0.36)).
 			AlignItems(ui.Center).Justify(ui.Center).HitTest(still).Children(func() {
-			ui.Icon(c, iconPlay).Size(mobS(26), mobS(26)).TextColor(mobRail)
+			mobIconOver(c, iconPlay, mobS(26), mobRail)
 		})
 	})
 }

@@ -7421,4 +7421,6 @@ var (
 	iconPin            = strokeIcon(pinHeadPath + `<path d="M12 17v5"/>`)
 	iconPinFilled      = fillIcon(pinHeadPath + `<rect x="11.1" y="16.5" width="1.8" height="5.5" rx="0.9"/>`)
 	iconExternalWindow = strokeIcon(`<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>`)
+	iconLock           = strokeIcon(`<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>`)
+	iconUnlock         = strokeIcon(`<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.4-2"/>`)
 )

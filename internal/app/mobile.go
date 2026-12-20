@@ -469,6 +469,10 @@ func (a *app) mobilePop(c *ui.Context) {
 		mobPlay.mu.Lock()
 		mobPlay.drawer = false
 		mobPlay.mu.Unlock()
+	case mobPlay.open && mobLock.on:
+		// A locked player takes back as its unlock: the key that puts the
+		// phone away should not end the video a pocket asked to keep.
+		a.mobileUnlock()
 	case mobPlay.open:
 		a.mobilePlayClose()
 	case a.mode == modeXimalaya && a.xm != nil && mobXm.playerOpen:
@@ -520,28 +524,34 @@ func (a *app) mobilePop(c *ui.Context) {
 // switching away would be the odd thing to offer.
 func (a *app) mobileTopBar(c *ui.Context) {
 	src := mobileSources[mob.src]
+	tok := mobTok()
 	ui.Row(c.Key("mob-topbar")).Width(mob.w).Height(mobS(mobSourceH)).
+		Padding(0, mobS(mobSpaceMD)).Gap(mobS(mobSpaceSM)).
 		AlignItems(ui.Center).Children(func() {
-		ui.Row(c.Key("mob-topbar-pick")).Padding(mobS(12), mobS(8)).Gap(mobS(5)).Radius(mobS(9)).
-			AlignItems(ui.Center).OnClick(func() {
+		// The active source as a capsule: accent dot, name and a chevron
+		// saying another is a tap away (upstream's PhoneModePill).
+		ui.Row(c.Key("mob-topbar-pick")).Height(mobS(34)).Padding(0, mobS(9), 0, mobS(7)).
+			Gap(mobS(6)).Radius(mobS(mobRadDock)).Background(tok.surface).
+			Border(1, tok.hairline).AlignItems(ui.Center).OnClick(func() {
 			mob.srcOpen = !mob.srcOpen
 			c.Invalidate()
 		}).Children(func() {
-			ui.Text(c, src.label).FontSize(mobS(15.5)).FontWeight(600).TextColor(white)
-			ui.Icon(c, iconChevronDown).Size(mobS(13), mobS(13)).TextColor(mobRail)
+			ui.Box(c).Size(mobS(6), mobS(6)).Radius(mobS(3)).Background(pal.accent)
+			ui.Text(c, src.label).FontSize(mobS(mobTypeLabel)).FontWeight(600).TextColor(tok.textPrimary)
+			ui.Icon(c, iconChevronDown).Size(mobS(14), mobS(14)).TextColor(tok.textSecondary)
 		})
 		ui.Box(c).Grow(1)
 		// 搜索 sits at the far end of the line, where the native apps keep it.
 		// TVBox has one too: it asks every site of its subscription at once.
 		if mobileSearchable(src.mode) {
 			ui.Box(c.Key("mob-topbar-search")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
+				Background(tok.surface).Border(1, tok.hairline).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.mobileSearchShow()
 			}).Children(func() {
-				ui.Icon(c, iconSearch).Size(mobS(16), mobS(16)).TextColor(mobRail)
+				ui.Icon(c, iconSearch).Size(mobS(16), mobS(16)).TextColor(tok.textPrimary)
 			})
 		}
-		ui.Box(c).Width(mobS(6))
 	})
 }
 
@@ -677,7 +687,7 @@ func mobileRootLabel(key string) string {
 // mobileRootNote says what a root that has no phone page yet will draw.
 func (a *app) mobileTabBar(c *ui.Context) {
 	ui.Column(c.Key("mob-tabs")).Width(mob.w).Height(mobS(mobTabH)).Background(mobInk).Children(func() {
-		ui.Box(c).Height(1).Background(ui.RGBA(255, 255, 255, 0.07))
+		ui.Box(c).Height(1).Background(mobTok().hairline)
 		ui.Row(c.Key("mob-tabs-row")).Width(mob.w).Height(mobS(mobTabH - 1)).
 			AlignItems(ui.Center).Children(func() { a.mobileTabItems(c) })
 	})
@@ -687,10 +697,12 @@ func (a *app) mobileTabBar(c *ui.Context) {
 // over its word, marked when it is the one shown.
 func (a *app) mobileTabItems(c *ui.Context) {
 	src := mobileSources[mob.src]
+	tok := mobTok()
 	for i, r := range src.roots {
 		idx := i
 		on := idx == mob.root
-		ink := onOff(on, white, mobDim)
+		// The tab in use takes the source's accent, as the native docks do.
+		ink := onOff(on, pal.accent, tok.textSecondary)
 		ui.Column(c.Key("mob-tab-" + strconv.Itoa(i))).Height(mobS(mobTabH - 1)).
 			Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(3)).
 			OnClick(func() {
@@ -698,7 +710,8 @@ func (a *app) mobileTabItems(c *ui.Context) {
 				c.Invalidate()
 			}).Children(func() {
 			ui.Icon(c, r.icon).Size(mobS(21), mobS(21)).TextColor(ink)
-			ui.Text(c, r.label).FontSize(mobS(10.5)).TextColor(ink).MaxLines(1)
+			ui.Text(c, r.label).FontSize(mobS(mobTypeDockLabel)).TextColor(ink).
+				FontWeight(onOff(on, 600, 400)).MaxLines(1)
 		})
 	}
 }
@@ -718,8 +731,8 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 	ui.Box(c.Key("mob-detail-page")).Width(mob.w).Grow(1).Children(func() {
 		ui.Scroll(c.Key("mob-detail")).Grow(1).Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
 			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
-				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(10)).Clip().Background(pal.well).Children(func() {
-					mobileCover(c, s.CoverURL, im)
+				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(mobRadTile)).Clip().Background(pal.well).Children(func() {
+					mobileCoverArt(c, s.CoverURL, s.Title, im, mobS(34))
 				})
 				ui.Column(c).Grow(1).Gap(mobS(6)).Children(func() {
 					ui.Text(c, s.Title).FontSize(mobS(19)).FontWeight(600).TextColor(pal.strong).MaxLines(2)
@@ -981,6 +994,10 @@ func (a *app) mobilePlaceholder(c *ui.Context, title, sub string) {
 // accent and the series pages keep their own colors.
 func (a *app) mobileTheme(c *ui.Context) {
 	pal = paletteFor(true, a.mode)
+	// The phone's accent is its own contrast-safe pair, the brighter colour on
+	// the dark frame (mobile_design.go); the palette's accent stays the
+	// desktop's, which the rest of the app is drawn in.
+	pal.accent = mobAccentFor(a.mode, true)
 	t := baseDark
 	t.Background, t.Text, t.TextMuted = mobInk, pal.text, pal.muted
 	t.Accent, t.AccentText = pal.accent, white

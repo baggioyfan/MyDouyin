@@ -306,15 +306,14 @@ func (q *mobQueue) near(delta int) (mobileItem, int, bool) {
 // lets go on a neighbour, and that video opens; a press that does not move is
 // the play/pause switch.
 //
-// It is a Draggable and not a pair of handlers on purpose: a press that moves
-// is a drag and so no click, which is what stopped a swipe from landing on the
-// play/pause switch and pausing the video instead of going on to the next one.
+// The offset is driven by the stage's one gesture reader (mobTouch), which
+// tells a drag from a tap, a hold or a double tap, so a swipe cannot land on
+// the play/pause switch and pause the video instead of going on to the next.
 var mobSwipe struct {
 	at   ui.Point // where the pages rest: -h is the middle, the video
 	h    float32  // the page height the offset was measured at
 	gen  int      // the playback that offset belongs to
 	want int      // the step the last let-go asked for, taken once
-	done bool     // this gesture has already asked: the snap is still running
 }
 
 // mobileSwipeSettle takes the step a let-go asked for and puts the pages back
@@ -331,6 +330,11 @@ func (a *app) mobileSwipeSettle() {
 	if mobSwipe.gen != gen || mobSwipe.h != mob.h {
 		mobSwipe.gen, mobSwipe.h = gen, mob.h
 		mobSwipe.at = ui.Point{Y: -mob.h}
+		// A press in hand belongs to the playback that just went: the hold's
+		// speed goes back to the surface it was put on, and the press starts
+		// over on the next one.
+		a.mobBoostStop()
+		mobTouch.down, mobTouch.mode, mobTouch.holdTry = false, 0, false
 	}
 }
 
@@ -511,6 +515,7 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	// a title opening -- its page shows the resolve, its drawer starts empty.
 	// Only what comes in over a player already open (another definition,
 	// another route) keeps the page it is on.
+	mobLock.on, mobLock.shown = false, false
 	mobPlay.mu.Lock()
 	switching := after > 0 && mobPlay.open
 	if mobPlay.keepPanel {
@@ -819,6 +824,7 @@ func (a *app) mobilePlayClose() {
 	if mob.land && !mob.tablet {
 		mobileSetLandscape(false)
 	}
+	mobLock.on, mobLock.shown = false, false
 	mobPlay.mu.Lock()
 	release, surf := mobPlay.release, mobPlay.surface
 	hist := mobPlay.hist
@@ -959,7 +965,9 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 	// A playing video keeps its title and bar for a moment and then gets out of
 	// its own way; the player's apps do the same, and a tap brings them back.
 	playing := surf != nil && surf.playing()
-	showChrome := a.mobileChromeUp(playing, sheet || drawer)
+	// Locked, the controls are gone whatever the clock says: the lock is a
+	// hand that must not press a key by accident.
+	showChrome := !mobLock.on && a.mobileChromeUp(playing, sheet || drawer)
 
 	// A phone's player draws its own surface over everything; the frame only
 	// needs the clock. The desktop preview draws the video through the app's
@@ -1012,7 +1020,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			// and a loading or failed page still has something to show.
 			// 暂时只在没有播放面时画封面，验证「封面是否盖住了原生视频视图」。
 			if cover != "" && surf == nil {
-				mobileCover(c, cover, a.mobileImages())
+				mobileCoverArt(c, cover, title, a.mobileImages(), mobS(64))
 			}
 			// The surface next: a view of the platform is under the frame's
 			// painting, so everything below shows over it.
@@ -1057,7 +1065,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 						log.Printf("mobPlay back tap")
 						a.mobilePlayClose()
 					}).Children(func() {
-						ui.Icon(c, iconBack).Size(mobS(19), mobS(19)).TextColor(white)
+						mobIconOver(c, iconBack, mobS(19), white)
 					})
 					ui.Column(c).Grow(1).Gap(mobS(3)).Children(func() {
 						ui.Text(c, title).FontSize(mobS(14.5)).FontWeight(600).
@@ -1113,7 +1121,24 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			// A held player shows where to start it again, and only then: the
 			// surface's own word, read as the page is built, so a mark left on
 			// a playing video (what a stale flag did) cannot happen.
-			if surf != nil && !surf.playing() && !loading {
+			// With the chrome hidden, a hairline along the very bottom still
+			// says how far in the video is (upstream #1124), so a long video
+			// left playing does not go blind until the next tap.
+			if !showChrome && !mobLock.on && surf != nil && dur > 0 {
+				frac := float32(at.Seconds() / dur.Seconds())
+				if frac < 0 {
+					frac = 0
+				} else if frac > 1 {
+					frac = 1
+				}
+				still := func(x, y float32, r ui.Rect) bool { return false }
+				ui.Box(c.Key("mob-play-peek")).Absolute().Left(0).Right(0).Bottom(0).Height(2).
+					HitTest(still).Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(r, ui.RGBA(255, 255, 255, 0.16), 0)
+					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * frac, H: r.H}, ui.RGBA(255, 255, 255, 0.9), 0)
+				})
+			}
+			if surf != nil && !surf.playing() && !loading && !mobLock.on {
 				mobilePlayMark(c)
 			}
 			// The foot a phone's player keeps: where it is, where it goes, the
@@ -1129,19 +1154,105 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 		})
 }
 
+// mobLock is the player's screen lock: a hand holding the phone while it plays
+// should not pause or leave the video by brushing the glass. Locked, the stage
+// takes every touch and the controls are gone; a tap raises the unlock key and
+// a word for a few seconds, and the key (or back) lets go.
+type mobLockState struct {
+	on     bool
+	shown  bool      // the unlock key is up
+	hintAt time.Time // when the key was last raised, on the window's clock
+}
+
+var mobLock mobLockState
+
+// mobUnlockHint is how long the unlock key stays up after a tap on a locked
+// player before the picture is clean again.
+const mobUnlockHint = 3 * time.Second
+
+// mobileLockLayer covers a locked stage. Every touch stays here; a tap is the
+// one thing it takes -- it raises the unlock key, and a tap on the key unlocks.
+func (a *app) mobileLockLayer(c *ui.Context, h float32) {
+	now := c.Now()
+	showKey := false
+	if mobLock.shown {
+		if age := now.Sub(mobLock.hintAt); age >= 0 && age < mobUnlockHint {
+			showKey = true
+			c.After(mobUnlockHint - age)
+		} else {
+			mobLock.shown = false
+		}
+	}
+	cx, cy := mob.w/2, h-mobS(140)
+	box := ui.Box(c.Key("mob-lock")).Absolute().Top(0).Left(0).Width(mob.w).Height(h).
+		HandleInput(func(ev ui.InputEvent) bool {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				mobTouch.x0, mobTouch.y0 = ev.X, ev.Y
+			case ui.InputPointerUp:
+				if ev.Canceled {
+					return true
+				}
+				dx, dy := ev.X-mobTouch.x0, ev.Y-mobTouch.y0
+				if dx > -mobS(16) && dx < mobS(16) && dy > -mobS(16) && dy < mobS(16) {
+					if showKey && math.Hypot(float64(ev.X-cx), float64(ev.Y-cy)) <= float64(mobS(46)) {
+						a.mobileUnlock()
+					} else {
+						mobLock.shown, mobLock.hintAt = true, ev.Time
+					}
+				}
+			}
+			return true
+		})
+	// A finger on the lock is a drag of its own, as on the stage: without this
+	// the touch layer takes the press for a pan and lets it go.
+	box.PressedPointer()
+	if showKey {
+		// The key and its word are the box's own children: over it as
+		// siblings they would be the topmost hit and the box under them would
+		// hear no press at all.
+		box.Children(func() {
+			ui.Column(c.Key("mob-lock-hint")).Absolute().Left(0).Width(mob.w).
+				Top(cy - mobS(36)).AlignItems(ui.Center).Gap(mobS(10)).Children(func() {
+				ui.Row(c).Size(mobS(72), mobS(72)).Radius(mobS(36)).
+					Background(ui.RGBA(0, 0, 0, 0.55)).AlignItems(ui.Center).Justify(ui.Center).
+					Children(func() {
+						mobIconOver(c, iconUnlock, mobS(28), white)
+					})
+				ui.Text(c, "点击解锁").FontSize(mobS(mobTypeLabel)).FontWeight(600).
+					TextColor(ui.RGBA(255, 255, 255, 0.92))
+			})
+		})
+	}
+}
+
+// mobileUnlock lets a locked player go and raises its controls for a moment, as
+// a tap on an unlocked video does.
+func (a *app) mobileUnlock() {
+	mobLock.on, mobLock.shown = false, false
+	mobPlay.mu.Lock()
+	mobPlay.chrome, mobPlay.chromeAt = true, time.Now()
+	mobPlay.mu.Unlock()
+}
+
 // mobileSwipeStage is the grip over the video. It is three pages tall and rests
 // on the middle one, which is the video and draws nothing: the pages either
 // side are the feed's neighbours, their posters, so a finger sees what it is
 // pulling in. Letting go on one opens it; a press that does not move is the
 // play/pause switch.
 //
-// Being a Draggable is what makes that true. A press that moves is a drag, and
-// a drag is no click, so a swipe cannot land on the switch -- which is what it
-// did when the switch was the whole stage.
+// One input handler reads the whole stage rather than a Draggable and a pair
+// of zones over it: a tap, a double tap, a hold, a drag up or down and a drag
+// on either side all start the same way, and which one it is is decided by
+// what the finger does next (#1070).
 func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 	h := mob.h
 	if h <= 0 {
 		h = mobS(mobMinBodyH)
+	}
+	if mobLock.on {
+		a.mobileLockLayer(c, h)
+		return
 	}
 	prev, hasPrev := a.mobileSwipeFace(-1)
 	next, hasNext := a.mobileSwipeFace(1)
@@ -1153,41 +1264,18 @@ func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 	if !feed && hasEps {
 		endPrev, endNext = "已经是第一集", "已经是最后一集"
 	}
-	// A fifth of a page is a wish; anything less is a finger that brushed the
-	// video. The middle point is where it rests, so a small drag comes back.
-	wish := h / 5
+	// The pages follow the finger the gesture layer drags them by, not a
+	// Draggable of their own: one layer reads the whole stage so a tap, a
+	// double tap, a hold and a drag cannot fight over the same press.
 	col := ui.Column(c.Key("mob-play-swipe")).Absolute().Top(0).Left(0).
-		Width(mob.w).Height(3*h).
-		Draggable(&mobSwipe.at, ui.DraggableOptions{
-			Axis:   ui.Vertical,
-			Bounds: &ui.Rect{Y: -2 * h, H: 2 * h},
-			Snap: ui.Nearest(
-				ui.Point{Y: -2 * h},
-				ui.Point{Y: -h - wish},
-				ui.Point{Y: -h},
-				ui.Point{Y: -h + wish},
-				ui.Point{},
-			),
-		})
-	_, _, held := col.Dragged()
-	col.OnClick(func() {
-		toggle()
-		c.Invalidate()
-	})
-	// A finger on the pages begins a new wish.
-	if held {
-		mobSwipe.done = false
-	}
-	// Read after Draggable: a let-go has already snapped the offset to one of
-	// the five places above, so anything off the middle is a video asked for.
-	// The snap goes on moving the offset for a few frames after the finger is
-	// gone, and reading it on every one of them asked for the same video
-	// twice: one swipe, two videos. A gesture asks once.
-	if !held && !mobSwipe.done {
-		if d := mobileSwipeStep(mobSwipe.at.Y, h); d != 0 {
-			mobSwipe.want, mobSwipe.done = d, true
+		Width(mob.w).Height(3*h).Translate(0, mobSwipe.at.Y)
+	// A drag too short to be a wish springs back to the video's page.
+	if !mobTouch.down && mobSwipe.want == 0 && mobSwipe.at.Y != -h {
+		if d := -h - mobSwipe.at.Y; d > -1 && d < 1 {
 			mobSwipe.at.Y = -h
-			c.Invalidate()
+		} else {
+			mobSwipe.at.Y += d * 0.35
+			c.After(16 * time.Millisecond)
 		}
 	}
 	col.Children(func() {
@@ -1196,12 +1284,317 @@ func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 		ui.Box(c).Width(mob.w).Height(h).Shrink(0)
 		a.mobileSwipePage(c, next, hasNext, h, endNext)
 	})
-	// The sides, over the pages: the left third of the video drags the
-	// screen's brightness and the right third the media's volume, as a
-	// phone's own player has it, and the middle stays the pager's. A press
-	// that does not move is still the play/pause switch, wherever it lands.
-	a.mobileSideZone(c, -1, toggle)
-	a.mobileSideZone(c, 1, toggle)
+	// The sides' pill, the layer that reads every press on the stage, and what
+	// the gestures leave over the picture.
+	a.mobileSideIndicator(c, h)
+	a.mobileStageGestures(c, h, toggle)
+	a.mobileStageOverlay(c, h)
+}
+
+// mobTouch is the stage's one gesture reader. A press starts undecided; what
+// it becomes -- a tap, a double tap, a hold at 2x, a drag of the pages or a
+// drag of one side's brightness or volume -- is decided once the finger has
+// moved past the slop or stayed long enough to be a hold.
+type mobTouchState struct {
+	down    bool
+	mode    uint8 // 0 undecided, 1 pager, 2 side, 3 nothing
+	x0, y0  float32
+	at      time.Time // when the press began, on the window's clock
+	clicks  int
+	side    int
+	holdAt  time.Time // when an unmoved press turns into a hold
+	holdTry bool      // the hold was tried: a let-go is no tap
+	holding bool      // the hold's speed is on
+	boost   mobileSurface
+	prev    float64 // the speed to hand back when the hold ends
+
+	// The ripple a double tap leaves over the picture, and how far it went.
+	rippleAt    time.Time
+	rippleUntil time.Time
+	rippleDelta int
+	rippleX     float32
+	rippleY     float32
+}
+
+var mobTouch mobTouchState
+
+const (
+	mobTouchSlop  = float32(10) // dp a press moves before it is a drag
+	mobHoldDelay  = 500 * time.Millisecond
+	mobBoostRate  = 2.0
+	mobRippleLife = 650 * time.Millisecond
+	mobSeekStep   = 10 // seconds a double tap jumps
+	mobSidePill   = 900 * time.Millisecond
+)
+
+// mobileStageGestures puts the layer that reads the stage's presses over it and
+// keeps the hold's clock. The layer is one element for the whole stage, so the
+// tap, the hold and the drags cannot land on different elements and fight.
+func (a *app) mobileStageGestures(c *ui.Context, h float32, toggle func()) {
+	if mobTouch.down && mobTouch.mode == 0 && !mobTouch.holdTry {
+		if now := c.Now(); now.Before(mobTouch.holdAt) {
+			c.After(mobTouch.holdAt.Sub(now))
+		} else {
+			a.mobBoostStart()
+		}
+	}
+	box := ui.Box(c.Key("mob-play-gestures")).Absolute().Top(0).Left(0).
+		Width(mob.w).Height(h).HandleInput(a.mobileStageInput(h, toggle))
+	// A press that follows the pointer is a drag of its own: without this a
+	// finger that moves past the slop is taken for a pan and the press ends
+	// before the stage hears the drag.
+	box.PressedPointer()
+}
+
+// mobileStageInput reads every press on the stage. Returning true takes the
+// press from everything under it, so the whole gesture is this one state
+// machine's.
+func (a *app) mobileStageInput(h float32, toggle func()) func(ui.InputEvent) bool {
+	return func(ev ui.InputEvent) bool {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			if ev.Button != 0 {
+				return false
+			}
+			mobTouch.down = true
+			mobTouch.mode = 0
+			mobTouch.x0, mobTouch.y0 = ev.X, ev.Y
+			mobTouch.at = ev.Time
+			mobTouch.clicks = ev.Clicks
+			mobTouch.side = 0
+			mobTouch.holdAt = ev.Time.Add(mobHoldDelay)
+			mobTouch.holdTry, mobTouch.holding = false, false
+			return true
+		case ui.InputPointerMove:
+			if !mobTouch.down {
+				return false
+			}
+			if mobTouch.holding {
+				return true
+			}
+			dx, dy := ev.X-mobTouch.x0, ev.Y-mobTouch.y0
+			if mobTouch.mode == 0 {
+				slop := mobS(mobTouchSlop)
+				adx, ady := math.Abs(float64(dx)), math.Abs(float64(dy))
+				if adx < float64(slop) && ady < float64(slop) {
+					return true
+				}
+				// The way the finger first goes says what the press is: a
+				// vertical drag on a side is that side's brightness or volume,
+				// one in the middle drags the pages, and a sideways one is
+				// nothing rather than a page pulled the wrong way.
+				switch {
+				case ady < adx:
+					mobTouch.mode = 3
+				case mobTouch.x0 < mob.w/3:
+					mobTouch.mode, mobTouch.side = 2, -1
+				case mobTouch.x0 > 2*mob.w/3:
+					mobTouch.mode, mobTouch.side = 2, 1
+				default:
+					mobTouch.mode = 1
+				}
+				if mobTouch.mode == 2 {
+					a.mobSideBegin(mobTouch.side, ev.Time)
+				}
+			}
+			switch mobTouch.mode {
+			case 1:
+				y := -h + dy
+				if y > 0 {
+					y = 0
+				}
+				if y < -2*h {
+					y = -2 * h
+				}
+				mobSwipe.at.Y = y
+			case 2:
+				a.mobSideDrag(mobTouch.side, -dy, h)
+			}
+			return true
+		case ui.InputPointerUp:
+			if !mobTouch.down {
+				return false
+			}
+			mobTouch.down = false
+			mode := mobTouch.mode
+			mobTouch.mode = 0
+			if mobTouch.holding {
+				a.mobBoostStop()
+			}
+			switch {
+			case ev.Canceled:
+				if mode == 2 {
+					a.mobSideEnd(mobTouch.side, ev.Time)
+				}
+			case mode == 0:
+				if mobTouch.holdTry {
+					break // a hold is its own gesture; letting go only ends it
+				}
+				if mobTouch.clicks >= 2 {
+					a.mobDoubleTap(mobTouch.x0, ev.Time)
+				} else {
+					toggle()
+				}
+			case mode == 1:
+				// A tenth of a page is a wish; anything less springs back.
+				if d := mobileSwipeStep(mobSwipe.at.Y, h); d != 0 {
+					if off := mobSwipe.at.Y + h; off <= -h/10 || off >= h/10 {
+						mobSwipe.want = d
+					}
+				}
+				mobSwipe.at.Y = -h
+			case mode == 2:
+				a.mobSideEnd(mobTouch.side, ev.Time)
+			}
+			return true
+		}
+		return false
+	}
+}
+
+// mobileStageOverlay draws what the gestures say over the picture: the hold's
+// 2x badge, and the ripple and the seconds a double tap jumps by.
+func (a *app) mobileStageOverlay(c *ui.Context, h float32) {
+	// Every element of it is PassThrough: over the stage, an element that
+	// took the pointer would be the topmost hit and the stage under it would
+	// hear no press while the badge or the ripple was up.
+	if mobTouch.holding {
+		ui.Column(c.Key("mob-boost")).Absolute().Top(mobS(64)).Left(0).Width(mob.w).
+			AlignItems(ui.Center).PassThrough().Children(func() {
+			ui.Row(c).Radius(mobS(17)).Padding(mobS(7), mobS(14)).Gap(mobS(6)).
+				Background(ui.RGBA(0, 0, 0, 0.55)).AlignItems(ui.Center).PassThrough().Children(func() {
+				ui.Text(c, "2×").FontSize(mobS(15)).FontWeight(700).TextColor(pal.accent).PassThrough()
+				ui.Text(c, "倍速播放中").FontSize(mobS(13)).TextColor(white).PassThrough()
+			})
+		})
+	}
+	if mobTouch.rippleUntil.IsZero() {
+		return
+	}
+	now := c.Now()
+	if !now.Before(mobTouch.rippleUntil) {
+		mobTouch.rippleAt, mobTouch.rippleUntil = time.Time{}, time.Time{}
+		return
+	}
+	f := float32(now.Sub(mobTouch.rippleAt)) / float32(mobRippleLife)
+	if f < 0 {
+		f = 0
+	} else if f > 1 {
+		f = 1
+	}
+	c.After(mobTouch.rippleUntil.Sub(now))
+	const maxR = float32(96) // dp
+	ui.Box(c.Key("mob-ripple")).Absolute().
+		Left(mobTouch.rippleX-mobS(maxR)).Top(mobTouch.rippleY-mobS(maxR)).
+		Size(2*mobS(maxR), 2*mobS(maxR)).PassThrough().
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			rad := mobS(18) + (mobS(maxR)-mobS(18))*f
+			cx, cy := r.X+r.W/2, r.Y+r.H/2
+			disc := ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}
+			alpha := 1 - f
+			p.Fill(disc, ui.RGBA(255, 255, 255, 0.12*alpha), rad)
+			p.Stroke(disc, ui.RGBA(255, 255, 255, 0.40*alpha), rad, mobS(2))
+		})
+	label := fmt.Sprintf("快进 %d 秒", mobTouch.rippleDelta)
+	if mobTouch.rippleDelta < 0 {
+		label = fmt.Sprintf("后退 %d 秒", -mobTouch.rippleDelta)
+	}
+	ui.Column(c.Key("mob-ripple-word")).Absolute().Left(mobTouch.rippleX - mobS(80)).
+		Top(mobTouch.rippleY + mobS(38)).Width(mobS(160)).AlignItems(ui.Center).
+		PassThrough().Children(func() {
+		ui.Row(c).Radius(mobS(13)).Padding(mobS(4), mobS(10)).
+			Background(ui.RGBA(0, 0, 0, 0.55)).PassThrough().Children(func() {
+			ui.Text(c, label).FontSize(mobS(12.5)).TextColor(white).PassThrough()
+		})
+	})
+}
+
+// mobDoubleTap jumps a step either way, the way the native players take a
+// double tap: the right half goes on, the left goes back, and the jump leaves
+// a ripple where the finger was. The first tap of the pair has already paused
+// the video (or raised the chrome); the pause is taken back here so a double
+// tap never leaves a playing video stopped.
+func (a *app) mobDoubleTap(x float32, at time.Time) {
+	delta := -mobSeekStep
+	if x > mob.w/2 {
+		delta = mobSeekStep
+	}
+	mobTouch.rippleAt, mobTouch.rippleUntil = at, at.Add(mobRippleLife)
+	mobTouch.rippleX, mobTouch.rippleY = x, mobTouch.y0
+	mobTouch.rippleDelta = delta
+	surf := mobPlaySurfaceNow()
+	if surf == nil {
+		return
+	}
+	if !surf.playing() {
+		surf.toggle()
+	}
+	seeker, ok := surf.(interface{ seek(time.Duration) })
+	if !ok {
+		return
+	}
+	pos, dur := surf.position()
+	if dur <= 0 {
+		return
+	}
+	to := pos + time.Duration(delta)*time.Second
+	if to < 0 {
+		to = 0
+	} else if to > dur {
+		to = dur
+	}
+	seeker.seek(to)
+}
+
+// mobBoostStart is the hold: while the finger stays on the picture the video
+// plays at 2x, and letting go puts back the speed it was at. A live stream and
+// a surface that cannot change speed leave the hold with nothing to do.
+func (a *app) mobBoostStart() {
+	mobTouch.holdTry = true
+	if mobPlayIsLive() {
+		return
+	}
+	surf := mobPlaySurfaceNow()
+	r, ok := surf.(interface{ setRate(float64) })
+	if surf == nil || !ok {
+		return
+	}
+	mobPlay.mu.Lock()
+	prev := mobPlay.rate
+	mobPlay.mu.Unlock()
+	if prev <= 0 {
+		prev = 1
+	}
+	mobTouch.boost, mobTouch.prev = surf, prev
+	mobTouch.holding = true
+	r.setRate(mobBoostRate)
+}
+
+// mobBoostStop hands the surface back the speed it played at before the hold.
+func (a *app) mobBoostStop() {
+	if !mobTouch.holding {
+		return
+	}
+	if r, ok := mobTouch.boost.(interface{ setRate(float64) }); ok {
+		r.setRate(mobTouch.prev)
+	}
+	mobTouch.holding, mobTouch.boost, mobTouch.prev = false, nil, 0
+}
+
+// mobPlaySurfaceNow is the surface playing now, read under the lock the player
+// keeps it behind.
+func mobPlaySurfaceNow() mobileSurface {
+	mobPlay.mu.Lock()
+	defer mobPlay.mu.Unlock()
+	return mobPlay.surface
+}
+
+// mobPlayIsLive says whether the player is on a live room, whose speed means
+// nothing.
+func mobPlayIsLive() bool {
+	mobPlay.mu.Lock()
+	defer mobPlay.mu.Unlock()
+	return strings.Contains(mobPlay.sub, "直播")
 }
 
 // mobSideState is the side gestures' state: the values the phone last said it
@@ -1211,20 +1604,19 @@ func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 // answers with what the phone took, so a drag starts where the phone is now,
 // which in the quiet case is where the last drag left off.
 type mobSideState struct {
-	atL, atR ui.Point // the zones' drag offsets, zero at rest
-	bright   float64  // the screen's brightness, 0..1, as the phone last said
-	appliedB float64  // the brightness last asked of the phone
-	live     float64  // the brightness the drag in hand is on now
-	vol      int      // the media volume, as the phone last said
-	volMax   int      // how far it goes
-	appliedV int      // the volume last asked of the phone
-	liveV    int      // the volume the drag in hand is on now
-	read     bool     // the phone has answered once
-	baseB    float64  // the brightness the drag in hand started from
-	baseV    int      // the volume it started from
-	fresh    bool     // the drag in hand has not taken its base yet
-	held     int      // the side held: 0 none, -1 left, +1 right
-	showSide int      // the side the pill belongs to, which outlives the drag
+	bright   float64 // the screen's brightness, 0..1, as the phone last said
+	appliedB float64 // the brightness last asked of the phone
+	live     float64 // the brightness the drag in hand is on now
+	vol      int     // the media volume, as the phone last said
+	volMax   int     // how far it goes
+	appliedV int     // the volume last asked of the phone
+	liveV    int     // the volume the drag in hand is on now
+	read     bool    // the phone has answered once
+	baseB    float64 // the brightness the drag in hand started from
+	baseV    int     // the volume it started from
+	fresh    bool    // the drag in hand has not taken its base yet
+	held     int     // the side held: 0 none, -1 left, +1 right
+	showSide int     // the side the pill belongs to, which outlives the drag
 	showAt   time.Time
 }
 
@@ -1232,103 +1624,106 @@ type mobSideState struct {
 // computing from the zero values.
 var mobSide = mobSideState{fresh: true}
 
-// mobileSideZone is one of the player's side gestures. A vertical drag there
-// moves its value a page's height at a time -- brightness on the left, media
-// volume on the right -- and a press that does not move is the play/pause
-// switch. The phone is asked only when the value has moved a step of its own,
-// so a drag costs a handful of round trips, not one a frame.
-func (a *app) mobileSideZone(c *ui.Context, side int, toggle func()) {
-	h := mob.h
-	if h <= 0 {
-		h = mobS(mobMinBodyH)
+// mobSideBegin takes a side's drag in hand: the base it moves from is read
+// from the phone once, and the pill is the side's until it has been let go.
+func (a *app) mobSideBegin(side int, at time.Time) {
+	mobSide.held, mobSide.showSide, mobSide.showAt = side, side, at
+	if mobSide.fresh {
+		mobSide.fresh = false
+		mobSide.baseB, mobSide.baseV = mobSide.bright, mobSide.vol
+		mobSide.live, mobSide.liveV = mobSide.bright, mobSide.vol
+		// Ask the phone on every drag's start: the cached values go stale
+		// whenever anything outside this drag moved them -- the player's own
+		// Restore on close, the side buttons, another app. The answer lands a
+		// frame or two in and re-bases a drag already in hand, so the pill
+		// snaps to the phone's truth.
+		a.screenRead()
 	}
-	key, left := "mob-side-left", float32(0)
-	at := &mobSide.atL
-	if side > 0 {
-		key, left, at = "mob-side-right", 2*(mob.w/3), &mobSide.atR
+}
+
+// mobSideDrag moves a side's value by how far the finger went up, a page's
+// height at a time -- brightness on the left, media volume on the right. The
+// phone is asked only when the value has moved a step of its own, so a drag
+// costs a handful of round trips, not one a frame.
+func (a *app) mobSideDrag(side int, up, h float32) {
+	if !mobSide.read || h <= 0 {
+		return
 	}
-	box := ui.Box(c.Key(key)).Absolute().Top(0).Bottom(0).Left(left).
-		Width(mob.w / 3).Draggable(at, ui.DraggableOptions{Axis: ui.Vertical})
-	_, _, held := box.Dragged()
-	box.OnClick(func() {
-		toggle()
-		c.Invalidate()
-	})
-	if held {
-		mobSide.held, mobSide.showAt, mobSide.showSide = side, time.Now(), side
-		if mobSide.fresh {
-			mobSide.fresh = false
-			mobSide.baseB, mobSide.baseV = mobSide.bright, mobSide.vol
-			mobSide.live, mobSide.liveV = mobSide.bright, mobSide.vol
-			// Ask the phone on every drag's start: the cached values go
-			// stale whenever anything outside this drag moved them -- the
-			// player's own Restore on close, the side buttons, another
-			// app. The answer lands a frame or two in and re-bases a drag
-			// already in hand, so the pill snaps to the phone's truth.
-			a.screenRead()
+	if side < 0 {
+		v := min(max(mobSide.baseB+float64(up)/float64(h), 0.01), 1)
+		mobSide.live = v
+		if d := v - mobSide.appliedB; d >= 0.02 || d <= -0.02 {
+			mobSide.appliedB = v
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = screen.SetBrightness(ctx, v)
+			}()
 		}
-		dy := -at.Y // up is more, as both gestures have it
-		if mobSide.read {
-			if side < 0 {
-				v := min(max(mobSide.baseB+float64(dy)/float64(h), 0.01), 1)
-				mobSide.live = v
-				if d := v - mobSide.appliedB; d >= 0.02 || d <= -0.02 {
-					mobSide.appliedB = v
-					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-						defer cancel()
-						_ = screen.SetBrightness(ctx, v)
-					}()
-				}
-			} else {
-				mx := mobSide.volMax
-				if mx <= 0 {
-					mx = 15
-				}
-				v := min(max(int(math.Round(float64(mobSide.baseV)+float64(dy)/float64(h)*float64(mx))), 0), mx)
-				mobSide.liveV = v
-				if v != mobSide.appliedV {
-					mobSide.appliedV = v
-					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-						defer cancel()
-						_ = screen.SetVolume(ctx, v)
-					}()
-				}
-			}
-		}
-	} else {
-		if at.Y != 0 {
-			at.Y = 0
-			c.Invalidate()
-		}
-		if mobSide.held == side {
-			mobSide.held = 0
-			mobSide.fresh = true
-		}
+		return
 	}
-	// The pill while the finger is down, and a moment after it lifted, so a
-	// drag that ends still says where it left the value.
-	if mobSide.held == side ||
-		(mobSide.showSide == side && time.Since(mobSide.showAt) < 900*time.Millisecond) {
-		label := ""
-		if side < 0 {
-			label = fmt.Sprintf("亮度 %d%%", int(math.Round(mobSide.live*100)))
+	mx := mobSide.volMax
+	if mx <= 0 {
+		mx = 15
+	}
+	v := min(max(int(math.Round(float64(mobSide.baseV)+float64(up)/float64(h)*float64(mx))), 0), mx)
+	mobSide.liveV = v
+	if v != mobSide.appliedV {
+		mobSide.appliedV = v
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = screen.SetVolume(ctx, v)
+		}()
+	}
+}
+
+// mobSideEnd lets a side's drag go: the pill stays a moment longer so a drag
+// that ends still says where it left the value.
+func (a *app) mobSideEnd(side int, at time.Time) {
+	if mobSide.held == side {
+		mobSide.held = 0
+		mobSide.fresh = true
+	}
+	mobSide.showSide, mobSide.showAt = side, at
+}
+
+// mobileSideIndicator is the pill a side's drag shows while the finger is down
+// and a moment after it lifted.
+func (a *app) mobileSideIndicator(c *ui.Context, h float32) {
+	side := mobSide.held
+	if side == 0 {
+		if mobSide.showSide == 0 {
+			return
+		}
+		if age := c.Now().Sub(mobSide.showAt); age >= 0 && age < mobSidePill {
+			side = mobSide.showSide
+			c.After(mobSidePill - age)
 		} else {
-			mx := mobSide.volMax
-			if mx <= 0 {
-				mx = 15
-			}
-			label = fmt.Sprintf("音量 %d/%d", mobSide.liveV, mx)
+			return
 		}
-		ui.Column(c.Key(key + "-ind")).Absolute().Left(left).Width(mob.w / 3).
-			Top(h/2 - mobS(60)).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Radius(mobS(16)).Padding(mobS(6), mobS(12)).
-				Background(ui.RGBA(0, 0, 0, 0.6)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).FontSize(mobS(13)).TextColor(white)
-			})
-		})
 	}
+	left := float32(0)
+	if side > 0 {
+		left = 2 * (mob.w / 3)
+	}
+	label := ""
+	if side < 0 {
+		label = fmt.Sprintf("亮度 %d%%", int(math.Round(mobSide.live*100)))
+	} else {
+		mx := mobSide.volMax
+		if mx <= 0 {
+			mx = 15
+		}
+		label = fmt.Sprintf("音量 %d/%d", mobSide.liveV, mx)
+	}
+	ui.Column(c.Key("mob-side-ind")).Absolute().Left(left).Width(mob.w / 3).
+		Top(h/2 - mobS(60)).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Radius(mobS(16)).Padding(mobS(6), mobS(12)).
+			Background(ui.RGBA(0, 0, 0, 0.6)).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(mobS(13)).TextColor(white)
+		})
+	})
 }
 
 // screenRead asks the phone what its brightness and volume are, once, so the
@@ -1389,7 +1784,7 @@ func (a *app) mobileSwipePage(c *ui.Context, f mobSwipeFace, ok bool, h float32,
 					})
 				return
 			}
-			mobileCover(c, f.cover, a.mobileImages())
+			mobileCoverArt(c, f.cover, f.tag, a.mobileImages(), mobS(56))
 			if f.tag != "" {
 				ui.Column(c).Absolute().Left(0).Right(0).Bottom(mobS(72)).
 					AlignItems(ui.Center).Children(func() {
@@ -1445,26 +1840,43 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 	// keys on a phone's width, not both, and the keys are the ones a thumb
 	// reaches for -- play, the episode either side, then what it plays at and
 	// where it goes next.
+	//
+	// The bar is a hairline at rest and grows under a finger, with the clock
+	// pill above it saying where the finger is taking it (upstream #1124).
+	scrubbing, scrubTarget := false, 0.0
 	ui.Column(c.Key("mob-play-foot")).Absolute().Left(mobS(14)).Right(mobS(14)).
 		Bottom(foot).Gap(mobS(2)).Children(func() {
-		ui.Row(c.Key("mob-play-progress")).Height(mobS(30)).Gap(mobS(8)).
+		ui.Row(c.Key("mob-play-progress")).Height(mobS(32)).Gap(mobS(8)).
 			AlignItems(ui.Center).Children(func() {
 			if total > 0 {
 				ui.Text(c, mobileClock(time.Duration(v*float64(time.Second)))).
-					FontSize(mobS(11)).TextColor(white)
+					FontSize(mobS(mobTypeBadge)).TextColor(white)
 				vv := v
-				bar := ui.SliderBase(c, &vv, 0, total).Height(mobS(28)).Grow(1).PaddingX(9).
+				dragging := false
+				bar := ui.SliderBase(c, &vv, 0, total).Height(mobS(32)).Grow(1).PaddingX(10).
 					Draw(func(p *ui.Painter, r ui.Rect) {
-						y := r.Y + r.H/2 - 1.5
-						p.Fill(ui.Rect{X: r.X + 9, Y: y, W: r.W - 18, H: 3},
-							ui.RGBA(255, 255, 255, 0.3), 1.5)
+						pad := mobS(10)
+						x0, w := r.X+pad, r.W-2*pad
+						h := mobS(2)
+						if dragging {
+							h = mobS(4)
+						}
+						y := r.Y + r.H/2 - h/2
+						p.Fill(ui.Rect{X: x0, Y: y, W: w, H: h}, ui.RGBA(255, 255, 255, 0.28), h/2)
 						if vv > 0 {
-							w := (r.W - 18) * float32(vv/total)
-							p.Fill(ui.Rect{X: r.X + 9, Y: y, W: w, H: 3}, pal.accent, 1.5)
-							p.Fill(ui.Rect{X: r.X + 9 + w - 5, Y: y - 4, W: 10, H: 11},
-								pal.accent, 5)
+							pw := w * float32(vv/total)
+							p.Fill(ui.Rect{X: x0, Y: y, W: pw, H: h}, pal.accent, h/2)
+							if dragging {
+								rad := mobS(6)
+								p.Fill(ui.Rect{X: x0 + pw - rad, Y: r.Y + r.H/2 - rad, W: 2 * rad, H: 2 * rad},
+									white, rad)
+							}
 						}
 					})
+				dragging = bar.Pressed()
+				if dragging {
+					scrubbing, scrubTarget = true, vv
+				}
 				if bar.Changed() {
 					now := time.Now()
 					mobPlay.mu.Lock()
@@ -1491,7 +1903,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 					seeker.seek(time.Duration(land * float64(time.Second)))
 					c.Invalidate()
 				}
-				ui.Text(c, mobileClock(dur)).FontSize(mobS(11)).TextColor(mobDim)
+				ui.Text(c, mobileClock(dur)).FontSize(mobS(mobTypeBadge)).TextColor(mobDim)
 			}
 		})
 
@@ -1572,8 +1984,41 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 							c.Invalidate()
 						})
 				}
+				// 锁屏 last, where a thumb reaching across the bar finds it:
+				// it puts every control and every gesture away, so a hand
+				// holding the phone cannot pause or leave the video.
+				mobileKeyMark(c, "mob-play-lock", iconLock, 18, "锁屏", false, func() {
+					mobPlay.mu.Lock()
+					mobPlay.drawer, mobPlay.rateOpen, mobPlay.qualOpen = false, false, false
+					mobPlay.mu.Unlock()
+					mobLock.on, mobLock.shown = true, false
+					log.Printf("mobPlay lock: on")
+					c.Invalidate()
+				})
 			})
 	})
+
+	// The scrub pill: where the finger on the bar is taking the video, the
+	// whole length and how far from where it was (upstream's ScrubClockPill).
+	if scrubbing && total > 0 {
+		delta := int(math.Round(scrubTarget - at.Seconds()))
+		sign := "+"
+		if delta < 0 {
+			sign = "-"
+			delta = -delta
+		}
+		text := mobileClock(time.Duration(scrubTarget*float64(time.Second))) + " / " +
+			mobileClock(dur) + " " + sign + strconv.Itoa(delta) + "s"
+		still := func(x, y float32, r ui.Rect) bool { return false }
+		ui.Column(c.Key("mob-play-scrub-pill")).Absolute().Left(0).Right(0).
+			Bottom(foot + 82).AlignItems(ui.Center).HitTest(still).Children(func() {
+			ui.Row(c).Padding(mobS(7), mobS(14)).Radius(mobS(mobRadGroup)).
+				Background(ui.RGBA(0, 0, 0, 0.68)).Children(func() {
+				ui.Text(c, text).FontSize(mobS(mobTypeLabel)).FontWeight(600).
+					TextColor(white).SingleLine()
+			})
+		})
+	}
 
 	// The sheets open upwards from the keys, one at a time, in the same panel
 	// the desktop player opens its menus in, and over the key that opened them
@@ -1588,7 +2033,8 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 	if canRate {
 		rateW = mobKeyWordW(c, mobileRateLabel(rate))
 	}
-	rateRight := landW + listW
+	lockW := float32(40) // the lock key sits at the far right of the row
+	rateRight := lockW + landW + listW
 	qualRight := rateRight + rateW
 	if qualOpen && len(quals) > 0 {
 		mobileFootMenu(c, "mob-play-quals", top, qualRight, mobileMenuWidth(c, quals), func() {
@@ -1644,7 +2090,7 @@ func mobileKeyMark(c *ui.Context, key string, mark *ui.SVG, size float32, label 
 		row.OnClick(tap)
 	}
 	row.Children(func() {
-		ui.Icon(c, mark).Size(mobS(size), mobS(size)).TextColor(fg)
+		mobIconOver(c, mark, mobS(size), fg)
 	})
 }
 

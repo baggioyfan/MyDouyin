@@ -22,12 +22,16 @@ func swipeView(toggled *int) func(c *ui.Context) {
 // swipeStart sets the frame the grip measures itself against and puts the pager
 // on the video, then hands back what to restore.
 func swipeStart(h float32) func() {
-	prevMob, prevSwipe, prevSide := mob, mobSwipe, mobSide
+	prevMob, prevSwipe, prevSide, prevTouch, prevLock := mob, mobSwipe, mobSide, mobTouch, mobLock
 	mob.w, mob.h = 393, h
 	mobSwipe.h, mobSwipe.gen, mobSwipe.want = h, 0, 0
 	mobSwipe.at = ui.Point{Y: -h}
 	mobSide = mobSideState{}
-	return func() { mob, mobSwipe, mobSide = prevMob, prevSwipe, prevSide }
+	mobTouch = mobTouchState{}
+	mobLock = mobLockState{}
+	return func() {
+		mob, mobSwipe, mobSide, mobTouch, mobLock = prevMob, prevSwipe, prevSide, prevTouch, prevLock
+	}
 }
 
 // TestMobilePlayerSwipeAsksForTheNextVideo pins what a finger on the video

@@ -466,8 +466,8 @@ func (a *app) mobileFQView(c *ui.Context) {
 			}
 			d := b.detail
 			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
-				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(10)).Clip().Background(pal.well).Children(func() {
-					mobileCover(c, d.CoverURL, im)
+				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(mobRadTile)).Clip().Background(pal.well).Children(func() {
+					mobileCoverArt(c, d.CoverURL, d.Title, im, mobS(34))
 				})
 				ui.Column(c).Grow(1).Gap(mobS(6)).Children(func() {
 					ui.Text(c, d.Title).FontSize(mobS(19)).FontWeight(600).TextColor(pal.strong).MaxLines(2)

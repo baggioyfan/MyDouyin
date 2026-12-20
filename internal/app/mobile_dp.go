@@ -717,9 +717,9 @@ func (a *app) mobileDPDetailPage(c *ui.Context) {
 		ui.Scroll(c.Key("mob-dp-detail-scroll")).Grow(1).
 			Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
 			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
-				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(10)).Clip().
+				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(mobRadTile)).Clip().
 					Background(pal.well).Children(func() {
-					mobileCover(c, card.PosterURL, im)
+					mobileCoverArt(c, card.PosterURL, card.Title, im, mobS(34))
 				})
 				ui.Column(c).Grow(1).Gap(mobS(6)).Children(func() {
 					ui.Text(c, card.Title).FontSize(mobS(19)).FontWeight(600).

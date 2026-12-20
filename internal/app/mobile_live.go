@@ -285,9 +285,9 @@ func (a *app) mobileLIVERow(c *ui.Context, key string, rm livepkg.SearchRoom, su
 			AlignItems(ui.Center).Gap(mobS(10)).OnClick(func() {
 			a.mobileLIVEPlay(rm.Platform, rm.RoomID, rm.Title, rm.Cover)()
 		}).Children(func() {
-			ui.Box(c.Key(key+"-cv")).Size(mobS(118), mobS(66)).Radius(mobS(8)).Clip().
+			ui.Box(c.Key(key+"-cv")).Size(mobS(118), mobS(66)).Radius(mobS(mobRadBadge)).Clip().
 				Background(pal.well).Children(func() {
-				mobileCover(c, rm.Cover, im)
+				mobileCoverArt(c, rm.Cover, firstNonEmptyStr(rm.Title, rm.Anchor), im, mobS(24))
 			})
 			ui.Column(c.Key(key + "-tx")).Grow(1).Gap(mobS(4)).Children(func() {
 				ui.Text(c, firstNonEmptyStr(rm.Title, rm.Anchor)).FontSize(mobS(13.5)).
@@ -426,9 +426,9 @@ func (a *app) mobileLIVEFollowRow(c *ui.Context, key string, ch livepkg.Channel)
 		}
 		a.mobileLIVEPlay(ch.Platform, ch.RoomID, ch.Name, st.Cover)()
 	}).Children(func() {
-		ui.Box(c.Key(key+"-cv")).Size(mobS(118), mobS(66)).Radius(mobS(8)).Clip().
+		ui.Box(c.Key(key+"-cv")).Size(mobS(118), mobS(66)).Radius(mobS(mobRadBadge)).Clip().
 			Background(pal.well).Children(func() {
-			mobileCover(c, st.Cover, im)
+			mobileCoverArt(c, st.Cover, title, im, mobS(24))
 			if on {
 				ui.Box(c.Key(key+"-live")).Absolute().Top(mobS(6)).Left(mobS(6)).
 					Height(mobS(18)).Padding(0, mobS(6)).Radius(mobS(4)).
