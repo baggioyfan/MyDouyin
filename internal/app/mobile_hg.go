@@ -182,7 +182,7 @@ func (a *app) mobileHGRoot(c *ui.Context, key string) {
 func (a *app) mobileHGWallToggle(c *ui.Context) {
 	ui.Row(c.Key("mob-hg-wall-bar")).Width(mob.w - mobS(32)).Padding(mobS(4), mobS(16)).
 		Justify(ui.End).Children(func() {
-		ui.Row(c.Key("mob-hg-wall-toggle")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(14)).
+		ui.Row(c.Key("mob-hg-wall-toggle")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 			AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.08)).OnClick(func() {
 			a.hgCompactList = !a.hgCompactList
 			a.saveSettings()
@@ -538,7 +538,7 @@ func (a *app) mobileHGTrack(c *ui.Context) {
 			ui.Row(c).Width(mob.w).AlignItems(ui.Center).Children(func() {
 				ui.Box(c.Key("mob-hg-track-gap")).Grow(1)
 				ui.Row(c.Key("mob-hg-track-edit")).Height(mobS(30)).Padding(0, mobS(14)).
-					Radius(mobS(15)).AlignItems(ui.Center).Background(pal.raised).
+					Radius(mobS(mobRadChip)).AlignItems(ui.Center).Background(pal.raised).
 					OnClick(func() {
 						mobHG.trackEdit = !mobHG.trackEdit
 						a.redraw()
@@ -651,7 +651,7 @@ func (a *app) mobileHGInfoBody(c *ui.Context, s hg.Series) {
 				ui.ScrollHorizontal(c.Key("mob-hg-info-tags")).Height(mobS(30)).Gap(mobS(6)).
 					AlignItems(ui.Center).Children(func() {
 					for _, tag := range tags {
-						ui.Row(c).Height(mobS(24)).Padding(0, mobS(10)).Radius(mobS(12)).
+						ui.Row(c).Height(mobS(24)).Padding(0, mobS(10)).Radius(mobS(mobRadChip)).
 							AlignItems(ui.Center).Background(mobileMenuPlate).Children(func() {
 							ui.Text(c, tag).FontSize(mobS(11.5)).TextColor(mobDim).SingleLine()
 						})

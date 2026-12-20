@@ -490,7 +490,7 @@ func (a *app) mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p 
 			still := func(x, y float32, r ui.Rect) bool { return false }
 			ui.Row(c.Key("mob-pull-hint")).Absolute().Top(mobS(12)).Left(0).Width(w).Height(mobS(28)).
 				Justify(ui.Center).HitTest(still).Children(func() {
-				ui.Row(c).Height(mobS(28)).Radius(mobS(14)).
+				ui.Row(c).Height(mobS(28)).Radius(mobS(mobRadChip)).
 					Padding(0, mobS(13), 0, mobS(13)).AlignItems(ui.Center).
 					Background(ui.RGBA(0, 0, 0, 0.58)).Children(func() {
 					ui.Text(c, label).FontSize(mobS(12.5)).TextColor(white).SingleLine()
@@ -539,7 +539,7 @@ func mobilePlayMark(c *ui.Context) {
 	still := func(x, y float32, r ui.Rect) bool { return false }
 	ui.Column(c.Key("mob-play-mark")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		AlignItems(ui.Center).Justify(ui.Center).HitTest(still).Children(func() {
-		ui.Row(c).Size(mobS(62), mobS(62)).Radius(mobS(31)).Background(ui.RGBA(0, 0, 0, 0.36)).
+		ui.Row(c).Size(mobS(62), mobS(62)).Radius(mobS(mobRadGroup)).Background(ui.RGBA(0, 0, 0, 0.36)).
 			AlignItems(ui.Center).Justify(ui.Center).HitTest(still).Children(func() {
 			mobIconOver(c, iconPlay, mobS(26), mobRail)
 		})
@@ -600,7 +600,7 @@ func mobileStreamMeta(c *ui.Context, it mobileItem, im *images) {
 				who = who.OnClick(it.owner)
 			}
 			who.Children(func() {
-				ui.Box(c).Size(mobS(26), mobS(26)).Radius(mobS(13)).Clip().
+				ui.Box(c).Size(mobS(26), mobS(26)).Radius(mobS(mobRadChip)).Clip().
 					Background(ui.RGBA(255, 255, 255, 0.16)).Children(func() {
 					mobileCover(c, it.authorAvatar, im)
 				})
@@ -637,7 +637,7 @@ func mobileStreamMeta(c *ui.Context, it mobileItem, im *images) {
 func mobileChip(c *ui.Context, text string) {
 	// As wide as its word: the column it sits in stretches its children, which
 	// drew a timer as a bar across the foot of the video.
-	ui.Row(c).Padding(mobS(5), mobS(10)).Radius(mobS(13)).Background(ui.RGBA(255, 255, 255, 0.14)).
+	ui.Row(c).Padding(mobS(5), mobS(10)).Radius(mobS(mobRadChip)).Background(ui.RGBA(255, 255, 255, 0.14)).
 		AlignSelf(ui.Start).Children(func() {
 		ui.Text(c, text).FontSize(mobS(11.5)).TextColor(mobRail)
 	})
@@ -743,10 +743,9 @@ func mobCellInk(on, dim bool, off ui.Color) (bg, edge, fg ui.Color) {
 // pill as a solid accent block with white type, which no page of the desktop
 // does -- the two would look like two apps' idea of "selected".
 //
-// The radius is 10 and not half the height: a pill's rounded ends eat their
-// width where a short label has none to spare, which left 第1季 and 1-30
-// touching their own edge. A rounded box is the shape the rest of a page's
-// cells have too.
+// The radius is the chip step, not half the height: the phone draws rounded
+// rectangles only, and a capsule's rounded ends eat the width a short label
+// has none to spare, which left 第1季 and 1-30 touching their own edge.
 func mobilePill(c *ui.Context, key, label string, on bool, tap func()) {
 	mobileChipBox(c, key, label, on, false, ui.Transparent, 34, mobCellFont, tap)
 }
@@ -765,7 +764,7 @@ func mobilePageChip(c *ui.Context, key, label string, on, dim bool, tap func()) 
 // has not started, which says so rather than looking like one that would work.
 func mobileChipBox(c *ui.Context, key, label string, on, dim bool, off ui.Color, h, fs float32, tap func()) {
 	bg, edge, fg := mobCellInk(on, dim, off)
-	row := ui.Row(c.Key(key)).Height(mobS(h)).Padding(0, mobS(14)).Radius(mobS(mobCellR)).
+	row := ui.Row(c.Key(key)).Height(mobS(h)).Padding(0, mobS(14)).Radius(mobS(mobRadChip)).
 		AlignItems(ui.Center).Background(bg).Border(1, edge)
 	row.OnClick(tap).Children(func() {
 		ui.Text(c, label).FontSize(mobS(fs)).FontWeight(onOff(on && !dim, 700, 500)).

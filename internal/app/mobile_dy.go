@@ -317,11 +317,11 @@ func (a *app) mobileFollowRow(c *ui.Context) {
 					// A ring says the account is there to be opened, and
 					// the picture sits inside it as the desktop's does. A
 					// broadcaster's plate sits over the bottom of the
-					// picture, as the desktop's does: clipped to the circle
-					// the words would be cut, since the circle is narrower
-					// than they are at that height.
+					// picture, as the desktop's does: clipped to the rounded
+					// square the words would be cut, since the corner is
+					// narrower than they are at that height.
 					ui.Box(c).Size(mobS(56), mobS(56)).Center().Children(func() {
-						ring := ui.Box(c).Size(mobS(54), mobS(54)).Radius(mobS(27)).
+						ring := ui.Box(c).Size(mobS(54), mobS(54)).Radius(mobS(mobRadGroup)).
 							Clip().Background(pal.well).Center()
 						if live != nil {
 							ring = ring.Border(2, pal.accent)
@@ -393,7 +393,7 @@ func (a *app) mobileUserView(c *ui.Context) {
 	ui.Column(c.Key("mob-user")).Width(mob.w).Grow(1).Children(func() {
 		ui.Row(c).Width(mob.w).Padding(mobS(54), mobS(18), mobS(12), mobS(18)).
 			Gap(mobS(12)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(mobS(54), mobS(54)).Radius(mobS(27)).Clip().
+			ui.Box(c).Size(mobS(54), mobS(54)).Radius(mobS(mobRadGroup)).Clip().
 				Background(pal.well).Center().Children(func() {
 				mobileCover(c, p.user.Avatar, im)
 			})

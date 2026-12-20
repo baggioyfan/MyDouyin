@@ -528,15 +528,16 @@ func (a *app) mobileTopBar(c *ui.Context) {
 	ui.Row(c.Key("mob-topbar")).Width(mob.w).Height(mobS(mobSourceH)).
 		Padding(0, mobS(mobSpaceMD)).Gap(mobS(mobSpaceSM)).
 		AlignItems(ui.Center).Children(func() {
-		// The active source as a capsule: accent dot, name and a chevron
-		// saying another is a tap away (upstream's PhoneModePill).
+		// The active source as a rounded chip -- not upstream's capsule: the
+		// phone draws rounded rectangles only -- with an accent dot, name and
+		// a chevron saying another is a tap away.
 		ui.Row(c.Key("mob-topbar-pick")).Height(mobS(34)).Padding(0, mobS(9), 0, mobS(7)).
-			Gap(mobS(6)).Radius(mobS(mobRadDock)).Background(tok.surface).
+			Gap(mobS(6)).Radius(mobS(mobRadControl)).Background(tok.surface).
 			Border(1, tok.hairline).AlignItems(ui.Center).OnClick(func() {
 			mob.srcOpen = !mob.srcOpen
 			c.Invalidate()
 		}).Children(func() {
-			ui.Box(c).Size(mobS(6), mobS(6)).Radius(mobS(3)).Background(pal.accent)
+			ui.Box(c).Size(mobS(6), mobS(6)).Radius(mobS(2)).Background(pal.accent)
 			ui.Text(c, src.label).FontSize(mobS(mobTypeLabel)).FontWeight(600).TextColor(tok.textPrimary)
 			ui.Icon(c, iconChevronDown).Size(mobS(14), mobS(14)).TextColor(tok.textSecondary)
 		})
@@ -544,7 +545,7 @@ func (a *app) mobileTopBar(c *ui.Context) {
 		// 搜索 sits at the far end of the line, where the native apps keep it.
 		// TVBox has one too: it asks every site of its subscription at once.
 		if mobileSearchable(src.mode) {
-			ui.Box(c.Key("mob-topbar-search")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
+			ui.Box(c.Key("mob-topbar-search")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 				Background(tok.surface).Border(1, tok.hairline).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.mobileSearchShow()
@@ -970,7 +971,7 @@ func (a *app) mobileHGDetailEps(c *ui.Context, s *hg.Series, eps []hg.Episode) {
 // the first place a thumb looks.
 func (a *app) mobileBack(c *ui.Context) {
 	ui.Row(c.Key("mob-back")).Absolute().Top(mobS(6)).Left(mobS(14)).Size(mobS(34), mobS(34)).
-		Radius(mobS(17)).Background(ui.RGBA(0, 0, 0, 0.42)).
+		Radius(mobS(mobRadControl)).Background(ui.RGBA(0, 0, 0, 0.42)).
 		AlignItems(ui.Center).Justify(ui.Center).
 		OnClick(func() {
 			// The mark sits on whichever page is on top (detail, pick,

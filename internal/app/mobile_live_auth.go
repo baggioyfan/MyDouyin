@@ -72,15 +72,15 @@ func (a *app) mobileLIVEPlatRow(c *ui.Context, l *liveApp, key string, p livepkg
 			a.mobileLIVEAuthStart(p)
 			a.redraw()
 		}).Children(func() {
-		ui.Box(c.Key(key+"-badge")).Size(mobS(30), mobS(30)).Radius(mobS(15)).
+		ui.Box(c.Key(key+"-badge")).Size(mobS(30), mobS(30)).Radius(mobS(mobRadChip)).
 			Background(livePlatformColor(p).Alpha(0.16)).AlignItems(ui.Center).
 			Justify(ui.Center).Children(func() {
-			ui.Box(c).Size(mobS(10), mobS(10)).Radius(mobS(5)).Background(livePlatformColor(p))
+			ui.Box(c).Size(mobS(10), mobS(10)).Radius(mobS(3)).Background(livePlatformColor(p))
 		})
 		ui.Column(c.Key(key + "-tx")).Grow(1).Gap(mobS(3)).Children(func() {
 			ui.Row(c).Gap(mobS(6)).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, livePlatformLabel(p)).FontSize(mobS(14.5)).FontWeight(600).TextColor(pal.strong).SingleLine()
-				ui.Box(c).Size(mobS(6), mobS(6)).Radius(mobS(3)).
+				ui.Box(c).Size(mobS(6), mobS(6)).Radius(mobS(2)).
 					Background(onOff(logged, ui.Hex("#10b981"), pal.faint.Alpha(0.45)))
 			})
 			ui.Text(c, onOff(logged, mobileLiveAuthNote(p), "未登录 · 点这里扫码")).
@@ -158,7 +158,7 @@ func (a *app) mobileLIVEAuthSheet(c *ui.Context) {
 		ui.Column(c.Key("mob-live-auth-col")).Width(colW).Grow(1).Children(func() {
 			ui.Row(c.Key("mob-live-auth-bar")).Width(colW).Height(mobS(52)).Padding(0, mobS(12)).
 				Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
-				ui.Row(c.Key("mob-live-auth-close")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
+				ui.Row(c.Key("mob-live-auth-close")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 					Background(ui.RGBA(255, 255, 255, 0.08)).AlignItems(ui.Center).
 					Justify(ui.Center).OnClick(func() {
 					a.mobileLIVEAuthClose()
@@ -194,7 +194,7 @@ func (a *app) mobileLIVEAuthSheet(c *ui.Context) {
 				ui.Row(c.Key("mob-live-auth-wvbar")).Width(colW).Height(mobS(40)).Padding(0, mobS(12)).
 					Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "登录后自动保存状态").FontSize(mobS(11.5)).TextColor(mobDim).Grow(1).SingleLine()
-					ui.Box(c.Key("mob-live-auth-wvdone")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(15)).
+					ui.Box(c.Key("mob-live-auth-wvdone")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 						Background(ui.RGBA(255, 255, 255, 0.1)).AlignItems(ui.Center).Justify(ui.Center).
 						OnClick(func() {
 							a.liveFinishWebLoginNow(plat)
@@ -202,7 +202,7 @@ func (a *app) mobileLIVEAuthSheet(c *ui.Context) {
 						}).Children(func() {
 						ui.Text(c, "完成并保存").FontSize(mobS(12)).FontWeight(600).TextColor(mobRail)
 					})
-					ui.Box(c.Key("mob-live-auth-wvqr")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(15)).
+					ui.Box(c.Key("mob-live-auth-wvqr")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 						Background(ui.RGBA(255, 255, 255, 0.06)).AlignItems(ui.Center).Justify(ui.Center).
 						OnClick(func() {
 							l.auth.showFullWeb = false
@@ -288,13 +288,13 @@ func (a *app) mobileLIVEAuthSheet(c *ui.Context) {
 func (a *app) mobileLIVEAuthLogged(c *ui.Context, plat livepkg.Platform) {
 	ui.Column(c.Key("mob-live-auth-done")).FillWidth().Gap(mobS(10)).
 		AlignItems(ui.Center).Padding(mobS(24), 0).Children(func() {
-		ui.Box(c).Size(mobS(46), mobS(46)).Radius(mobS(23)).
+		ui.Box(c).Size(mobS(46), mobS(46)).Radius(mobS(mobRadControl)).
 			Background(livePlatformColor(plat).Alpha(0.18)).AlignItems(ui.Center).
 			Justify(ui.Center).Children(func() {
 			ui.Icon(c, iconCheck).Size(mobS(22), mobS(22)).TextColor(livePlatformColor(plat))
 		})
 		ui.Row(c).Gap(mobS(6)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(mobS(8), mobS(8)).Radius(mobS(4)).Background(ui.Hex("#10b981"))
+			ui.Box(c).Size(mobS(8), mobS(8)).Radius(mobS(2)).Background(ui.Hex("#10b981"))
 			ui.Text(c, livePlatformLabel(plat)+" 已登录").FontSize(mobS(15)).FontWeight(700).
 				TextColor(white).SingleLine()
 		})
@@ -321,7 +321,7 @@ func (a *app) mobileLIVEAuthButton(c *ui.Context, key, label string, tint ui.Col
 	if filled {
 		bg, ink = tint, white
 	}
-	ui.Box(c.Key(key)).Grow(1).Height(mobS(38)).Radius(mobS(19)).
+	ui.Box(c.Key(key)).Grow(1).Height(mobS(38)).Radius(mobS(mobRadControl)).
 		AlignItems(ui.Center).Justify(ui.Center).Background(bg).OnClick(tap).Children(func() {
 		ui.Text(c, label).FontSize(mobS(13)).FontWeight(600).TextColor(ink).SingleLine()
 	})

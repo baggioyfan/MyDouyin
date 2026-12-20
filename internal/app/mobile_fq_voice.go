@@ -354,7 +354,7 @@ func (a *app) mobileFQVoiceSheet(c *ui.Context, ink, dim ui.Color) {
 		ui.Row(c.Key("mob-fq-voice-head")).Width(w).Height(mobS(34)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "朗读设置").FontSize(mobS(15)).FontWeight(700).TextColor(ink)
 			ui.Spacer(c)
-			ui.Row(c.Key("mob-fq-voice-close")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(14)).
+			ui.Row(c.Key("mob-fq-voice-close")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 				AlignItems(ui.Center).Background(line).OnClick(func() {
 				mobFQL.settingsOpen = false
 				a.redraw()
@@ -372,7 +372,7 @@ func (a *app) mobileFQVoiceSheet(c *ui.Context, ink, dim ui.Color) {
 				} {
 					opt := m
 					on := prov == opt.id
-					ui.Box(c.Key("mob-fq-voice-prov-" + opt.id)).Grow(1).Height(mobS(32)).Radius(mobS(16)).
+					ui.Box(c.Key("mob-fq-voice-prov-" + opt.id)).Grow(1).Height(mobS(32)).Radius(mobS(mobRadControl)).
 						AlignItems(ui.Center).Justify(ui.Center).
 						Background(onOff(on, red.Alpha(0.15), line)).OnClick(func() {
 						a.fqTTS.provider = opt.id
@@ -411,7 +411,7 @@ func (a *app) mobileFQVoiceSheet(c *ui.Context, ink, dim ui.Color) {
 				}
 				input("mob-fq-voice-key-in", &a.fqTTS.keyBox, &a.fqTTS.keyDraft, "sk-…", ak, true)
 				ui.Row(c).Height(mobS(30)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
-					ui.Row(c.Key("mob-fq-voice-key-save")).Height(mobS(30)).Padding(0, mobS(14)).Radius(mobS(15)).
+					ui.Row(c.Key("mob-fq-voice-key-save")).Height(mobS(30)).Padding(0, mobS(14)).Radius(mobS(mobRadChip)).
 						Background(line).AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 						a.mobileFQVoiceSaveKey()
 					}).Children(func() {
@@ -429,7 +429,7 @@ func (a *app) mobileFQVoiceSheet(c *ui.Context, ink, dim ui.Color) {
 			ui.Text(c, "章节正文会发送到你配置的接口合成语音；音色名以接口文档为准。").
 				FontSize(mobS(11.5)).TextColor(dim).MaxLines(2)
 		}
-		ui.Row(c.Key("mob-fq-voice-try")).Width(w).Height(mobS(38)).Radius(mobS(19)).
+		ui.Row(c.Key("mob-fq-voice-try")).Width(w).Height(mobS(38)).Radius(mobS(mobRadControl)).
 			Background(red).AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 			a.mobileFQVoiceTry()
 		}).Children(func() {
@@ -466,7 +466,7 @@ func (a *app) mobileFQListenToneSheet(c *ui.Context, ink, dim ui.Color) {
 		ui.Row(c.Key("mob-fq-tone-head")).Width(w).Height(mobS(34)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "音色").FontSize(mobS(15)).FontWeight(700).TextColor(ink)
 			ui.Spacer(c)
-			ui.Row(c.Key("mob-fq-tone-close")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(14)).
+			ui.Row(c.Key("mob-fq-tone-close")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 				AlignItems(ui.Center).Justify(ui.Center).Background(line).OnClick(func() {
 				mobFQL.pickOpen = false
 				a.redraw()

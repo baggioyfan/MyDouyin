@@ -221,7 +221,7 @@ func (a *app) mobileAccountPage(c *ui.Context) {
 	au := a.mobileAuthOf(a.mode)
 	ui.Scroll(c.Key("mob-me")).Grow(1).Padding(mobS(18), mobS(64)).Gap(mobS(16)).Children(func() {
 		ui.Row(c).Gap(mobS(14)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(mobS(56), mobS(56)).Radius(mobS(28)).Clip().Background(pal.raised).
+			ui.Box(c).Size(mobS(56), mobS(56)).Radius(mobS(mobRadGroup)).Clip().Background(pal.raised).
 				Children(func() {
 					if au.avatar != "" {
 						mobileCover(c, au.avatar, a.mobileImages())
@@ -346,7 +346,7 @@ func (a *app) mobileLoginSheet(c *ui.Context) {
 	ui.Column(c.Key("mob-login")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 		Background(ui.Hex("#0C0C0E")).Children(func() {
 		ui.Row(c).Height(mobS(52)).Padding(0, 10).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
-			ui.Row(c.Key("mob-login-close")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
+			ui.Row(c.Key("mob-login-close")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 				Background(ui.RGBA(255, 255, 255, 0.08)).AlignItems(ui.Center).
 				Justify(ui.Center).OnClick(func() {
 				if au.close != nil {
@@ -364,7 +364,7 @@ func (a *app) mobileLoginSheet(c *ui.Context) {
 					label = "扫码登录"
 				}
 				ui.Row(c.Key("mob-login-switch")).Height(mobS(30)).Padding(0, mobS(12)).
-					Radius(mobS(15)).Background(ui.RGBA(255, 255, 255, 0.08)).
+					Radius(mobS(mobRadChip)).Background(ui.RGBA(255, 255, 255, 0.08)).
 					AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 					a.login.webAsl = !a.login.webAsl
 					a.redraw()

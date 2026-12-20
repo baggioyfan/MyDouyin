@@ -159,7 +159,7 @@ func (a *app) mobileLIVEDiscover(c *ui.Context) {
 			if in.Submitted() {
 				a.mobileLIVESearch()
 			}
-			ui.Box(c.Key("mob-live-go")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(15)).
+			ui.Box(c.Key("mob-live-go")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.mobileLIVESearch()
 			}).Children(func() {
@@ -299,7 +299,7 @@ func (a *app) mobileLIVERow(c *ui.Context, key string, rm livepkg.SearchRoom, su
 			})
 		})
 		if subscribe {
-			ui.Box(c.Key(key+"-sub")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(15)).
+			ui.Box(c.Key(key+"-sub")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 				AlignItems(ui.Center).Justify(ui.Center).
 				Background(ui.RGBA(255, 255, 255, 0.08)).OnClick(func() {
 				a.mobileLIVESubscribe(rm)
@@ -354,7 +354,7 @@ func (a *app) mobileLIVEFollow(c *ui.Context) {
 				Bind(&mobLive.addInput).Grow(1).MinWidth(0).
 				Placeholder("粘贴房间链接或房间号，加进关注").FontSize(mobS(13.5)).Label("添加房间")
 			doing := mobLive.adding
-			ui.Box(c.Key("mob-live-add-go")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(15)).
+			ui.Box(c.Key("mob-live-add-go")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				if !doing {
 					a.mobileLIVEAdd()
@@ -365,7 +365,7 @@ func (a *app) mobileLIVEFollow(c *ui.Context) {
 		})
 		ui.Row(c.Key("mob-live-follow-head")).Width(mob.w).Padding(0, mobS(16)).
 			Height(mobS(36)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("mob-live-manage")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(14)).
+			ui.Box(c.Key("mob-live-manage")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 				AlignItems(ui.Center).Justify(ui.Center).
 				Background(onOff(mobLive.trackEdit, mobRail, ui.RGBA(255, 255, 255, 0.08))).
 				OnClick(func() {
@@ -448,7 +448,7 @@ func (a *app) mobileLIVEFollowRow(c *ui.Context, key string, ch livepkg.Channel)
 				TextColor(onOff(on, mobRail, pal.faint)).MaxLines(1)
 		})
 		if mobLive.trackEdit {
-			ui.Box(c.Key(key+"-del")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(15)).
+			ui.Box(c.Key(key+"-del")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 				AlignItems(ui.Center).Justify(ui.Center).
 				Background(ui.RGBA(230, 57, 70, 0.18)).Children(func() {
 				ui.Text(c, "删除").FontSize(mobS(12.5)).FontWeight(600).TextColor(ui.RGBA(230, 57, 70, 0.95))

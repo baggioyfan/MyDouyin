@@ -683,7 +683,7 @@ func (a *app) mobileFQListenMiniBar(c *ui.Context, ink, dim ui.Color) {
 			ui.Icon(c, xmIconHeadphones).Size(mobS(13), mobS(13)).TextColor(dim)
 			ui.Text(c, chTitle).FontSize(mobS(12)).TextColor(ink).MaxLines(1).SingleLine()
 		})
-		ui.Box(c.Key("mob-fq-listen-pp")).Size(mobS(30), mobS(30)).Radius(mobS(15)).
+		ui.Box(c.Key("mob-fq-listen-pp")).Size(mobS(30), mobS(30)).Radius(mobS(mobRadChip)).
 			AlignItems(ui.Center).Justify(ui.Center).Background(line).OnClick(func() {
 			a.mobileFQListenToggle()
 		}).Children(func() {
@@ -731,7 +731,7 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 	ui.Column(c.Key("mob-fq-listen")).Width(mob.w).Grow(1).Padding(mobS(8), mobS(16), mobS(16), mobS(16)).
 		Gap(mobS(12)).Background(paper).Children(func() {
 		ui.Row(c.Key("mob-fq-listen-bar")).Width(mob.w - mobS(32)).Height(mobS(40)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("mob-fq-listen-back")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
+			ui.Box(c.Key("mob-fq-listen-back")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				mobFQL.open = false
 				a.redraw()
@@ -739,7 +739,7 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 				ui.Icon(c, iconChevronDown).Size(mobS(18), mobS(18)).TextColor(ink)
 			})
 			ui.Text(c, "正在听书").FontSize(mobS(13)).TextColor(dim).Grow(1).TextAlign(ui.Center).SingleLine()
-			ui.Box(c.Key("mob-fq-listen-stop")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
+			ui.Box(c.Key("mob-fq-listen-stop")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.mobileFQListenStop()
 				a.redraw()
@@ -776,7 +776,7 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 			for _, m := range []struct{ id, label string }{{"smart", "智能朗读"}, {"tts", "TTS 朗读"}} {
 				src := m
 				on := mobFQL.mode == src.id
-				ui.Box(c.Key("mob-fq-listen-src-" + src.id)).Grow(1).Height(mobS(30)).Radius(mobS(15)).
+				ui.Box(c.Key("mob-fq-listen-src-" + src.id)).Grow(1).Height(mobS(30)).Radius(mobS(mobRadChip)).
 					AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 					a.mobileFQListenUse(src.id)
 				}).Background(onOff(on, ui.Hex("#C8554A").Alpha(0.15), line)).Children(func() {
@@ -819,14 +819,14 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 			AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(36)).Children(func() {
 			prevOn := mobFQL.cur > 0
 			nextOn := mobFQL.cur < len(mobFQL.chapters)-1
-			ui.Box(c.Key("mob-fq-listen-prev")).Size(mobS(44), mobS(44)).Radius(mobS(22)).AlignItems(ui.Center).
+			ui.Box(c.Key("mob-fq-listen-prev")).Size(mobS(44), mobS(44)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
 				Justify(ui.Center).OnClick(func() {
 				a.mobileFQListenStep(-1)
 			}).Children(func() {
 				ui.Icon(c, xmIconPrevTrack).Size(mobS(20), mobS(20)).
 					TextColor(onOff(prevOn, ink, dim))
 			})
-			ui.Box(c.Key("mob-fq-listen-pp")).Size(mobS(64), mobS(64)).Radius(mobS(32)).AlignItems(ui.Center).
+			ui.Box(c.Key("mob-fq-listen-pp")).Size(mobS(64), mobS(64)).Radius(mobS(mobRadGroup)).AlignItems(ui.Center).
 				Justify(ui.Center).OnClick(func() {
 				a.mobileFQListenToggle()
 			}).Background(ui.Hex("#C8554A")).Children(func() {
@@ -836,7 +836,7 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 				}
 				ui.Icon(c, onOff(mobFQL.paused, iconPlay, iconPause)).Size(mobS(26), mobS(26)).TextColor(white)
 			})
-			ui.Box(c.Key("mob-fq-listen-next")).Size(mobS(44), mobS(44)).Radius(mobS(22)).AlignItems(ui.Center).
+			ui.Box(c.Key("mob-fq-listen-next")).Size(mobS(44), mobS(44)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
 				Justify(ui.Center).OnClick(func() {
 				a.mobileFQListenStep(1)
 			}).Children(func() {

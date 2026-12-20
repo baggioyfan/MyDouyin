@@ -1059,7 +1059,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 					Gradient(ui.RGBA(0, 0, 0, 0.55), ui.RGBA(0, 0, 0, 0), 180)
 				ui.Row(c.Key("mob-play-top")).Absolute().Top(mobS(10)).Left(mobS(10)).Right(mobS(10)).
 					Height(mobS(48)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
-					ui.Row(c.Key("mob-play-back")).Size(mobS(44), mobS(44)).Radius(mobS(22)).
+					ui.Row(c.Key("mob-play-back")).Size(mobS(44), mobS(44)).Radius(mobS(mobRadControl)).
 						Background(ui.RGBA(0, 0, 0, 0.4)).AlignItems(ui.Center).
 						Justify(ui.Center).OnClick(func() {
 						log.Printf("mobPlay back tap")
@@ -1085,7 +1085,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 										who = who.OnClick(owner)
 									}
 									who.Children(func() {
-										ui.Box(c).Size(mobS(19), mobS(19)).Radius(mobS(10)).Clip().
+										ui.Box(c).Size(mobS(19), mobS(19)).Radius(mobS(mobRadBadge)).Clip().
 											Background(ui.RGBA(255, 255, 255, 0.2)).Children(func() {
 											mobileCover(c, avatar, a.mobileImages())
 										})
@@ -1103,7 +1103,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 					// own page, where any episode plays. 红果 is the only
 					// source whose playback carries its series along.
 					if series != nil {
-						ui.Row(c.Key("mob-play-whole")).Height(mobS(30)).Radius(mobS(15)).
+						ui.Row(c.Key("mob-play-whole")).Height(mobS(30)).Radius(mobS(mobRadChip)).
 							Background(ui.RGBA(255, 255, 255, 0.22)).Padding(0, mobS(12)).
 							AlignItems(ui.Center).OnClick(func() {
 							log.Printf("mobPlay watch whole: %s", series.ID)
@@ -1214,7 +1214,7 @@ func (a *app) mobileLockLayer(c *ui.Context, h float32) {
 		box.Children(func() {
 			ui.Column(c.Key("mob-lock-hint")).Absolute().Left(0).Width(mob.w).
 				Top(cy - mobS(36)).AlignItems(ui.Center).Gap(mobS(10)).Children(func() {
-				ui.Row(c).Size(mobS(72), mobS(72)).Radius(mobS(36)).
+				ui.Row(c).Size(mobS(72), mobS(72)).Radius(mobS(mobRadGroup)).
 					Background(ui.RGBA(0, 0, 0, 0.55)).AlignItems(ui.Center).Justify(ui.Center).
 					Children(func() {
 						mobIconOver(c, iconUnlock, mobS(28), white)
@@ -1461,7 +1461,7 @@ func (a *app) mobileStageOverlay(c *ui.Context, h float32) {
 	if mobTouch.holding {
 		ui.Column(c.Key("mob-boost")).Absolute().Top(mobS(64)).Left(0).Width(mob.w).
 			AlignItems(ui.Center).PassThrough().Children(func() {
-			ui.Row(c).Radius(mobS(17)).Padding(mobS(7), mobS(14)).Gap(mobS(6)).
+			ui.Row(c).Radius(mobS(mobRadChip)).Padding(mobS(7), mobS(14)).Gap(mobS(6)).
 				Background(ui.RGBA(0, 0, 0, 0.55)).AlignItems(ui.Center).PassThrough().Children(func() {
 				ui.Text(c, "2×").FontSize(mobS(15)).FontWeight(700).TextColor(pal.accent).PassThrough()
 				ui.Text(c, "倍速播放中").FontSize(mobS(13)).TextColor(white).PassThrough()
@@ -1490,10 +1490,13 @@ func (a *app) mobileStageOverlay(c *ui.Context, h float32) {
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			rad := mobS(18) + (mobS(maxR)-mobS(18))*f
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			disc := ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}
+			// A rounded square spreading out, not a disc: the phone's shapes
+			// are all rounded rectangles.
+			box := ui.Rect{X: cx - rad, Y: cy - rad, W: 2 * rad, H: 2 * rad}
+			corner := rad * 0.3
 			alpha := 1 - f
-			p.Fill(disc, ui.RGBA(255, 255, 255, 0.12*alpha), rad)
-			p.Stroke(disc, ui.RGBA(255, 255, 255, 0.40*alpha), rad, mobS(2))
+			p.Fill(box, ui.RGBA(255, 255, 255, 0.12*alpha), corner)
+			p.Stroke(box, ui.RGBA(255, 255, 255, 0.40*alpha), corner, mobS(2))
 		})
 	label := fmt.Sprintf("快进 %d 秒", mobTouch.rippleDelta)
 	if mobTouch.rippleDelta < 0 {
@@ -1502,7 +1505,7 @@ func (a *app) mobileStageOverlay(c *ui.Context, h float32) {
 	ui.Column(c.Key("mob-ripple-word")).Absolute().Left(mobTouch.rippleX - mobS(80)).
 		Top(mobTouch.rippleY + mobS(38)).Width(mobS(160)).AlignItems(ui.Center).
 		PassThrough().Children(func() {
-		ui.Row(c).Radius(mobS(13)).Padding(mobS(4), mobS(10)).
+		ui.Row(c).Radius(mobS(mobRadChip)).Padding(mobS(4), mobS(10)).
 			Background(ui.RGBA(0, 0, 0, 0.55)).PassThrough().Children(func() {
 			ui.Text(c, label).FontSize(mobS(12.5)).TextColor(white).PassThrough()
 		})
@@ -1719,7 +1722,7 @@ func (a *app) mobileSideIndicator(c *ui.Context, h float32) {
 	}
 	ui.Column(c.Key("mob-side-ind")).Absolute().Left(left).Width(mob.w / 3).
 		Top(h/2 - mobS(60)).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Radius(mobS(16)).Padding(mobS(6), mobS(12)).
+		ui.Row(c).Radius(mobS(mobRadChip)).Padding(mobS(6), mobS(12)).
 			Background(ui.RGBA(0, 0, 0, 0.6)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, label).FontSize(mobS(13)).TextColor(white)
 		})
@@ -1862,14 +1865,18 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 							h = mobS(4)
 						}
 						y := r.Y + r.H/2 - h/2
-						p.Fill(ui.Rect{X: x0, Y: y, W: w, H: h}, ui.RGBA(255, 255, 255, 0.28), h/2)
+						// Square ends and a square thumb with rounded corners: the
+						// phone's shapes are all rounded rectangles, no capsules
+						// or circles.
+						corner := mobS(1)
+						p.Fill(ui.Rect{X: x0, Y: y, W: w, H: h}, ui.RGBA(255, 255, 255, 0.28), corner)
 						if vv > 0 {
 							pw := w * float32(vv/total)
-							p.Fill(ui.Rect{X: x0, Y: y, W: pw, H: h}, pal.accent, h/2)
+							p.Fill(ui.Rect{X: x0, Y: y, W: pw, H: h}, pal.accent, corner)
 							if dragging {
-								rad := mobS(6)
-								p.Fill(ui.Rect{X: x0 + pw - rad, Y: r.Y + r.H/2 - rad, W: 2 * rad, H: 2 * rad},
-									white, rad)
+								side := mobS(12)
+								p.Fill(ui.Rect{X: x0 + pw - side/2, Y: r.Y + r.H/2 - side/2, W: side, H: side},
+									white, mobS(mobRadBadge/2))
 							}
 						}
 					})
@@ -2452,7 +2459,7 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 			if series != nil {
 				tab := func(key, label string, on bool, tap func()) {
 					row := ui.Row(c.Key(key)).Height(mobS(30)).Padding(0, mobS(14)).
-						Radius(mobS(15)).AlignItems(ui.Center).Background(mobileMenuPlate)
+						Radius(mobS(mobRadChip)).AlignItems(ui.Center).Background(mobileMenuPlate)
 					if row.Pressed() {
 						row.Background(ui.RGBA(255, 255, 255, 0.08))
 					}

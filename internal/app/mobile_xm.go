@@ -103,7 +103,7 @@ func (a *app) mobileXmAlbumCard(c *ui.Context, x *xmApp, key string, al xm.Album
 		ui.Text(c, strings.TrimSpace(al.Author)).FontSize(mobS(11)).TextColor(mobDim).
 			MaxLines(1).SingleLine()
 		ui.Text(c, mobileXmAlbumMeta(al)).FontSize(mobS(10.5)).TextColor(mobDim).SingleLine()
-		ui.Box(c.Key(key + "-open")).FillWidth().Height(mobS(30)).Radius(mobS(15)).
+		ui.Box(c.Key(key + "-open")).FillWidth().Height(mobS(30)).Radius(mobS(mobRadChip)).
 			AlignItems(ui.Center).Justify(ui.Center).
 			Background(ui.RGBA(255, 255, 255, 0.08)).Children(func() {
 			ui.Row(c).Gap(mobS(4)).AlignItems(ui.Center).Children(func() {
@@ -178,7 +178,7 @@ func (a *app) mobileXmAlbumGrid(c *ui.Context, x *xmApp, key string, items []xm.
 func (a *app) mobileXmErrorRow(c *ui.Context, key, msg string, retry func()) {
 	ui.Column(c.Key(key)).Width(mob.w - mobS(32)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, msg).FontSize(mobS(12)).TextColor(mobDim).MaxLines(3).TextAlign(ui.Center)
-		ui.Box(c.Key(key + "-retry")).Height(mobS(30)).PaddingX(mobS(14)).Radius(mobS(15)).
+		ui.Box(c.Key(key + "-retry")).Height(mobS(30)).PaddingX(mobS(14)).Radius(mobS(mobRadChip)).
 			AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 			retry()
 			a.redraw()
@@ -209,7 +209,7 @@ func (a *app) mobileXmHome(c *ui.Context, x *xmApp) {
 				mobXm.searchQ = ""
 				a.redraw()
 			}
-			ui.Box(c.Key("mob-xm-go")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(15)).
+			ui.Box(c.Key("mob-xm-go")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.xmSearch(mobXm.searchQ)
 				mobXm.searchQ = ""
@@ -542,7 +542,7 @@ func (a *app) mobileXmStackPage(c *ui.Context, x *xmApp, top *xmPage) {
 	ui.Column(c.Key("mob-xm-page")).Width(mob.w).Grow(1).Children(func() {
 		ui.Row(c.Key("mob-xm-page-bar")).Width(mob.w).Height(mobS(48)).
 			Padding(0, mobS(12)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("mob-xm-back")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
+			ui.Box(c.Key("mob-xm-back")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.xmPop()
 				a.redraw()
@@ -686,7 +686,7 @@ func (a *app) mobileXmAlbum(c *ui.Context, x *xmApp, d *xmDetailState) {
 		opsW := min(mob.w-mobS(32), mobS(520))
 		ui.Row(c.Key("mob-xm-alb-ops")).Width(opsW).Gap(mobS(10)).Children(func() {
 			playW := (opsW - mobS(10)) * 2 / 3
-			ui.Box(c.Key("mob-xm-alb-play")).Width(playW).Height(mobS(38)).Radius(mobS(19)).
+			ui.Box(c.Key("mob-xm-alb-play")).Width(playW).Height(mobS(38)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.xmStartOrResumeDetail(d)
 				mobXm.playerOpen = true
@@ -697,7 +697,7 @@ func (a *app) mobileXmAlbum(c *ui.Context, x *xmApp, d *xmDetailState) {
 					ui.Text(c, "播放").FontSize(mobS(14)).FontWeight(700).TextColor(white).SingleLine()
 				})
 			})
-			ui.Box(c.Key("mob-xm-alb-sub")).Grow(1).Height(mobS(38)).Radius(mobS(19)).
+			ui.Box(c.Key("mob-xm-alb-sub")).Grow(1).Height(mobS(38)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.xmToggleSubscribed(d)
 				a.redraw()
@@ -714,7 +714,7 @@ func (a *app) mobileXmAlbum(c *ui.Context, x *xmApp, d *xmDetailState) {
 		ui.Row(c.Key("mob-xm-alb-order")).Width(mob.w - mobS(32)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, fmt.Sprintf("共 %d 集", max(d.totalTracks, al.TrackCount))).FontSize(mobS(12)).
 				TextColor(mobDim).Grow(1).SingleLine()
-			ui.Box(c.Key("mob-xm-alb-order-btn")).Height(mobS(28)).PaddingX(mobS(12)).Radius(mobS(14)).
+			ui.Box(c.Key("mob-xm-alb-order-btn")).Height(mobS(28)).PaddingX(mobS(12)).Radius(mobS(mobRadChip)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.xmToggleDetailOrder(d)
 				a.redraw()
@@ -823,7 +823,7 @@ func (a *app) mobileXmMiniBar(c *ui.Context, x *xmApp) {
 					}
 				})
 			})
-			ui.Box(c.Key("mob-xm-bar-pp")).Size(mobS(38), mobS(38)).Radius(mobS(19)).
+			ui.Box(c.Key("mob-xm-bar-pp")).Size(mobS(38), mobS(38)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.xmTogglePlay()
 				a.redraw()
@@ -841,7 +841,7 @@ func (a *app) mobileXmPlayer(c *ui.Context, x *xmApp) {
 	ui.Column(c.Key("mob-xm-player")).Width(mob.w).Grow(1).Padding(mobS(8), mobS(16), mobS(16), mobS(16)).
 		Gap(mobS(12)).Background(mobInk).Children(func() {
 		ui.Row(c.Key("mob-xm-player-bar")).Width(mob.w - mobS(32)).Height(mobS(40)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("mob-xm-player-back")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
+			ui.Box(c.Key("mob-xm-player-back")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				mobXm.playerOpen = false
 				a.redraw()
@@ -878,7 +878,7 @@ func (a *app) mobileXmPlayer(c *ui.Context, x *xmApp) {
 		a.mobileXmSeekRow(c, x)
 		ui.Row(c.Key("mob-xm-player-ctl")).Width(mob.w - mobS(32)).Height(mobS(64)).
 			AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(36)).Children(func() {
-			ui.Box(c.Key("mob-xm-prev")).Size(mobS(44), mobS(44)).Radius(mobS(22)).AlignItems(ui.Center).
+			ui.Box(c.Key("mob-xm-prev")).Size(mobS(44), mobS(44)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
 				Justify(ui.Center).OnClick(func() {
 				a.xmStepTrack(-1)
 				a.redraw()
@@ -886,14 +886,14 @@ func (a *app) mobileXmPlayer(c *ui.Context, x *xmApp) {
 				ui.Icon(c, xmIconPrevTrack).Size(mobS(20), mobS(20)).
 					TextColor(onOff(pl.canStep(-1), mobRail, mobDim))
 			})
-			ui.Box(c.Key("mob-xm-pp")).Size(mobS(64), mobS(64)).Radius(mobS(32)).AlignItems(ui.Center).
+			ui.Box(c.Key("mob-xm-pp")).Size(mobS(64), mobS(64)).Radius(mobS(mobRadGroup)).AlignItems(ui.Center).
 				Justify(ui.Center).OnClick(func() {
 				a.xmTogglePlay()
 				a.redraw()
 			}).Background(ui.Hex("#7C9EF5")).Children(func() {
 				ui.Icon(c, onOff(pl.paused, iconPlay, iconPause)).Size(mobS(26), mobS(26)).TextColor(white)
 			})
-			ui.Box(c.Key("mob-xm-next")).Size(mobS(44), mobS(44)).Radius(mobS(22)).AlignItems(ui.Center).
+			ui.Box(c.Key("mob-xm-next")).Size(mobS(44), mobS(44)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
 				Justify(ui.Center).OnClick(func() {
 				a.xmStepTrack(1)
 				a.redraw()
@@ -908,7 +908,7 @@ func (a *app) mobileXmPlayer(c *ui.Context, x *xmApp) {
 			for _, rate := range xmSpeedPresets {
 				r := rate
 				on := a.speedOf(modeXimalaya) == rate
-				ui.Box(c.Key(fmt.Sprintf("mob-xm-spd-%.2f", r))).Grow(1).Height(mobS(32)).Radius(mobS(16)).
+				ui.Box(c.Key(fmt.Sprintf("mob-xm-spd-%.2f", r))).Grow(1).Height(mobS(32)).Radius(mobS(mobRadControl)).
 					AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 					a.xmSetSpeed(r)
 					a.redraw()
@@ -972,7 +972,7 @@ func (a *app) mobileXmMoreRow(c *ui.Context, key string, loading, hasMore bool, 
 	if !hasMore {
 		return
 	}
-	ui.Box(c.Key(key)).Width(mob.w - mobS(32)).Height(mobS(36)).Radius(mobS(18)).AlignItems(ui.Center).
+	ui.Box(c.Key(key)).Width(mob.w - mobS(32)).Height(mobS(36)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
 		Justify(ui.Center).OnClick(load).Background(ui.RGBA(255, 255, 255, 0.06)).Children(func() {
 		ui.Text(c, "加载更多").FontSize(mobS(12.5)).FontWeight(600).TextColor(mobRail).SingleLine()
 	})

@@ -22,8 +22,15 @@ const (
 )
 
 // The radius scale, in points at the 414-wide phone it was written for.
+//
+// Every shape on the phone is a rounded rectangle or a rounded square: the
+// scale's steps are picked by what the shape is -- a badge or a small chip,
+// a tile, a control, a card, a group, a sheet -- and never by half the
+// shape's height, which is what made a capsule or a circle. A pill button and
+// a round key take the same control step as the fields and cards around them.
 const (
 	mobRadBadge   float32 = 6
+	mobRadChip    float32 = 8
 	mobRadTile    float32 = 10
 	mobRadControl float32 = 12
 	mobRadCard    float32 = 14

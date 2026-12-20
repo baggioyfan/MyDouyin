@@ -162,7 +162,7 @@ func (a *app) mobileFQMall(c *ui.Context) {
 			ui.Row(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Padding(0, 0, mobS(14), 0).
 				Children(func() {
 					next := cursor
-					ui.Row(c).Height(mobS(34)).Padding(mobS(16), mobS(10)).Radius(mobS(17)).
+					ui.Row(c).Height(mobS(34)).Padding(mobS(16), mobS(10)).Radius(mobS(mobRadControl)).
 						AlignItems(ui.Center).Background(pal.well).OnClick(func() {
 						mobileFetchReplacing(a, &mobFQ.mall, next, a.mobileFQMallPage)
 						a.redraw()
@@ -251,7 +251,7 @@ func (a *app) mobileFQShelf(c *ui.Context) {
 	ui.Row(c).Width(mob.w).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Grow(1)
 		ui.Row(c.Key("mob-fq-shelf-edit")).Height(mobS(30)).Padding(0, mobS(14)).
-			Radius(mobS(15)).AlignItems(ui.Center).Background(pal.raised).
+			Radius(mobS(mobRadChip)).AlignItems(ui.Center).Background(pal.raised).
 			OnClick(func() {
 				mobFQ.shelfEdit = !mobFQ.shelfEdit
 				a.redraw()
@@ -955,7 +955,7 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 				case r.err != "":
 					ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(8)).Children(func() {
 						ui.Text(c, r.err).FontSize(mobS(13)).TextColor(ink).TextAlign(ui.Center).MaxLines(4)
-						ui.Row(c).Height(mobS(34)).Padding(mobS(16), mobS(8)).Radius(mobS(17)).
+						ui.Row(c).Height(mobS(34)).Padding(mobS(16), mobS(8)).Radius(mobS(mobRadControl)).
 							AlignItems(ui.Center).Background(line).OnClick(func() {
 							a.mobileFQLoadChapter(r)
 						}).Children(func() {
@@ -1070,7 +1070,7 @@ func (a *app) mobileFQDirSheet(c *ui.Context, r *mobFQReadPage, ink, dim ui.Colo
 	ui.Column(c.Key("mob-fq-dir-body")).Width(mob.w).Grow(1).Padding(mobS(10), mobS(16), mobS(10), mobS(16)).Gap(mobS(8)).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Text(c, "目录"+onOff(n > 0, " · 共 "+strconv.Itoa(n)+" 章", "")).FontSize(mobS(14)).FontWeight(600).TextColor(ink)
-			ui.Row(c).Height(mobS(28)).Padding(mobS(10), mobS(6)).Radius(mobS(14)).Background(ui.RGBA(0, 0, 0, 0.06)).
+			ui.Row(c).Height(mobS(28)).Padding(mobS(10), mobS(6)).Radius(mobS(mobRadChip)).Background(ui.RGBA(0, 0, 0, 0.06)).
 				AlignItems(ui.Center).OnClick(func() { r.dirOpen = false; a.redraw() }).Children(func() {
 				ui.Text(c, "关闭").FontSize(mobS(12)).TextColor(dim)
 			})
@@ -1162,7 +1162,7 @@ func (a *app) mobileFQTypesetSheet(c *ui.Context, r *mobFQReadPage, rp fqReaderP
 		ui.Row(c.Key("mob-fq-ts-head")).Width(mob.w - mobS(36)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "排版").FontSize(mobS(15)).FontWeight(700).TextColor(ink)
 			ui.Spacer(c)
-			ui.Row(c.Key("mob-fq-ts-close")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(15)).
+			ui.Row(c.Key("mob-fq-ts-close")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 				AlignItems(ui.Center).Background(rp.hairline).OnClick(func() {
 				r.typesetOpen = false
 				a.redraw()
@@ -1173,7 +1173,7 @@ func (a *app) mobileFQTypesetSheet(c *ui.Context, r *mobFQReadPage, rp fqReaderP
 		// The size stepper, the desktop's own bounds.
 		ui.Row(c.Key("mob-fq-ts-size")).Width(mob.w - mobS(36)).Gap(mobS(10)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "字号").FontSize(mobS(13)).TextColor(ink).Grow(1)
-			ui.Row(c.Key("mob-fq-ts-minus")).Size(mobS(34), mobS(34)).Radius(mobS(17)).AlignItems(ui.Center).
+			ui.Row(c.Key("mob-fq-ts-minus")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
 				Justify(ui.Center).Background(rp.hairline).OnClick(func() {
 				a.fqFontSize = clampFQFontSize(size - fqFontStep)
 				a.saveSettings()
@@ -1183,7 +1183,7 @@ func (a *app) mobileFQTypesetSheet(c *ui.Context, r *mobFQReadPage, rp fqReaderP
 			})
 			ui.Text(c, strconv.Itoa(size)).FontSize(mobS(14)).FontWeight(600).TextColor(ink).Width(mobS(30)).
 				TextAlign(ui.Center)
-			ui.Row(c.Key("mob-fq-ts-plus")).Size(mobS(34), mobS(34)).Radius(mobS(17)).AlignItems(ui.Center).
+			ui.Row(c.Key("mob-fq-ts-plus")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
 				Justify(ui.Center).Background(rp.hairline).OnClick(func() {
 				a.fqFontSize = clampFQFontSize(size + fqFontStep)
 				a.saveSettings()
@@ -1236,12 +1236,12 @@ func (a *app) mobileFQTypesetSheet(c *ui.Context, r *mobFQReadPage, rp fqReaderP
 				ui.Text(c, "中文段落开头空两格").FontSize(mobS(11)).TextColor(dim)
 			})
 			on := !r.indentOff
-			ui.Box(c.Key("mob-fq-ts-indent-sw")).Size(mobS(44), mobS(24)).Radius(mobS(12)).
+			ui.Box(c.Key("mob-fq-ts-indent-sw")).Size(mobS(44), mobS(24)).Radius(mobS(mobRadChip)).
 				Background(onOff(on, ui.Hex("#C8554A"), rp.hairline)).OnClick(func() {
 				r.indentOff = !r.indentOff
 				a.redraw()
 			}).Children(func() {
-				ui.Row(c.Key("mob-fq-ts-indent-knob")).Size(mobS(18), mobS(18)).Radius(mobS(9)).
+				ui.Row(c.Key("mob-fq-ts-indent-knob")).Size(mobS(18), mobS(18)).Radius(mobS(mobRadBadge)).
 					Absolute().Top(mobS(3)).Left(onOff(on, mobS(23), mobS(3))).
 					Background(ui.RGBA(255, 255, 255, 0.95))
 			})

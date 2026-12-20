@@ -329,14 +329,14 @@ func (a *app) mobileSearchView(c *ui.Context) {
 		Background(mobInk).Children(func() {
 		ui.Row(c.Key("mob-search-bar")).Width(mob.w).Height(mobS(58)).
 			Padding(8, 10).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("mob-search-back")).Size(mobS(34), mobS(34)).Radius(mobS(17)).
+			ui.Box(c.Key("mob-search-back")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				a.mobileSearchHide()
 				a.redraw()
 			}).Children(func() {
 				ui.Icon(c, iconBack).Size(mobS(16), mobS(16)).TextColor(mobRail)
 			})
-			ui.Row(c.Key("mob-search-field")).Grow(1).Height(mobS(36)).Radius(mobS(18)).
+			ui.Row(c.Key("mob-search-field")).Grow(1).Height(mobS(36)).Radius(mobS(mobRadControl)).
 				Padding(12, 0, 6, 0).Gap(mobS(6)).AlignItems(ui.Center).
 				Background(ui.RGBA(255, 255, 255, 0.09)).Children(func() {
 				ui.Icon(c, iconSearch).Size(mobS(14), mobS(14)).TextColor(mobDim)
@@ -357,7 +357,7 @@ func (a *app) mobileSearchView(c *ui.Context) {
 					a.mobileSearchRun()
 				}
 				if mobSearch.query != "" {
-					ui.Box(c.Key("mob-search-clear")).Size(mobS(24), mobS(24)).Radius(mobS(12)).
+					ui.Box(c.Key("mob-search-clear")).Size(mobS(24), mobS(24)).Radius(mobS(mobRadChip)).
 						AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 						mobSearch.query = ""
 						mobSearch.list.reset()
@@ -368,7 +368,7 @@ func (a *app) mobileSearchView(c *ui.Context) {
 				}
 			})
 			if mobSearch.query != "" {
-				ui.Box(c.Key("mob-search-go")).Height(mobS(34)).Padding(0, 10).Radius(mobS(17)).
+				ui.Box(c.Key("mob-search-go")).Height(mobS(34)).Padding(0, 10).Radius(mobS(mobRadControl)).
 					AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 					a.mobileSearchRun()
 				}).Children(func() {
@@ -407,7 +407,7 @@ func (a *app) mobileSearchHistory(c *ui.Context, source string) {
 			ui.Text(c, "搜索历史").FontSize(mobS(12.5)).FontWeight(600).TextColor(mobDim)
 			ui.Box(c.Key("mob-search-hist-spacer")).Grow(1)
 			ui.Box(c.Key("mob-search-hist-clear")).Height(mobS(26)).Padding(0, 8).
-				Radius(mobS(13)).AlignItems(ui.Center).Justify(ui.Center).
+				Radius(mobS(mobRadChip)).AlignItems(ui.Center).Justify(ui.Center).
 				OnClick(func() {
 					a.hub.ForgetSearch("")
 					a.redraw()
@@ -430,7 +430,7 @@ func (a *app) mobileSearchHistory(c *ui.Context, source string) {
 								ui.Text(c, q.Text).FontSize(mobS(13.5)).TextColor(mobRail).MaxLines(1)
 							})
 							ui.Box(c.Key("mob-search-hist-drop")).Size(mobS(28), mobS(28)).
-								Radius(mobS(14)).AlignItems(ui.Center).Justify(ui.Center).
+								Radius(mobS(mobRadChip)).AlignItems(ui.Center).Justify(ui.Center).
 								OnClick(func() {
 									a.hub.ForgetSearch(q.Text)
 									a.redraw()
