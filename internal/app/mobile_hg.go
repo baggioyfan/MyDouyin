@@ -232,24 +232,40 @@ func (a *app) mobileHGFilter(c *ui.Context) {
 		}
 		for i := range mobHG.filtRows {
 			row := mobHG.filtRows[i]
-			if len(row.Options) == 0 {
+			opts := row.Options
+			// The panel leads each row with its no-choice pill (全部主题, value
+			// empty -- mapFilterRows puts it there). The phone writes the row's
+			// own name in front instead, so that pill is left out: with none of
+			// the dimension's chips picked the list is its 全部.
+			if len(opts) > 0 && opts[0].Value == "" {
+				opts = opts[1:]
+			}
+			if len(opts) == 0 {
 				continue
 			}
-			labels := make([]string, len(row.Options))
-			active := 0
-			for j, opt := range row.Options {
+			labels := make([]string, len(opts))
+			active := -1
+			for j, opt := range opts {
 				labels[j] = opt.Name
-				if v, ok := mobHG.filtSel[row.Key]; ok && v == opt.Value {
+				if v, ok := mobHG.filtSel[row.Key]; ok && v != "" && v == opt.Value {
 					active = j
 				}
 			}
+			name := strings.TrimPrefix(row.Name, "全部")
+			if name == "" {
+				name = row.Name
+			}
 			key, dim := "hg-"+row.Key, row.Key
-			opts := row.Options
-			a.mobileFilterRow(c, key, row.Name, labels, active, func(j int) {
-				if j < 0 || j >= len(opts) || mobHG.filtSel[dim] == opts[j].Value {
+			a.mobileFilterRow(c, key, name, labels, active, func(j int) {
+				if j < 0 || j >= len(opts) {
 					return
 				}
-				mobHG.filtSel[dim] = opts[j].Value
+				if mobHG.filtSel[dim] == opts[j].Value {
+					// A second tap on the picked chip takes the row back to 全部.
+					mobHG.filtSel[dim] = ""
+				} else {
+					mobHG.filtSel[dim] = opts[j].Value
+				}
 				mobHG.filter.reset()
 				a.redraw()
 			})

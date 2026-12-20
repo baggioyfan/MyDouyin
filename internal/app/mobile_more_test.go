@@ -263,16 +263,18 @@ func (f *filterHG) ShortFilter(_ context.Context, genre string, sel map[string]s
 
 // TestMobileHGFilterDrawsItsDimensions pins that 分类 puts every dimension 红果
 // offers on screen with its name, and that the search it starts carries the
-// genre the panel picked as its default.
+// genre the panel picked as its default. The panel's own no-choice pill
+// (全部类型, value empty) is not drawn: the row's name stands in front of it
+// without the 全部 prefix, and none of a dimension's chips picked means 全部.
 func TestMobileHGFilterDrawsItsDimensions(t *testing.T) {
 	svc := &filterHG{
 		fakeHGService: &fakeHGService{},
 		rows: []hg.FilterRow{
-			{Key: "genre", Name: "类型", Options: []hg.FilterOption{
-				{Name: "全部", Value: ""},
+			{Key: "genre", Name: "全部类型", Options: []hg.FilterOption{
+				{Name: "全部类型", Value: ""},
 				{Name: "都市", Value: "dushi", Selected: true},
 			}},
-			{Key: "year", Name: "年份", Options: []hg.FilterOption{
+			{Key: "year", Name: "全部年份", Options: []hg.FilterOption{
 				{Name: "2024", Value: "2024"},
 			}},
 		},
@@ -294,11 +296,27 @@ func TestMobileHGFilterDrawsItsDimensions(t *testing.T) {
 			t.Fatalf("分类 page is missing %q: %s", want, strings.Join(tt.Texts(), " | "))
 		}
 	}
+	for _, got := range tt.Texts() {
+		if strings.Contains(got, "全部") {
+			t.Errorf("分类 page still shows %q; the 全部 prefix and its pill are gone", got)
+		}
+	}
 
 	waitTV(t, a, tt, "分类结果", func() bool { return svc.sel != nil })
 	if got := svc.sel["genre"]; got != "dushi" {
 		t.Errorf("search genre = %q, want the option the panel marked selected", got)
 	}
+
+	// Picking a chip sends its value; a second tap on the same chip takes the
+	// dimension back to 全部 (no value).
+	if err := tt.Click("2024"); err != nil {
+		t.Fatal(err)
+	}
+	waitTV(t, a, tt, "年份筛选", func() bool { return svc.sel != nil && svc.sel["year"] == "2024" })
+	if err := tt.Click("2024"); err != nil {
+		t.Fatal(err)
+	}
+	waitTV(t, a, tt, "年份回到全部", func() bool { return svc.sel != nil && svc.sel["year"] == "" })
 }
 
 // TestMobileEveryRootIsWired walks every root of every source this test can
