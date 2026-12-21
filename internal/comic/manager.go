@@ -19,6 +19,12 @@ import (
 
 const maxDetailCacheEntries = 64
 
+// comicSearchSourceTimeout caps one source's share of an aggregate search.
+// Some sites (or a JS runtime still warming up) answer slowly or hang; without
+// a per-source cap the sweep waits for the slowest of twenty-odd sources and
+// the caller's own timeout then drops every source that had not answered yet.
+const comicSearchSourceTimeout = 18 * time.Second
+
 type persistedSourceRecord struct {
 	Key         string `json:"key"`
 	SourceURL   string `json:"sourceUrl,omitempty"`
@@ -704,7 +710,9 @@ func (m *Manager) Search(ctx context.Context, query, sourceKey string, page int)
 		wg.Add(1)
 		go func(idx int, s *VeneraSource) {
 			defer wg.Done()
-			p, err := s.Search(ctx, query, nil, page, "")
+			sctx, scancel := context.WithTimeout(ctx, comicSearchSourceTimeout)
+			defer scancel()
+			p, err := s.Search(sctx, query, nil, page, "")
 			results[idx] = result{page: p, err: err}
 		}(i, src)
 	}
