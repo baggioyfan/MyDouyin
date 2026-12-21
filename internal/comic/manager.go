@@ -19,11 +19,18 @@ import (
 
 const maxDetailCacheEntries = 64
 
-// comicSearchSourceTimeout caps one source's share of an aggregate search.
-// Some sites (or a JS runtime still warming up) answer slowly or hang; without
-// a per-source cap the sweep waits for the slowest of twenty-odd sources and
-// the caller's own timeout then drops every source that had not answered yet.
-const comicSearchSourceTimeout = 18 * time.Second
+// comicSearchSourceTimeout caps one source's first try in an aggregate search,
+// and comicSearchSourceRetry is the second try a source gets when the first
+// one timed out. Some sites hang for good, so the sweep cannot wait on the
+// slowest of twenty-odd sources; but on a phone's cold start the first try of
+// a source can be spent just building its JS worker, and by the retry that
+// worker sits in the pool -- one more short try brings those sources back
+// instead of leaving the search with only the fastest few. Worst case is
+// timeout+retry (18s), inside the 25s the phone allows the whole search.
+const (
+	comicSearchSourceTimeout = 12 * time.Second
+	comicSearchSourceRetry   = 6 * time.Second
+)
 
 type persistedSourceRecord struct {
 	Key         string `json:"key"`
@@ -711,8 +718,16 @@ func (m *Manager) Search(ctx context.Context, query, sourceKey string, page int)
 		go func(idx int, s *VeneraSource) {
 			defer wg.Done()
 			sctx, scancel := context.WithTimeout(ctx, comicSearchSourceTimeout)
-			defer scancel()
 			p, err := s.Search(sctx, query, nil, page, "")
+			scancel()
+			if err != nil {
+				rctx, rcancel := context.WithTimeout(ctx, comicSearchSourceRetry)
+				p2, err2 := s.Search(rctx, query, nil, page, "")
+				rcancel()
+				if err2 == nil {
+					p, err = p2, nil
+				}
+			}
 			results[idx] = result{page: p, err: err}
 		}(i, src)
 	}
