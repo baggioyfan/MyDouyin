@@ -42,7 +42,6 @@ enum AuthLoginFlow {
         let auth = store.authStates[mode] ?? CoreAuthState()
         let canImport = auth.canImport || mode.capabilities.contains(.cookieAuth) || mode.capabilities.contains(.webLogin)
         let web = WebLoginSiteSpec.forMode(mode)
-        let canImport = auth.canImport || (mode.isPlugin && (mode.capabilities.contains(.cookieAuth) || mode.capabilities.contains(.webLogin)))
         let sheet = UIAlertController(
             title: "登录 \(mode.label)",
             message: mode.needsProxy ? "需要先在上方配置海外代理" : nil,

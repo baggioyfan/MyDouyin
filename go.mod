@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	github.com/MoeForge/moejs v0.1.1
 	github.com/andybalholm/brotli v1.3.0
+	github.com/andybalholm/cascadia v1.3.5
 	github.com/beilunyang/openhongguo v0.4.1
 	github.com/coder/websocket v1.8.15
 	github.com/darui3018823/opus v1.9.1
@@ -46,7 +47,7 @@ replace github.com/beilunyang/openhongguo => github.com/margbug01/openhongguo v0
 
 // Keep the fork: it adds mygoAndroid.cookies(url) which upstream mygo still
 // lacks, and internal/app/web.go login polling depends on it. The base is
-// upstream's own fix/mydouyin-1087-1214 head (dbe3a537, 12-21), so its
-// VideoPlayer.Detach / Tray.Occluded / KeyF13-24 work is in and the branch
-// carries only the four android commits.
-replace github.com/egoist/mygo => github.com/baggioyfan/mygo v0.11.2-0.20261221062748-11c9c6e9e2b0
+// upstream's own fix/mydouyin-keycap-emoji head (db499829, 12-21), so its
+// Windows keycap emoji work is in and the branch carries only the four
+// android commits.
+replace github.com/egoist/mygo => github.com/baggioyfan/mygo v0.11.2-0.20261221122551-f1fed7be74f3
