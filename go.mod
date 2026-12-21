@@ -46,7 +46,7 @@ replace github.com/beilunyang/openhongguo => github.com/margbug01/openhongguo v0
 
 // Keep the fork: it adds mygoAndroid.cookies(url) which upstream mygo still
 // lacks, and internal/app/web.go login polling depends on it. The base is
-// upstream's own fix/mydouyin-804 head (1c354b02, 12-16), so its Windows
-// minimize / Alt keymenu / maximized fullscreen / placement work is in and
-// the branch carries only the android cookies bridge.
-replace github.com/egoist/mygo => github.com/baggioyfan/mygo v0.11.2-0.20261216015650-2dbbe8caa0d5
+// upstream's own fix/mydouyin-1087-1214 head (dbe3a537, 12-21), so its
+// VideoPlayer.Detach / Tray.Occluded / KeyF13-24 work is in and the branch
+// carries only the four android commits.
+replace github.com/egoist/mygo => github.com/baggioyfan/mygo v0.11.2-0.20261221062748-11c9c6e9e2b0
