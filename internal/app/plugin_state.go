@@ -107,6 +107,21 @@ func (m appMode) pluginID() string {
 	return id
 }
 
+// ensureMobileComicPlugin mounts MyComic on a handset: a phone has no Plugin
+// Market, so the embedded comic bundle is installed on first launch. Desktops
+// keep the market's behaviour and install it on demand.
+func ensureMobileComicPlugin(reg *plugin.Registry) {
+	if reg == nil || !mobilePlatform() {
+		return
+	}
+	if _, ok := reg.Manifest("comic"); ok {
+		return
+	}
+	if b, ok := plugin.BuiltinBundle("comic"); ok {
+		_, _ = reg.Install(b)
+	}
+}
+
 func internPluginManifest(m plugin.Manifest) {
 	id := strings.TrimSpace(m.ID)
 	if id == "" {
@@ -307,6 +322,7 @@ func (a *app) ensurePluginRegistry() *plugin.Registry {
 		a.pluginReg = reg
 	}
 	a.modes.reg = a.pluginReg
+	ensureMobileComicPlugin(a.pluginReg)
 	if a.pluginReg != nil {
 		for _, m := range a.pluginReg.Manifests() {
 			internPluginManifest(m)

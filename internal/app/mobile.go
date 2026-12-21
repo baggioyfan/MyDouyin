@@ -145,6 +145,16 @@ var mobileSources = []struct {
 		{"ai", iconSpark, "AI 找片"},
 		{"me", iconUser, "我的"},
 	}},
+	// MyComic is the other plugin on the phone: same novel-source stack as
+	// the desktop's MyComic, with the manifest's channels as roots plus the
+	// 漫源 management page and the shared 我的.
+	{pluginMode("comic"), "MyComic", []mobileRoot{
+		{"shelf", iconLater, "书架"},
+		{"explore", iconCompass, "发现"},
+		{"category", iconGrid, "分类"},
+		{"sources", iconLayers, "漫源"},
+		{"me", iconUser, "我的"},
+	}},
 }
 
 // The frame's fixed measures in DIPs: the source row, the bottom bar, and the
@@ -398,6 +408,11 @@ func (a *app) mobileView(c *ui.Context) {
 				a.mobileDPDetailPage(c)
 				return
 			}
+			// MyComic's detail and reader pages live on the plugin's own
+			// stack, so the desktop and the phone open them the same way.
+			if a.mobileComicStackPage(c) {
+				return
+			}
 			if p := mobPick; p != nil {
 				a.mobilePickView(c, p)
 				return
@@ -449,7 +464,7 @@ func (a *app) mobileCanPop() bool {
 	if a.mobileLoginOn() || mobPlay.open || mobSearch.open {
 		return true
 	}
-	return mobFQRead != nil || mobFQBook != nil || mob.detail != nil || mobDP.open || mobPick != nil || mobHist != nil || mobUser != nil ||
+	return mobFQRead != nil || mobFQBook != nil || mob.detail != nil || mobDP.open || a.mobileComicCanPop() || mobPick != nil || mobHist != nil || mobUser != nil ||
 		mob.srcOpen || mob.root != 0
 }
 
@@ -506,6 +521,8 @@ func (a *app) mobilePop(c *ui.Context) {
 		a.mobilePickClose()
 	case mobDP.open:
 		a.mobileDPClose()
+	case a.mobileComicCanPop():
+		a.mobileComicPop()
 	case mobHist != nil:
 		mobHist = nil
 	case mobUser != nil:
@@ -578,10 +595,12 @@ func (a *app) mobileSourceMenu(c *ui.Context) {
 		Width(mob.w-mobS(20)).Padding(mobS(10), mobS(8)).Radius(mobS(14)).Gap(mobS(6)).Clip().
 		Background(ui.Hex("#1B1B1F")).Border(1, ui.RGBA(255, 255, 255, 0.08)).
 		Shadow(0, 18, 40, -10, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
-		for gid := modeGroupShort; gid < modeGroupCount; gid++ {
-			group := gid
+		// The same seven groups and the same order the desktop's brand menu
+		// draws: every source sits in the group it has there, plugins included.
+		for _, g := range a.visibleModeGroups() {
+			group := g
 			var modes []appMode
-			for _, m := range a.groupModes(group) {
+			for _, m := range group.modes {
 				if mobileSourceIndexOf(m) >= 0 {
 					modes = append(modes, m)
 				}
@@ -589,13 +608,13 @@ func (a *app) mobileSourceMenu(c *ui.Context) {
 			if len(modes) == 0 {
 				continue
 			}
-			ui.Row(c.Key("mob-src-group-" + strconv.Itoa(int(group)))).Gap(mobS(6)).
+			ui.Row(c.Key("mob-src-group-" + group.id.String())).Gap(mobS(6)).
 				AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Width(mobS(52)).Children(func() {
-					ui.Text(c, modeGroupDefs[group].name).FontSize(mobS(11)).
+					ui.Text(c, group.name).FontSize(mobS(11)).
 						TextColor(mobDim).MaxLines(1)
 				})
-				ui.ScrollHorizontal(c.Key("mob-src-group-row-" + strconv.Itoa(int(group)))).
+				ui.ScrollHorizontal(c.Key("mob-src-group-row-" + group.id.String())).
 					Grow(1).Height(mobS(38)).Gap(mobS(6)).Children(func() {
 					for _, m := range modes {
 						mode, idx := m, mobileSourceIndexOf(m)
@@ -639,6 +658,12 @@ func (a *app) mobileBody(c *ui.Context) {
 	}
 	root := src.roots[mob.root]
 	ui.Box(c.Key("mob-body")).Width(mob.w).Grow(1).Children(func() {
+		// MyComic draws its own pages, 我的 included (its 漫源 entry and the
+		// shelf count), so it comes before the shared account page.
+		if src.mode.isPlugin() && src.mode.pluginID() == "comic" {
+			a.mobileComicRoot(c, root.key)
+			return
+		}
 		// 我的 is one page for all seven: what it says is the source's account,
 		// read from the state that source already keeps.
 		if root.key == "me" || root.key == "mine" {

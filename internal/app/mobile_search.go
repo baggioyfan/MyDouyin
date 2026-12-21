@@ -174,6 +174,9 @@ func (a *app) mobileTVSearchStart(q string) {
 func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
 	mode := mobSearch.mode
 	return func(ctx context.Context, cursor string) ([]mobileItem, string, bool, error) {
+		if mode.isPlugin() && mode.pluginID() == "comic" {
+			return a.mobileComicSearchPage(q)(ctx, cursor)
+		}
 		switch mode {
 		case modePlugin:
 			// 懂片帝 answers from its catalog call: the plugin's own search is
@@ -315,8 +318,11 @@ func (a *app) mobileSearchPage(q string) func(ctx context.Context, cursor string
 // has one, but it is not a page call: it asks every site of the subscription
 // at once, which mobileTVSearchStart does.
 func mobileSearchable(mode appMode) bool {
+	if mode.isPlugin() {
+		return true
+	}
 	switch mode {
-	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren, modeTVBox, modeFanqie, modeLive, modeXimalaya, modePlugin:
+	case modeDouyin, modeTikTok, modeBili, modeYouTube, modeHongguo, modeRenren, modeTVBox, modeFanqie, modeLive, modeXimalaya:
 		return true
 	}
 	return false

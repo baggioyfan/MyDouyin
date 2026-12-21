@@ -660,6 +660,11 @@ func mobileCount(n int) string {
 // come back through 红果's client, and asking 红果's for one would both fail and
 // start a client the frame is not showing.
 func (a *app) mobileImages() *images {
+	if a.mode.isPlugin() {
+		if p := a.activePlugin(); p != nil && p.img != nil {
+			return p.img
+		}
+	}
 	switch a.mode {
 	case modeHongguo:
 		if a.hg != nil {
