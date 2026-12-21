@@ -1390,7 +1390,9 @@ func (a *app) mobileComicSearchPage(q string) func(ctx context.Context, cursor s
 			return nil, "", false, err
 		}
 		cards := comicSummariesToCatalogCards(res.Items, "")
-		more := res.HasMore || (res.MaxPage > 0 && page < res.MaxPage)
+		// An empty page is the end even when a source keeps claiming another
+		// page: asking again would loop on nothing.
+		more := len(cards) > 0 && (res.HasMore || (res.MaxPage > 0 && page < res.MaxPage))
 		next := ""
 		if more {
 			next = strconv.Itoa(page + 1)

@@ -485,11 +485,13 @@ func (a *app) mobileSearchResults(c *ui.Context, source string) {
 	case len(items) == 0:
 		a.mobileLoading(c, "正在搜索…")
 	default:
-		if more && !loading && cursor != "" {
-			_, h := mob.w, mob.h-58
-			if int(mobSearch.scroll.Y/h) >= len(items)-3 {
-				mobileFetch(a, &mobSearch.list, cursor, a.mobileSearchPage(q))
-			}
+		// The grid lays two or three cards a row, so the old "item index
+		// against a row height" test never asked for page 2: a page of 15
+		// comics stopped at 15 for ever. Ask the scroll itself whether the
+		// foot of what was drawn has come into view.
+		if more && !loading && cursor != "" &&
+			mobileGridFoot(&mobSearch.scroll, mob.h-mobS(58)) {
+			mobileFetch(a, &mobSearch.list, cursor, a.mobileSearchPage(q))
 		}
 		mobileGrid(c, items, a.mobileImages(), &mobSearch.scroll, mobileShapeFor(a.mode))
 	}
