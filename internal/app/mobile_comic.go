@@ -119,6 +119,7 @@ func (a *app) mobileComicStackPage(c *ui.Context) bool {
 // A tap pushes the comic's detail page the same way the desktop's grid does.
 func (a *app) mobileComicCards(p *pluginApp, cards []plugin.CatalogCard) []mobileItem {
 	out := make([]mobileItem, 0, len(cards))
+	seen := make(map[string]bool, len(cards))
 	for i, card := range cards {
 		cd := card
 		desc := strings.TrimSpace(cd.Remarks)
@@ -136,8 +137,14 @@ func (a *app) mobileComicCards(p *pluginApp, cards []plugin.CatalogCard) []mobil
 		if key == "" {
 			key = strconv.Itoa(i)
 		}
+		// The key is the comic's own id, not its row in this page, so a
+		// search that walks to page 2 can tell it has seen a comic before.
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		out = append(out, mobileItem{
-			key:   "comic-" + strconv.Itoa(i) + "-" + key,
+			key:   "comic-" + key,
 			cover: cd.PosterURL,
 			title: cd.Title,
 			desc:  desc,
@@ -1393,10 +1400,33 @@ func (a *app) mobileComicSearchPage(q string) func(ctx context.Context, cursor s
 		// An empty page is the end even when a source keeps claiming another
 		// page: asking again would loop on nothing.
 		more := len(cards) > 0 && (res.HasMore || (res.MaxPage > 0 && page < res.MaxPage))
+		items := a.mobileComicCards(p, cards)
+		if page > 1 {
+			// A source that does not honour the page number repeats its first
+			// page for ever; keep only what is new and stop once a page brings
+			// nothing but comics already on screen.
+			_, _, existing, _, _, _ := mobSearch.list.snapshot()
+			seen := make(map[string]bool, len(existing))
+			for _, it := range existing {
+				seen[it.key] = true
+			}
+			fresh := make([]mobileItem, 0, len(items))
+			for _, it := range items {
+				if seen[it.key] {
+					continue
+				}
+				seen[it.key] = true
+				fresh = append(fresh, it)
+			}
+			if len(fresh) == 0 {
+				return nil, "", false, nil
+			}
+			items = fresh
+		}
 		next := ""
 		if more {
 			next = strconv.Itoa(page + 1)
 		}
-		return a.mobileComicCards(p, cards), next, more, nil
+		return items, next, more, nil
 	}
 }
