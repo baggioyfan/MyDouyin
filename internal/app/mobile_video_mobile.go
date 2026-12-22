@@ -43,6 +43,9 @@ func mobileMakeSurface(a *app, url string, opts media.StreamOptions, gen int) {
 	p.OnState(func(st videoplayer.State) {
 		surf.syncSeek()
 		surf.syncRate()
+		// Picture in picture: the small window takes the video's shape, and
+		// leaving the app moves a playing video there.
+		a.mobilePip(st.Playing, st.Width, st.Height)
 		// The platform's own error is the one thing the page cannot do
 		// anything about by itself: a player that released under it (its
 		// view gone, its resource reclaimed) answers every call with error

@@ -32,3 +32,27 @@ type mobileSurface interface {
 
 // errNoMobilePlayer is what a platform without a player reports.
 var errNoMobilePlayer = errors.New("这个平台的播放器还没接")
+
+// mobilePipOn tells whether the phone's window is in picture in picture: the
+// small window then shows the video and nothing of the player's chrome.
+func (a *app) mobilePipOn() bool {
+	if a.mobilePipFn != nil {
+		return a.mobilePipFn()
+	}
+	return a.win != nil && a.win.IsPictureInPicture()
+}
+
+// mobilePip keeps the platform's picture in picture in step with the video
+// playing: the small window takes the video's shape, and leaving the app
+// moves the video there while it plays, as the source's own app does. On a
+// desktop preview the window has no picture in picture and both calls do
+// nothing.
+func (a *app) mobilePip(playing bool, width, height int) {
+	if a.win == nil {
+		return
+	}
+	if width > 0 && height > 0 {
+		a.win.SetPictureInPictureAspect(width, height)
+	}
+	a.win.SetPictureInPictureAuto(playing)
+}

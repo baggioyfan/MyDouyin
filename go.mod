@@ -46,8 +46,9 @@ tool github.com/egoist/mygo/cmd/mygo
 replace github.com/beilunyang/openhongguo => github.com/margbug01/openhongguo v0.4.2-0.20261203031615-37a904767800
 
 // Keep the fork: it adds mygoAndroid.cookies(url) which upstream mygo still
-// lacks, and internal/app/web.go login polling depends on it. The base is
+// lacks, and internal/app/web.go login polling depends on it, plus the phone's
+// picture in picture (Window.TogglePictureInPicture and friends). The base is
 // upstream's own fix/mydouyin-keycap-emoji head (db499829, 12-21), so its
-// Windows keycap emoji work is in and the branch carries only the four
-// android commits.
-replace github.com/egoist/mygo => github.com/baggioyfan/mygo v0.11.2-0.20261221122551-f1fed7be74f3
+// Windows keycap emoji work is in and the branch carries only the android
+// commits.
+replace github.com/egoist/mygo => github.com/baggioyfan/mygo v0.11.2-0.20261222091534-313e12b58121

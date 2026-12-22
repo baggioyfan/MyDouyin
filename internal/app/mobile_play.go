@@ -825,6 +825,9 @@ func (a *app) mobilePlayClose() {
 		mobileSetLandscape(false)
 	}
 	mobLock.on, mobLock.shown = false, false
+	// The video is over: leaving the app no longer moves it to a small
+	// window, and the next one arms it again as it plays.
+	a.mobilePip(false, 0, 0)
 	mobPlay.mu.Lock()
 	release, surf := mobPlay.release, mobPlay.surface
 	hist := mobPlay.hist
@@ -965,9 +968,12 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 	// A playing video keeps its title and bar for a moment and then gets out of
 	// its own way; the player's apps do the same, and a tap brings them back.
 	playing := surf != nil && surf.playing()
+	// In picture in picture the small window is the picture alone: no chrome,
+	// no gestures, no sheets.
+	pip := a.mobilePipOn()
 	// Locked, the controls are gone whatever the clock says: the lock is a
 	// hand that must not press a key by accident.
-	showChrome := !mobLock.on && a.mobileChromeUp(playing, sheet || drawer)
+	showChrome := !pip && !mobLock.on && a.mobileChromeUp(playing, sheet || drawer)
 
 	// A phone's player draws its own surface over everything; the frame only
 	// needs the clock. The desktop preview draws the video through the app's
@@ -1029,21 +1035,24 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 				// The stage is the player's grip: a tap holds it, a swipe goes
 				// to the video either side. It comes after the surface so it
 				// takes the presses, and before the chrome so that keeps its
-				// own.
-				a.mobileSwipeStage(c, func() {
-					// A tap on a hidden page only brings the chrome back: the
-					// press that finds the bar is not the press that holds the
-					// video. While paused the chrome is up whatever the flag
-					// says -- the bar never hides on a held video -- so such a
-					// tap can only mean resume; raising chrome then would eat
-					// it and leave the mark on the video dead.
-					if playing && a.mobileRaiseChrome() {
+				// own. In picture in picture the system's own small window
+				// takes the presses, and the stage stays out of its way.
+				if !pip {
+					a.mobileSwipeStage(c, func() {
+						// A tap on a hidden page only brings the chrome back: the
+						// press that finds the bar is not the press that holds the
+						// video. While paused the chrome is up whatever the flag
+						// says -- the bar never hides on a held video -- so such a
+						// tap can only mean resume; raising chrome then would eat
+						// it and leave the mark on the video dead.
+						if playing && a.mobileRaiseChrome() {
+							c.Invalidate()
+							return
+						}
+						surf.toggle()
 						c.Invalidate()
-						return
-					}
-					surf.toggle()
-					c.Invalidate()
-				})
+					})
+				}
 			}
 			switch {
 			case surf != nil:
@@ -1124,7 +1133,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			// With the chrome hidden, a hairline along the very bottom still
 			// says how far in the video is (upstream #1124), so a long video
 			// left playing does not go blind until the next tap.
-			if !showChrome && !mobLock.on && surf != nil && dur > 0 {
+			if !showChrome && !pip && !mobLock.on && surf != nil && dur > 0 {
 				frac := float32(at.Seconds() / dur.Seconds())
 				if frac < 0 {
 					frac = 0
@@ -1138,7 +1147,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * frac, H: r.H}, ui.RGBA(255, 255, 255, 0.9), 0)
 				})
 			}
-			if surf != nil && !surf.playing() && !loading && !mobLock.on {
+			if surf != nil && !surf.playing() && !loading && !mobLock.on && !pip {
 				mobilePlayMark(c)
 			}
 			// The foot a phone's player keeps: where it is, where it goes, the
@@ -1147,7 +1156,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 			if surf != nil && showChrome {
 				a.mobilePlayFoot(c, surf, at, dur)
 			}
-			if drawer && (len(episodes) > 0 || len(lines) > 1 || len(sites) > 1) {
+			if drawer && !pip && (len(episodes) > 0 || len(lines) > 1 || len(sites) > 1) {
 				a.mobileEpisodeSheet(c, episodes, ep, lines, sites)
 			}
 			_ = url
@@ -1880,6 +1889,15 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 	_, _, inset, _ := c.SafeArea()
 	foot := 14 + inset
 
+	// 小窗 is there where the phone's frame is drawn and the platform has
+	// picture in picture to offer; a plain desktop window has none. Its width
+	// is kept for the menus' place over their own key.
+	pipKey := mobilePlatform() || a.mobilePipFn != nil
+	pipW := float32(0)
+	if pipKey {
+		pipW = mobKeyWordW(c, "小窗")
+	}
+
 	// Two lines, as the desktop keeps them: where it is on one, and the keys
 	// that move it on the other. One line could hold either the bar or the
 	// keys on a phone's width, not both, and the keys are the ones a thumb
@@ -2033,6 +2051,18 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 							c.Invalidate()
 						})
 				}
+				// 小窗: the video goes on in the platform's small window over
+				// other apps while the user is elsewhere (a phone's picture in
+				// picture); the player page then draws the picture alone.
+				if pipKey {
+					mobileKeyWord(c, "mob-play-pip", "小窗", func() {
+						log.Printf("mobPlay pip tap")
+						if a.win != nil {
+							a.win.TogglePictureInPicture()
+						}
+						c.Invalidate()
+					})
+				}
 				// 锁屏 last, where a thumb reaching across the bar finds it:
 				// it puts every control and every gesture away, so a hand
 				// holding the phone cannot pause or leave the video.
@@ -2083,7 +2113,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 		rateW = mobKeyWordW(c, mobileRateLabel(rate))
 	}
 	lockW := float32(40) // the lock key sits at the far right of the row
-	rateRight := lockW + landW + listW
+	rateRight := lockW + pipW + landW + listW
 	qualRight := rateRight + rateW
 	if qualOpen && len(quals) > 0 {
 		mobileFootMenu(c, "mob-play-quals", top, qualRight, mobileMenuWidth(c, quals), func() {

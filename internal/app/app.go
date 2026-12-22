@@ -702,7 +702,8 @@ type app struct {
 	trayCheckWait time.Duration              // 0 uses 400ms for post-layout occlusion recheck (#1214)
 
 	heapTrimBusy atomic.Bool
-	heapTrimFn   func() // nil uses debug.FreeOSMemory when a.win != nil
+	heapTrimFn   func()      // nil uses debug.FreeOSMemory when a.win != nil
+	mobilePipFn  func() bool // tests: whether the phone's window is in picture in picture
 
 	screenLocked bool
 	screenLocks  uint64
