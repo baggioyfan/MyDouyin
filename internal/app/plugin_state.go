@@ -505,16 +505,21 @@ var defaultPluginAIExamplePrompts = []string{
 }
 
 type pluginCardList struct {
-	items   []plugin.CatalogCard
-	seen    map[string]bool
-	page    int
-	hasMore bool
-	loaded  bool
-	loading bool
-	err     string
-	scroll  ui.ScrollState
-	auto    autoPager
-	gen     int
+	items      []plugin.CatalogCard
+	seen       map[string]bool
+	cardAspect string
+	page       int
+	hasMore    bool
+	loaded     bool
+	loading    bool
+	err        string
+	scroll     ui.ScrollState
+	sticky     pluginStickyBar
+	auto       autoPager
+	gen        int
+	// pageH is how tall a page of items stands, as a waterfall last laid
+	// them out: how far ahead of the window its next page loads.
+	pageH float32
 }
 
 func newPluginCardList() *pluginCardList {
@@ -525,12 +530,13 @@ func (l *pluginCardList) reset() {
 	l.gen++
 	l.items = nil
 	l.seen = map[string]bool{}
+	l.cardAspect = ""
 	l.page = 1
 	l.hasMore = false
 	l.loaded = false
 	l.loading = false
 	l.err = ""
-	l.scroll = ui.ScrollState{}
+	pluginResetScrollAndSticky(&l.scroll, &l.sticky)
 }
 
 func (l *pluginCardList) appendUnique(cards []plugin.CatalogCard) int {
@@ -570,8 +576,9 @@ type pluginPage struct {
 	kind        pluginPageKind
 	title       string
 	query       string
-	sort        string // search sort mode (e.g. Top / Latest / Media for timeline search)
-	list        string // a full list (查看全部, a category) instead of a search
+	sort        string              // search sort mode (e.g. Top / Latest / Media for timeline search)
+	list        string              // a full list (查看全部, a category) instead of a search
+	browse      *plugin.BrowseQuery // optional explicit query for tag/category navigation
 	search      *pluginCardList
 	player      *pluginPlayer
 	gallery     *pluginGallery
@@ -622,10 +629,11 @@ type pluginApp struct {
 	root  pluginRootKind
 	stack []*pluginPage
 
-	wf   pluginWaterfall
-	feed pluginFeed
-	tl   pluginTimeline
-	ui   pluginUIScale
+	wf            pluginWaterfall
+	feed          pluginFeed
+	tl            pluginTimeline
+	ui            pluginUIScale
+	noteSegsCache noteSegCache
 
 	homeSections  []plugin.FeedSection
 	homeSecIndex  map[string]int
@@ -640,11 +648,17 @@ type pluginApp struct {
 	homeErr       string
 	homeGen       int
 	homeScroll    ui.ScrollState
+	homeSticky    pluginStickyBar
 	homeAuto      autoPager
 	homePreload   pluginHomePreload
 
-	catFilters map[string]string
-	catalog    *pluginCardList
+	catFilters         map[string]string
+	catalog            *pluginCardList
+	dynChannels        []plugin.ChannelSpec
+	dynChannelsLoaded  bool
+	dynChannelsLoading bool
+	dynChannelsGen     int
+	activeCatalogCh    string
 
 	shortSort    string
 	shortItems   []plugin.ShortDramaItem
@@ -822,11 +836,143 @@ func (p *pluginApp) defaultRoot() pluginRootKind {
 	return roots[0]
 }
 
+func pluginChannelsMatchStatic(dyn, static []plugin.ChannelSpec) bool {
+	if len(dyn) != len(static) {
+		return false
+	}
+	for i := range dyn {
+		if dyn[i].ID != static[i].ID || dyn[i].Title != static[i].Title || dyn[i].Kind != static[i].Kind || len(dyn[i].Filters) != len(static[i].Filters) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *pluginApp) dynamicCatalogChannels() []plugin.ChannelSpec {
+	if p == nil || pluginIsSocialFeed(p) || pluginIsFeed(p) || p.manifest.EffectiveGroup() != plugin.GroupVODDrama {
+		return nil
+	}
+	if len(p.dynChannels) == 0 {
+		return nil
+	}
+	if len(p.manifest.CatalogFilters) > 0 && pluginChannelsMatchStatic(p.dynChannels, p.manifest.Channels) {
+		return nil
+	}
+	var out []plugin.ChannelSpec
+	for _, ch := range p.dynChannels {
+		if strings.EqualFold(strings.TrimSpace(ch.Kind), "grid") {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
+func (p *pluginApp) activeCatalogChannel() (plugin.ChannelSpec, bool) {
+	chs := p.dynamicCatalogChannels()
+	if len(chs) == 0 {
+		return plugin.ChannelSpec{}, false
+	}
+	for _, ch := range chs {
+		if ch.ID == p.activeCatalogCh {
+			return ch, true
+		}
+	}
+	return chs[0], true
+}
+
+func (p *pluginApp) resetCatalogFiltersForChannel(ch plugin.ChannelSpec) {
+	p.catFilters = map[string]string{}
+	for _, fg := range ch.Filters {
+		if len(fg.Options) > 0 {
+			p.catFilters[fg.Key] = fg.Options[0].Value
+		}
+	}
+}
+
 func (p *pluginApp) catalogFilterGroups() []plugin.FilterGroup {
-	if p != nil && len(p.manifest.CatalogFilters) > 0 {
-		return p.manifest.CatalogFilters
+	if p != nil {
+		if ch, ok := p.activeCatalogChannel(); ok {
+			if len(ch.Filters) > 0 {
+				return ch.Filters
+			}
+			if len(p.manifest.CatalogFilters) > 0 {
+				return p.manifest.CatalogFilters
+			}
+			return nil
+		}
+		if len(p.manifest.CatalogFilters) > 0 {
+			return p.manifest.CatalogFilters
+		}
 	}
 	return defaultPluginCatalogFilters
+}
+
+func (p *pluginApp) channelAspectFor(ids ...string) string {
+	if p == nil {
+		return ""
+	}
+	for _, want := range ids {
+		for _, ch := range p.manifest.Channels {
+			if !strings.EqualFold(ch.ID, want) && !strings.EqualFold(ch.Kind, want) {
+				continue
+			}
+			if a := pluginFirstNonEmpty(ch.CardAspect, func() string {
+				if ch.ViewOptions != nil {
+					return ch.ViewOptions.CardAspect
+				}
+				return ""
+			}()); a != "" {
+				return a
+			}
+		}
+	}
+	return ""
+}
+
+func (p *pluginApp) catalogScopeAspects() []string {
+	if p == nil {
+		return nil
+	}
+	var out []string
+	if p.catalog != nil && strings.TrimSpace(p.catalog.cardAspect) != "" {
+		out = append(out, p.catalog.cardAspect)
+	}
+	for _, fg := range p.catalogFilterGroups() {
+		curVal := p.catFilters[fg.Key]
+		for _, opt := range fg.Options {
+			if opt.Value == curVal && strings.TrimSpace(opt.CardAspect) != "" {
+				out = append(out, opt.CardAspect)
+				break
+			}
+		}
+	}
+	if ch, ok := p.activeCatalogChannel(); ok {
+		if chAspect := pluginFirstNonEmpty(ch.CardAspect, func() string {
+			if ch.ViewOptions != nil {
+				return ch.ViewOptions.CardAspect
+			}
+			return ""
+		}()); chAspect != "" {
+			out = append(out, chAspect)
+		}
+	}
+	if chAspect := p.channelAspectFor("catalog", "grid"); chAspect != "" {
+		out = append(out, chAspect)
+	}
+	return out
+}
+
+func (p *pluginApp) homeScopeAspects(sec plugin.FeedSection) []string {
+	var out []string
+	if a := pluginFirstNonEmpty(sec.CardAspect, sec.Aspect); a != "" {
+		out = append(out, a)
+	}
+	if p != nil {
+		if chAspect := p.channelAspectFor("home", "shelves"); chAspect != "" {
+			out = append(out, chAspect)
+		}
+	}
+	return out
 }
 
 func (p *pluginApp) shortSortOptions() []plugin.FilterOption {
@@ -1203,13 +1349,16 @@ func (a *app) pluginEscape() bool {
 	if a.fqHosted() {
 		return a.fqEscape() // its drawers and popovers first, then out of the book
 	}
-	if a.pluginPlayerEscape(p) {
-		return true
-	}
 	if p != nil {
-		if top := p.top(); top != nil && top.kind == pluginPageComicReader && top.comicReader != nil && top.comicReader.tocOpen {
-			top.comicReader.tocOpen = false
-			return true
+		if top := p.top(); top != nil && top.kind == pluginPageComicReader && top.comicReader != nil {
+			if top.comicReader.widthMenuOpen {
+				top.comicReader.widthMenuOpen = false
+				return true
+			}
+			if top.comicReader.tocOpen {
+				top.comicReader.tocOpen = false
+				return true
+			}
 		}
 	}
 	if a.pluginFeedEscape(p) {
@@ -1229,11 +1378,66 @@ func (a *app) pluginSelectRootFor(p *pluginApp, root pluginRootKind) {
 	if !slices.Contains(p.availableRoots(), root) {
 		root = p.defaultRoot()
 	}
+	sameRoot := len(p.stack) == 0 && p.root == root
 	for len(p.stack) > 0 {
 		a.pluginPopFor(p)
 	}
 	p.root = root
+	if sameRoot {
+		a.pluginRefreshRootFor(p)
+		return
+	}
 	a.pluginEnsureLoadedFor(p)
+}
+
+func (a *app) pluginRefreshRootFor(p *pluginApp) bool {
+	if p == nil || p.inst == nil {
+		return false
+	}
+	switch p.root {
+	case pluginRootWaterfall, pluginRootTimeline:
+		if ch, ok := p.waterfallChannel(); ok {
+			a.pluginWaterfallRefresh(p, ch)
+			return true
+		}
+	case pluginRootFeed:
+		if ch, ok := p.feedChannel(); ok {
+			p.feed.scrollOwner = ""
+			a.pluginFeedLoad(p, ch.ID, false)
+			return true
+		}
+	case pluginRootHome:
+		did := false
+		if p.hasCap(plugin.CapHome) {
+			a.pluginLoadHomeFor(p, false)
+			did = true
+		}
+		if p.hasCap(plugin.CapReader) {
+			a.pluginSyncReading(p, true)
+			did = true
+		}
+		return did
+	case pluginRootCatalog:
+		if p.hasCap(plugin.CapComicSources) {
+			a.pluginComicRefreshCatalog(p)
+			return true
+		}
+		if p.hasCap(plugin.CapCatalog) {
+			a.pluginLoadCatalogFor(p, false)
+			return true
+		}
+	case pluginRootShortDrama:
+		if p.hasCap(plugin.CapShortDrama) {
+			a.pluginLoadShortDramaFor(p, false)
+			return true
+		}
+	case pluginRootCalendar:
+		if p.hasCap(plugin.CapCalendar) {
+			a.pluginLoadCalendarFor(p, true)
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) pluginSelectRoot(root pluginRootKind) {
@@ -1273,6 +1477,9 @@ func (a *app) pluginEnsureLoadedFor(p *pluginApp) {
 	} else if p.hasCap(plugin.CapCookieAuth) && !p.authChecked && !p.authLoading {
 		a.pluginRefreshAuthFor(p)
 	}
+	if !pluginIsSocialFeed(p) && !pluginIsFeed(p) && p.manifest.EffectiveGroup() == plugin.GroupVODDrama {
+		a.pluginLoadChannelsFor(p, false)
+	}
 	if top := p.top(); top != nil {
 		if top.kind == pluginPagePlayer {
 			a.pluginEnsurePlayerResumedFor(p)
@@ -1292,7 +1499,9 @@ func (a *app) pluginEnsureLoadedFor(p *pluginApp) {
 		}
 	case pluginRootCatalog:
 		if p.hasCap(plugin.CapCatalog) && !p.catalog.loaded && !p.catalog.loading && p.catalog.err == "" {
-			a.pluginLoadCatalogFor(p, false)
+			if !(p.dynChannelsLoading && len(p.manifest.CatalogFilters) == 0) {
+				a.pluginLoadCatalogFor(p, false)
+			}
 		}
 	case pluginRootShortDrama:
 		if p.hasCap(plugin.CapShortDrama) && !p.shortLoaded && !p.shortLoading && p.shortErr == "" {
@@ -1326,7 +1535,7 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 		p.homeCursor = ""
 		p.homeHasMore = false
 		p.homeLoaded = false
-		p.homeScroll = ui.ScrollState{}
+		pluginResetScrollAndSticky(&p.homeScroll, &p.homeSticky)
 		p.homeAuto = autoPager{}
 		p.homePreload = pluginHomePreload{}
 		p.readSync = pluginReadSync{} // another account's, perhaps, after signing in or out
@@ -1428,6 +1637,60 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 	}()
 }
 
+func (a *app) pluginLoadChannelsFor(p *pluginApp, force bool) {
+	if p == nil || p.inst == nil {
+		return
+	}
+	if !force && (p.dynChannelsLoaded || p.dynChannelsLoading) {
+		return
+	}
+	p.dynChannelsGen++
+	gen := p.dynChannelsGen
+	p.dynChannelsLoading = true
+	inst := p.inst
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), pluginRequestTimeout)
+		specs, err := inst.Channels(ctx)
+		cancel()
+		a.post(func() {
+			if !a.pluginAlive(p) || p.dynChannelsGen != gen {
+				return
+			}
+			p.dynChannelsLoading = false
+			p.dynChannelsLoaded = true
+			prevCh := p.activeCatalogCh
+			if err == nil {
+				p.dynChannels = specs
+			}
+			chs := p.dynamicCatalogChannels()
+			channelChanged := false
+			if len(chs) > 0 {
+				found := false
+				for _, ch := range chs {
+					if ch.ID == p.activeCatalogCh {
+						found = true
+						break
+					}
+				}
+				if !found {
+					p.activeCatalogCh = chs[0].ID
+					p.resetCatalogFiltersForChannel(chs[0])
+					channelChanged = true
+				}
+			} else if prevCh != "" {
+				p.activeCatalogCh = ""
+				channelChanged = true
+			}
+			if p.root == pluginRootCatalog && p.hasCap(plugin.CapCatalog) && (!p.catalog.loaded || channelChanged || force) {
+				if p.catalog != nil && p.catalog.loading {
+					p.catalog.reset()
+				}
+				a.pluginLoadCatalogFor(p, false)
+			}
+		})
+	}()
+}
+
 func (a *app) pluginLoadCatalogFor(p *pluginApp, more bool) {
 	if p == nil || p.inst == nil || p.catalog == nil || p.catalog.loading {
 		return
@@ -1464,8 +1727,12 @@ func (a *app) pluginLoadCatalogFor(p *pluginApp, more bool) {
 			}
 		}
 	}
+	kindVal := p.catFilters["kind"]
+	if ch, ok := p.activeCatalogChannel(); ok {
+		kindVal = ch.ID
+	}
 	q := plugin.BrowseQuery{
-		Kind:    p.catFilters["kind"],
+		Kind:    kindVal,
 		Genre:   p.catFilters["genre"],
 		Area:    p.catFilters["area"],
 		Year:    p.catFilters["year"],
@@ -1490,6 +1757,9 @@ func (a *app) pluginLoadCatalogFor(p *pluginApp, more bool) {
 			}
 			l.loaded = true
 			l.err = ""
+			if aspect := pluginFirstNonEmpty(res.CardAspect, res.Aspect); aspect != "" {
+				l.cardAspect = aspect
+			}
 			added := l.appendUnique(res.Cards)
 			l.page = reqPage + 1
 			l.hasMore = res.HasMore && added > 0
@@ -1659,11 +1929,28 @@ func (a *app) pluginLoadSearchPage(p *pluginApp, pg *pluginPage, more bool) {
 	l.err = ""
 	gen := l.gen
 	query, sort, list := pg.query, pg.sort, pg.list
+	var explicitBrowse *plugin.BrowseQuery
+	if pg.browse != nil {
+		cp := *pg.browse
+		if len(pg.browse.Filters) > 0 {
+			cp.Filters = make(map[string]string, len(pg.browse.Filters))
+			for k, v := range pg.browse.Filters {
+				cp.Filters[k] = v
+			}
+		}
+		explicitBrowse = &cp
+	}
 	inst := p.inst
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), pluginRequestTimeout)
 		bq := plugin.BrowseQuery{Query: query, Sort: sort, Page: reqPage, Limit: pluginCatalogPageLimit}
-		if list != "" {
+		if explicitBrowse != nil {
+			bq = *explicitBrowse
+			bq.Page = reqPage
+			if bq.Limit <= 0 {
+				bq.Limit = pluginCatalogPageLimit
+			}
+		} else if list != "" {
 			bq = plugin.BrowseQuery{Page: reqPage, Limit: pluginCatalogPageLimit, Filters: map[string]string{"list": list}}
 		}
 		res, err := inst.BrowseCatalog(ctx, bq)
@@ -1682,6 +1969,9 @@ func (a *app) pluginLoadSearchPage(p *pluginApp, pg *pluginPage, more bool) {
 			}
 			l.loaded = true
 			l.err = ""
+			if aspect := pluginFirstNonEmpty(res.CardAspect, res.Aspect); aspect != "" {
+				l.cardAspect = aspect
+			}
 			added := l.appendUnique(res.Cards)
 			l.page = reqPage + 1
 			l.hasMore = res.HasMore && added > 0
