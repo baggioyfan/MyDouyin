@@ -539,17 +539,18 @@ type app struct {
 
 	mentionSeq int // invalidates a pending mention lookup on another click or navigation
 
-	speeds         [modeCount]float64 // each mode's own speed (#217); 0 plays at 1x
-	defaultSpeeds  [modeCount]float64 // per-mode global default speed (#576); 0 remembers last speed
-	pluginSpeeds   map[string]float64 // per-plugin speeds keyed by plugin ID
-	speedStep      float64            // 调速步进, one of speedSteps; 0 for the default
-	volumeStepPct  int                // 音量步进 in percent; 0 defaults to 10
-	wheelStepPct   int                // 滚轮音量步进 in percent (#1000), apart from the keys'; 0 defaults to 10
-	seekStepSec    int                // 快进 / 快退步进 in seconds (#1046); 0 defaults to 5
-	holdForward    holdForward        // 长按前进键行为 (#1045)
-	volumeBoost    bool               // 超 100% 音量增益: the volume goes up to volumeMaxPct (#922)
-	volumeMaxPct   int                // that ceiling, one of volumeMaxSteps
-	keys           keyBindings        // every action's keys (shortcuts.go); zero for the defaults
+	speeds         [modeCount]float64  // each mode's own speed (#217); 0 plays at 1x
+	previousSpeeds map[appMode]float64 // last speed before returning to 1x, including dynamic plugin modes
+	defaultSpeeds  [modeCount]float64  // per-mode global default speed (#576); 0 remembers last speed
+	pluginSpeeds   map[string]float64  // per-plugin speeds keyed by plugin ID
+	speedStep      float64             // 调速步进, one of speedSteps; 0 for the default
+	volumeStepPct  int                 // 音量步进 in percent; 0 defaults to 10
+	wheelStepPct   int                 // 滚轮音量步进 in percent (#1000), apart from the keys'; 0 defaults to 10
+	seekStepSec    int                 // 快进 / 快退步进 in seconds (#1046); 0 defaults to 5
+	holdForward    holdForward         // 长按前进键行为 (#1045)
+	volumeBoost    bool                // 超 100% 音量增益: the volume goes up to volumeMaxPct (#922)
+	volumeMaxPct   int                 // that ceiling, one of volumeMaxSteps
+	keys           keyBindings         // every action's keys (shortcuts.go); zero for the defaults
 	keyOverrides   map[string]string
 	keyRec         *keyRecording      // 快捷键 waiting for a key, nil otherwise
 	speedBits      atomic.Uint64      // speed for the decoders
@@ -641,6 +642,7 @@ type app struct {
 	lastMinW       int           // last modeMinSize width seen by syncMinSize
 	regularSize    [2]int        // the window's size as the regular layout last had it
 	minSize        [2]int        // the least size last given the window
+	winFrame       [2]int        // what a normal window's frame adds to its content, as last seen
 	windowBounds   *windowBounds // last normal native frame mirrored in settings.json (#1114)
 	barMoreOpen    bool          // the bar's menus
 	qualityOpen    bool
@@ -682,6 +684,7 @@ type app struct {
 	closeToTray  bool
 	quitting     bool
 	shutdownDone bool
+	previousExit string
 	stopReleases func()
 	uiScale      float32 // 界面大小, one of uiScales or a wheel's 5% step (#965); 0 for 100% (#37)
 
@@ -793,6 +796,7 @@ type app struct {
 	footPagers map[string]*autoPager // fqListFooter's, by key (footPager)
 
 	collectFolders *collectFolderMenu
+	bookmarkPick   bookmarkPicker
 
 	// The rail's share panel: open, its search, whom Douyin's panel offers
 	// (loaded as it opens, or why not), and how sending a video to an
@@ -996,6 +1000,7 @@ type app struct {
 	hgWheelVolume        bool   // Alt reverses the picture's wheel action
 	hgNextSeasonOff      bool   // a season's last episode ends there, not on the next season's first (#189)
 	hgSourceReader       bool   // Media Engine here rejected 红果's HEVC: open episodes with Source Reader (#52)
+	hgOpenAhead          bool   // open the next episode before this one ends, on Windows, where opening takes long (#1381)
 	hgDenseGrid          bool   // 红果's series grids show smaller cards, more to a screen (#199)
 	hgCompactList        bool   // 红果's poster walls take the compact list, one drama a row (#689)
 	hgSignerURLBox       ui.Handle
@@ -2703,7 +2708,19 @@ func fastestSpeed(goos string) float64 {
 // and the ones to come; the other modes keep their own (#217). What is not a
 // speed plays at 1x.
 func (a *app) setSpeed(m appMode, s float64) {
+	a.recordSpeed(m, s)
+	a.speedDue = time.Time{}
+	a.applyRate()
+}
+
+func (a *app) recordSpeed(m appMode, s float64) {
 	cs := clampSpeed(s)
+	if old := a.speedOf(m); cs == 1 && old != 1 {
+		if a.previousSpeeds == nil {
+			a.previousSpeeds = make(map[appMode]float64)
+		}
+		a.previousSpeeds[m] = old
+	}
 	if int(m) >= 0 && int(m) < modeCount {
 		a.speeds[m] = cs
 	}
@@ -2713,8 +2730,6 @@ func (a *app) setSpeed(m appMode, s float64) {
 		}
 		a.pluginSpeeds[a.resolvePluginID(m)] = cs
 	}
-	a.speedDue = time.Time{}
-	a.applyRate()
 }
 
 // defaultSpeedOf returns m's configured global default speed, or 0 when m
@@ -2763,16 +2778,7 @@ const speedSettle = 120 * time.Millisecond
 // keySpeed records the speed a key chose; settleSpeed plays it once the
 // presses stop.
 func (a *app) keySpeed(s float64) {
-	cs := clampSpeed(s)
-	if int(a.mode) >= 0 && int(a.mode) < modeCount {
-		a.speeds[a.mode] = cs
-	}
-	if a.mode.isPlugin() {
-		if a.pluginSpeeds == nil {
-			a.pluginSpeeds = map[string]float64{}
-		}
-		a.pluginSpeeds[a.resolvePluginID(a.mode)] = cs
-	}
+	a.recordSpeed(a.mode, s)
 	a.speedDue = time.Now().Add(speedSettle)
 }
 
@@ -3821,6 +3827,10 @@ func (a *app) moreComments(sh *sheet) {
 func (a *app) escape() {
 	// A bar's menu first, before full screen and the page (#1296).
 	if a.menus.dismiss() {
+		return
+	}
+	if a.bookmarkPick.open {
+		a.bookmarkPick.open = false
 		return
 	}
 	if a.hubUI.open {
@@ -6822,23 +6832,28 @@ func (a *app) onMainClose(e *mygo.CloseEvent) {
 }
 
 func (a *app) beforeQuit(e *mygo.QuitEvent) {
-	a.shutdownBeforeDestroy()
+	a.shutdown(onOff(e.SessionEnding, "session-ending", "quit"))
 	if !a.shutdownDone && !e.SessionEnding {
 		e.PreventDefault()
 	}
 }
 
 // Windows installs this hook to drain players still being opened off the UI thread.
-var shutdownPlayback func()
+var shutdownPlayback func() bool
 
 // OnClose and OnBeforeQuit run while the host window is still usable.
 // OnClosed also covers a direct Destroy, which skips OnClose. All three run
 // on the UI thread and may reenter one another during native calls.
 func (a *app) shutdownBeforeDestroy() {
+	a.shutdown("window")
+}
+
+func (a *app) shutdown(source string) {
 	if a.quitting {
 		return
 	}
 	a.quitting = true
+	log.Print("douyin: exit begin source=", source)
 	a.stopDMWatch()
 	a.web.closed, a.ttWeb.closed, a.ytWeb.closed, a.guestSigner.closed = true, true, true, true
 	a.browserPrepareShutdown()
@@ -6852,6 +6867,7 @@ func (a *app) shutdownBeforeDestroy() {
 	a.unregisterGlobalKeys()
 	a.destroyTray()
 	a.syncNowPlaying() // quitting: the media keys go back to other apps
+	log.Print("douyin: exit media-controls-released")
 	a.followAway(false)
 	if a.stopReleases != nil {
 		a.stopReleases()
@@ -6892,14 +6908,17 @@ func (a *app) shutdownBeforeDestroy() {
 	a.xmClose()
 	a.pluginsClose()
 	a.stopCompanion()
-	if a.win != nil && shutdownPlayback != nil {
-		shutdownPlayback()
+	if a.win != nil && shutdownPlayback != nil && !shutdownPlayback() {
+		log.Print("douyin: exit media-timeout")
+	} else {
+		log.Print("douyin: exit media-stopped")
 	}
 	a.web.destroy()
 	a.ttWeb.destroy()
 	a.ytWeb.destroy()
 	a.destroyGuestLiveSigner()
 	cctvH5E.close()
+	log.Print("douyin: exit webviews-destroyed")
 	if a.overseas.bridge != nil {
 		a.overseas.bridge.close()
 	}
@@ -6934,7 +6953,7 @@ func Run() error {
 	}
 	var cliQueue cliInbox
 	mygo.App.OnSecondInstance(func(args []string, _ string) { cliQueue.push(args) })
-	startLog(logDir()) // after the lock: a second instance would rotate the first's log
+	previous := startLog(logDir()) // after the lock: a second instance would rotate the first's log
 	media.SyncLoopbackProxy()
 	var (
 		c   *dy.Client
@@ -6956,7 +6975,7 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	a := &app{c: c, dir: filepath.Join(cache, "Douyin", "videos"), cacheDir: filepath.Join(cache, "Douyin"),
+	a := &app{hgOpenAhead: runtime.GOOS == "windows", c: c, previousExit: previous, dir: filepath.Join(cache, "Douyin", "videos"), cacheDir: filepath.Join(cache, "Douyin"),
 		feed: &page{title: "推荐", next: c.Feed}, tabPages: map[int]*page{}}
 	a.picks = picksPage(c, "精选", 0)
 	a.tabPages[0] = a.picks
@@ -7081,6 +7100,8 @@ func Run() error {
 		a.applyThemeSource()
 		a.stopReleases = a.hgWatchReleases()
 		mygo.App.OnBeforeQuit(a.beforeQuit)
+		// The OS may end the session without returning from App.Run.
+		mygo.App.OnQuit(func() { log.Print("douyin: exit on-quit") })
 		a.quit = mygo.App.Quit
 		a.applyBossKey()
 		a.applyStealthKey()
@@ -7185,5 +7206,7 @@ func Run() error {
 		}
 	})
 	log.Println("douyin: running")
-	return mygo.App.Run()
+	err = mygo.App.Run()
+	log.Print("douyin: exit loop-returned")
+	return err
 }

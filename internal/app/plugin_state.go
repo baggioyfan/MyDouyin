@@ -1345,13 +1345,6 @@ func (a *app) pluginEscape() bool {
 		a.pluginStopWebSign(p)
 		return true
 	}
-	if a.theater || a.fullScreen() {
-		a.setFullScreen(false)
-		return true
-	}
-	if a.fqHosted() {
-		return a.fqEscape() // its drawers and popovers first, then out of the book
-	}
 	if p != nil {
 		if top := p.top(); top != nil && top.kind == pluginPageComicReader && top.comicReader != nil {
 			if top.comicReader.widthMenuOpen {
@@ -1363,6 +1356,13 @@ func (a *app) pluginEscape() bool {
 				return true
 			}
 		}
+	}
+	if a.theater || a.fullScreen() {
+		a.setFullScreen(false)
+		return true
+	}
+	if a.fqHosted() {
+		return a.fqEscape() // its drawers and popovers first, then out of the book
 	}
 	if a.pluginFeedEscape(p) {
 		return true
