@@ -29,6 +29,7 @@ require (
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/hajimehoshi/go-mp3 v0.3.4 // indirect
 	github.com/klauspost/compress v1.18.6 // indirect
+	github.com/margbug01/opendy v0.0.0-00010101000000-000000000000
 	github.com/ulikunitz/xz v0.5.15 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect
 	golang.org/x/crypto v0.57.0 // indirect
@@ -52,3 +53,5 @@ replace github.com/beilunyang/openhongguo => github.com/margbug01/openhongguo v0
 // Windows keycap emoji work is in and the branch carries only the android
 // commits.
 replace github.com/egoist/mygo => github.com/baggioyfan/mygo v0.11.2-0.20261222091534-313e12b58121
+
+replace github.com/margbug01/opendy => ./opendy

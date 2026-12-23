@@ -163,7 +163,7 @@ func TestMobileDPLineChipsFoldAndMark(t *testing.T) {
 // 上 正片", "20261010第1期上·捣蛋鱼医生纯享" (eight-digit date glued to the name),
 // "20261024" (nothing but a day) and "第2期 上 二指追击战纯享". Both the cell that
 // opens a 集 and the line the player writes under the title are the title itself,
-//字 for 字: cutting the date off made 捣蛋鱼医生纯享 reach the player as 第 1 集,
+// 字 for 字: cutting the date off made 捣蛋鱼医生纯享 reach the player as 第 1 集,
 // and made the cell read 1上 for three different clips (2026-12-11).
 func TestMobileDPEpNameShapes(t *testing.T) {
 	for _, title := range []string{
