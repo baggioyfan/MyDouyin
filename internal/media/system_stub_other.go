@@ -96,6 +96,12 @@ func (l *Live) MKVTracks() ([]AudioTrack, uint64, []SubtitleTrack) { return nil,
 
 func (l *Live) MKVSubtitleAt(uint64, time.Duration) string { return "" }
 
+// MKVSubtitlePicture answers nothing, as MKVSubtitleAt does: the stub player
+// never decodes a PGS picture track.
+func (l *Live) MKVSubtitlePicture(uint64, time.Duration) (*SubtitlePicture, time.Duration, bool) {
+	return nil, 0, false
+}
+
 // MKVSubtitleCues answers empty like MKVSubtitleAt: the stub player never
 // decodes an MKV's embedded subtitle track, so nothing is queued here.
 func (l *Live) MKVSubtitleCues(uint64) []SubtitleCue { return nil }
@@ -191,12 +197,12 @@ func (w *WarmVideo) Close() {}
 // and whether the loopback proxy is being quietly blocked. The phone's engine
 // is the platform's own player, so none of these exist here and every answer
 // is the flat one.
-func (l *Live) CanPreload(time.Duration, time.Duration) bool        { return false }
-func (l *Live) UsedSourceReader() bool                              { return false }
-func (l *Live) LoopbackMediaUnreached() bool                        { return false }
-func (l *Live) LoopbackStallDiagnostic(string) (string, string)     { return "", "" }
-func (l *Live) SourcePlayer() *SourcePlayer                         { return nil }
-func (w *WarmVideo) Ready() bool                                    { return false }
+func (l *Live) CanPreload(time.Duration, time.Duration) bool    { return false }
+func (l *Live) UsedSourceReader() bool                          { return false }
+func (l *Live) LoopbackMediaUnreached() bool                    { return false }
+func (l *Live) LoopbackStallDiagnostic(string) (string, string) { return "", "" }
+func (l *Live) SourcePlayer() *SourcePlayer                     { return nil }
+func (w *WarmVideo) Ready() bool                                { return false }
 
 // SourcePlayer is the Source Reader's engine, a desktop decoder. The phone
 // never has one, but the engine's type switch still names the type and takes
