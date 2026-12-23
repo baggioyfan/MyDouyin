@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/fq"
 	"douyin/internal/hg"
 )
 
@@ -180,7 +181,7 @@ func (a *app) mobileHGRoot(c *ui.Context, key string) {
 // what the pill says is where a tap goes, and the choice is kept in the
 // settings, so the next launch opens the wall the way it was left.
 func (a *app) mobileHGWallToggle(c *ui.Context) {
-	ui.Row(c.Key("mob-hg-wall-bar")).Width(mob.w - mobS(32)).Padding(mobS(4), mobS(16)).
+	ui.Row(c.Key("mob-hg-wall-bar")).Width(mob.w-mobS(32)).Padding(mobS(4), mobS(16)).
 		Justify(ui.End).Children(func() {
 		ui.Row(c.Key("mob-hg-wall-toggle")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 			AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.08)).OnClick(func() {
@@ -602,6 +603,98 @@ func (a *app) mobileHGHistoryRemover(seriesID string) func() {
 	}
 }
 
+// mobileHGShownSeries is the series with what the full detail read added: the
+// card a feed handed in is shallow, so the 简介, score and 番茄原著 link come
+// from the series GetSeries answered.
+func (a *app) mobileHGShownSeries(s hg.Series) hg.Series {
+	if mobHG.info.ID == s.ID {
+		return mergeHGSeries(s, mobHG.info)
+	}
+	return s
+}
+
+// mobileHGOpenNovel jumps from a video's 番茄原著 to the book in MyFanqie:
+// the phone's own book page is pushed over 番茄's roots, and the video detail
+// under it is put away so back from the book lands on MyFanqie's shelf.
+func (a *app) mobileHGOpenNovel(n *hg.RelatedNovel, fallbackTitle string) {
+	if n == nil {
+		return
+	}
+	bookID := strings.TrimSpace(n.BookID)
+	if bookID == "" {
+		return
+	}
+	title := hgFirstNonEmpty(n.Title, n.ShortTitle, fallbackTitle)
+	cover := strings.TrimSpace(n.CoverURL)
+	if mobPlay.open {
+		a.mobilePlayClose()
+	}
+	mob.detail = nil
+	a.switchMode(modeFanqie)
+	a.mobileFQOpenBookPage(fq.BuiltinSourceID, bookID, title, cover)
+	a.redraw()
+}
+
+// mobileHGNovelCard is the 番茄原著 card a video's detail page and 简介 pane
+// carry: the novel's cover, title, status/tags and the way into MyFanqie where
+// it is actually read. No novel linked to the series means no card at all.
+func (a *app) mobileHGNovelCard(c *ui.Context, novel *hg.RelatedNovel, fallbackTitle string, width float32) {
+	if novel == nil {
+		return
+	}
+	bookID := strings.TrimSpace(novel.BookID)
+	if bookID == "" {
+		return
+	}
+	title := hgFirstNonEmpty(novel.ShortTitle, novel.Title, fallbackTitle)
+	fullTitle := hgFirstNonEmpty(novel.Title, novel.ShortTitle, fallbackTitle)
+	var meta []string
+	if st := hgNovelStatusText(novel.Status); st != "" {
+		meta = append(meta, st)
+	}
+	if novel.Reads > 0 {
+		meta = append(meta, mobileCount(int(novel.Reads)))
+	}
+	for i, tag := range novel.Tags {
+		if i >= 3 {
+			break
+		}
+		if t := strings.TrimSpace(tag); t != "" {
+			meta = append(meta, t)
+		}
+	}
+	ui.Row(c.Key("mob-hg-novel")).Width(width).Padding(mobS(10), mobS(10)).
+		Gap(mobS(10)).Radius(mobS(mobRadTile)).AlignItems(ui.Center).
+		Background(pal.raised).Border(1, pal.hairline).
+		OnClick(func() { a.mobileHGOpenNovel(novel, fullTitle) }).Children(func() {
+		ui.Box(c).Size(mobS(38), mobS(50)).Radius(mobS(mobRadBadge)).Clip().
+			Background(fanqieAccent.Alpha(0.12)).Children(func() {
+			mobileCoverArt(c, novel.CoverURL, fullTitle, a.mobileImages(), mobS(18))
+		})
+		ui.Column(c).Grow(1).Gap(mobS(3)).Children(func() {
+			ui.Row(c).Gap(mobS(6)).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Height(mobS(18)).Padding(0, mobS(6)).Radius(mobS(mobRadBadge)).
+					Background(fanqieAccent.Alpha(0.16)).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "番茄原著").FontSize(mobS(10.5)).FontWeight(600).
+						TextColor(fanqieAccent).SingleLine()
+				})
+				ui.Text(c, title).FontSize(mobS(13.5)).FontWeight(600).
+					TextColor(pal.strong).SingleLine()
+			})
+			if len(meta) > 0 {
+				ui.Text(c, strings.Join(meta, " · ")).FontSize(mobS(11.5)).
+					TextColor(pal.muted).SingleLine()
+			}
+		})
+		ui.Row(c).Height(mobS(30)).Padding(0, mobS(10)).Radius(mobS(mobRadChip)).
+			Background(fanqieAccent.Alpha(0.14)).Border(1, fanqieAccent.Alpha(0.35)).
+			AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "阅读原著").FontSize(mobS(12)).FontWeight(600).
+				TextColor(fanqieAccent).SingleLine()
+		})
+	})
+}
+
 // mobileHGInfoEnsure reads a series' 简介 once, for the pane the player's
 // drawer shows. A play from a feed card or a season carries a shallow series,
 // so the synopsis, score, tags and cast ask the service for the whole of it.
@@ -676,6 +769,9 @@ func (a *app) mobileHGInfoBody(c *ui.Context, s hg.Series) {
 			}
 			if len(s.Actors) > 0 {
 				ui.Text(c, "主演："+strings.Join(s.Actors, "、")).FontSize(mobS(12.5)).TextColor(mobDim)
+			}
+			if novel := s.RelatedNovel; novel != nil {
+				a.mobileHGNovelCard(c, novel, s.Title, mob.w-mobS(32))
 			}
 		}
 	})

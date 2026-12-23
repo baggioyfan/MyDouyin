@@ -754,6 +754,10 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 	// and clear of the back mark at the top, which floats over it. It used to
 	// keep 62 at each side for that mark, which left a column in the middle of
 	// a phone's page.
+	// The 简介 read also carries the series' 番茄原著 link; it is asked for
+	// here too, since a feed card's series is a shallow one without it.
+	a.mobileHGInfoEnsure(s.ID)
+	shown := a.mobileHGShownSeries(*s)
 	ui.Box(c.Key("mob-detail-page")).Width(mob.w).Grow(1).Children(func() {
 		ui.Scroll(c.Key("mob-detail")).Grow(1).Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
 			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
@@ -781,6 +785,10 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 			// one is what they do only when that is not it.
 			if idx, at, ok := a.mobileDetailResume(s, eps); ok {
 				a.mobileDetailResumeKey(c, s, eps, idx, at)
+			}
+			// 番茄原著: the novel this title adapts, read in MyFanqie.
+			if novel := shown.RelatedNovel; novel != nil {
+				a.mobileHGNovelCard(c, novel, shown.Title, mob.w-mobS(36))
 			}
 			switch {
 			case loading:

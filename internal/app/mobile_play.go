@@ -1889,15 +1889,6 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 	_, _, inset, _ := c.SafeArea()
 	foot := 14 + inset
 
-	// 小窗 is there where the phone's frame is drawn and the platform has
-	// picture in picture to offer; a plain desktop window has none. Its width
-	// is kept for the menus' place over their own key.
-	pipKey := mobilePlatform() || a.mobilePipFn != nil
-	pipW := float32(0)
-	if pipKey {
-		pipW = mobKeyWordW(c, "小窗")
-	}
-
 	// Two lines, as the desktop keeps them: where it is on one, and the keys
 	// that move it on the other. One line could hold either the bar or the
 	// keys on a phone's width, not both, and the keys are the ones a thumb
@@ -2051,18 +2042,6 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 							c.Invalidate()
 						})
 				}
-				// 小窗: the video goes on in the platform's small window over
-				// other apps while the user is elsewhere (a phone's picture in
-				// picture); the player page then draws the picture alone.
-				if pipKey {
-					mobileKeyWord(c, "mob-play-pip", "小窗", func() {
-						log.Printf("mobPlay pip tap")
-						if a.win != nil {
-							a.win.TogglePictureInPicture()
-						}
-						c.Invalidate()
-					})
-				}
 				// 锁屏 last, where a thumb reaching across the bar finds it:
 				// it puts every control and every gesture away, so a hand
 				// holding the phone cannot pause or leave the video.
@@ -2113,7 +2092,7 @@ func (a *app) mobilePlayFoot(c *ui.Context, surf mobileSurface, at, dur time.Dur
 		rateW = mobKeyWordW(c, mobileRateLabel(rate))
 	}
 	lockW := float32(40) // the lock key sits at the far right of the row
-	rateRight := lockW + pipW + landW + listW
+	rateRight := lockW + landW + listW
 	qualRight := rateRight + rateW
 	if qualOpen && len(quals) > 0 {
 		mobileFootMenu(c, "mob-play-quals", top, qualRight, mobileMenuWidth(c, quals), func() {
@@ -2557,7 +2536,7 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 					}
 				})
 				if mobHG.infoTab {
-					a.mobileHGInfoBody(c, *series)
+					a.mobileHGInfoBody(c, a.mobileHGShownSeries(*series))
 					return
 				}
 			} else {

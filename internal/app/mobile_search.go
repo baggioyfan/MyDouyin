@@ -387,10 +387,11 @@ func (a *app) mobileSearchView(c *ui.Context) {
 }
 
 // mobileSearchHistory is what the search page shows while the field is empty:
-// the latest 20 searches, newest first, one row each, shared by every source
-// -- the same log the desktop's 引力场 reads. A tap fills the field and runs
-// the search; the ✕ forgets one word; 清空 forgets them all. With nothing
-// searched yet the page keeps the hint it has always shown.
+// the latest 20 searches, newest first, as chips flowing across each row and
+// wrapping onto the next, shared by every source -- the same log the desktop's
+// 引力场 reads. A tap fills the field and runs the search; the ✕ forgets one
+// word; 清空 forgets them all. With nothing searched yet the page keeps the
+// hint it has always shown.
 func (a *app) mobileSearchHistory(c *ui.Context, source string) {
 	var qs []hub.Query
 	if a.hub != nil {
@@ -406,6 +407,7 @@ func (a *app) mobileSearchHistory(c *ui.Context, source string) {
 		})
 		return
 	}
+	tok := mobTok()
 	ui.Column(c).Grow(1).Padding(mobS(12), 0, 0, 0).Gap(0).Children(func() {
 		ui.Row(c.Key("mob-search-hist-head")).Width(mob.w).Height(mobS(30)).
 			Padding(0, 18).AlignItems(ui.Center).Children(func() {
@@ -422,28 +424,34 @@ func (a *app) mobileSearchHistory(c *ui.Context, source string) {
 			})
 		})
 		ui.Scroll(c.Key("mob-search-hist-scroll")).Grow(1).Children(func() {
-			ui.Column(c.Key("mob-search-hist-list")).Width(mob.w).Gap(0).Children(func() {
+			// Chips flow left to right and wrap: a phone's search history is a
+			// cloud of words, not a list of full-width rows.
+			ui.Row(c.Key("mob-search-hist-flow")).Width(mob.w-mobS(12)).
+				Padding(0, mobS(18), mobS(18), mobS(18)).Gap(mobS(8)).Wrap().
+				AlignItems(ui.Center).Children(func() {
 				for i, q := range qs {
-					q := q
-					ui.Row(c.Key(fmt.Sprintf("mob-search-hist-%d", i))).Width(mob.w).
-						Height(mobS(42)).Padding(0, 18).Gap(mobS(6)).AlignItems(ui.Center).
-						Children(func() {
-							ui.Box(c.Key("mob-search-hist-word")).Grow(1).Height(mobS(42)).
-								AlignItems(ui.Center).OnClick(func() {
-								mobSearch.query = q.Text
-								a.mobileSearchRun()
-							}).Children(func() {
-								ui.Text(c, q.Text).FontSize(mobS(13.5)).TextColor(mobRail).MaxLines(1)
-							})
-							ui.Box(c.Key("mob-search-hist-drop")).Size(mobS(28), mobS(28)).
-								Radius(mobS(mobRadChip)).AlignItems(ui.Center).Justify(ui.Center).
-								OnClick(func() {
-									a.hub.ForgetSearch(q.Text)
-									a.redraw()
-								}).Children(func() {
-								ui.Icon(c, iconClose).Size(mobS(11), mobS(11)).TextColor(mobDim)
-							})
+					i, q := i, q
+					ui.Row(c.Key(fmt.Sprintf("mob-search-hist-%d", i))).
+						Height(mobS(34)).Padding(0, mobS(4)).Radius(mobS(mobRadChip)).
+						Background(tok.surface).Border(1, tok.hairline).
+						AlignItems(ui.Center).Gap(mobS(2)).Children(func() {
+						ui.Row(c.Key("mob-search-hist-word")).Height(mobS(34)).
+							Padding(0, mobS(8)).AlignItems(ui.Center).OnClick(func() {
+							mobSearch.query = q.Text
+							a.mobileSearchRun()
+						}).Children(func() {
+							ui.Text(c, q.Text).FontSize(mobS(13)).TextColor(tok.textPrimary).
+								MaxLines(1).MaxWidth(mob.w - mobS(110))
 						})
+						ui.Box(c.Key("mob-search-hist-drop")).Size(mobS(26), mobS(26)).
+							Radius(mobS(mobRadBadge)).AlignItems(ui.Center).Justify(ui.Center).
+							OnClick(func() {
+								a.hub.ForgetSearch(q.Text)
+								a.redraw()
+							}).Children(func() {
+							ui.Icon(c, iconClose).Size(mobS(11), mobS(11)).TextColor(tok.textTertiary)
+						})
+					})
 				}
 			})
 		})

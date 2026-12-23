@@ -9,8 +9,8 @@ import (
 
 // TestMobilePipKeepsThePictureAlone pins what the player page draws in
 // picture in picture: the small window is the video alone -- no title bar,
-// no foot, no pause mark, no sheets -- while the foot still offers 小窗 on
-// the phone's frame, and the key takes a tap.
+// no foot, no pause mark, no sheets -- while the foot no longer offers a 小窗
+// key of its own.
 func TestMobilePipKeepsThePictureAlone(t *testing.T) {
 	defer swipeStart(852)()
 	savedMob, savedPal := mob, pal
@@ -38,17 +38,14 @@ func TestMobilePipKeepsThePictureAlone(t *testing.T) {
 		})
 	}, 393, 852)
 
-	// Not in picture in picture: the paused player shows its chrome, the
-	// foot with 小窗 among its keys, and the key takes a tap.
+	// Not in picture in picture: the paused player shows its chrome, and the
+	// foot carries no 小窗 key.
 	tt.Frame()
-	if !tt.HasText("小窗") {
-		t.Fatalf("the foot has no 小窗 key: %q", tt.Texts())
+	if tt.HasText("小窗") {
+		t.Fatalf("the foot still shows a 小窗 key: %q", tt.Texts())
 	}
 	if !tt.HasText("锁屏") {
 		t.Fatalf("the foot is missing without picture in picture: %q", tt.Texts())
-	}
-	if err := tt.Click("小窗"); err != nil {
-		t.Fatalf("the 小窗 key takes no tap: %v", err)
 	}
 
 	// In picture in picture the page is the picture alone.
