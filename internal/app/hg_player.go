@@ -2093,6 +2093,28 @@ func (a *app) hgPrefetchEpisode(hp *hgPlayer, ep hg.Episode) {
 	}()
 }
 
+// hgOpensAhead reports whether the next episode opens beside the one playing.
+// Media Engines share one D3D11 device, and Source Reader uses none, so it
+// opens ahead on any GPU.
+func (a *app) hgOpensAhead() bool {
+	return a.hgOpenAhead && (!a.hgOneEngine || a.hgSourceReader)
+}
+
+// hgOldIntelDriver reports whether gpus, as gpuNames lists them, has an Intel
+// GPU on a driver numbered 20 or lower, the last Intel made for its 4th and
+// 5th generation. On an HD Graphics 4600 with 20.19.15.5171, opening the next
+// episode while one played hung the UI thread for good in the playing one's
+// TransferVideoFrame (#1442). Only that driver is known to; the older ones are
+// taken to be like it.
+func hgOldIntelDriver(gpus []string) bool {
+	return slices.ContainsFunc(gpus, func(gpu string) bool {
+		name, version, _ := strings.Cut(gpu, " 驱动 ")
+		major, _, _ := strings.Cut(version, ".")
+		n, err := strconv.Atoi(major)
+		return err == nil && n <= 20 && strings.HasPrefix(name, "Intel")
+	})
+}
+
 // hgOpenEpisodeAhead opens ep, resolved already, paused, so that the switch to
 // it only has to play it. Opening it takes Media Foundation 0.1s and up, and
 // where Source Reader plays it (#1196), as long as the whole file downloads.
@@ -2199,7 +2221,7 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 			if hp.prefetchCh == nil && (at >= dur*3/4 || at >= hgPrefetchAfter && left <= hgPrefetchLeft) {
 				a.hgPrefetchEpisode(hp, nextEp)
 			}
-		} else if a.hgOpenAhead && hp.prefetchPB != nil && hp.prefetchAhead == nil && left <= onOff(a.hgSourceReader, hgAheadReaderLeft, hgAheadLeft) {
+		} else if a.hgOpensAhead() && hp.prefetchPB != nil && hp.prefetchAhead == nil && left <= onOff(a.hgSourceReader, hgAheadReaderLeft, hgAheadLeft) {
 			a.hgOpenEpisodeAhead(hp, nextEp)
 		}
 	}
@@ -3350,6 +3372,16 @@ func hgSeasonSeries(sn hg.Season, playing hg.Series) hg.Series {
 	}
 }
 
+// watchedEpisodeFill and watchedEpisodeDot mark a tile of a 选集 drawer, 红果's
+// and a plugin's, whose episode was watched: green, with a dot in its corner.
+func watchedEpisodeFill(tile ui.Element) {
+	tile.Background(tvOKColor.Alpha(0.10)).Border(1, tvOKColor.Alpha(0.28))
+}
+
+func watchedEpisodeDot(c *ui.Context) {
+	ui.Box(c).Absolute().Left(4).Bottom(4).Size(5, 5).Radius(3).Background(tvOKColor).PassThrough().Label(tl("看过"))
+}
+
 func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 	// 追剧 is the season the list shows, followed by its own id (#1078): a
 	// season previewed says and toggles its own, named (#1113).
@@ -3527,9 +3559,12 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 				*group = 0
 			}
 			showGrid := false
-			if groups > 1 {
-				ui.Row(c.Key("hg-drawer-groups")).FillWidth().Wrap().Shrink(0).Gap(6).Children(func() {
+			if len(eps) > 1 {
+				ui.Row(c.Key("hg-drawer-groups")).FillWidth().Wrap().Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 					for g := range groups {
+						if groups == 1 {
+							break
+						}
 						start := g * hgEpisodeGroupSize
 						end := min(len(eps), start+hgEpisodeGroupSize)
 						label := fmt.Sprintf("%d-%d", hgEpisodeNumber(eps, start), hgEpisodeNumber(eps, end-1))
@@ -3538,6 +3573,10 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 							showGrid = true
 							hp.picking = false
 						}
+					}
+					ui.Box(c).Grow(1)
+					if episodePickPill(c.Key("hg-drawer-pick")) { // of the season shown, #1430
+						a.hgPickEpisodes(favSeries, eps, hp.quality)
 					}
 				})
 			}
@@ -3586,7 +3625,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 					case active:
 						eb.Background(pal.accent)
 					case watched:
-						eb.Background(tvOKColor.Alpha(0.10)).Border(1, tvOKColor.Alpha(0.28))
+						watchedEpisodeFill(eb)
 					case eb.Hovered():
 						eb.Background(pal.hover).Border(1, pal.cardHoverBd)
 					default:
@@ -3598,7 +3637,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 							tc = white
 						} else if watched {
 							tc = pal.muted
-							ui.Box(c).Absolute().Left(4).Bottom(4).Size(5, 5).Radius(3).Background(tvOKColor).PassThrough().Label(tl("看过"))
+							watchedEpisodeDot(c)
 						}
 						ui.Text(c, tl(epLabel)).FontSize(13).FontWeight(onOff(active || watched, 700, 500)).TextColor(tc).SingleLine()
 					})

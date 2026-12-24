@@ -173,6 +173,9 @@ struct MediaCard: Hashable, Sendable {
     /// A plugin's photo note (contentKind "gallery"), read through the detail's post body.
     var isGalleryNote: Bool { extra["contentKind"]?.stringValue == "gallery" }
 
+    /// A timeline post (推特) with a video, which its 刷视频 tab can play.
+    var isTweetVideo: Bool { source.isTimelineLayout && extra["playable"]?.boolValue == true }
+
     /// The plugin's token for this card's author, which its author page needs.
     var authorToken: String { extra["authorToken"]?.stringValue ?? "" }
 
@@ -241,6 +244,11 @@ enum CardPresentation: Equatable {
 
 extension MediaCard {
     var presentation: CardPresentation { .of(source, aspect: aspect) }
+
+    /// When and where a short video was posted, "2026-12-13 · 广东"; what is unknown is left out (#1467).
+    var postedText: String {
+        [publishedText, extra["ipLabel"]?.stringValue ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 }
 
 enum CardDestination: Equatable {
@@ -275,6 +283,24 @@ struct MediaShelf: Hashable, Sendable {
     let subtitle: String
     let aspect: MediaAspect
     let items: [MediaCard]
+
+    /// The next page's shelves after `shown`: one there already takes the new cards, the rest go below.
+    static func merging(_ next: [MediaShelf], into shown: [MediaShelf]) -> [MediaShelf] {
+        var merged = shown
+        for shelf in next {
+            guard let index = merged.firstIndex(where: { $0.id == shelf.id && $0.title == shelf.title }) else {
+                merged.append(shelf)
+                continue
+            }
+            let base = merged[index]
+            let seen = Set(base.items.map { "\($0.source.rawValue)/\($0.id)" })
+            let fresh = shelf.items.filter { !seen.contains("\($0.source.rawValue)/\($0.id)") }
+            merged[index] = MediaShelf(
+                id: base.id, title: base.title, subtitle: base.subtitle, aspect: base.aspect, items: base.items + fresh
+            )
+        }
+        return merged
+    }
 }
 
 struct FeedSnapshot: Hashable, Sendable {
@@ -576,6 +602,8 @@ struct PagedFeedResult: Hashable, Sendable {
     let hasMore: Bool
     /// Reads the items before these, in a list opened part way down; "" at its top.
     var prevCursor: String = ""
+    /// Why the items did not come when the hero did.
+    var itemsError: CoreErrorDetail?
 }
 
 struct PagedCommentResult: Hashable, Sendable {
@@ -788,6 +816,11 @@ enum VideoScaleOption: String, CaseIterable, Sendable {
     case fitTop = "置顶自适应"
     case cropZoom = "铺满裁剪"
     case stretchFill = "拉伸填满"
+
+    /// How a feed shows a video under this setting: 铺满裁剪 is for portrait ones, and cuts most of a landscape one away (#1461).
+    func applied(toLandscape landscape: Bool) -> VideoScaleOption {
+        self == .cropZoom && landscape ? .fitCenter : self
+    }
 }
 
 enum ReaderPaperTheme: String, CaseIterable, Sendable {
@@ -839,6 +872,8 @@ struct AppSettings: Hashable, Sendable {
 
     var preferredQuality: String = "智能"
     var biliAudioTier: String = "无损（跳过杜比）"
+    /// 播放时携带 YouTube 登录态 (#1349).
+    var youtubeSignedPlay: Bool = true
     var skipLiveInShortFeed: Bool = false
     /// 抖音's top tabs left out, by channel ID; one always stays (#1342).
     var hiddenDouyinChannels: [String] = []
@@ -856,6 +891,15 @@ struct AppSettings: Hashable, Sendable {
     var readerPaperTheme: ReaderPaperTheme = .warmPaper
     var readerFontSize: CGFloat = 18
     var readerAutoScrollWPM: Int = 0
+
+    /// 小红书's note and comment text, in percent of the app's own size (#1450).
+    var xhsTextPercent: Int = 100
+    static let xhsTextPercents = 80...200
+
+    /// How much larger than usual `mode`'s notes and comments are written; 1 for a mode without the setting.
+    func textScale(for mode: ModeID) -> CGFloat {
+        mode.hasTextSize ? CGFloat(xhsTextPercent) / 100 : 1
+    }
 }
 
 // MARK: - Formatting Helpers

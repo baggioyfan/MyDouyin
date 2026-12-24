@@ -623,9 +623,10 @@ func (a *app) browserNewTVInstance() *tvApp {
 
 func (a *app) browserNewLiveInstance() *liveApp {
 	shared := a.browserEnsureSharedML()
-	l := newLiveApp(!a.liveDanmakuOff)
+	l := a.newLiveGrid()
 	if shared != nil {
 		l.hub = shared.hub
+		l.ytSvc = shared.ytSvc
 		l.svc = shared.svc
 		l.follows = shared.follows
 		l.httpClient = shared.httpClient
@@ -3029,6 +3030,10 @@ func (a *app) browserHandleModeSwitch(next appMode, returning bool) bool {
 		return true
 	}
 	if next == modeTikTok && a.tt == nil && a.ensureTikTokClient() == nil {
+		return true
+	}
+	if a.bookOverlap && (cur.mode == modeXimalaya || cur.mode == modeFanqie) && a.browserTabPlaying(cur) {
+		a.openModeBrowserTab(next, false) // the audiobook plays on in its own tab (#1469)
 		return true
 	}
 

@@ -2,6 +2,11 @@ package app
 
 // enTextCore: Core app chrome, mode switcher, hub, orbit, and shared runtime strings.
 var enTextCore = map[string]string{
+	"搜索当前列表":             "Search this list",
+	"搜索标题、作者或简介":         "Search title, creator or description",
+	"匹配 %d 条 · 已加载 %d 条": "%d matches · %d loaded",
+	"已加载的内容中没有匹配结果":      "No matches in loaded items",
+
 	// app.go
 	"视频":            "Videos",
 	"作品":            "Posts",
@@ -169,10 +174,9 @@ var enTextCore = map[string]string{
 	"左边缘浮窗":       "Left-edge popup",
 	"窗口左边缘呼出模式浮窗": "Show mode popup at window's left edge",
 	"播放时把鼠标停在窗口最左边，弹出上面显示的模式，点一下直接切过去": "While playing, rest the mouse at the window's far left to pop up the modes above; click one to switch",
-	"左边缘模式浮窗开关": "Left-edge mode popup toggle",
-	"启动":        "Launch",
-	"抖音启动页":     "Douyin start page",
-	"抖音启动页选择":   "Douyin start page choice",
+	"启动":      "Launch",
+	"抖音启动页":   "Douyin start page",
+	"抖音启动页选择": "Douyin start page choice",
 	"打开 MyDouyin 进入抖音时先显示哪一页，下次启动生效": "Which page Douyin shows first when MyDouyin opens; applies from the next launch",
 	// orbit.go
 	"稍后":             "Later",

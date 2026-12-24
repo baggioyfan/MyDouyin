@@ -135,6 +135,9 @@ type FeedPage struct {
 	// PrevCursor reads the items before Items, in a list opened part way down:
 	// 抖音's author:<id> with the filter at=<video id> (#1390). "" at the top.
 	PrevCursor string `json:"prevCursor,omitempty"`
+	// ItemsError is why Items did not come when the Hero did: 抖音's author:<id>.
+	// Empty Items without it are all there are.
+	ItemsError *Error `json:"itemsError,omitempty"`
 }
 
 type Episode struct {
@@ -145,7 +148,7 @@ type Episode struct {
 	DurationSec int            `json:"durationSec"`
 	URL         string         `json:"url"`
 	Extra       map[string]any `json:"extra"`
-	// Watched marks an episode played through (#773); only 红果 sets it.
+	// Watched marks an episode played through (#773): 红果's and a plugin's (#1432).
 	Watched bool `json:"watched,omitempty"`
 }
 
@@ -344,9 +347,12 @@ type PlaySession struct {
 	Subtitle            string            `json:"subtitle"`
 	Author              string            `json:"author"`
 	AuthorID            string            `json:"authorId,omitempty"`
+	AuthorToken         string            `json:"authorToken,omitempty"` // a plugin's site asks for it to open the author's page
 	AuthorAvatar        string            `json:"authorAvatar,omitempty"`
 	Cover               string            `json:"cover"`
 	Description         string            `json:"description,omitempty"` // the uploader's description (Bili videos)
+	PubTime             string            `json:"pubTime,omitempty"`     // the day a short video was posted, as 2026-12-13
+	IPLabel             string            `json:"ipLabel,omitempty"`     // the region it was posted from, as 广东, where the site names one
 	IsLive              bool              `json:"isLive"`
 	IsVertical          bool              `json:"isVertical"`
 	AspectRatio         float64           `json:"aspectRatio"`

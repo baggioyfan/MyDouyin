@@ -77,6 +77,7 @@ type settings struct {
 	Quality               string        `json:"quality"`                    // "" or 智能 for Douyin's pick
 	LiveQuality           string        `json:"liveQuality,omitempty"`      // "" or 智能 for live default
 	Volume                float64       `json:"volume"`
+	StartupVolumePct      int           `json:"startupVolumePct,omitempty"`
 	PlaybackSpeed         float64       `json:"playbackSpeed"`
 	SystemMediaControls   *bool         `json:"systemMediaControls,omitempty"` // nil or true reports playback to SMTC / Now Playing / MPRIS (#1106)
 	DouyinDoubleClick     dyDoubleClick `json:"douyinDoubleClick,omitempty"`
@@ -143,8 +144,8 @@ type settings struct {
 	ProxyURL              string        `json:"proxyUrl,omitempty"`              // TikTok's proxy, http(s):// or socks5://; "" finds the system's
 	TikTokRegion          string        `json:"tiktokRegion,omitempty"`          // e.g. "US", "JP", "GB"
 	TikTokAutoTranslate   *bool         `json:"tiktokAutoTranslate,omitempty"`   // nil or true auto-translates TikTok captions & comments (#1190)
-	Subtitles             *bool         `json:"subtitles,omitempty"`             // nil or true shows WebVTT subtitles on TikTok
-	SubTranslate          *bool         `json:"subTranslate,omitempty"`          // nil or true translates non-Chinese subtitles to Chinese
+	Subtitles             *bool         `json:"subtitles,omitempty"`             // nil or true shows WebVTT subtitles on TikTok, a local video and in plugins
+	SubTranslate          *bool         `json:"subTranslate,omitempty"`          // nil or true translates TikTok's non-Chinese subtitles to Chinese
 	SubtitleSize          float32       `json:"subtitleSize,omitempty"`          // 字幕大小, a scale of subSizes; 0 for 标准
 	SeeThrough            float64       `json:"seeThrough,omitempty"`            // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
 	PipShape              string        `json:"pipShape,omitempty"`              // 小窗方向: "" follows the picture, "portrait" or "landscape" (#371)
@@ -152,6 +153,8 @@ type settings struct {
 	MinimizeToTray        bool          `json:"minimizeToTray,omitempty"`        // 最小化窗口时缩到托盘 (#362)
 	AlwaysShowTray        bool          `json:"alwaysShowTray,omitempty"`        // 托盘图标常驻 (#503)
 	TrayKeepsPlaying      bool          `json:"trayPlaying,omitempty"`           // 缩到托盘时继续播放 rather than pause (#362)
+	BlurKeepLive          bool          `json:"blurKeepLive,omitempty"`          // 直播时不自动暂停 (#1448)
+	BookOverlap           bool          `json:"bookOverlap,omitempty"`           // 听书时允许其他平台同时出声 (#1469)
 	BlurAction            string        `json:"blurAction,omitempty"`            // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays          bool          `json:"keepOverlays,omitempty"`          // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`        // 切换视频时显示文案 in 沉浸播放 (#765)
@@ -159,6 +162,7 @@ type settings struct {
 	ClearScreen           bool          `json:"clearScreen,omitempty"`           // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
 	ClearDanmaku          bool          `json:"clearDanmaku,omitempty"`          // 清屏时保留弹幕, as the bar's 弹幕 or B left it in 清屏 (#902)
 	LiveChatHidden        bool          `json:"liveChatHidden,omitempty"`        // Douyin chat opens by default in existing settings (#952)
+	LiveAnonymous         bool          `json:"liveAnonymous,omitempty"`
 	LiveDanmakuOff        bool          `json:"liveDanmakuOff,omitempty"`        // MyLive's 全部弹幕 off (#1193); absent, as in older files, it is on
 	LiveHideGifts         bool          `json:"liveHideGifts,omitempty"`         // 屏蔽直播礼物消息: live chats leave out gifts (#1137)
 	TurnToastsOff         bool          `json:"turnToastsOff,omitempty"`         // 点赞 / 收藏操作提示 off (#976)
@@ -206,6 +210,10 @@ type settings struct {
 	UIFont                string        `json:"uiFont,omitempty"`                // 界面字体, "" for default, preset value, or custom family list (#498)
 	YTQuality             int           `json:"ytQuality,omitempty"`             // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
 	YTTheater             bool          `json:"ytTheater,omitempty"`             // MyYouTube opens videos in 剧场 (#130)
+	YTSubtitles           *bool         `json:"ytSubtitles,omitempty"`           // Subtitles for MyYouTube; nil, from before it had its own, follows that (#758)
+	YTSubTranslate        *bool         `json:"ytSubTranslate,omitempty"`        // SubTranslate for MyYouTube, nil as YTSubtitles
+	YTSubTransOnly        bool          `json:"ytSubTransOnly,omitempty"`        // MyYouTube's 仅显示译文 (#758)
+	YTAnonymousPlay       bool          `json:"ytAnonymousPlay,omitempty"`       // 播放时携带 YouTube 登录态 is off (#1349)
 	AISub                 *aisub.Config `json:"aiSub,omitempty"`                 // AI 实时字幕接口与本地模型配置
 	AISubAuto             bool          `json:"aiSubAuto,omitempty"`             // 无自带字幕时自动启用 AI 字幕
 	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Chinese, "en" for English (#228)
@@ -216,6 +224,8 @@ type settings struct {
 	// CommentFind is 评论区查找's 加载更多 and 自动加载更多评论 (#1048).
 	CommentFind commentFindPrefs `json:"commentFind,omitzero"`
 
+	LiveVolumes map[int]float64 `json:"liveVolumes,omitempty"` // MyLive slots 0–3 and detached windows (-1)
+
 	// DanmakuByMode is each mode's own 弹 by appMode.String; a mode left out
 	// keeps Danmaku, the one 弹 all modes shared before (#771).
 	DanmakuByMode map[string]bool `json:"danmakuByMode,omitempty"`
@@ -225,6 +235,7 @@ type settings struct {
 
 	BiliWatchLayout       string         `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
 	BiliWindowMode        string         `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
+	BiliWheelVolumeOff    bool           `json:"biliWheelVolumeOff,omitempty"`
 	BiliPauseOnSwitch     bool           `json:"biliPauseOnSwitch,omitempty"`
 	BiliFocusMainOnReturn bool           `json:"biliFocusMainOnReturn,omitempty"`
 	BiliNoHoverPreview    bool           `json:"biliNoHoverPreview,omitempty"`
@@ -377,6 +388,8 @@ func (s settings) equal(other settings) bool {
 		s.Quality == other.Quality &&
 		s.LiveQuality == other.LiveQuality &&
 		s.Volume == other.Volume &&
+		s.StartupVolumePct == other.StartupVolumePct &&
+		maps.Equal(s.LiveVolumes, other.LiveVolumes) &&
 		s.PlaybackSpeed == other.PlaybackSpeed &&
 		eqBoolPtr(s.SystemMediaControls, other.SystemMediaControls, true) &&
 		s.DouyinDoubleClick == other.DouyinDoubleClick &&
@@ -442,6 +455,9 @@ func (s settings) equal(other settings) bool {
 		eqBoolPtr(s.TikTokAutoTranslate, other.TikTokAutoTranslate, true) &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
 		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
+		eqBoolPtr(s.YTSubtitles, other.YTSubtitles, true) &&
+		eqBoolPtr(s.YTSubTranslate, other.YTSubTranslate, true) &&
+		s.YTSubTransOnly == other.YTSubTransOnly &&
 		s.SubtitleSize == other.SubtitleSize &&
 		s.SeeThrough == other.SeeThrough &&
 		s.PipShape == other.PipShape &&
@@ -450,6 +466,8 @@ func (s settings) equal(other settings) bool {
 		s.AlwaysShowTray == other.AlwaysShowTray &&
 		s.TrayKeepsPlaying == other.TrayKeepsPlaying &&
 		s.BlurAction == other.BlurAction &&
+		s.BlurKeepLive == other.BlurKeepLive &&
+		s.BookOverlap == other.BookOverlap &&
 		s.BiliRightClick == other.BiliRightClick &&
 		s.BiliRightDouble == other.BiliRightDouble &&
 		s.KeepOverlays == other.KeepOverlays &&
@@ -458,6 +476,7 @@ func (s settings) equal(other settings) bool {
 		s.ClearScreen == other.ClearScreen &&
 		s.ClearDanmaku == other.ClearDanmaku &&
 		s.LiveChatHidden == other.LiveChatHidden &&
+		s.LiveAnonymous == other.LiveAnonymous &&
 		s.LiveDanmakuOff == other.LiveDanmakuOff &&
 		s.LiveHideGifts == other.LiveHideGifts &&
 		s.TurnToastsOff == other.TurnToastsOff &&
@@ -503,6 +522,7 @@ func (s settings) equal(other settings) bool {
 		strings.TrimSpace(s.UIFont) == strings.TrimSpace(other.UIFont) &&
 		s.YTQuality == other.YTQuality &&
 		s.YTTheater == other.YTTheater &&
+		s.YTAnonymousPlay == other.YTAnonymousPlay &&
 		eqAISub(s.AISub, other.AISub) &&
 		s.AISubAuto == other.AISubAuto &&
 		s.Lang == other.Lang &&
@@ -510,6 +530,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliDynamicGridDensity == other.BiliDynamicGridDensity &&
 		s.BiliWatchLayout == other.BiliWatchLayout &&
 		normalizeBiliWindowMode(s.BiliWindowMode) == normalizeBiliWindowMode(other.BiliWindowMode) &&
+		s.BiliWheelVolumeOff == other.BiliWheelVolumeOff &&
 		s.BiliPauseOnSwitch == other.BiliPauseOnSwitch &&
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
@@ -827,6 +848,10 @@ func (a *app) loadSettings(file string) {
 	a.pluginAutoUpdate = s.PluginAutoUpdate
 	a.pluginInputPrefs = normalizePluginInputPrefs(s.PluginInputPrefs)
 	a.pluginThemes = normalizePluginThemes(s.PluginThemes)
+	// Restoring tabs can create MyLive players.
+	a.startupVolPct = max(0, min(100, s.StartupVolumePct))
+	a.liveVolumes = s.LiveVolumes
+	a.liveAnonymous = s.LiveAnonymous
 	a.browser.layout = normalizeBrowserTabLayout(s.BrowserTabLayout)
 	a.browser.openPosition = normalizeBrowserTabOpenPosition(s.BrowserTabOpenPosition)
 	a.browser.wheelKey = normalizeBrowserWheelKey(s.BrowserWheelSwitchKey)
@@ -926,6 +951,9 @@ func (a *app) loadSettings(file string) {
 	a.muteOnStartup = s.MuteOnStartup
 	if a.settingsFile == "" { // first load only, not a backup restore
 		a.globalMute = a.muteOnStartup
+		if a.startupVolPct > 0 {
+			s.Volume = float64(a.startupVolPct) / 100
+		}
 	}
 	a.setVolume(s.Volume, s.Muted)
 	a.pluginSpeeds = nil
@@ -1001,6 +1029,14 @@ func (a *app) loadSettings(file string) {
 	a.dmPrefs.normalize()
 	a.subtitlesOff = s.Subtitles != nil && !*s.Subtitles
 	a.subTranslateOff = s.SubTranslate != nil && !*s.SubTranslate
+	a.ytSubtitlesOff, a.ytSubTranslateOff = a.subtitlesOff, a.subTranslateOff
+	if s.YTSubtitles != nil {
+		a.ytSubtitlesOff = !*s.YTSubtitles
+	}
+	if s.YTSubTranslate != nil {
+		a.ytSubTranslateOff = !*s.YTSubTranslate
+	}
+	a.ytSubTransOnly = s.YTSubTransOnly
 	a.ttAutoTranslate = s.TikTokAutoTranslate == nil || *s.TikTokAutoTranslate
 	a.ttAutoTransSet = true
 	a.subSize = s.SubtitleSize
@@ -1011,6 +1047,8 @@ func (a *app) loadSettings(file string) {
 	a.closeToTray = s.CloseToTray
 	a.minimizeToTray, a.trayKeepsPlaying = s.MinimizeToTray, s.TrayKeepsPlaying
 	a.alwaysShowTray = s.AlwaysShowTray
+	a.blurKeepLive = s.BlurKeepLive
+	a.bookOverlap = s.BookOverlap
 	if slices.ContainsFunc(blurActions, func(b struct{ value, label string }) bool { return b.value == s.BlurAction }) {
 		a.blurAction = s.BlurAction
 	}
@@ -1065,6 +1103,7 @@ func (a *app) loadSettings(file string) {
 		a.ytQuality = s.YTQuality
 	}
 	a.ytTheater = s.YTTheater
+	a.ytAnonymous.Store(s.YTAnonymousPlay)
 	if s.AISub != nil {
 		a.aiSub.cfg = s.AISub.Normalized()
 	} else {
@@ -1077,6 +1116,7 @@ func (a *app) loadSettings(file string) {
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
 	a.settingsSave.biliWindowMode = normalizeBiliWindowMode(s.BiliWindowMode)
 	a.settingsSave.biliFocusMainOnReturn = s.BiliFocusMainOnReturn
+	a.settingsSave.biliWheelVolumeOff = s.BiliWheelVolumeOff
 	a.settingsSave.biliPauseOnSwitch = s.BiliPauseOnSwitch
 	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
 	a.settingsSave.biliReplyAutoLoad = s.BiliReplyAutoLoad
@@ -1126,6 +1166,7 @@ func (a *app) loadSettings(file string) {
 	a.settingsSave.setLoadBlocked(loadBlocked, file)
 	a.settingsSave.setPath(file)
 	a.settingsFile, a.saved = file, a.current()
+	a.saved.LiveVolumes = maps.Clone(a.liveVolumes)
 	if a.win != nil {
 		a.syncDMWatch()
 	}
@@ -1233,6 +1274,8 @@ func (a *app) current() settings {
 		Quality:             a.quality,
 		LiveQuality:         a.liveQuality,
 		Volume:              a.volume,
+		StartupVolumePct:    a.startupVolPct,
+		LiveVolumes:         a.liveVolumes,
 		PlaybackSpeed:       playbackSpeed,
 		SystemMediaControls: func() *bool {
 			if !a.systemMediaControlsOff {
@@ -1308,6 +1351,9 @@ func (a *app) current() settings {
 		TikTokAutoTranslate:   onOff(!a.ttAutoTransSet || a.ttAutoTranslate, (*bool)(nil), new(false)),
 		Subtitles:             subs,
 		SubTranslate:          subTr,
+		YTSubtitles:           new(!a.ytSubtitlesOff),
+		YTSubTranslate:        new(!a.ytSubTranslateOff),
+		YTSubTransOnly:        a.ytSubTransOnly,
 		SubtitleSize:          a.subSize,
 		SeeThrough:            a.seeThrough,
 		PipShape:              a.pipShape,
@@ -1316,6 +1362,8 @@ func (a *app) current() settings {
 		AlwaysShowTray:        a.alwaysShowTray,
 		TrayKeepsPlaying:      a.trayKeepsPlaying,
 		BlurAction:            a.blurAction,
+		BlurKeepLive:          a.blurKeepLive,
+		BookOverlap:           a.bookOverlap,
 		BiliRightClick:        string(a.biliRight[0]),
 		BiliRightDouble:       string(a.biliRight[1]),
 		KeepOverlays:          a.keepOverlay,
@@ -1325,6 +1373,7 @@ func (a *app) current() settings {
 		ClearDanmaku:          a.clearDanmaku,
 		LiveChatHidden:        a.liveChatHidden,
 		LiveDanmakuOff:        a.liveDanmakuOff,
+		LiveAnonymous:         a.liveAnonymous,
 		LiveHideGifts:         a.liveHideGifts,
 		TurnToastsOff:         a.turnToastsOff,
 		WorksStepOff:          a.worksStepOff,
@@ -1372,6 +1421,7 @@ func (a *app) current() settings {
 		UIFont:                strings.TrimSpace(a.uiFont),
 		YTQuality:             a.ytQuality,
 		YTTheater:             a.ytTheater,
+		YTAnonymousPlay:       a.ytAnonymous.Load(),
 		AISub:                 aiSubCfg,
 		AISubAuto:             a.aiSub.autoEnable,
 		Lang:                  uiLang(),
@@ -1386,6 +1436,7 @@ func (a *app) current() settings {
 		BiliWatchLayout:       normalizeBiliWatchLayout(a.biliWatchLayout),
 		BiliWindowMode:        a.biliWindowModeValue(),
 		BiliFocusMainOnReturn: a.settingsSave.biliFocusMainOnReturn,
+		BiliWheelVolumeOff:    a.settingsSave.biliWheelVolumeOff,
 		BiliPauseOnSwitch:     a.settingsSave.biliPauseOnSwitch,
 		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
 		BiliReplyAutoLoad:     a.settingsSave.biliReplyAutoLoad,
@@ -1468,6 +1519,7 @@ type settingsWriter struct {
 	// Bilibili video window mode persisted across restarts (#541).
 	biliWindowMode        string
 	biliFocusMainOnReturn bool
+	biliWheelVolumeOff    bool
 	biliPauseOnSwitch     bool
 	biliNoHoverPreview    bool
 	biliReplyAutoLoad     bool
@@ -1567,6 +1619,7 @@ func (a *app) saveSettings() {
 	s.KeyBindings = maps.Clone(s.KeyBindings)
 	s.MutedVideos = slices.Clone(s.MutedVideos)
 	s.LiveRoomDelays = maps.Clone(s.LiveRoomDelays)
+	s.LiveVolumes = maps.Clone(s.LiveVolumes)
 	s.BrowserQuickPins = slices.Clone(s.BrowserQuickPins)
 	s.ChannelUses = maps.Clone(s.ChannelUses)
 	s.BrowserSavedTabs = slices.Clone(s.BrowserSavedTabs)
@@ -2703,7 +2756,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				})
 			}
 			subOn := !a.subtitlesOff
-			s.row("显示外语字幕", "TikTok 与 YouTube 自动加载多语言字幕", func() {
+			s.row("显示外语字幕", "TikTok 自动加载多语言字幕；本地视频与插件的字幕也跟随此开关", func() {
 				if ui.Switch(c.Key("tt-subtitles"), &subOn).Label(tl("显示字幕开关")).Changed() {
 					a.subtitlesOff = !subOn
 				}
@@ -2876,7 +2929,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeYouTube:
 		a.settingsModeCard(s, modeYouTube, "YouTube（MyYouTube）", isCurrent, collapsible, func() {
 			a.ytAccountRow(c, s.row)
-			s.row("YouTube 默认画质", "视频没有所选画质时，自动选用最接近的较低画质", func() {
+			s.row("YouTube 默认画质", "视频没有所选画质时，优先选用最接近的较低画质，没有更低的则选用最接近的较高画质", func() {
 				labels := make([]string, len(ytQualities))
 				label := ""
 				for i, h := range ytQualities {
@@ -2886,11 +2939,18 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					}
 				}
 				if trSelect(c.Key("ytQuality"), &label, labels).Width(116).Label(tl("YouTube 固定画质")).Changed() {
-					a.ytSetQuality(ytQualities[slices.Index(labels, label)])
+					a.ytQuality = ytQualities[slices.Index(labels, label)]
+					a.ytSetQuality(a.ytQuality) // the video playing follows its new default
 				}
 			})
 			s.row("YouTube 默认剧场模式", "打开视频自动铺满窗口并收起侧栏", func() {
 				ui.Switch(c.Key("ytTheater"), &a.ytTheater).Label(tl("默认剧场模式开关"))
+			})
+			s.row("播放时携带 YouTube 登录态", "Premium 会员免前贴片广告等待、可用增强画质；取流失败时自动改用匿名播放。关闭后只在 YouTube 要求验证时使用", func() {
+				signed := !a.ytAnonymous.Load()
+				if ui.Switch(c.Key("ytSignedPlay"), &signed).Label(tl("播放时携带 YouTube 登录态开关")).Changed() {
+					a.ytAnonymous.Store(!signed)
+				}
 			})
 			a.ytBlockedRow(c, s.row)
 			s.row("YouTube 空降助手", "按 SponsorBlock 社区标注跳过赞助、片头片尾，各类别的处理与 B 站空降助手共用", func() {
@@ -2903,16 +2963,16 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.ytSetPrefs(prefs)
 				}
 			})
-			subOn := !a.subtitlesOff
-			s.row("显示外语字幕", "TikTok 与 YouTube 自动加载多语言字幕", func() {
+			subOn := !a.ytSubtitlesOff
+			s.row("显示外语字幕", "YouTube 自动加载多语言字幕", func() {
 				if ui.Switch(c.Key("yt-subtitles"), &subOn).Label(tl("YouTube 显示字幕开关")).Changed() {
-					a.subtitlesOff = !subOn
+					a.ytSubtitlesOff = !subOn
 				}
 			})
-			trOn := !a.subTranslateOff
+			trOn := !a.ytSubTranslateOff
 			s.row("外语字幕自动译为中文", "外语字幕自动翻译为中文显示", func() {
 				if ui.Switch(c.Key("yt-subTranslate"), &trOn).Label(tl("YouTube 字幕译中开关")).Changed() {
-					a.subTranslateOff = !trOn
+					a.ytSubTranslateOff = !trOn
 				}
 			})
 		})
@@ -2941,13 +3001,21 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 
 	case modeLive:
 		a.settingsModeCard(s, modeLive, "聚合直播（MyLive）", isCurrent, false, func() {
-			s.row("五平台直播状态", a.liveAccountsSummary(), func() {
-				if ui.Button(c.Key("live-manage-auth"), tl("管理直播登录")).Clicked() {
-					a.settingsOpen = false
-					a.switchMode(modeLive)
-					a.liveOpenAuthDialog("")
+			s.row("账号隔离（匿名观看）", "只显示本地关注，不使用平台登录信息，不记观看历史，弹幕只读。切换会停止所有 MyLive 播放", func() {
+				on := a.liveAnonymous
+				if ui.Switch(c.Key("live-anonymous"), &on).Label(tl("账号隔离开关")).Changed() {
+					a.setLiveAnonymous(on)
 				}
 			})
+			if !a.liveAnonymous {
+				s.row("五平台直播状态", a.liveAccountsSummary(), func() {
+					if ui.Button(c.Key("live-manage-auth"), tl("管理直播登录")).Clicked() {
+						a.settingsOpen = false
+						a.switchMode(modeLive)
+						a.liveOpenAuthDialog("")
+					}
+				})
+			}
 			s.row("直播默认清晰度", "打开直播间时默认优先选择的清晰度档位", func() {
 				cur := a.liveQuality
 				if cur == "" || !slices.Contains(liveQualityChoices, cur) {
@@ -2983,7 +3051,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeXimalaya:
 		a.settingsModeCard(s, modeXimalaya, "喜马拉雅（MyXimalaya）", isCurrent, collapsible, func() {
 			a.xmAccountRow(c, s.row)
-			s.row("跨模式底部迷你播放器", "切到番茄小说或其他模式时有声书在底栏继续后台播放，其他模式播放视频时自动暂停", nil)
+			a.bookOverlapRow(c, s.row)
 		})
 
 	default:
@@ -3064,6 +3132,23 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				a.dramaAutoLineOff = !on
 			}
 		})
+		s.row("启动音量", "默认记住上次音量，MyLive 各格单独记忆。指定后，下次启动和新建直播画面使用固定音量", func() {
+			cur := onOff(a.startupVolPct > 0, "固定音量", "记住上次")
+			s.seg("startupVolume", "启动音量选择", cur, []string{"记住上次", "固定音量"}, func(v string) {
+				a.startupVolPct = onOff(v == "固定音量", 50, 0)
+			})
+		})
+		if a.startupVolPct > 0 {
+			s.row("固定启动音量", "不改变当前播放音量。开启启动时静音后，取消静音时生效", func() {
+				pct := float64(a.startupVolPct)
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					if ui.Slider(c.Key("startupVolumePct"), &pct, 1, 100).Step(1).Width(150).Label(tl("启动音量百分比")).Changed() {
+						a.startupVolPct = int(pct)
+					}
+					ui.Text(c, fmt.Sprintf("%d%%", a.startupVolPct)).FontSize(13).TextColor(pal.muted).Width(36)
+				})
+			})
+		}
 		s.row("启动时静音", "每次启动时静音所有播放器，取消静音后恢复各自的音量", func() {
 			ui.Switch(c.Key("muteOnStartup"), &a.muteOnStartup).Label(tl("启动时静音开关"))
 		})
@@ -3241,6 +3326,12 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 						a.stageWheel = w.wheel
 					}
 				}
+			}
+		})
+		s.row("B 站播放画面滚轮调音量", "关闭后，在 B 站画面上滚动可查看简介或评论，喇叭上的滚轮仍能调音量", func() {
+			on := !a.settingsSave.biliWheelVolumeOff
+			if ui.Switch(c.Key("biliWheelVolume"), &on).Label(tl("B 站播放画面滚轮调音量开关")).Changed() {
+				a.settingsSave.biliWheelVolumeOff = !on
 			}
 		})
 		a.stageClockRows(s)
@@ -3469,6 +3560,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.dockAwayMode = modes[slices.Index(labels, v)]
 			})
 		})
+		a.edgeDockRow(s)
 	})
 
 	s.group("窗口行为", func() {
@@ -3484,6 +3576,11 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.blurAction, a.blurResume, a.blurPip = blurActions[slices.Index(labels, v)].value, nil, false
 			})
 		})
+		if a.blurAction == blurPause {
+			s.row("直播时不自动暂停", "切到其他程序或最小化窗口时，直播继续播放，点播仍会暂停", func() {
+				ui.Switch(c.Key("blurKeepLive"), &a.blurKeepLive).Label(tl("直播时不自动暂停开关"))
+			})
+		}
 		s.row("关闭窗口时缩到托盘", "关窗后应用留在托盘，默认暂停播放。点击托盘图标恢复窗口，右键可退出", func() {
 			ui.Switch(c.Key("closeToTray"), &a.closeToTray).Label(tl("关闭窗口时缩到托盘"))
 		})

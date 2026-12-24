@@ -636,6 +636,7 @@ type pluginApp struct {
 	noteSegsCache noteSegCache
 	hoverPreview  *pluginHoverPreview
 
+	historyPage   int
 	homeSections  []plugin.FeedSection
 	homeSecIndex  map[string]int
 	homeBatch     map[string]int  // a "batch" section's first card shown (换一批)
@@ -1595,11 +1596,11 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 				}
 			}
 			before := len(p.homePreload.seen)
-			addedComicCards := 0
+			addedCards := 0
 			for _, sec := range feed.Sections {
 				key := strings.TrimSpace(sec.ID)
 				idx, exists := p.homeSecIndex[key]
-				if exists && (!more || (!p.manifest.HomePreload && comicMgr == nil)) {
+				if exists && !more {
 					continue
 				}
 				if p.manifest.HomePreload {
@@ -1610,24 +1611,25 @@ func (a *app) pluginLoadHomeFor(p *pluginApp, more bool) {
 				}
 				if exists {
 					dst := &p.homeSections[idx]
-					if comicMgr != nil {
-						var added int
-						dst.Cards, added = appendUniqueComicCards(dst.Cards, sec.Cards)
-						addedComicCards += added
-					} else {
+					if p.manifest.HomePreload { // seen already leaves out the repeats
 						dst.Cards = append(dst.Cards, sec.Cards...)
+					} else {
+						var added int
+						dst.Cards, added = appendUniqueCards(dst.Cards, sec.Cards)
+						addedCards += added
 					}
 					continue
 				}
 				if key != "" {
 					p.homeSecIndex[key] = len(p.homeSections)
 				}
-				addedComicCards += len(sec.Cards)
+				addedCards += len(sec.Cards)
 				p.homeSections = append(p.homeSections, sec)
 			}
 			p.homeCursor = strings.TrimSpace(feed.NextCursor)
 			p.homeHasMore = feed.HasMore && p.homeCursor != ""
-			if comicMgr != nil && more && addedComicCards == 0 {
+			// Nothing new, and for a plugin the cursor that led here again: the end.
+			if more && !p.manifest.HomePreload && addedCards == 0 && (comicMgr != nil || p.homeCursor == cursor) {
 				p.homeHasMore = false
 			}
 			p.homePreload.stalled = p.manifest.HomePreload && more &&

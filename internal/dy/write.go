@@ -66,9 +66,13 @@ func (c *Client) SetWeb(w Web) { c.web = w }
 
 // SaveCookies keeps cs as the client's login, in cookies.json too.
 func (c *Client) SaveCookies(cs []Cookie) error {
-	b, _ := json.Marshal(cs)
 	c.cookieSaveMu.Lock()
 	defer c.cookieSaveMu.Unlock()
+	return c.saveCookiesLocked(cs)
+}
+
+func (c *Client) saveCookiesLocked(cs []Cookie) error {
+	b, _ := json.Marshal(cs)
 	if bytes.Equal(b, c.savedCookies) && c.login.Load() != nil {
 		return nil
 	}
@@ -91,8 +95,8 @@ func (c *Client) SaveCookies(cs []Cookie) error {
 // client goes on anonymous.
 func (c *Client) Logout() error {
 	c.cookieSaveMu.Lock()
+	defer c.cookieSaveMu.Unlock()
 	c.savedCookies = nil
-	c.cookieSaveMu.Unlock()
 	for _, f := range []func() (string, error){c.cookieFilePath, c.guardFilePath} {
 		if p, err := f(); err == nil {
 			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -127,12 +131,27 @@ type pageGate struct {
 	cond        *sync.Cond
 	busy        bool
 	interactive int
+	preload     context.CancelFunc
+}
+
+// Navigation ahead of a click is disposable. Never queue it behind a write.
+func (g *pageGate) tryPreload(cancel context.CancelFunc) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.busy || g.interactive > 0 {
+		return false
+	}
+	g.busy, g.preload = true, cancel
+	return true
 }
 
 func (g *pageGate) lock(interactive bool) {
 	g.mu.Lock()
 	if interactive {
 		g.interactive++
+		if g.preload != nil {
+			g.preload()
+		}
 		for g.busy {
 			g.cond.Wait()
 		}
@@ -148,7 +167,7 @@ func (g *pageGate) lock(interactive bool) {
 
 func (g *pageGate) unlock() {
 	g.mu.Lock()
-	g.busy = false
+	g.busy, g.preload = false, nil
 	g.cond.Broadcast()
 	g.mu.Unlock()
 }
@@ -217,6 +236,7 @@ type writeReply struct {
 	Code     *int
 	Text     string
 	Passport string // x-tt-verify-passport-decision, when Douyin sent one
+	NotReady bool   // not sent: the page could not sign it (notSignedJS)
 }
 
 func parseWriteReply(b []byte) (writeReply, error) {
@@ -229,6 +249,8 @@ func parseWriteReply(b []byte) (writeReply, error) {
 // errRetry for an answer worth trying again.
 func (r writeReply) outcome() ([]byte, error) {
 	switch {
+	case r.NotReady:
+		return nil, errNotSigned
 	case r.HTTP == 200 && r.Code != nil && *r.Code == 0:
 		return []byte(r.Text), nil
 	case r.Code != nil && *r.Code == 8:
@@ -282,18 +304,33 @@ func (c *Client) sendOpt(path, query, body, typ string, tries int, interactive, 
 	return err
 }
 
-// Page load can precede signing readiness. Full pages may not expose getStatus.
+// waitForSigningJS sets signingReady once a write from the page carries all
+// Douyin binds a login to: bd-ticket-guard-* and x-tt-session-dtrait. The full
+// page has bdms and is "complete" some 2 s before it loads what adds those
+// (1.6-2.4 s against 3.5-4.1 s, guest page, 2026-12-24), and need not expose
+// ucSecureConsumerSDK. A write sent in between went out without either, which
+// Douyin answers 用户未登录 and logs the session out for (#1455). DTraitSDK comes
+// a moment before its header does; signPage says itself when it is set up.
 const waitForSigningJS = `
 const signingReady = await (async () => {
-  for (let i = 0; ; i++) {
+  for (const start = Date.now(); ;) {
     const sdk = window.ucSecureConsumerSDK;
     const status = sdk && typeof sdk.getStatus === "function" && sdk.getStatus();
-    if (document.readyState === "complete" && window.bdms && (!status || status.state === "ready")) return true;
-    if (i === 20) return false;
+    if (document.readyState === "complete" && window.bdms && window.DTraitSDK && (!status || status.state === "ready")) {
+      if (!window.__mdSigningSince) window.__mdSigningSince = Date.now();
+      if (window.__mdSignReady || Date.now() - window.__mdSigningSince >= 500) return true;
+    }
+    if (Date.now() - start >= 10000) return false; // by the clock: a hidden page's timers run late
     await new Promise(resolve => setTimeout(resolve, 100));
   }
 })();
 `
+
+// notSignedJS leaves a write unsent when signingReady is false.
+const notSignedJS = `if (!signingReady) return { http: 0, text: "", notReady: true };
+`
+
+var errNotSigned = errors.New("抖音网页签名尚未就绪，请稍后重试")
 
 func (c *Client) sendResult(endpoint, query, body, typ string, tries int, interactive, syncCookie bool) ([]byte, error) {
 	writeGate.lock(interactive)
@@ -319,12 +356,7 @@ func (c *Client) sendResult(endpoint, query, body, typ string, tries int, intera
 	args, _ := json.Marshal([]string{u, typ, body})
 	// Douyin exposes x-tt-verify-passport-decision to the page across
 	// origins (#260's log read it so).
-	js := "const [u, type, body] = " + string(args) + ";\n"
-	if interactive {
-		js += waitForSigningJS + `if (!signingReady) throw new Error("抖音网页签名尚未就绪，请稍后重试");
-`
-	}
-	js += `const r = await fetch(u, { method: "POST", credentials: "include", headers: { "content-type": type }, body });
+	js := "const [u, type, body] = " + string(args) + ";\n" + waitForSigningJS + notSignedJS + `const r = await fetch(u, { method: "POST", credentials: "include", headers: { "content-type": type }, body });
 const t = await r.text();
 let code = null;
 try { code = JSON.parse(t).status_code; } catch {}
@@ -367,6 +399,18 @@ return { http: r.status, code, text: code === 0 ? t : t.slice(0, 300), passport:
 	return nil, fmt.Errorf("抖音没接受（HTTP %d）：%.200s", r.HTTP, r.Text)
 }
 
+// waitForPageJS waits for a page that can read. Android and iOS run a script as
+// soon as a document loads, and a visitor's first is not Douyin's page but its
+// 0.3 s check, which then loads the page itself. A read sent from the check, or
+// before bdms signs it, fails. Going to the page ends the script, and the apps
+// run it again there.
+const waitForPageJS = `
+for (const start = Date.now(); document.readyState !== "complete" || !window.bdms;) {
+  if (Date.now() - start >= 8000) throw new Error("抖音网页还没准备好，请稍后重试");
+  await new Promise(resolve => setTimeout(resolve, 100));
+}
+`
+
 // pageGet reads path with query from the page, whose scripts sign it as
 // theirs: a read Douyin holds back from the client for its verification
 // (ErrVerify) it gives the page once the page has passed it (2026-11-19,
@@ -379,6 +423,11 @@ return { http: r.status, code, text: code === 0 ? t : t.slice(0, 300), passport:
 // no captcha: only the captcha's own iframe (…/verifycenter/captcha/v2) or its
 // frameless wrapper counts (2026-11-24, measured on www.douyin.com and signPage).
 func (c *Client) pageGet(path, query string) ([]byte, error) {
+	return c.pageFetch("GET", path, query)
+}
+
+// pageFetch is pageGet with any method, and no body.
+func (c *Client) pageFetch(method, path, query string) ([]byte, error) {
 	writeGate.lock(true)
 	defer writeGate.unlock()
 	if c.web == nil {
@@ -387,7 +436,7 @@ func (c *Client) pageGet(path, query string) ([]byte, error) {
 	args, _ := json.Marshal("https://www.douyin.com" + pagePath(path, query))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	b, err := c.web.Eval(ctx, "const url = "+string(args)+`;
+	b, err := c.web.Eval(ctx, "const url = "+string(args)+";\n"+waitForPageJS+`
 const capEl = document.getElementById("captcha_container");
 const capBefore = capEl ? capEl.childElementCount : 0;
 const bodyBefore = document.body ? document.body.childElementCount : 0;
@@ -418,7 +467,7 @@ return await new Promise((resolve, reject) => {
     if (hasCaptcha()) finish({ http: 200, text: "", verify: true });
   }, 200);
   const to = setTimeout(() => finish({ http: 200, text: "", verify: true }), 10000);
-  fetch(url, { credentials: "include" }).then(async (r) => {
+  fetch(url, { method: "`+method+`", credentials: "include" }).then(async (r) => {
     const text = await r.text();
     finish({ http: r.status, text, verifyHeader: r.headers.get("x-vc-bdturing-parameters") || "" });
   }).catch((e) => {
@@ -452,6 +501,9 @@ return await new Promise((resolve, reject) => {
 	case r.Text == "":
 		return nil, ErrVerify // the page is held back too: it has to pass first
 	}
+	if err := notJSON(path, nil, []byte(r.Text)); err != nil {
+		return nil, err
+	}
 	c.syncCookies()
 	return []byte(r.Text), nil
 }
@@ -469,10 +521,18 @@ func (c *Client) SyncCookies() {
 }
 
 // syncCookies saves the page's cookies, which it renews as it goes, while
-// they hold the login.
+// they hold the login. A new login or a logout that finished while the page
+// was read stays: what was read is the login before's (#1440).
 func (c *Client) syncCookies() {
-	if cs, err := c.web.Cookies(); err == nil && LoggedIn(cs) {
-		c.SaveCookies(cs)
+	before := imSession(c.cookies())
+	cs, err := c.web.Cookies()
+	if err != nil || !LoggedIn(cs) {
+		return
+	}
+	c.cookieSaveMu.Lock()
+	defer c.cookieSaveMu.Unlock()
+	if imSession(c.cookies()) == before {
+		_ = c.saveCookiesLocked(cs) // not kept, the next read saves them
 	}
 }
 
@@ -693,13 +753,19 @@ func (c *Client) ShareFriends() ([]Sharee, error) {
 		seen[u.SecUID] = true
 		byStatus[u.FollowStatus] = append(byStatus[u.FollowStatus], u.sharee())
 	}
+	var groups map[string]Sharee
+	var groupErr error
+	var lookup sync.WaitGroup
+	if len(groupIDs) > 0 {
+		lookup.Go(func() { groups, groupErr = c.imGroups(groupIDs) })
+	}
 	users, err := c.imUsers(userIDs)
+	lookup.Wait()
 	if err != nil {
 		return nil, err
 	}
-	groups, err := c.imGroups(groupIDs)
-	if err != nil {
-		return nil, err
+	if groupErr != nil {
+		return nil, groupErr
 	}
 	var out []Sharee
 	for _, e := range chatted {
@@ -720,18 +786,35 @@ func (c *Client) ShareFriends() ([]Sharee, error) {
 // panel opens: by the time a friend is picked the page is there, as on the
 // web, rather than loaded then (#134).
 func (c *Client) PrepareShare(v Video) error {
-	writeGate.lock(true)
-	defer writeGate.unlock()
-	if c.web == nil {
-		return errNoWeb
-	}
 	pageURL := v.PageURL()
 	if pageURL == "" {
 		return errors.New("直播间信息还没准备好")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	return c.preparePage(pageURL)
+}
+
+// PrepareDM starts loading the same page sendIM uses while the user types.
+func (c *Client) PrepareDM(ch Chat) {
+	if ch.sameLogin(c.cookies()) {
+		_ = c.preparePage(LoginURL)
+	}
+}
+
+func (c *Client) preparePage(pageURL string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return c.web.Load(ctx, pageURL, false)
+	if !writeGate.tryPreload(cancel) {
+		return nil
+	}
+	defer writeGate.unlock()
+	if c.web == nil {
+		return errNoWeb
+	}
+	err := c.web.Load(ctx, pageURL, false)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 // ErrShareUnconfirmed is a share whose friend's 分享 may have been pressed in

@@ -176,8 +176,12 @@ func (a *app) playToggle() func() {
 	case a.mode == modeLive:
 		toggle = a.livePlayToggle()
 	}
-	if toggle == nil && a.xmActivelyPlaying() {
-		toggle = a.xmTogglePlay
+	book := a.bookPlayToggle()
+	switch {
+	case toggle == nil:
+		return book
+	case book != nil && a.bookOverlap && !a.browser.on: // both play, and pause together
+		return func() { toggle(); book() }
 	}
 	return toggle
 }
@@ -349,7 +353,7 @@ func (a *app) leaveAs(action string) {
 	switch action {
 	case blurPause:
 		a.blurAutoPause = true
-		if a.blurResume == nil && (!a.isShortVideo() || a.shortPlays()) {
+		if a.blurResume == nil && (!a.isShortVideo() || a.shortPlays()) && !(a.blurKeepLive && a.mainPlaybackLive()) {
 			a.blurResume = a.pausePlayback()
 		}
 	case blurPip:
@@ -360,6 +364,23 @@ func (a *app) leaveAs(action string) {
 		}
 	}
 	a.syncFollowAway()
+}
+
+func (a *app) mainPlaybackLive() bool {
+	switch {
+	case a.isShortVideo():
+		s := a.shownVideo()
+		if s == nil {
+			s = a.searchInline
+		}
+		return s != nil && s.v.Live != nil
+	case a.ytPlaying():
+		return a.yt.player.isLive()
+	case a.pluginPlaying():
+		return a.activePlugin().player.isLive()
+	default:
+		return a.mode == modeLive || a.biliLivePlaying() || a.tvLivePlaying()
+	}
 }
 
 // shortPlays reports whether the Douyin surface shows a video to play or
@@ -415,15 +436,25 @@ func (a *app) pauseOnScreenLock() {
 // pauseOnOpen captures whether playback should start paused when a stream
 // finishes opening, even if the screen has unlocked by then.
 func (a *app) pauseOnOpen() func() bool {
+	pause := a.pauseOnStreamOpen()
+	return func() bool { return pause(false) }
+}
+
+// A stream may only be known to be live once it has resolved. Check the
+// opening player, since a separate Bilibili window can be playing a video.
+func (a *app) pauseOnStreamOpen() func(live bool) bool {
 	if a.reopeningPaused {
-		return func() bool { return true }
+		return func(bool) bool { return true }
 	}
 	locked, locks := a.screenLocked, a.screenLocks
-	return func() bool {
+	return func(live bool) bool {
 		if locked || locks != a.screenLocks || a.bossHidden {
 			return true
 		}
 		if a.blurAutoPause {
+			if live && a.blurKeepLive {
+				return false
+			}
 			if a.blurResume == nil {
 				a.blurResume = a.playToggle()
 			}
@@ -544,6 +575,9 @@ func (a *app) mainPlayControl() (toggle func(), playing bool) {
 		return a.liveToggleFocusedPlay, playing
 	case a.mode == modeXimalaya && a.xmPlaying():
 		return a.xmTogglePlay, !a.xm.player.paused
+	}
+	if m, book, ok := a.backgroundBook(); ok && m == modeFanqie {
+		return book.toggle, book.playing
 	}
 	if a.xmPlaying() {
 		return a.xmTogglePlay, !a.xm.player.paused
@@ -953,14 +987,18 @@ func (a *app) trayIsMuted() bool {
 type trayMenuState struct {
 	english, canHide, muted bool
 	canPlay, playing        bool
-	xm, prev, next          bool
+	xm, fq, prev, next      bool // fq: 番茄听书 behind another mode
 	title, subtitle         string
 	unread                  int
 }
 
 func (a *app) trayState() trayMenuState {
 	s := trayMenuState{unread: a.trayDMUnread(), english: uiEnglish.Load(), canHide: !a.inTray && !a.bossHidden, muted: a.trayIsMuted(), xm: a.xmPlaying()}
-	if s.xm {
+	if m, book, ok := a.backgroundBook(); ok && m == modeFanqie {
+		s.xm, s.fq, s.prev, s.next = false, true, book.canPrev, book.canNext
+		s.title, s.subtitle = book.title, book.artist
+		s.canPlay, s.playing = true, book.playing
+	} else if s.xm {
 		pl := &a.xm.player
 		s.title = xmFirstNonEmpty(pl.track.Title, pl.album.Title, tl("喜马拉雅"))
 		if pl.track.Title != "" {
@@ -1031,7 +1069,15 @@ func (s trayMenuState) items(a *app) []*mygo.MenuItem {
 			Click: func(*mygo.MenuItem, *mygo.Window) { a.openDMNotice(id) },
 		}, mygo.Separator())
 	}
-	if s.xm {
+	step, stop := a.xmStepTrack, a.xmStopAudio
+	if s.fq {
+		step, stop = func(d int) {
+			if _, book, ok := a.backgroundBook(); ok {
+				book.step(d)
+			}
+		}, a.fqTTSStop
+	}
+	if s.xm || s.fq {
 		items = append(items, &mygo.MenuItem{
 			Label:    rawStr(s.title),
 			Subtitle: rawStr(s.subtitle),
@@ -1043,7 +1089,9 @@ func (s trayMenuState) items(a *app) []*mygo.MenuItem {
 			Label: tl(onOff(s.playing, "暂停", "播放")),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				// The active player can change without changing the labels.
-				if a.xmPlaying() {
+				if s.fq {
+					a.fqTTSToggle()
+				} else if a.xmPlaying() {
 					a.xmTogglePlay()
 				} else if toggle, _, ok := a.trayPlayControl(); ok {
 					toggle()
@@ -1052,21 +1100,21 @@ func (s trayMenuState) items(a *app) []*mygo.MenuItem {
 			},
 		})
 	}
-	if s.xm {
+	if s.xm || s.fq {
 		if s.prev {
 			items = append(items, &mygo.MenuItem{
-				Label: tl("上一集"),
+				Label: tl(onOff(s.fq, "上一段", "上一集")),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
-					a.xmStepTrack(-1)
+					step(-1)
 					a.redraw()
 				},
 			})
 		}
 		if s.next {
 			items = append(items, &mygo.MenuItem{
-				Label: tl("下一集"),
+				Label: tl(onOff(s.fq, "下一段", "下一集")),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
-					a.xmStepTrack(1)
+					step(1)
 					a.redraw()
 				},
 			})
@@ -1074,7 +1122,7 @@ func (s trayMenuState) items(a *app) []*mygo.MenuItem {
 		items = append(items, &mygo.MenuItem{
 			Label: tl("停止"),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.xmStopAudio()
+				stop()
 				a.redraw()
 			},
 		})

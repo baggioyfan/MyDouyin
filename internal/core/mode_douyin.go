@@ -245,7 +245,7 @@ func dyErr(err error) error {
 		}
 		return ErrUpstream(errors.New("抖音拒绝了视频详情请求（403）。请返回刷新推荐列表重试，或在设置中扫码登录抖音"))
 	case errors.Is(err, dy.ErrNeedLogin):
-		return ErrNeedLogin("抖音说没登录：请重新导入 Cookie，或用电脑端「客厅伴侣」同步登录")
+		return ErrNeedLogin("抖音说没登录：请重新登录，或用电脑端「客厅伴侣」同步登录")
 	case errors.Is(err, dy.ErrVerify):
 		return ErrNeedCompanion("抖音要求先完成验证：请在配对的电脑上打开 MyDouyin 刷一下抖音，过了验证再试")
 	}
@@ -970,6 +970,15 @@ func (m *dyMode) authorPostsAt(ctx context.Context, secUID, at string) (cards []
 	return m.cards(ctx, vs, false), next, prev
 }
 
+// postsErr is why an author's posts did not come. A visitor gets the first page
+// alone (#1459), less the author's last week or so of posts.
+func (m *dyMode) postsErr(err error) error {
+	if errors.Is(err, dy.ErrNeedLogin) && !m.signedIn() {
+		return ErrNeedLogin("未登录看不到全部作品，登录后再看")
+	}
+	return dyErr(err)
+}
+
 // authorFeed is a creator's page. at opens the posts at that video instead of
 // the newest (#1390); without it, or when it is on no page, they start there.
 func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor, at string) (FeedPage, error) {
@@ -979,7 +988,7 @@ func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor, at string) (Fee
 	if strings.HasPrefix(cursor, dyNewerPosts) {
 		vs, prev, err := m.pages.page(ctx, dyNewerPosts+secUID, cursor, nil)
 		if err != nil {
-			return FeedPage{}, dyErr(err)
+			return FeedPage{}, m.postsErr(err)
 		}
 		return FeedPage{Items: m.cards(ctx, vs, false), PrevCursor: prev}, nil
 	}
@@ -988,7 +997,7 @@ func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor, at string) (Fee
 	if cursor != "" {
 		cards, next, err := m.collectVideoPages(ctx, key, cursor, start, 1, 2)
 		if err != nil {
-			return FeedPage{}, dyErr(err)
+			return FeedPage{}, m.postsErr(err)
 		}
 		return FeedPage{Items: cards, NextCursor: next, HasMore: next != ""}, nil
 	}
@@ -1041,12 +1050,17 @@ func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor, at string) (Fee
 		hero = &h
 	}
 	if postErr != nil && hero == nil {
-		return FeedPage{}, dyErr(postErr)
+		return FeedPage{}, m.postsErr(postErr)
 	}
 	if cards == nil {
 		cards = []MediaCard{}
 	}
-	return FeedPage{Hero: hero, Shelves: shelves, Items: cards, NextCursor: next, HasMore: next != "", PrevCursor: prev}, nil
+	page := FeedPage{Hero: hero, Shelves: shelves, Items: cards, NextCursor: next, HasMore: next != "", PrevCursor: prev}
+	if postErr != nil && len(cards) == 0 {
+		log.Printf("dy: author's posts: %v", postErr)
+		page.ItemsError = asError(m.postsErr(postErr))
+	}
+	return page, nil
 }
 
 func (m *dyMode) Suggest(_ context.Context, q string) ([]string, error) { return m.c.Suggest(q) }
@@ -2536,6 +2550,15 @@ func shortCards(e *env, mode Mode, cache *videoCache, vs []dy.Video, skipLive, p
 	return out
 }
 
+// pubDay is the day v was posted, "" for a live room and where the site gave
+// no time.
+func pubDay(v dy.Video) string {
+	if v.Live != nil || v.Created.Unix() <= 0 {
+		return ""
+	}
+	return v.Created.Format("2006-01-02")
+}
+
 func shortCard(e *env, mode Mode, v dy.Video) MediaCard {
 	extra := map[string]any{"likes": v.Likes, "comments": v.Comments}
 	if v.Collects > 0 {
@@ -2547,8 +2570,11 @@ func shortCard(e *env, mode Mode, v dy.Video) MediaCard {
 	if v.Pinned {
 		extra["pinned"] = true
 	}
-	if !v.Created.IsZero() {
-		extra["pubTime"] = v.Created.Format("2006-01-02")
+	if day := pubDay(v); day != "" {
+		extra["pubTime"] = day
+	}
+	if v.Place != "" {
+		extra["ipLabel"] = v.Place
 	}
 	if v.CommentSearch.Word != "" {
 		extra["commentSearch"] = v.CommentSearch.Word
@@ -2715,7 +2741,7 @@ func shortSession(e *env, mode Mode, v dy.Video, signed bool) PlaySession {
 		Cover:  e.ImageURL(mode, firstNonEmptyString(v.Poster, v.Cover)),
 		IsLive: v.Live != nil, IsVertical: v.W == 0 || v.H >= v.W, DurationSec: int(v.Duration.Seconds()),
 		Actions: shortActions(v, signed), Qualities: []Quality{}, Routes: []RouteRef{}, Episodes: []Episode{},
-		Subtitles: []Subtitle{},
+		Subtitles: []Subtitle{}, PubTime: pubDay(v), IPLabel: v.Place,
 	}
 	if v.W > 0 && v.H > 0 {
 		s.AspectRatio = float64(v.W) / float64(v.H)
@@ -2870,7 +2896,7 @@ func playLive(ctx context.Context, scope *PlayScope, s *PlaySession, v dy.Video,
 
 	idx := matchLiveStreamIndex(l.Streams, quality)
 	if livePreferH264() {
-		if idx >= 0 {
+		if idx >= 0 && l.Streams[idx].Codec != "hevc" {
 			addStream(l.Streams[idx])
 		}
 		add(l.H264HLS)

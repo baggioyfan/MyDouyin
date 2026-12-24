@@ -27,9 +27,12 @@ const (
 	// ytWebOriginURL is where the hidden page is, for BotGuard: a page of
 	// another origin gets YouTube's GenerateIT answering an empty
 	// integrityToken (#191). LoadHTML serves the page locally at this origin.
-	ytWebOriginURL    = "https://www.youtube.com/robots.txt"
-	ytWebPageHTML     = "<!doctype html><title>YouTube</title>"
-	ytWebIdleInYT     = 15 * time.Minute
+	ytWebOriginURL = "https://www.youtube.com/robots.txt"
+	ytWebPageHTML  = "<!doctype html><title>YouTube</title>"
+	// Making the page again takes 1.1 to 1.3 s with its scripts cached
+	// (macOS, 2026-12-24), partly while the watch page loads: kept from one
+	// video to the next, not while one plays or the lists are read.
+	ytWebIdleInYT     = 2 * time.Minute
 	ytWebIdleAway     = 15 * time.Second
 	ytJSCacheMaxFiles = 4
 	ytSigningCacheTTL = 24 * time.Hour
@@ -234,7 +237,7 @@ var newYTSigningView = func(win *mygo.Window, pageOpts mygo.PageOptions) (*ytSig
 	if win == nil {
 		return nil, errors.New("窗口还没打开")
 	}
-	v, err := win.NewWebView(mygo.WebViewOptions{Page: pageOpts})
+	v, err := newWebView(win, mygo.WebViewOptions{Page: pageOpts})
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +287,7 @@ func (w *ytWeb) expire(gen int) {
 	if gen != w.idleGen || w.v == nil {
 		return
 	}
-	if w.busy > 0 || (w.inYouTube() && w.a.yt != nil && w.a.yt.player != nil) {
+	if w.busy > 0 {
 		w.touch()
 		return
 	}
@@ -300,7 +303,7 @@ func (w *ytWeb) destroy() {
 }
 
 func (w *ytWeb) warmIdle() bool {
-	return w.v != nil && !w.closed && w.busy == 0 && !(w.inYouTube() && w.a != nil && w.a.yt != nil && w.a.yt.player != nil)
+	return w.v != nil && !w.closed && w.busy == 0
 }
 
 func (w *ytWeb) use() func() {
@@ -383,6 +386,10 @@ func (w *ytWeb) ensurePage(ctx context.Context) (ytSigningPage, error) {
 func (w *ytWeb) PrepareSABR(ctx context.Context, svc yt.Service, ws *yt.WatchSession) (solvedURL string, poToken []byte, err error) {
 	if ws == nil || ws.ServerABRURL == "" {
 		return "", nil, errors.New("缺少 SABR 流地址")
+	}
+	if ws.TVClient {
+		solvedURL, err = w.solveURL(ctx, svc, ws)
+		return solvedURL, nil, err
 	}
 	defer w.use()()
 
@@ -621,6 +628,27 @@ func (w *ytWeb) Prewarm(ctx context.Context, svc yt.Service) error {
 		return signErr
 	}
 	return attErr
+}
+
+// solveURL is ws's SABR URL with its n solved, all the TV client's stream needs.
+func (w *ytWeb) solveURL(ctx context.Context, svc yt.Service, ws *yt.WatchSession) (string, error) {
+	u, err := url.Parse(ws.ServerABRURL)
+	if err != nil {
+		return "", errors.New("无效的 SABR 流地址")
+	}
+	q := u.Query()
+	if n := q.Get("n"); n != "" {
+		if ws.PlayerJSURL == "" {
+			return "", errors.New("缺少播放器签名脚本")
+		}
+		solved, err := w.SolveN(ctx, svc, ws.PlayerJSURL, n)
+		if err != nil {
+			return "", err
+		}
+		q.Set("n", solved)
+		u.RawQuery = q.Encode()
+	}
+	return u.String(), nil
 }
 
 // SolveN deciphers a SABR URL n-parameter using the cached player_es6 base.js
