@@ -555,7 +555,7 @@ func (a *app) mobileTopBar(c *ui.Context) {
 		// as the rest of this phone draws, not upstream's capsule -- with an
 		// accent dot, name and a chevron saying another is a tap away.
 		pick := ui.Row(c.Key("mob-topbar-pick")).Height(mobS(34)).Padding(0, mobS(9), 0, mobS(7)).
-			Gap(mobS(6)).Radius(mobS(mobRadControl)).AlignItems(ui.Center)
+			Gap(mobS(6)).Radius(mobS(mobRadControl)).Clip().AlignItems(ui.Center)
 		mobGlass(pick).OnClick(func() {
 			mob.srcOpen = !mob.srcOpen
 			c.Invalidate()
@@ -570,7 +570,7 @@ func (a *app) mobileTopBar(c *ui.Context) {
 		// TVBox has one too: it asks every site of its subscription at once.
 		if mobileSearchable(src.mode) {
 			search := ui.Box(c.Key("mob-topbar-search")).Size(mobS(34), mobS(34)).
-				Radius(mobS(mobRadControl)).AlignItems(ui.Center).Justify(ui.Center)
+				Radius(mobS(mobRadControl)).Clip().AlignItems(ui.Center).Justify(ui.Center)
 			mobGlass(search).OnClick(func() {
 				a.mobileSearchShow()
 			}).Children(func() {
@@ -599,10 +599,12 @@ func (a *app) mobileSourceMenu(c *ui.Context) {
 			mob.srcOpen = false
 			c.Invalidate()
 		})
-	ui.Column(c.Key("mob-src-menu")).Absolute().Top(mobS(mobSourceH+4)).Left(mobS(10)).
-		Width(mob.w-mobS(20)).Padding(mobS(10), mobS(8)).Radius(mobS(14)).Gap(mobS(6)).Clip().
-		Background(ui.Hex("#1B1B1F")).Border(1, ui.RGBA(255, 255, 255, 0.08)).
-		Shadow(0, 18, 40, -10, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
+	// The list floats under the top line as a pane of Liquid Glass, rounded
+	// and clipped so its sheen and rim keep the corners, over the dimmed page.
+	menu := ui.Column(c.Key("mob-src-menu")).Absolute().Top(mobS(mobSourceH+4)).Left(mobS(10)).
+		Width(mob.w-mobS(20)).Padding(mobS(10), mobS(8)).Radius(mobS(14)).Gap(mobS(6)).Clip()
+	mobGlass(menu).Shadow(0, 18, 40, -10, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
+		mobGlassSheenOn(c, mobS(340))
 		// The same seven groups and the same order the desktop's brand menu
 		// draws: every source sits in the group it has there, plugins included.
 		for _, g := range a.visibleModeGroups() {
