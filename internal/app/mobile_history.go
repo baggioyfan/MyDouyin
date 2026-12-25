@@ -336,7 +336,7 @@ func (a *app) mobileHistoryRoot(c *ui.Context) {
 	loading, items := mobHist.snapshot()
 	ui.Box(c.Key("mob-hist")).Width(mobContentW()).Grow(1).Children(func() {
 		ui.Scroll(c.Key("mob-hist-scroll")).Grow(1).
-			Padding(mobS(18), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
+			Padding(mobS(18), mobS(18), mobS(26)+mobDockClear(), mobS(18)).Gap(mobS(14)).Children(func() {
 			ui.Text(c, "观看历史").FontSize(mobS(22)).FontWeight(600).TextColor(pal.strong)
 			switch {
 			case loading && len(items) == 0:

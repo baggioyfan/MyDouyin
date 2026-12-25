@@ -127,7 +127,7 @@ func (a *app) mobileDPHome(c *ui.Context, p *pluginApp) {
 		return
 	}
 	ui.Scroll(c.Key("mob-dp-home")).Width(mobContentW()).Grow(1).
-		Padding(mobS(18), mobS(16), mobS(26), mobS(16)).Gap(mobS(20)).Children(func() {
+		Padding(mobS(18), mobS(16), mobS(26)+mobDockClear(), mobS(16)).Gap(mobS(20)).Children(func() {
 		for i, sec := range p.homeSections {
 			section := sec
 			ui.Column(c.Key("mob-dp-sec-" + strconv.Itoa(i))).Gap(mobS(10)).Children(func() {

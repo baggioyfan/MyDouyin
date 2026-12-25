@@ -3,6 +3,7 @@ package app
 import (
 	"strconv"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,6 +17,59 @@ const (
 	mobSidePadBase float32 = 8
 	mobSideBaseW   float32 = 186
 )
+
+// mobDockClear is the space a scrolling page keeps under its content so its
+// last row can come clear of the floating dock, which sits over the page.
+func mobDockClear() float32 {
+	if mob.sideW > 0 {
+		return 0
+	}
+	return mobS(mobTabH)
+}
+
+// mobGlassRim is liquid glass's hairline rim: lit from above, faint through
+// the middle and catching a little light again at the foot, as the native
+// app's LiquidGlass draws it.
+func mobGlassRim() ui.LinearGradient {
+	if pal.dark {
+		return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+			{Color: ui.RGBA(255, 255, 255, 0.45), At: 0},
+			{Color: ui.RGBA(255, 255, 255, 0.08), At: 0.5},
+			{Color: ui.RGBA(255, 255, 255, 0.22), At: 1},
+		}}
+	}
+	return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+		{Color: ui.RGBA(255, 255, 255, 0.95), At: 0},
+		{Color: ui.RGBA(15, 23, 42, 0.10), At: 0.5},
+		{Color: ui.RGBA(15, 23, 42, 0.18), At: 1},
+	}}
+}
+
+// mobGlassSheen is the white light across the top half of a glass pane.
+func mobGlassSheen() ui.Color {
+	if pal.dark {
+		return ui.RGBA(255, 255, 255, 0.14)
+	}
+	return ui.RGBA(255, 255, 255, 0.50)
+}
+
+// mobGlass makes a rounded pane liquid glass: the material bends and frosts
+// what is under it, and a lit hairline frames it.
+func mobGlass(el ui.Element) ui.Element {
+	return mobGlassLook(el, glassLook())
+}
+
+// mobGlassLook is mobGlass in a chosen material, as the sidebar's clear pane.
+func mobGlassLook(el ui.Element, g glass.Glass) ui.Element {
+	return el.Material(g).Border(1, ui.Color{}).BorderLinearGradient(mobGlassRim())
+}
+
+// mobGlassSheenOn lays the top sheen over a glass pane: the first child of a
+// clipped glass container, under the pane's own content.
+func mobGlassSheenOn(c *ui.Context, h float32) {
+	ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(h * 0.55).PassThrough().
+		LinearGradient(ui.LinearGradient{Angle: 180, From: mobGlassSheen(), To: ui.Transparent})
+}
 
 // mobileWideChrome says whether the root frame is drawn with the sidebar.
 func mobileWideChrome() bool {
@@ -60,9 +114,10 @@ func (a *app) mobileRootChrome(c *ui.Context) {
 func (a *app) mobileSidebar(c *ui.Context, width, height float32) {
 	src := mobileSources[mob.src]
 	tok := mobTok()
-	ui.Column(c.Key("mob-side")).Width(width).Height(height).
-		Padding(mobS(14), mobS(10)).Gap(mobS(4)).Radius(mobS(mobRadCard)).Clip().
-		Material(glassLook()).Shadow(0, 14, 32, -10, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
+	side := ui.Column(c.Key("mob-side")).Width(width).Height(height).
+		Padding(mobS(14), mobS(10)).Gap(mobS(4)).Radius(mobS(mobRadCard)).Clip()
+	mobGlassLook(side, mobileClearGlass()).Shadow(0, 14, 32, -10, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
+		mobGlassSheenOn(c, height)
 		ui.Row(c.Key("mob-side-brand")).Height(mobS(44)).Padding(0, mobS(8)).
 			Gap(mobS(8)).AlignItems(ui.Center).OnClick(func() {
 			mob.srcOpen = !mob.srcOpen

@@ -219,7 +219,7 @@ func (a *app) mobileAccountPage(c *ui.Context) {
 		a.refreshMe()
 	}
 	au := a.mobileAuthOf(a.mode)
-	ui.Scroll(c.Key("mob-me")).Grow(1).Padding(mobS(18), mobS(64)).Gap(mobS(16)).Children(func() {
+	ui.Scroll(c.Key("mob-me")).Grow(1).Padding(mobS(18), mobS(64), mobS(18)+mobDockClear(), mobS(64)).Gap(mobS(16)).Children(func() {
 		ui.Row(c).Gap(mobS(14)).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(mobS(56), mobS(56)).Radius(mobS(mobRadGroup)).Clip().Background(pal.raised).
 				Children(func() {
@@ -243,14 +243,11 @@ func (a *app) mobileAccountPage(c *ui.Context) {
 				ui.Text(c, line).FontSize(mobS(12)).TextColor(pal.muted).MaxLines(1)
 			})
 		})
-		// 设置 is one page for every source: the switches that used to sit in
-		// scattered corners (云同步, 清晰度, 更新线路) live there now.
-		mobileAction(c, "设置", false, func() { a.mobileSettingsOpen() })
-		if au.open == nil {
+		// 设置 lives right under the account, not behind a menu of its own.
+		switch {
+		case au.open == nil:
 			ui.Text(c, au.note).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(4)
-			return
-		}
-		if au.signedIn {
+		case au.signedIn:
 			mobileAction(c, "退出登录", false, func() {
 				switch a.mode {
 				case modeDouyin:
@@ -264,15 +261,16 @@ func (a *app) mobileAccountPage(c *ui.Context) {
 				}
 				a.redraw()
 			})
-			return
+		default:
+			if au.note != "" {
+				ui.Text(c, au.note).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(3)
+			}
+			mobileAction(c, "登录", true, func() {
+				au.open()
+				a.redraw()
+			})
 		}
-		if au.note != "" {
-			ui.Text(c, au.note).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(3)
-		}
-		mobileAction(c, "登录", true, func() {
-			au.open()
-			a.redraw()
-		})
+		a.mobileSettingsSections(c)
 	})
 }
 

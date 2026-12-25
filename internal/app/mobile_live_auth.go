@@ -37,7 +37,7 @@ func mobileLiveAuthNote(p livepkg.Platform) string {
 // platforms, the way into each, and the pages every source shares.
 func (a *app) mobileLIVEMe(c *ui.Context) {
 	l := a.ensureLive()
-	ui.Scroll(c.Key("mob-live-me")).Grow(1).Padding(mobS(18), mobS(16)).Gap(mobS(14)).Children(func() {
+	ui.Scroll(c.Key("mob-live-me")).Grow(1).Padding(mobS(18), mobS(16), mobS(18)+mobDockClear(), mobS(16)).Gap(mobS(14)).Children(func() {
 		ui.Column(c.Key("mob-live-me-head")).Width(mobContentW() - mobS(32)).Gap(mobS(4)).Children(func() {
 			ui.Text(c, "直播平台账号").FontSize(mobS(17)).FontWeight(700).TextColor(mobRail).SingleLine()
 			loggedCnt := 0
@@ -56,8 +56,7 @@ func (a *app) mobileLIVEMe(c *ui.Context) {
 				a.mobileLIVEPlatRow(c, l, "mob-live-plat:"+string(p), p)
 			}
 		}
-		mobileAction(c, "观看历史", false, func() { a.mobileHistoryOpen() })
-		a.mobileSyncSection(c)
+		a.mobileSettingsSections(c)
 	})
 }
 

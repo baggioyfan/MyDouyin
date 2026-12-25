@@ -238,7 +238,7 @@ func (a *app) mobileXmHome(c *ui.Context, x *xmApp) {
 				})
 			})
 		}
-		ui.Scroll(c.Key("mob-xm-feed")).Grow(1).Padding(mobS(12), mobS(16), mobS(20), mobS(16)).
+		ui.Scroll(c.Key("mob-xm-feed")).Grow(1).Padding(mobS(12), mobS(16), mobS(20)+mobDockClear(), mobS(16)).
 			Gap(mobS(14)).TrackScroll(&mobXm.discSC).Children(func() {
 			shown := map[string]bool{}
 			for _, sh := range x.feed.Shelves {
@@ -426,7 +426,7 @@ func (a *app) mobileXmRank(c *ui.Context, x *xmApp) {
 				a.mobileXmErrorRow(c, "mob-xm-rank", x.rankErr, func() { a.xmLoadRankAlbums(true) })
 			})
 		}
-		ui.Scroll(c.Key("mob-xm-rank-list")).Grow(1).Padding(mobS(12), mobS(16), mobS(20), mobS(16)).
+		ui.Scroll(c.Key("mob-xm-rank-list")).Grow(1).Padding(mobS(12), mobS(16), mobS(20)+mobDockClear(), mobS(16)).
 			Gap(mobS(12)).TrackScroll(&mobXm.mineSC).Children(func() {
 			a.mobileXmAlbumGrid(c, x, "mob-xm-rank-g", x.rankAlbums)
 			if x.rankLoading && len(x.rankAlbums) == 0 {
@@ -455,7 +455,7 @@ func (a *app) mobileXmMine(c *ui.Context, x *xmApp) {
 					}
 				})
 		})
-		ui.Scroll(c.Key("mob-xm-mine-list")).Grow(1).Padding(mobS(12), mobS(16), mobS(20), mobS(16)).
+		ui.Scroll(c.Key("mob-xm-mine-list")).Grow(1).Padding(mobS(12), mobS(16), mobS(20)+mobDockClear(), mobS(16)).
 			Gap(mobS(12)).TrackScroll(&mobXm.mineSC).Children(func() {
 			if x.subTab == xmSubHistory {
 				a.mobileXmHistory(c, x)
@@ -581,7 +581,7 @@ func (a *app) mobileXmSearch(c *ui.Context, x *xmApp, st *xmSearchState) {
 					}
 				})
 		})
-		ui.Scroll(c.Key("mob-xm-sres")).Grow(1).Padding(mobS(12), mobS(16), mobS(20), mobS(16)).
+		ui.Scroll(c.Key("mob-xm-sres")).Grow(1).Padding(mobS(12), mobS(16), mobS(20)+mobDockClear(), mobS(16)).
 			Gap(mobS(12)).TrackScroll(&mobXm.pageSC).Children(func() {
 			if st.tab == xmSearchTabAlbums {
 				l := st.albums
@@ -609,7 +609,7 @@ func (a *app) mobileXmSearch(c *ui.Context, x *xmApp, st *xmSearchState) {
 // mobileXmAlbumPage draws an album list that pages: what 分类 and 榜单 hand
 // back, with the 加载更多 the list's own state asks for.
 func (a *app) mobileXmAlbumPage(c *ui.Context, x *xmApp, key string, l *xmAlbumList, load func()) {
-	ui.Scroll(c.Key(key)).Grow(1).Padding(mobS(12), mobS(16), mobS(20), mobS(16)).
+	ui.Scroll(c.Key(key)).Grow(1).Padding(mobS(12), mobS(16), mobS(20)+mobDockClear(), mobS(16)).
 		Gap(mobS(12)).TrackScroll(&mobXm.discSC).Children(func() {
 		if l.err != "" {
 			a.mobileXmErrorRow(c, key+"-err", l.err, load)
@@ -661,7 +661,7 @@ func (a *app) mobileXmAlbum(c *ui.Context, x *xmApp, d *xmDetailState) {
 	}
 	a.xmEnsureDetailLoaded(d)
 	al := d.album
-	ui.Scroll(c.Key("mob-xm-alb")).Grow(1).Padding(mobS(12), mobS(16), mobS(20), mobS(16)).
+	ui.Scroll(c.Key("mob-xm-alb")).Grow(1).Padding(mobS(12), mobS(16), mobS(20)+mobDockClear(), mobS(16)).
 		Gap(mobS(12)).TrackScroll(&mobXm.pageSC).Children(func() {
 		ui.Row(c.Key("mob-xm-alb-hero")).Width(mobContentW() - mobS(32)).Gap(mobS(12)).AlignItems(ui.Center).Children(func() {
 			hero := max(mobS(96), min(mobContentW()*0.12, mobS(170)))

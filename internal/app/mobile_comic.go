@@ -343,7 +343,7 @@ func (a *app) mobileComicExplore(c *ui.Context, p *pluginApp) {
 			return
 		}
 		ui.Scroll(c.Key("mob-comic-exp-scroll")).Grow(1).TrackScroll(&mobComic.exploreScroll).
-			Padding(mobS(14), mobS(12), mobS(26), mobS(12)).Gap(mobS(18)).Children(func() {
+			Padding(mobS(14), mobS(12), mobS(26)+mobDockClear(), mobS(12)).Gap(mobS(18)).Children(func() {
 			for si, sec := range p.homeSections {
 				section := sec
 				if strings.TrimSpace(section.ID) == "shelf" {
@@ -532,7 +532,7 @@ func (a *app) mobileComicSources(c *ui.Context, p *pluginApp) {
 	mgr := pluginComicManager(p)
 	st := &p.comic.sources
 	ui.Scroll(c.Key("mob-comic-sources")).Width(mobContentW()).Grow(1).TrackScroll(&st.scroll).
-		Padding(mobS(14), mobS(14), mobS(26), mobS(14)).Gap(mobS(14)).Children(func() {
+		Padding(mobS(14), mobS(14), mobS(26)+mobDockClear(), mobS(14)).Gap(mobS(14)).Children(func() {
 		var sources []comic.SourceMeta
 		var repos []comic.RepoSubscription
 		installedKeys := map[string]bool{}
@@ -783,7 +783,7 @@ func (a *app) mobileComicMine(c *ui.Context, p *pluginApp) {
 		enabled = len(mgr.EnabledSources())
 	}
 	ui.Scroll(c.Key("mob-comic-mine")).Width(mobContentW()).Grow(1).
-		Padding(mobS(18), mobS(64)).Gap(mobS(14)).Children(func() {
+		Padding(mobS(18), mobS(64), mobS(18)+mobDockClear(), mobS(64)).Gap(mobS(14)).Children(func() {
 		ui.Text(c, "MyComic").FontSize(mobS(20)).FontWeight(700).TextColor(pal.strong)
 		ui.Text(c, "书架 "+strconv.Itoa(shelf)+" 部 · 已启用漫源 "+strconv.Itoa(enabled)+" / "+strconv.Itoa(total)).
 			FontSize(mobS(12)).TextColor(pal.muted)
@@ -796,9 +796,9 @@ func (a *app) mobileComicMine(c *ui.Context, p *pluginApp) {
 				}
 			})
 		}
-		mobileAction(c, "观看历史", false, func() { a.mobileHistoryOpen() })
 		ui.Text(c, "漫画来自你订阅的 Venera 漫源仓库与 .js 脚本；书架和阅读进度保存在本机，桌面端同样可读。").
 			FontSize(mobS(12)).TextColor(pal.muted).MaxLines(4)
+		a.mobileSettingsSections(c)
 	})
 }
 

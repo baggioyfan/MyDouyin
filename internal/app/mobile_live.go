@@ -189,7 +189,7 @@ func (a *app) mobileLIVEDiscover(c *ui.Context) {
 		case len(mobLive.res) == 0 && loaded:
 			a.mobileLoading(c, "没有搜到「"+mobLive.keyword+"」的直播间")
 		default:
-			ui.Scroll(c.Key("mob-live-res")).Grow(1).Padding(0, mobS(16), mobS(20), mobS(16)).
+			ui.Scroll(c.Key("mob-live-res")).Grow(1).Padding(0, mobS(16), mobS(20)+mobDockClear(), mobS(16)).
 				Gap(mobS(10)).TrackScroll(&mobLive.discSC).Children(func() {
 				for i := range mobLive.res {
 					a.mobileLIVERow(c, fmt.Sprintf("mob-live-r-%d", i), mobLive.res[i], true)
@@ -391,7 +391,7 @@ func (a *app) mobileLIVEFollow(c *ui.Context) {
 			a.mobilePlaceholder(c, "关注里还没有房间", "去发现搜一个，或把房间链接粘到上面")
 		default:
 			a.mobileLIVERefreshStatuses(false)
-			ui.Scroll(c.Key("mob-live-follow-list")).Grow(1).Padding(0, mobS(16), mobS(20), mobS(16)).
+			ui.Scroll(c.Key("mob-live-follow-list")).Grow(1).Padding(0, mobS(16), mobS(20)+mobDockClear(), mobS(16)).
 				Gap(mobS(10)).TrackScroll(&mobLive.followSC).Children(func() {
 				for i := range chans {
 					a.mobileLIVEFollowRow(c, fmt.Sprintf("mob-live-f-%d", i), chans[i])

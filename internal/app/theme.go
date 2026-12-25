@@ -159,6 +159,18 @@ func parsePluginAccent(raw string) ui.Color {
 // without mutating lightPal or darkPal. Every mode shares one ground (pure
 // black when dark), so switching modes never shifts it; each has its own
 // accent only.
+// mobileClearGlass is the wider pane's glass: a sidebar sits over the plain
+// frame with no picture under it to frost, so its material stays clear and
+// light-toned rather than turning the rail into a dark slab; the rim and sheen
+// carry the glass.
+func mobileClearGlass() glass.Glass {
+	tint := ui.RGBA(255, 255, 255, 0.30)
+	if pal.dark {
+		tint = ui.RGBA(20, 22, 30, 0.22)
+	}
+	return glass.Glass{Style: glass.Clear, Tint: tint}
+}
+
 func paletteFor(dark bool, mode appMode) palette {
 	p := onOff(dark, darkPal, lightPal)
 	if mode.isPlugin() {
@@ -205,7 +217,15 @@ func pageWash() ui.LinearGradient {
 // glassLook is the Liquid Glass of the bars and docks that float over a page,
 // tinted enough to read their controls over running text.
 func glassLook() glass.Glass {
-	return glass.Glass{Tint: onOff(pal.dark, ui.RGBA(30, 33, 44, 0.62), ui.RGBA(255, 255, 255, 0.62))}
+	// A light tint: the material already frosts and tones what is under it,
+	// and a heavy tint buried the blur and the lens rim, so a pane read as a
+	// flat card instead of glass. The top sheen and lit hairline come from
+	// mobGlass, as the native app's LiquidGlass draws them.
+	tint := ui.RGBA(255, 255, 255, 0.28)
+	if pal.dark {
+		tint = ui.RGBA(24, 27, 36, 0.10)
+	}
+	return glass.Glass{Tint: tint}
 }
 
 func (a *app) paletteFor(dark bool, mode appMode) palette {

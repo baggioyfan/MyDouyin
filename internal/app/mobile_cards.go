@@ -237,7 +237,7 @@ func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollStat
 	inner := mobContentW() - 2*pad
 	cols := max(2, int((inner+gap)/(shape.minWidth()+gap)))
 	colW := (inner - gap*float32(cols-1)) / float32(cols)
-	grid := ui.Scroll(c.Key("mob-grid")).Grow(1).Padding(pad, pad).Gap(mobS(16))
+	grid := ui.Scroll(c.Key("mob-grid")).Grow(1).Padding(pad, pad, pad+mobDockClear(), pad).Gap(mobS(16))
 	if st != nil {
 		grid = grid.TrackScroll(st)
 	}
@@ -296,7 +296,7 @@ func mobileGridCell(c *ui.Context, it mobileItem, im *images, colW float32, shap
 func mobileGridList(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollState, shape mobShape) {
 	pad := mobS(16)
 	cw := mobS(66)
-	scroll := ui.Scroll(c.Key("mob-grid-list")).Grow(1).Padding(pad, pad).Gap(mobS(4))
+	scroll := ui.Scroll(c.Key("mob-grid-list")).Grow(1).Padding(pad, pad, pad+mobDockClear(), pad).Gap(mobS(4))
 	if st != nil {
 		scroll = scroll.TrackScroll(st)
 	}

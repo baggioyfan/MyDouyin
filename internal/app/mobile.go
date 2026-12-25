@@ -447,10 +447,6 @@ func (a *app) mobileView(c *ui.Context) {
 				a.mobileUserView(c)
 				return
 			}
-			if mobSet.open {
-				a.mobileSettingsView(c)
-				return
-			}
 			// The field is a page of its own: it covers the frame the way a
 			// native app's search does, so what is under it is not drawn twice.
 			if mobSearch.open {
@@ -485,7 +481,7 @@ func (a *app) mobileCanPop() bool {
 		return true
 	}
 	return mobFQRead != nil || mobFQBook != nil || mob.detail != nil || mobDP.open || a.mobileComicCanPop() || mobPick != nil || mobUser != nil ||
-		mobSet.open || mob.srcOpen || mob.root != 0
+		mob.srcOpen || mob.root != 0
 }
 
 // mobilePop takes one step back through what the phone shows: the sheet in
@@ -545,10 +541,6 @@ func (a *app) mobilePop(c *ui.Context) {
 		a.mobileComicPop()
 	case mobUser != nil:
 		mobUser = nil
-	case mobSet.open && mobSet.sub != "":
-		mobSet.sub = ""
-	case mobSet.open:
-		mobSet.open = false
 	case mob.srcOpen:
 		mob.srcOpen = false
 	case mob.root != 0:
@@ -567,15 +559,16 @@ func (a *app) mobileTopBar(c *ui.Context) {
 	ui.Row(c.Key("mob-topbar")).Width(mobContentW()).Height(mobS(mobSourceH)).
 		Padding(0, mobS(mobSpaceMD)).Gap(mobS(mobSpaceSM)).
 		AlignItems(ui.Center).Children(func() {
-		// The active source as a rounded chip -- not upstream's capsule: the
-		// phone draws rounded rectangles only -- with an accent dot, name and
-		// a chevron saying another is a tap away.
-		ui.Row(c.Key("mob-topbar-pick")).Height(mobS(34)).Padding(0, mobS(9), 0, mobS(7)).
-			Gap(mobS(6)).Radius(mobS(mobRadControl)).Background(tok.surface).
-			Border(1, tok.hairline).AlignItems(ui.Center).OnClick(func() {
+		// The active source as a pane of Liquid Glass -- rounded rectangle,
+		// as the rest of this phone draws, not upstream's capsule -- with an
+		// accent dot, name and a chevron saying another is a tap away.
+		pick := ui.Row(c.Key("mob-topbar-pick")).Height(mobS(34)).Padding(0, mobS(9), 0, mobS(7)).
+			Gap(mobS(6)).Radius(mobS(mobRadControl)).AlignItems(ui.Center)
+		mobGlass(pick).OnClick(func() {
 			mob.srcOpen = !mob.srcOpen
 			c.Invalidate()
 		}).Children(func() {
+			mobGlassSheenOn(c, mobS(34))
 			ui.Box(c).Size(mobS(6), mobS(6)).Radius(mobS(2)).Background(pal.accent)
 			ui.Text(c, src.label).FontSize(mobS(mobTypeLabel)).FontWeight(600).TextColor(tok.textPrimary)
 			ui.Icon(c, iconChevronDown).Size(mobS(14), mobS(14)).TextColor(tok.textSecondary)
@@ -584,11 +577,12 @@ func (a *app) mobileTopBar(c *ui.Context) {
 		// 搜索 sits at the far end of the line, where the native apps keep it.
 		// TVBox has one too: it asks every site of its subscription at once.
 		if mobileSearchable(src.mode) {
-			ui.Box(c.Key("mob-topbar-search")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
-				Background(tok.surface).Border(1, tok.hairline).
-				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+			search := ui.Box(c.Key("mob-topbar-search")).Size(mobS(34), mobS(34)).
+				Radius(mobS(mobRadControl)).AlignItems(ui.Center).Justify(ui.Center)
+			mobGlass(search).OnClick(func() {
 				a.mobileSearchShow()
 			}).Children(func() {
+				mobGlassSheenOn(c, mobS(34))
 				ui.Icon(c, iconSearch).Size(mobS(16), mobS(16)).TextColor(tok.textPrimary)
 			})
 		}
@@ -747,13 +741,28 @@ func mobileRootLabel(key string) string {
 }
 
 // mobileRootNote says what a root that has no phone page yet will draw.
+// mobileTabBar is the floating dock: it sits over the page, not in a strip of
+// its own, so the glass has the page to blur and bend -- as the native app's
+// floating dock does. A veil fades the page into the dock's foot, and root
+// pages keep mobDockClear under their content so the last row still scrolls
+// clear of it.
 func (a *app) mobileTabBar(c *ui.Context) {
 	pad := mobS(mobSidePadBase)
 	innerH := mobS(mobTabH) - 2*pad
 	w := mobContentW() - 2*pad
-	ui.Column(c.Key("mob-tabs")).Width(mobContentW()).Height(mobS(mobTabH)).Padding(pad, pad).Children(func() {
-		ui.Column(c.Key("mob-tabs-dock")).Width(w).Height(innerH).Radius(mobS(mobRadCard)).Clip().
-			Material(glassLook()).Shadow(0, 12, 26, -10, ui.RGBA(0, 0, 0, 0.50)).Children(func() {
+	veilH := mobS(mobTabH + 28)
+	ui.Column(c.Key("mob-tabs")).Absolute().Bottom(0).Left(0).Width(mobContentW()).
+		Height(veilH).PassThrough().Children(func() {
+		ui.Box(c.Key("mob-tabs-veil")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().
+			LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+				{Color: mobInk.Alpha(0), At: 0},
+				{Color: mobInk.Alpha(0.04), At: 0.35},
+				{Color: mobInk.Alpha(0.22), At: 1},
+			}})
+		dock := ui.Column(c.Key("mob-tabs-dock")).Absolute().Bottom(pad).Left(pad).
+			Width(w).Height(innerH).Radius(mobS(mobRadCard)).Clip()
+		mobGlass(dock).Shadow(0, 12, 26, -10, ui.RGBA(0, 0, 0, 0.50)).Children(func() {
+			mobGlassSheenOn(c, innerH)
 			ui.Row(c.Key("mob-tabs-row")).Width(w).Height(innerH).
 				AlignItems(ui.Center).Children(func() { a.mobileTabItems(c) })
 		})

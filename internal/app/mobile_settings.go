@@ -8,37 +8,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// 设置 on the phone: one page every source opens from 我的, so the switches
-// that used to sit in scattered corners -- 云同步, 清晰度, 移动网络上限, 平台显示,
-// 更新线路 -- have one place to live. It draws only what the phone actually
-// does: 弹幕 and 平台锁 have no phone player yet and are left out rather than
-// shown as switches that do nothing.
-
-type mobSettingsPage struct {
-	open bool
-	sub  string // "platforms" for 平台管理; "" is the main page
-}
-
-var mobSet mobSettingsPage
-
-func (a *app) mobileSettingsOpen() {
-	mobSet.open, mobSet.sub = true, ""
-	a.redraw()
-}
-
-func (a *app) mobileSettingsView(c *ui.Context) {
-	a.mobileBack(c)
-	ui.Column(c.Key("mob-set")).Width(mobContentW()).Grow(1).Children(func() {
-		ui.Scroll(c.Key("mob-set-scroll")).Grow(1).
-			Padding(mobS(54), mobS(18), mobS(30), mobS(18)).Gap(mobS(16)).Children(func() {
-			if mobSet.sub == "platforms" {
-				a.mobileSettingsPlatforms(c)
-				return
-			}
-			a.mobileSettingsHome(c)
-		})
-	})
-}
+// 设置 on the phone sits directly on every source's 我的 page -- no second
+// screen to open: the switches that used to sit in scattered corners (云同步,
+// 清晰度, 移动网络上限, 平台显示) are drawn in place under the account, and 平台管理
+// is its own card of switches rather than a menu leading to another page.
+// It draws only what the phone actually does: 弹幕 and 平台锁 have no phone
+// player yet and are left out rather than shown as switches that do nothing.
 
 // mobSetGroup is one titled card of rows.
 func mobSetGroup(c *ui.Context, key, title string, body func()) {
@@ -129,8 +104,11 @@ func mobSetChoiceRow(c *ui.Context, key, title string, labels []string, active i
 	})
 }
 
-func (a *app) mobileSettingsHome(c *ui.Context) {
-	ui.Text(c, "设置").FontSize(mobS(22)).FontWeight(600).TextColor(pal.strong)
+// mobileSettingsSections draws 设置 in place on 我的: every group stacked under
+// the account, on all sources, including the platform toggles.
+func (a *app) mobileSettingsSections(c *ui.Context) {
+	ui.Text(c, "设置").FontSize(mobS(13)).FontWeight(600).TextColor(pal.muted).
+		Padding(mobS(6), 0, 0, 0)
 
 	mobSetGroup(c, "play", "播放与流量", func() {
 		q := a.quality
@@ -175,15 +153,30 @@ func (a *app) mobileSettingsHome(c *ui.Context) {
 	})
 
 	a.ensurePluginRegistry()
-	shown, total := len(a.modes.shown()), len(a.modes.ordered())
-	mobSetGroup(c, "platforms", "平台与账号", func() {
-		mobSetRow(c, "manage", "平台管理", fmt.Sprintf("%d/%d 显示", shown, total), func() {
-			mobSet.sub = "platforms"
+	modes := a.modes.ordered()
+	last := len(a.modes.shown()) == 1
+	mobSetGroup(c, "modes", fmt.Sprintf("平台显示 · %d 个（关闭的从来源菜单和导航隐藏，至少留一个）", len(modes)), func() {
+		for _, m := range modes {
+			m := m
+			title := a.modeTitle(m)
+			if i := mobileSourceIndexOf(m); i >= 0 {
+				title = mobileSources[i].label
+			}
+			if title == "" {
+				title = m.String()
+			}
+			shown := !a.modes.isHidden(m)
+			mobSetToggleRow(c, "mode-"+m.String(), title, shown, shown && last, func(v bool) {
+				a.modes.hide(m, !v)
+				a.redraw()
+			})
+		}
+		mobSetRow(c, "reset", "恢复默认排序与显示", "", func() {
+			a.modes.reset()
 			a.redraw()
 		})
 	})
 
-	ui.Text(c, "云同步").FontSize(mobS(12)).TextColor(pal.muted).Padding(0, mobS(4))
 	a.mobileSyncSection(c)
 
 	netLabel := "未知"
@@ -196,29 +189,5 @@ func (a *app) mobileSettingsHome(c *ui.Context) {
 		mobSetRow(c, "version", "当前版本", appVersion(), nil)
 		mobSetRow(c, "runtime", "运行环境", runtime.GOOS+" / "+runtime.GOARCH, nil)
 		mobSetRow(c, "network", "当前网络", netLabel, nil)
-	})
-}
-
-func (a *app) mobileSettingsPlatforms(c *ui.Context) {
-	ui.Text(c, "平台管理").FontSize(mobS(22)).FontWeight(600).TextColor(pal.strong)
-	ui.Text(c, "关闭的平台会从来源菜单和底部栏里隐藏，至少保留一个；修改在重启后仍然保留。").
-		FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(3)
-	a.ensurePluginRegistry()
-	modes := a.modes.ordered()
-	last := len(a.modes.shown()) == 1
-	mobSetGroup(c, "modes", fmt.Sprintf("全部平台 · %d 个", len(modes)), func() {
-		for _, m := range modes {
-			m := m
-			title := mobileFirst(a.modeTitle(m), m.String())
-			shown := !a.modes.isHidden(m)
-			mobSetToggleRow(c, "mode-"+m.String(), title, shown, shown && last, func(v bool) {
-				a.modes.hide(m, !v)
-				a.redraw()
-			})
-		}
-		mobSetRow(c, "reset", "恢复默认排序与显示", "", func() {
-			a.modes.reset()
-			a.redraw()
-		})
 	})
 }
