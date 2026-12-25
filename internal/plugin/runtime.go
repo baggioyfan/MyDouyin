@@ -87,6 +87,7 @@ type scriptInstance struct {
 	loads        sync.Map     // cache key -> chan struct{}
 
 	legacyHostConfig bool
+	testMaxTimeout   time.Duration
 
 	poolMu    sync.Mutex
 	idle      []*runtimeWorker
@@ -507,6 +508,17 @@ func (s *scriptInstance) newWorker() (*runtimeWorker, error) {
 		w.close()
 		return nil, err
 	}
+	if capMs := s.testMaxTimeout.Milliseconds(); capMs > 0 {
+		patch, err := moejs.CompileScript("plugin_test_timeout_cap", fmt.Sprintf(`(() => { if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") { const orig = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = (ms) => orig(Math.min(Number(ms) || 0, %d)); } })()`, capMs))
+		if err != nil {
+			w.close()
+			return nil, err
+		}
+		if _, err := rt.RunScript(patch); err != nil {
+			w.close()
+			return nil, err
+		}
+	}
 	rethrow, err := rt.RunScript(rethrowScript)
 	if err != nil {
 		w.close()
@@ -647,6 +659,9 @@ func (s *scriptInstance) hostGlobals(w *runtimeWorker) map[string]any {
 				d = 0
 			} else if d > 5*time.Second {
 				d = 5 * time.Second
+			}
+			if s.testMaxTimeout > 0 && d > s.testMaxTimeout {
+				d = s.testMaxTimeout
 			}
 			t := time.NewTimer(d)
 			defer t.Stop()
@@ -1445,6 +1460,11 @@ func (s *scriptInstance) UserProfile(ctx context.Context, userID string) (UserPr
 		return UserProfile{}, err
 	}
 	return cloneUserProfile(out), nil
+}
+
+// HasTranslate reports whether the compiled plugin exports a translate hook.
+func (s *scriptInstance) HasTranslate() bool {
+	return s != nil && s.compiled != nil && s.compiled.hooks.translate.ok
 }
 
 // Translate implements Translator when the plugin exports a translate hook.

@@ -307,6 +307,9 @@ func (a *app) ensurePluginRegistry() *plugin.Registry {
 	if a == nil {
 		return defaultPluginReg
 	}
+	if a.pluginReg == nil && a.host != nil {
+		a.pluginReg = a.host.ensurePluginRegistry()
+	}
 	if a.pluginReg == nil {
 		reg, err := plugin.NewRegistry(plugin.RegistryOptions{
 			PluginsDir: a.pluginsDir(),
@@ -621,6 +624,7 @@ type pluginApp struct {
 	hist     *plugin.HistoryStore
 	proxyURL string
 	img      *images
+	posters  plugin.PosterStore
 
 	bookSource *pluginBookSource // a reader plugin's books in MyFanqie's reader
 	comic      pluginComicState  // comic reader prefs & source manager state (plugin_comic*.go)
@@ -634,7 +638,6 @@ type pluginApp struct {
 	tl            pluginTimeline
 	ui            pluginUIScale
 	noteSegsCache noteSegCache
-	hoverPreview  *pluginHoverPreview
 
 	historyPage   int
 	homeSections  []plugin.FeedSection
@@ -1011,6 +1014,14 @@ func (p *pluginApp) searchPlaceholder() string {
 	return "输入片名或关键词搜索…"
 }
 
+func (p *pluginApp) bindPoster(card plugin.CatalogCard) plugin.CatalogCard {
+	if p != nil && card.PosterTransform != nil {
+		card.PosterURL = p.posters.Bind(p.id, card)
+		card.PosterTransform = nil
+	}
+	return card
+}
+
 func (p *pluginApp) initImages(a *app) {
 	if p == nil {
 		return
@@ -1032,13 +1043,20 @@ func (p *pluginApp) initImages(a *app) {
 	}
 	referer := strings.TrimSpace(p.manifest.Network.ImageReferer)
 	pid := p.id
-	im := newImages(func(rawURL string) ([]byte, error) {
+	im := newImages(func(ref string) ([]byte, error) {
+		rawURL, t, err := p.posters.Resolve(pid, ref)
+		if err != nil {
+			return nil, err
+		}
 		if fetcher, ok := p.inst.(plugin.ImageFetcher); ok {
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			data, _, handled, err := fetcher.FetchImage(ctx, rawURL)
 			cancel()
 			if handled {
-				return data, err
+				if err != nil {
+					return nil, err
+				}
+				return t.Decode(data)
 			}
 		}
 		u, err := url.Parse(strings.TrimSpace(rawURL))
@@ -1094,7 +1112,7 @@ func (p *pluginApp) initImages(a *app) {
 		if len(data) > pluginImageMaxBytes {
 			return nil, fmt.Errorf("plugin %s: image too large", pid)
 		}
-		return data, nil
+		return t.Decode(data)
 	}, a.post)
 	if a.cacheDir != "" {
 		im.cacheDir = filepath.Join(a.cacheDir, "plugin-covers", p.id)
@@ -1126,6 +1144,13 @@ func (a *app) ensurePlugin(id string) *pluginApp {
 		return nil
 	}
 	internPluginManifest(m)
+	if a.host != nil && a.plugins[id] == nil {
+		if a.plugins == nil {
+			a.plugins = map[string]*pluginApp{}
+		}
+		a.plugins[id] = a.browserNewPluginInstance(id)
+		return a.plugins[id]
+	}
 	inst, err := reg.Open(id)
 	if err != nil {
 		inst = nil
@@ -1877,6 +1902,7 @@ func (a *app) pluginSearchFor(p *pluginApp, raw string) {
 	if p == nil || q == "" {
 		return
 	}
+	p.cancelSuggest()
 	p.searchQuery = q
 	if itemID, rawURL, sq, ok := p.manifest.MatchOpen(q); ok {
 		if itemID != "" && (rawURL != "" || itemID == q) {
@@ -1899,6 +1925,9 @@ func (a *app) pluginSearchFor(p *pluginApp, raw string) {
 	if top := p.top(); top != nil && top.kind == pluginPageSearch && top.list == "" {
 		top.query = q
 		top.title = q
+		if pluginIsTimeline(p) && top.sort == "" {
+			top.sort = pluginTimelineDefaultSearchSort(p)
+		}
 		if top.search == nil {
 			top.search = newPluginCardList()
 		}
@@ -1909,7 +1938,7 @@ func (a *app) pluginSearchFor(p *pluginApp, raw string) {
 		kind:   pluginPageSearch,
 		title:  q,
 		query:  q,
-		sort:   onOff(pluginIsTimeline(p), "Top", ""),
+		sort:   onOff(pluginIsTimeline(p), pluginTimelineDefaultSearchSort(p), ""),
 		search: newPluginCardList(),
 	}
 	p.push(pg)
@@ -1956,7 +1985,11 @@ func (a *app) pluginLoadSearchPage(p *pluginApp, pg *pluginPage, more bool) {
 				bq.Limit = pluginCatalogPageLimit
 			}
 		} else if list != "" {
-			bq = plugin.BrowseQuery{Page: reqPage, Limit: pluginCatalogPageLimit, Filters: map[string]string{"list": list}}
+			listSort := sort
+			if listSort == "" && strings.HasPrefix(list, "sub:") {
+				listSort = "hot"
+			}
+			bq = plugin.BrowseQuery{Sort: listSort, Page: reqPage, Limit: pluginCatalogPageLimit, Filters: map[string]string{"list": list}}
 		}
 		res, err := inst.BrowseCatalog(ctx, bq)
 		cancel()
@@ -1984,15 +2017,20 @@ func (a *app) pluginLoadSearchPage(p *pluginApp, pg *pluginPage, more bool) {
 	}()
 }
 
-func (a *app) pluginSuggestFor(p *pluginApp) {
-	if p == nil || p.inst == nil || !p.hasCap(plugin.CapSuggest) {
-		return
-	}
+// cancelSuggest drops the suggestions asked for and not yet in.
+func (p *pluginApp) cancelSuggest() {
 	p.sugSeq++
 	if p.sugTimer != nil {
 		p.sugTimer.Stop()
 		p.sugTimer = nil
 	}
+}
+
+func (a *app) pluginSuggestFor(p *pluginApp) {
+	if p == nil || p.inst == nil || !p.hasCap(plugin.CapSuggest) {
+		return
+	}
+	p.cancelSuggest()
 	q := strings.TrimSpace(p.searchQuery)
 	if q == "" || q == p.sugFor {
 		return
@@ -2524,7 +2562,7 @@ func (a *app) pluginLogoutFor(p *pluginApp) {
 	if pluginWebSignCapable(p) {
 		_, webDomain, _ = pluginWebSignSpec(p.manifest)
 	}
-	proxySess := a.overseas.session
+	proxySess := a.hostApp().overseas.session
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		err := inst.Logout(ctx)

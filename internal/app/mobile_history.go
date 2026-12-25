@@ -10,6 +10,7 @@ import (
 
 	"douyin/internal/bili"
 	"douyin/internal/dy"
+	"douyin/internal/fq"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
 	"douyin/internal/rr"
@@ -220,7 +221,7 @@ func (a *app) mobileHistoryTap(it hub.Item) func() {
 		// A book opens its page: the reader picks the chapter up from the
 		// spot the shelf keeps, which the timeline's Episode points at too.
 		return func() {
-			sourceID, bookID := fqHubDecodeID(it.ID)
+			sourceID, bookID := fq.ParseBookRef(it.ID)
 			if bookID == "" {
 				return
 			}

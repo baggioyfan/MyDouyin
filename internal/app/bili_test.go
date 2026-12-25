@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -88,6 +89,8 @@ type stubBiliService struct {
 	searchPGCFn     func(ctx context.Context, keyword string, page int) ([]bili.PGCSeason, bool, error)
 	searchLiveFn    func(ctx context.Context, keyword string, page int) ([]bili.LiveRoom, bool, error)
 	liveRecFn       func(ctx context.Context, page int) ([]bili.LiveRoom, bool, error)
+	liveAreasFn     func(ctx context.Context) ([]bili.LiveAreaGroup, error)
+	liveAreaRoomsFn func(ctx context.Context, groupID, areaID int64, page int) ([]bili.LiveRoom, bool, error)
 	liveFollowingFn func(ctx context.Context, page int) ([]bili.LiveRoom, bool, error)
 	liveRoomInfoFn  func(ctx context.Context, roomID int64) (bili.LiveRoom, error)
 	livePlayURLFn   func(ctx context.Context, roomID int64, qn int) (bili.LivePlayback, error)
@@ -168,7 +171,7 @@ func (s *stubBiliService) Search(ctx context.Context, keyword string, page int) 
 	return nil, false, nil
 }
 
-func (s *stubBiliService) SearchWithOrder(ctx context.Context, keyword string, page int, order bili.SearchOrder) ([]bili.Video, bool, error) {
+func (s *stubBiliService) SearchFiltered(ctx context.Context, keyword string, page int, _ bili.SearchFilter) ([]bili.Video, bool, error) {
 	return s.Search(ctx, keyword, page)
 }
 
@@ -689,6 +692,26 @@ func (s *stubBiliService) LiveRecommend(ctx context.Context, page int) ([]bili.L
 	return nil, false, nil
 }
 
+func (s *stubBiliService) LiveAreas(ctx context.Context) ([]bili.LiveAreaGroup, error) {
+	s.mu.Lock()
+	fn := s.liveAreasFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx)
+	}
+	return nil, nil
+}
+
+func (s *stubBiliService) LiveAreaRooms(ctx context.Context, groupID, areaID int64, page int) ([]bili.LiveRoom, bool, error) {
+	s.mu.Lock()
+	fn := s.liveAreaRoomsFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, groupID, areaID, page)
+	}
+	return nil, false, nil
+}
+
 func (s *stubBiliService) LiveFollowing(ctx context.Context, page int) ([]bili.LiveRoom, bool, error) {
 	s.mu.Lock()
 	fn := s.liveFollowingFn
@@ -931,12 +954,16 @@ func TestBiliModeSwitchLazyInitAndPersistence(t *testing.T) {
 
 type orderedBiliSearch struct{ *stubBiliService }
 
-func (s orderedBiliSearch) SearchWithOrder(_ context.Context, keyword string, page int, order bili.SearchOrder) ([]bili.Video, bool, error) {
-	title := fmt.Sprintf("%s-%s-%d", keyword, order, page)
+func (s orderedBiliSearch) SearchFiltered(_ context.Context, keyword string, page int, f bili.SearchFilter) ([]bili.Video, bool, error) {
+	title := fmt.Sprintf("%s-%s-%d", keyword, cmp.Or(f.Order, bili.SearchDefault), page)
+	if f.TID > 0 || f.Duration > 0 {
+		title += fmt.Sprintf("-t%d-d%d", f.TID, f.Duration)
+	}
 	return []bili.Video{{BVID: title, Title: title}}, page == 1, nil
 }
 
 func TestBiliVideoSearchSort(t *testing.T) {
+	t.Parallel()
 	a, tt, _ := newBiliTestApp(t, orderedBiliSearch{&stubBiliService{}})
 	a.switchMode(modeBili)
 	a.biliSearch("猫")
@@ -963,6 +990,17 @@ func TestBiliVideoSearchSort(t *testing.T) {
 	}
 	a.biliSearch("狗")
 	waitUntil(t, a, tt, "new keyword resets order", func() bool { return tt.HasText("狗-totalrank-1") })
+
+	// 时长 and 分区 add to the order and to each other, on every page (#1470).
+	for _, step := range []struct{ label, want string }{
+		{"60分钟以上", "狗-totalrank-2-t0-d4"}, {"游戏", "狗-totalrank-2-t4-d4"}, {"最多播放", "狗-click-2-t4-d4"},
+		{"全部时长", "狗-click-2-t4-d0"}, {"全部分区", "狗-click-2"}, {"音乐", "狗-click-2-t3-d0"},
+	} {
+		click(t, tt, step.label)
+		waitUntil(t, a, tt, step.label, func() bool { return tt.HasText(step.want) })
+	}
+	a.biliSearch("鸟")
+	waitUntil(t, a, tt, "new keyword resets the filter", func() bool { return tt.HasText("鸟-totalrank-1") })
 }
 
 func TestBiliOriginalHomepagePartitionsRefreshPopularRankSearch(t *testing.T) {
@@ -1612,6 +1650,7 @@ func TestBiliPhase3DynamicMineSpacePGCAndLive(t *testing.T) {
 }
 
 func TestBiliMovieRedirectPlaysChineseEdition(t *testing.T) {
+	t.Parallel()
 	const epID, cid = 8709645, 44305089213
 	v := bili.Video{BVID: "BV1gnCizmEBU", Title: "【波斯王子：时之刃】中文版"}
 	svc := &stubBiliService{
@@ -1639,6 +1678,7 @@ func TestBiliMovieRedirectPlaysChineseEdition(t *testing.T) {
 }
 
 func TestBiliMovieRetryIgnoresArchiveCID(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	svc := &stubBiliService{
 		detailFn: func(context.Context, string) (bili.VideoDetail, error) {
@@ -1893,6 +1933,7 @@ func (landscapePlayer) Size() (int, int) { return 1920, 1080 }
 // bullet comments of a 16:9 video stay out of the black bars above and below
 // it in the tall stage.
 func TestBiliTheaterStageMovesWindowAndKeepsCommentsOnPicture(t *testing.T) {
+	t.Parallel()
 	svc := &stubBiliService{}
 	var texts []bili.Danmaku
 	for i := range 40 {
@@ -2360,6 +2401,7 @@ func TestBiliDescLinkOpensOnly(t *testing.T) {
 }
 
 func TestBiliPictureWheelSetting(t *testing.T) {
+	t.Parallel()
 	svc := &stubBiliService{commentsFn: func(context.Context, int64, string, int) (bili.CommentPage, error) {
 		var page bili.CommentPage
 		for i := range 36 {

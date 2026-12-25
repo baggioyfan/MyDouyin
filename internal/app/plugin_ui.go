@@ -198,7 +198,11 @@ func (a *app) pluginView(c *ui.Context) {
 		a.coverMenu(root, p.img, pluginFirstNonEmpty(card.PosterURL, pl.card.PosterURL), p.id, pluginFirstNonEmpty(card.Title, pl.card.Title), pl.card.ID)
 	}
 	root.Children(func() {
-		a.mainVideo.background(c, pal.bg)
+		if pluginIsFeed(p) || pluginIsTimeline(p) {
+			a.mainVideo.background(c, pal.bg, pageWash())
+		} else {
+			a.mainVideo.background(c, pal.bg)
+		}
 		if a.theater && a.pluginPlaying() {
 			ui.Row(c.Key(prefix + "-theater-row")).Fill().AlignItems(ui.Stretch).Children(func() {
 				a.pluginPlayerView(c, p, p.top())
@@ -218,7 +222,16 @@ func (a *app) pluginView(c *ui.Context) {
 		a.topRight(c)
 		ui.Column(c.Key(prefix + "-shell")).Fill().Children(func() {
 			a.pluginTopBar(c, p)
-			ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pageLeft()).Children(func() {
+			body := ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pageLeft())
+			if pluginIsTimeline(p) {
+				p.tl.wheel.feed, p.tl.wheel.reader = nil, ui.Rect{}
+				a.pluginTimelineMeasure(c, p)
+				body.HandleInput(a.pluginTimelineWheel(p, body.Bounds()))
+			}
+			body.Children(func() {
+				if p.tl.readerW > 0 && a.pluginTimelineSplitView(c, p) {
+					return
+				}
 				if top := p.top(); top != nil {
 					switch top.kind {
 					case pluginPageSearch:
@@ -290,18 +303,16 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 	if pluginIsFeed(p) {
 		chans := p.feedChannels()
 		cur, _ := p.feedChannel()
-		dock, look := a.dockFrame(c, prefix, winH, len(chans)+2, 1)
+		dock, look := a.dockFrame(c, prefix, winH, len(chans)+1+a.localFavDockRows(), 1)
 		dock.Children(func() {
 			if dockRow(c, prefix+":hist", iconHistory, "历史", a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, pal.accent, look, "") {
 				a.openHubHistory()
 			}
-			if dockRow(c, prefix+":local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.accent, look, "") {
-				a.openHubBookmarks()
-			}
+			a.localFavDockRow(c, prefix+":local-fav", pal.accent, look)
 			ui.Box(c.Key(prefix+"-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 			for _, ch := range chans {
 				on := len(p.stack) == 0 && ch.ID == cur.ID
-				if dockRow(c, prefix+":ch:"+ch.ID, pluginFeedDockIcon(ch.ID), pluginFirstNonEmpty(ch.Title, ch.ID), on, pal.accent, look, "") {
+				if dockRow(c, prefix+":ch:"+ch.ID, pluginFeedDockIcon(ch.ID), pluginFirstNonEmpty(ch.Title, ch.ID), on, feedBlueTextColor(), look, "") {
 					a.pluginFeedSelect(p, ch.ID)
 				}
 			}
@@ -311,20 +322,18 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 	if pluginIsSocialFeed(p) {
 		chans := p.waterfallChannels()
 		cur, _ := p.waterfallChannel()
-		dock, look := a.dockFrame(c, prefix, winH, len(chans)+2, 1)
+		dock, look := a.dockFrame(c, prefix, winH, len(chans)+1+a.localFavDockRows(), 1)
 		dock.Children(func() {
 			if dockRow(c, prefix+":hist", iconHistory, "历史", a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, pal.accent, look, "") {
 				a.openHubHistory()
 			}
-			if dockRow(c, prefix+":local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.accent, look, "") {
-				a.openHubBookmarks()
-			}
+			a.localFavDockRow(c, prefix+":local-fav", pal.accent, look)
 			ui.Box(c.Key(prefix+"-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 			for _, ch := range chans {
-				on := len(p.stack) == 0 && ch.ID == cur.ID
+				on := p.listPage() == nil && ch.ID == cur.ID
 				icon := pluginWaterfallChannelIcon(p, ch.ID)
 				if pluginIsTimeline(p) {
-					icon = pluginTimelineDockIcon(ch.ID)
+					icon = pluginTimelineDockIcon(p, ch.ID)
 				}
 				if dockRow(c, prefix+":ch:"+ch.ID, icon, pluginFirstNonEmpty(ch.Title, ch.ID), on, pal.accent, look, "") {
 					a.pluginWaterfallSelect(p, ch.ID)
@@ -333,14 +342,12 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 		})
 		return
 	}
-	dock, look := a.dockFrame(c, prefix, winH, len(items)+2, 1)
+	dock, look := a.dockFrame(c, prefix, winH, len(items)+1+a.localFavDockRows(), 1)
 	dock.Children(func() {
 		if dockRow(c, prefix+":hist", iconHistory, "历史", a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, pal.accent, look, "") {
 			a.openHubHistory()
 		}
-		if dockRow(c, prefix+":local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.accent, look, "") {
-			a.openHubBookmarks()
-		}
+		a.localFavDockRow(c, prefix+":local-fav", pal.accent, look)
 		ui.Box(c.Key(prefix+"-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
 			on := len(p.stack) == 0 && p.root == it.root
@@ -377,14 +384,6 @@ func (a *app) pluginTopBar(c *ui.Context, p *pluginApp) {
 		if pluginReaderHome(p) {
 			return // the home's centered search field takes its place
 		}
-		if pluginIsTimeline(p) {
-			winW, _ := a.roomSize(c)
-			onSearch := p.top() != nil && p.top().kind == pluginPageSearch && p.top().user == nil
-			if onSearch || winW-a.pageLeft() >= timelineWideMin {
-				return // right sidebar or search header hosts the x.com search pill
-			}
-		}
-
 		left, fieldW := a.searchField(c)
 		focused := c.Focused(p.searchBox)
 		field := ui.Row(c.Key(prefix+"-search-field")).Absolute().Top(10).Left(left).Width(fieldW).Height(36).
@@ -406,7 +405,7 @@ func (a *app) pluginTopBar(c *ui.Context, p *pluginApp) {
 			}
 			in := ui.TextInputBase(c.Key(prefix+"-search"), &p.searchQuery).Bind(&p.searchBox).Grow(1).MinWidth(0).
 				Placeholder(tl(p.searchPlaceholder())).FontSize(13.5).Label(tl(searchLbl))
-			if in.Submitted() {
+			if searchEntered(c, in, p.searchQuery) {
 				if p.hasCap(plugin.CapSearch) {
 					a.pluginSearchFor(p, p.searchQuery)
 				} else if p.hasCap(plugin.CapAISearch) {
@@ -419,11 +418,7 @@ func (a *app) pluginTopBar(c *ui.Context, p *pluginApp) {
 				if iconButton(c.Key(prefix+"-search-clear"), iconClose, 12, pal.muted, "清空搜索").Clicked() {
 					p.searchQuery = ""
 					p.suggests, p.sugFor = nil, ""
-					p.sugSeq++
-					if p.sugTimer != nil {
-						p.sugTimer.Stop()
-						p.sugTimer = nil
-					}
+					p.cancelSuggest()
 				}
 			}
 			if p.hasCap(plugin.CapSearch) {
@@ -473,6 +468,12 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 	}
 	if pluginIsFeed(p) {
 		a.pluginFeedTopRight(c, p)
+	}
+	if pluginIsTimeline(p) {
+		if p.supportsTranslate() {
+			a.pluginTimelineAutoTranslateToggle(c, p, "pl-"+p.id+"-autotrans")
+		}
+		a.pluginScaleToggle(c, p, "pl-"+p.id+"-scale")
 	}
 	if p.webSession == nil && !p.hasCap(plugin.CapCookieAuth) {
 		return
@@ -928,6 +929,53 @@ func (a *app) pluginPosterCard(
 	a.pluginPosterCardWithAspect(c, p, key, card, cardW, badgeOverride, onPick, openInTab)
 }
 
+func (p *pluginApp) dramaPosters() bool {
+	if p == nil || isRadioPlugin(p) || p.hasCap(plugin.CapReader) || p.hasCap(plugin.CapComic) || p.manifest.IsAudio() || pluginIsFeed(p) || pluginIsSocialFeed(p) {
+		return false
+	}
+	group := p.manifest.EffectiveGroup()
+	return group == plugin.GroupVODDrama || group == plugin.GroupHongguo
+}
+
+func pluginWatchCaption(e plugin.HistoryEntry) (release, progress string) {
+	if e.Finished() {
+		release = tl("已看完")
+		if e.ContentKind != "movie" {
+			progress = fmt.Sprintf(tl("全集 %d 集"), e.Counts.Total)
+		}
+		if !e.Rewatching {
+			return release, progress
+		}
+		again := tl("重温")
+		if e.ContentKind != "movie" && e.EpisodeNum > 0 {
+			again = fmt.Sprintf(tl("重温第 %d 集"), e.EpisodeNum)
+		}
+		at := ""
+		if e.PositionSec > 0 {
+			at = clock(pluginSecDuration(e.PositionSec))
+		}
+		return release + " · " + again, strings.Join(rrNonEmpty(progress, at), " · ")
+	}
+	if e.ContentKind != "movie" {
+		switch {
+		case e.Counts.Complete():
+			release = fmt.Sprintf(tl("全集 %d 集"), e.Counts.Total)
+		case e.Counts.Total > 0:
+			release = fmt.Sprintf(tl("共 %d 集"), e.Counts.Total)
+		case e.Counts.Current > 0:
+			release = fmt.Sprintf(tl("更新至 %d 集"), e.Counts.Current)
+		}
+		progress = e.EpisodeText()
+		if e.EpisodeNum > 0 && e.ContentKind != "episode" && (progress == "" || release != "") {
+			progress = fmt.Sprintf(tl("已看到第 %d 集"), e.EpisodeNum)
+		}
+	}
+	if e.PositionSec > 0 {
+		progress = strings.Join(rrNonEmpty(progress, clock(pluginSecDuration(e.PositionSec))), " · ")
+	}
+	return release, progress
+}
+
 func (a *app) pluginPosterCardWithAspect(
 	c *ui.Context,
 	p *pluginApp,
@@ -939,6 +987,7 @@ func (a *app) pluginPosterCardWithAspect(
 	openInTab func(background bool),
 	scopeAspects ...string,
 ) {
+	card = p.bindPoster(card)
 	title := pluginFirstNonEmpty(card.Title, card.ID)
 	isRadio := isRadioCard(p, card)
 	posterH := pluginPosterHeight(p, card, cardW, scopeAspects...)
@@ -998,6 +1047,13 @@ func (a *app) pluginPosterCardWithAspect(
 					}
 				})
 			}
+			release := ""
+			if p.dramaPosters() && !a.incognito {
+				if e, ok := p.hist.Get(card.ID); ok && (e.PositionSec > 0 || e.EpisodeNum > 0 || len(e.Watched) > 0) {
+					release, badgeOverride = pluginWatchCaption(e)
+					card.PositionSec, card.DurationSec, card.ProgressPercent = e.PositionSec, e.DurationSec, 0
+				}
+			}
 			progFrac := float32(0)
 			if card.ProgressPercent > 0 {
 				progFrac = float32(card.ProgressPercent / 100)
@@ -1009,13 +1065,18 @@ func (a *app) pluginPosterCardWithAspect(
 			} else if progFrac > 1 {
 				progFrac = 1
 			}
-			hasProgress := progFrac > 0 && progFrac < 1
+			hasProgress := progFrac > 0 && (progFrac < 1 || release != "")
 			remark := pluginFirstNonEmpty(badgeOverride, card.Remarks)
-			if remark != "" {
+			if remark != "" || release != "" {
 				remBottom := onOff(hasProgress, float32(4), 0)
-				ui.Row(c).Absolute().Left(0).Right(0).Bottom(remBottom).Padding(16, 8, 7, 8).
-					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.78), 180).AlignItems(ui.End).Children(func() {
-					rawText(c, remark).FontSize(11).FontWeight(600).TextColor(white).SingleLine().Shrink(1).MinWidth(0)
+				ui.Column(c).Absolute().Left(0).Right(0).Bottom(remBottom).Padding(16, 8, 7, 8).Gap(2).
+					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.82), 180).AlignItems(ui.Stretch).Children(func() {
+					if release != "" {
+						rawText(c, release).FontSize(11).FontWeight(600).TextColor(white).SingleLine()
+					}
+					if remark != "" {
+						rawText(c, remark).FontSize(11).FontWeight(600).TextColor(white).SingleLine().MinWidth(0)
+					}
 				})
 			}
 			if hasProgress {
@@ -1095,7 +1156,7 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 			if sec := pluginReadingSection(p.hist.List(), p.homeSections, p.readSync.cards); len(sec.Cards) > 0 && !a.incognito {
 				a.pluginTiles(c, p, prefix+"-home-reading", sec, innerW)
 			}
-		} else if entries, pages := p.hist.Page(p.historyPage, cols); pages > 0 {
+		} else if entries, pages := p.hist.Page(p.historyPage, cols); pages > 0 && !a.incognito {
 			p.historyPage = min(p.historyPage, pages-1)
 			a.pluginContinueWatchingRail(c, p, entries, pages, cardW)
 		}
@@ -1215,6 +1276,10 @@ func (a *app) pluginHomeHead(c *ui.Context, p *pluginApp) {
 			ui.Text(c, tl(title)).FontSize(20).FontWeight(700).TextColor(pal.strong)
 			ui.Text(c, tl(sub)).FontSize(12.5).TextColor(pal.muted)
 		})
+		if p.dramaPosters() && !a.incognito {
+			works, episodes := p.hist.WatchedSummary()
+			ui.Text(c, tl(fmt.Sprintf("已看完：%d 部，合计：%d 集", works, episodes))).FontSize(13).FontWeight(600).TextColor(pal.muted).SingleLine().Margin(0, 8, 0, 8)
+		}
 		if p.manifest.HomePreload && p.homePreload.stalled {
 			a.pluginRefreshBtn(c, prefix+"-home-refresh", p.homeLoading, func() { a.pluginLoadHomeFor(p, false) })
 		}

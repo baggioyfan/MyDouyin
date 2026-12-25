@@ -117,14 +117,12 @@ func (a *app) hgDock(c *ui.Context, h *hgApp, winH float32) {
 		{key: "track", icon: iconDrama, label: "追剧", root: hgRootTrack},
 	}
 
-	dock, look := a.dockFrame(c, "hg-dock", winH, len(items)+3, 1) // 历史, 本地收藏, 下载列表 and their divider
+	dock, look := a.dockFrame(c, "hg-dock", winH, len(items)+2+a.localFavDockRows(), 1) // 历史, 本地收藏, 下载列表 and their divider
 	dock.Children(func() {
 		if dockRow(c, "hg-dock:hist", iconHistory, "历史", a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, pal.strong, look, "") {
 			a.openHubHistory()
 		}
-		if dockRow(c, "hg-dock:local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.strong, look, "") {
-			a.openHubBookmarks()
-		}
+		a.localFavDockRow(c, "hg-dock:local-fav", pal.strong, look)
 		if dockRow(c, "hg-dock:downloads", iconDownload, "下载列表", a.dl.open, pal.strong, look, "") { // #315
 			a.dl.open = true
 		}
@@ -171,7 +169,7 @@ func (a *app) hgTopBar(c *ui.Context, h *hgApp) {
 		field.Children(func() {
 			in := ui.TextInputBase(c.Key("hg-search"), &a.query).Bind(&h.searchBox).Grow(1).
 				Placeholder(tl("搜索短剧、漫剧、演员…")).FontSize(13.5).Label(tl("搜索"))
-			if in.Submitted() {
+			if searchEntered(c, in, a.query) {
 				a.hgSearch(a.query)
 			} else if in.Changed() {
 				a.hgSuggest()
@@ -732,7 +730,7 @@ type hgTrackCache struct {
 	favHasFanqie        bool
 	favSourceCounts     [3]int
 	resv                [3][]hgReservation
-	upcoming            []hgParsedSeason // reservations still to come, for 已追剧 (#978)
+	upcoming            []hgParsedSeason // reservations still to come, for 新季已预约 (#978)
 	resvGroups          [3][]hgSeasonGroup[hgReservation]
 	unread              int
 }
@@ -775,12 +773,25 @@ func hgEnrichRecentEntries(seen, allFavs []hgTrackEntry, updates map[string]hgTr
 		}
 		if s, ok := updates[e.SeriesID]; ok {
 			e.drama = s.Drama
-			e.EpisodeCount = max(e.EpisodeCount, s.LatestEpisodes)
+			e.countEpisodes(s, nil)
 		}
 		if d := details[e.SeriesID]; d != nil {
-			e.fill(d.series)
-			e.EpisodeCount = max(e.EpisodeCount, d.series.EpisodeCount, len(d.episodes))
+			e.countEpisodes(hgTrackSnapshot{}, d)
 		}
+	}
+}
+
+// countEpisodes takes the series' episodes from what the update check and its
+// detail page read, the series' own list over any other count (#1472).
+func (e *hgTrackEntry) countEpisodes(s hgTrackSnapshot, d *hgDetailCacheEntry) {
+	if s.ListedAt.IsZero() {
+		e.OfferEpisodeCount(s.LatestEpisodes)
+	} else {
+		e.SetListedEpisodes(s.LatestEpisodes, s.ListedAt)
+	}
+	if d != nil {
+		e.SetListedEpisodes(hg.EpisodeTotal(d.episodes), d.savedAt)
+		e.fill(d.series)
 	}
 }
 
@@ -823,13 +834,9 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 		allFavs := hgFavoritesFromHistory(h, fqFavs, seen)
 		for i, e := range allFavs {
 			s := h.updates.byID[e.SeriesID]
-			allFavs[i].EpisodeCount = max(e.EpisodeCount, s.LatestEpisodes)
 			allFavs[i].update = s.badge()
 			allFavs[i].drama = s.Drama
-			if d := h.detailCache[e.SeriesID]; d != nil {
-				allFavs[i].fill(d.series)
-				allFavs[i].EpisodeCount = max(allFavs[i].EpisodeCount, d.series.EpisodeCount, len(d.episodes))
-			}
+			allFavs[i].countEpisodes(s, h.detailCache[e.SeriesID])
 		}
 		var counts [3]int
 		counts[hgFavSourceAll] = len(allFavs)
@@ -1049,12 +1056,13 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			if e.EpisodeCount > 0 {
 				ui.Text(c, tl(fmt.Sprintf("共%d集", e.EpisodeCount))).FontSize(12).TextColor(pal.muted).SingleLine()
 			}
+			h.trackNoteTag(c, g)
 			if onlyHere {
 				hgTag(c, "仅本机", pal.muted)
 			}
 		}
 		actions := func() {
-			if st := h.trackStatus(g); ui.Button(c.Key("track-watch:"+s.ID), tl(st.label())).Clicked() {
+			if st := hgTrackGroupStatus(g); ui.Button(c.Key("track-watch:"+s.ID), tl(st.label())).Clicked() {
 				a.hgTrackOpen(st, g)
 			}
 			switch {
@@ -1482,7 +1490,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 						epSaving, epSaved := false, false
 						if epDownloadMode {
 							btnLabel = fmt.Sprintf("下载第%d集", num)
-							if j := a.dl.find(platformHongguo, ep.ID); j != nil && (j.cancel != nil || j.queued) {
+							if j := a.dls().find(platformHongguo, ep.ID); j != nil && (j.cancel != nil || j.queued) {
 								epSaving = true
 							} else if dst, derr := hgEpisodeDst(p.series.Title, num, len(p.episodes)); derr == nil && onDiskFile(dst) {
 								epSaved = true
@@ -1729,6 +1737,7 @@ func (a *app) hgSeriesCard(c *ui.Context, h *hgApp, s hg.Series) ui.Element {
 					}
 				})
 			}
+			a.hgCoverPreview(c, h, cover, s)
 		})
 		title := ui.Text(c, tl(s.Title)).FontSize(onOff(dense, float32(12.5), 13.5)).FontWeight(600).TextColor(pal.text).MaxLines(onOff(dense, 1, 2))
 		if b.Hovered() {

@@ -60,6 +60,7 @@ type Client struct {
 	// instead of repeatedly poking the more strictly rate-limited general endpoint.
 	generalVerifyUntil atomic.Int64
 	replyCooldown      time.Duration
+	writeRetryDelay    time.Duration
 	nowFunc            func() time.Time
 
 	liveTTWIDMu  sync.Mutex
@@ -149,19 +150,22 @@ type Video struct {
 	Ad               bool   // Douyin marks it a paid ad (is_ads): 千川's 带货 promotions, games' and apps' ads
 	Commerce         bool   // 挂车带货 or 商单 without is_ads: a product anchor, promotions, 星图 (#909)
 	Created          time.Time
-	Place            string // the region Douyin shows it was posted from (IP属地), as 广东; "" where the list names none
-	Pinned           bool   // the author pinned it atop their posts
+	WatchedAt        time.Time `json:"-"` // when the user last watched it, in History's list; zero in others
+	Place            string    // the region Douyin shows it was posted from (IP属地), as 广东; "" where the list names none
+	Pinned           bool      // the author pinned it atop their posts
 
 	Liked, Saved bool // whether the user logged in has liked it and saved it (收藏)
 	Recommended  bool // whether the user logged in has recommended it to friends
 
 	AwemeType int         // Douyin's aweme_type: 0 a video, 68 (legacy 2) a 图文 post; the writes about it pass it on
 	Album     *PhotoAlbum // a 图文 post's pictures and music; nil for a video or a live room
+	Music     Music       // its sound, to hear alone or save; no ID where the list does not say
 
 	Qualities []Quality       // the definitions to choose from, finest first; PlayURL is Douyin's 智能 pick
 	Subtitles []SubtitleTrack // optional WebVTT caption tracks (e.g. TikTok subtitleInfos)
 
 	CommentSearch SearchPrompt // the 大家都在搜 word Douyin shows atop the video's comments, if any
+	SearchWords   []string     // every word Douyin suggests searching beside the video, 大家都在搜 first
 
 	Mentions []Mention // the @某人 in Desc that Douyin names, each with their sec_uid
 
@@ -1179,34 +1183,39 @@ func notJSON(path string, h http.Header, b []byte) error {
 // CheckLogin asks Douyin over HTTP whether cs holds a live login, without
 // opening a browser page. A non-nil error means the check was inconclusive.
 func (c *Client) CheckLogin(cs []Cookie) (bool, error) {
+	u, err := c.LoginOwner(cs)
+	return u.ID != "", err
+}
+
+// LoginOwner is CheckLogin telling whose login cs holds: the zero User for
+// one that is over.
+func (c *Client) LoginOwner(cs []Cookie) (User, error) {
 	b, err := c.callWithLogin(loginFromCookies(cs), "GET", "/aweme/v1/web/user/profile/self/", "", "")
 	if err != nil {
-		return false, err
+		return User{}, err
 	}
 	if len(b) == 0 {
 		log.Print("dy: empty login check reply")
-		return false, errors.New("dy: empty login check reply")
+		return User{}, errors.New("dy: empty login check reply")
 	}
 	var r struct {
 		Code *int `json:"status_code"`
-		User *struct {
-			SecUID string `json:"sec_uid"`
-		} `json:"user"`
+		User profile
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
-		return false, err
+		return User{}, err
 	}
 	if r.Code == nil {
-		return false, errors.New("dy: login check missing status_code")
+		return User{}, errors.New("dy: login check missing status_code")
 	}
 	switch {
-	case *r.Code == 0 && r.User != nil && r.User.SecUID != "":
-		return true, nil
-	case *r.Code == 8 || (*r.Code == 0 && (r.User == nil || r.User.SecUID == "")):
-		return false, nil
+	case *r.Code == 0 && r.User.SecUID != "":
+		return r.User.user(), nil
+	case *r.Code == 8 || *r.Code == 0:
+		return User{}, nil
 	default:
 		log.Printf("dy: login check status %d", *r.Code)
-		return false, fmt.Errorf("dy: login check status %d", *r.Code)
+		return User{}, fmt.Errorf("dy: login check status %d", *r.Code)
 	}
 }
 
@@ -1386,10 +1395,7 @@ type aweme struct {
 			} `json:"bit_rate"`
 		} `json:"video"`
 	} `json:"images"` // a 图文 post's pictures
-	Music *struct {
-		Title   string
-		PlayURL addr `json:"play_url"`
-	} `json:"music"`
+	Music      *rawMusic `json:"music"`
 	AlbumMusic *struct {
 		Begin  int `json:"begin_time"` // ms
 		End    int `json:"end_time"`
@@ -1541,6 +1547,24 @@ func (a aweme) commentSearchPrompt() SearchPrompt {
 	return fallback
 }
 
+// searchWords are the words of a's 大家都在搜 and then of its 相关搜索, each
+// once. Other scenes carry no hint and repeat them (read 2026-12-24).
+func (a aweme) searchWords() (out []string) {
+	for _, hint := range []string{searchPromptHint, "相关搜索"} {
+		for _, s := range a.SuggestWords.List {
+			if !strings.Contains(s.Hint, hint) && !(hint == searchPromptHint && s.Scene == "comment_top_rec") {
+				continue
+			}
+			for _, w := range s.Words {
+				if word := strings.TrimSpace(w.Word); word != "" && !slices.Contains(out, word) {
+					out = append(out, word)
+				}
+			}
+		}
+	}
+	return out
+}
+
 // first is an address's first URL, or "".
 func (a addr) first() string {
 	if len(a.URLs) == 0 {
@@ -1603,9 +1627,9 @@ func videos(list []aweme) []Video {
 			Likes: a.Stats.Likes, Comments: a.Stats.Comments, Collects: a.Stats.Collects, Shares: a.Stats.Shares,
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0), Place: strings.TrimPrefix(a.Place, "IP属地："),
-			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt(),
+			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt(), SearchWords: a.searchWords(),
 			Mentions: a.mentions(), Chapters: a.chapters(), Thumbs: media.BigThumbFrames(a.Video.Thumbs),
-			Commerce: a.commerce()}
+			Commerce: a.commerce(), Music: a.Music.music()}
 		v.CoCreators, v.AuthorRole = a.coCreators()
 		if album := a.album(); album != nil {
 			first := album.Photos[0]
@@ -3830,16 +3854,54 @@ func (c *Client) History() Pager[Video] {
 	return pager(func() ([]Video, bool, error) {
 		var r struct {
 			awemeList
-			Cursor  int64 `json:"max_cursor"`
-			HasMore int   `json:"has_more"`
+			Watched map[string]int64 `json:"aweme_date"` // by video ID, in ms (seen 2026-12-24)
+			Cursor  int64            `json:"max_cursor"`
+			HasMore int              `json:"has_more"`
 		}
 		if err := c.getJSONOrPage("/aweme/v1/web/history/read/", fmt.Sprintf("max_cursor=%d&count=20", cursor), &r); err != nil {
 			return nil, false, err
 		}
 		more := r.HasMore != 0 && r.Cursor != cursor
 		cursor = r.Cursor
-		return videos(r.List), more, nil
+		vs := videos(r.List)
+		for i := range vs {
+			if ms := r.Watched[vs[i].ID]; ms > 0 {
+				vs[i].WatchedAt = time.UnixMilli(ms)
+			}
+		}
+		return vs, more, nil
 	})
+}
+
+// WithWatched pages through history, the latest watched first, with more's
+// entries, in the same order, each in its place by WatchedAt. One older than
+// all of a page waits for the page it belongs in, or for the end. A video of
+// no known time keeps its place in history and lets none in before it. more
+// is read as the first page comes.
+func WithWatched(history Pager[Video], more func() []Video) Pager[Video] {
+	var held []Video
+	read := false
+	return func() ([]Video, error) {
+		vs, err := history()
+		if err != nil {
+			return nil, err
+		}
+		if !read {
+			held, read = more(), true
+		}
+		if len(vs) == 0 {
+			vs, held = held, nil
+			return vs, nil
+		}
+		out := make([]Video, 0, len(vs))
+		for _, v := range vs {
+			for !v.WatchedAt.IsZero() && len(held) > 0 && held[0].WatchedAt.After(v.WatchedAt) {
+				out, held = append(out, held[0]), held[1:]
+			}
+			out = append(out, v)
+		}
+		return out, nil
+	}
 }
 
 const (

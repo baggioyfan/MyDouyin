@@ -313,6 +313,7 @@ func (a *app) biliWantImmTopBar(c *ui.Context, root ui.Element, b *biliApp) bool
 
 var biliDockCatalog = newDockCatalog([]dockSpec{
 	{id: "hist", icon: iconHistory, label: "历史"},
+	{id: "local-fav", icon: iconStar, label: "本地收藏"},
 	{id: "watchlater", icon: iconLater, label: "稍后再看"},
 	{id: "downloads", icon: iconDownload, label: "下载列表"},
 	{id: "home", icon: iconCompass, label: "首页", isPage: true, root: biliRootHome},
@@ -376,11 +377,7 @@ func (a *app) biliDock(c *ui.Context, b *biliApp, winH float32) {
 	}
 
 	watchLaterActive := len(b.stack) == 0 && b.root == biliRootMine && b.mine != nil && b.mine.tab == biliMineTabWatchLater
-	rows := len(items)
-	if !a.biliSidebar.hidden["hist"] {
-		rows++
-	}
-	dock, look := a.dockFrame(c, "bili-dock", winH, rows, divs)
+	dock, look := a.dockFrame(c, "bili-dock", winH, len(items), divs)
 	dock.Children(func() {
 		for i, it := range items {
 			if i > 0 && items[i-1].isPage != it.isPage {
@@ -391,6 +388,8 @@ func (a *app) biliDock(c *ui.Context, b *biliApp, winH float32) {
 			switch it.id {
 			case "hist":
 				on, click = a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, a.openHubHistory
+			case "local-fav":
+				on, click = a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, a.openHubBookmarks
 			case "watchlater":
 				on, click = watchLaterActive, func() { a.biliOpenMineTab(biliMineTabWatchLater) }
 			case "downloads":
@@ -398,11 +397,6 @@ func (a *app) biliDock(c *ui.Context, b *biliApp, winH float32) {
 			}
 			if dockRow(c, "bili-dock:"+it.id, it.icon, it.label, on, pal.accent, look, "") {
 				click()
-			}
-			if it.id == "hist" {
-				if dockRow(c, "bili-dock:local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.accent, look, "") {
-					a.openHubBookmarks()
-				}
 			}
 		}
 	})
@@ -446,7 +440,7 @@ func (a *app) biliTopBar(c *ui.Context, b *biliApp) {
 		field.Children(func() {
 			in := ui.TextInputBase(c.Key("bili-search"), &a.query).Bind(&b.searchBox).Grow(1).MinWidth(0).
 				Placeholder(tl("搜索视频、番剧、UP主或粘贴 BV 号")).FontSize(13.5).Label(tl("搜索"))
-			if in.Submitted() {
+			if searchEntered(c, in, a.query) {
 				a.biliSearch(a.query)
 			} else if in.Changed() {
 				a.biliSuggest()
@@ -1180,23 +1174,43 @@ func (a *app) biliSearchView(c *ui.Context, b *biliApp, p *biliPage) {
 			}
 		})
 		if p.searchTab == biliSearchTabVideo {
-			ui.Row(c.Key("bsrch-order")).Padding(2, inset, 8, inset).Gap(8).Children(func() {
+			pick := func(f bili.SearchFilter) {
+				if f != p.searchFilter {
+					p.searchFilter = f
+					a.biliLoadSearch(p, true)
+				}
+			}
+			choices := func(key string, opts []bili.Partition, cur int, set func(*bili.SearchFilter, int)) {
+				for _, opt := range opts {
+					if a.biliPill(c, fmt.Sprintf("%s:%d", key, opt.ID), opt.Name, opt.ID == cur) {
+						f := p.searchFilter
+						set(&f, opt.ID)
+						pick(f)
+					}
+				}
+			}
+			ui.ScrollHorizontal(c.Key("bsrch-order")).Height(34+barGutter).Padding(2, inset, barGutter, inset).Gap(8).AlignItems(ui.Center).Children(func() {
 				for _, opt := range []struct {
 					order bili.SearchOrder
 					label string
 				}{
-					{bili.SearchDefault, "综合排序"},
+					{"", "综合排序"},
 					{bili.SearchViews, "最多播放"},
 					{bili.SearchNewest, "最新发布"},
 					{bili.SearchDanmaku, "最多弹幕"},
 					{bili.SearchFavorites, "最多收藏"},
 				} {
-					active := opt.order == p.searchOrder
-					if a.biliPill(c, "bsrch-order:"+string(opt.order), opt.label, active) && !active {
-						p.searchOrder = opt.order
-						a.biliLoadSearch(p, true)
+					if a.biliPill(c, "bsrch-order:"+string(opt.order), opt.label, opt.order == p.searchFilter.Order) {
+						f := p.searchFilter
+						f.Order = opt.order
+						pick(f)
 					}
 				}
+				ui.Box(c).Width(1).Height(16).Background(pal.hairline)
+				choices("bsrch-duration", bili.SearchDurations, p.searchFilter.Duration, func(f *bili.SearchFilter, id int) { f.Duration = id })
+			})
+			ui.ScrollHorizontal(c.Key("bsrch-tid")).Height(34+barGutter).Padding(2, inset, barGutter, inset).Gap(8).AlignItems(ui.Center).Children(func() {
+				choices("bsrch-tid", bili.SearchPartitions, p.searchFilter.TID, func(f *bili.SearchFilter, id int) { f.TID = id })
 			})
 		}
 		ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
@@ -1417,7 +1431,7 @@ func (a *app) biliVideoCardWithOpen(c *ui.Context, b *biliApp, v bili.Video, spe
 		if v.Dynamic != nil && v.BVID == "" && v.EPID == 0 {
 			a.biliOpenDynamicPost(v)
 		} else if v.Link != "" {
-			c.OpenURL(v.Link)
+			a.followLink(modeBili, v.Link, 0)
 		} else if customOpen != nil {
 			customOpen()
 		} else {

@@ -386,8 +386,8 @@ func (a *app) pluginClearCookieWebSessions(p *pluginApp) {
 		return
 	}
 	sessions := []*mygo.Session{mygo.NewSession("plugin-cookie-login-" + p.id)}
-	if a.overseas.session != nil {
-		sessions = append(sessions, a.overseas.session)
+	if a.hostApp().overseas.session != nil {
+		sessions = append(sessions, a.hostApp().overseas.session)
 	}
 	for _, s := range sessions {
 		for _, dom := range domains {
@@ -580,8 +580,8 @@ func (a *app) pluginCreateCookieWebLogin(p *pluginApp, gen int) {
 
 	var pageOpts mygo.PageOptions
 	var webSess *mygo.Session
-	if a.overseas.upstream != nil && !p.manifest.DefaultDirect(a.proxyURL) {
-		if opts, oerr := a.overseas.pageOptions(); oerr == nil && opts.Session != nil {
+	if a.hostApp().overseas.upstream != nil && !p.manifest.DefaultDirect(a.proxyURL) {
+		if opts, oerr := a.hostApp().overseas.pageOptions(); oerr == nil && opts.Session != nil {
 			pageOpts = opts
 			webSess = opts.Session
 		}
@@ -1456,6 +1456,12 @@ func pluginDetectClipboardCookie(m plugin.Manifest, raw string) (cookieStr, summ
 			return "", "", false
 		}
 		return cookieStr, fmt.Sprintf("已识别 %d 项 Cookie", len(pairs)), true
+	}
+	if strings.EqualFold(strings.TrimSpace(m.ID), "reddit") {
+		if pairs["reddit_session"] != "" || pairs["token_v2"] != "" {
+			return cookieStr, fmt.Sprintf("已识别 %d 项 Cookie", len(pairs)), true
+		}
+		return "", "", false
 	}
 	if !structured && len(pairs) < 2 {
 		return "", "", false

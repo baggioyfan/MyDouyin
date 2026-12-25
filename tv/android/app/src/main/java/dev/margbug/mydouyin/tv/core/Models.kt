@@ -15,6 +15,7 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonEncoder
@@ -137,6 +138,8 @@ class Mode private constructor(
 }
 
 const val LAYOUT_FEED = "feed"
+const val LAYOUT_WATERFALL = "waterfall"
+const val LAYOUT_TIMELINE = "timeline"
 
 @Serializable
 data class ModeInfo(
@@ -156,6 +159,10 @@ data class ModeInfo(
     val layout: String = "",
 ) {
     val isFeedLayout: Boolean get() = layout.equals(LAYOUT_FEED, ignoreCase = true)
+
+    /** A community of posts (小红书, Instagram, 推特): each work is one post and its comments, not a film (#1484). */
+    val isSocialLayout: Boolean
+        get() = layout.equals(LAYOUT_WATERFALL, ignoreCase = true) || layout.equals(LAYOUT_TIMELINE, ignoreCase = true)
 }
 
 @Serializable
@@ -400,7 +407,16 @@ data class Detail(
     val canFollow: Boolean = false,
     val followed: Boolean = false,
     val postBody: PostBody? = null,
+    /** The sites that have a title several of MyTV's do, and why none of them opened (#1411). */
+    val sources: List<MediaSource> = emptyList(),
+    val notice: String = "",
 )
+
+/** A title on one of MyTV's sites; [id] is a card id. */
+@Serializable
+data class MediaSource(val id: String, val name: String = "", val note: String = "", val active: Boolean = false) {
+    val label: String get() = listOf(name, note).filter { it.isNotEmpty() }.joinToString(" · ")
+}
 
 @Serializable
 data class PlayRequest(
@@ -889,6 +905,10 @@ val MediaCard.creatorAuthorId: String
 val MediaCard.authorToken: String
     get() = extra["authorToken"]?.jsonPrimitive?.contentOrNull.orEmpty()
 
+/** What to search for more like this short video, the likeliest first: Douyin's words for it, its tags, its author (#1491). */
+val MediaCard.relatedSearches: List<String>
+    get() = (extra["relatedSearches"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+
 /** Proxied avatar URL carried by a user card or a video card's extra metadata. */
 val MediaCard.authorAvatarUrl: String
     get() = if (isUserCard) cover else extra["authorAvatar"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -964,7 +984,12 @@ data class HistoryResponse(
     val items: List<MediaCard> = emptyList(),
     /** Every platform with a record, those past the limit included, for 观看记录's filter (#1117). */
     val modes: List<Mode> = emptyList(),
+    /** The platforms whose own history could not be read: only this device's records of them are in [items] (#1515). */
+    val failed: List<HistoryFailure> = emptyList(),
 )
+
+@Serializable
+data class HistoryFailure(val mode: Mode, val message: String = "")
 
 @Serializable
 data class SourceEntry(
@@ -999,6 +1024,21 @@ data class AddSourceResult(
     val kind: String = "",
     val name: String = "",
 )
+
+/** `POST /api/v1/tvbox/sources/import`: pasted text, or a file's, naming any number of subscriptions (#1514). */
+@Serializable
+data class ImportSourcesRequest(val text: String, val name: String = "")
+
+@Serializable
+data class ImportSourcesResult(
+    val added: List<AddSourceResult> = emptyList(),
+    /** Subscriptions there already, or named twice. */
+    val duplicates: Int = 0,
+    val failed: List<ImportSourceFailure> = emptyList(),
+)
+
+@Serializable
+data class ImportSourceFailure(val name: String = "", val message: String = "")
 
 @Serializable
 data class TvboxSources(
@@ -1236,7 +1276,7 @@ enum class TapToPause(val label: String) {
 
 /**
  * What Douyin 推荐 and App 推荐 leave out, as the desktop's rules of the same names do (#1373): 已屏蔽作者's videos,
- * and how far [TvSettings.skipAds] goes.
+ * those with one of [keywords], and how far [TvSettings.skipAds] goes.
  */
 @Serializable
 data class DouyinFilter(
@@ -1245,9 +1285,15 @@ data class DouyinFilter(
     val skipCommerce: Boolean = false,
     /** 精选 as well. */
     val adsInPicks: Boolean = false,
+    /** 屏蔽关键词 (#1479), in 精选 as well. The core splits what was typed at its commas. */
+    val keywords: List<String> = emptyList(),
 ) {
-    fun rejects(card: MediaCard) =
+    fun rejects(card: MediaCard) = hasKeyword(card) ||
         card.source == Mode.DOUYIN && card.authorId.isNotEmpty() && blockedAuthors.any { it.secUid == card.authorId }
+
+    /** One of [keywords] is in the caption, its #话题 included, or in the author's name. */
+    fun hasKeyword(card: MediaCard) = card.source == Mode.DOUYIN &&
+        keywords.any { it.isNotBlank() && (card.title.contains(it, ignoreCase = true) || card.author.contains(it, ignoreCase = true)) }
 }
 
 @Serializable

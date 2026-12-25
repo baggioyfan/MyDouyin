@@ -1025,6 +1025,7 @@ func (a *app) pluginCheckpointFor(p *pluginApp, force bool) {
 			DurationSec:  dur.Seconds(),
 			UpdatedAt:    now,
 			Watched:      watched,
+			Counts:       plugin.EpisodeCounts{Current: pl.detail.CurrentEpisodeCount, Total: pl.detail.TotalEpisodeCount},
 		})
 		if force {
 			_ = p.hist.Flush()
@@ -1299,6 +1300,7 @@ func (a *app) pluginOpenWorkWithEpisodeID(p *pluginApp, card plugin.CatalogCard,
 		return
 	}
 	a.pluginStopHoverPreview(p)
+	card = p.bindPoster(card)
 	card.ID = strings.TrimSpace(card.ID)
 	if card.ID == "" && strings.TrimSpace(epToken) == "" {
 		return
@@ -1512,6 +1514,7 @@ func (a *app) pluginLoadDetailAndEpisodes(p *pluginApp, pl *pluginPlayer, startP
 			}
 			pl.detailLoaded = true
 			pl.detailErr = ""
+			detail.Card = p.bindPoster(detail.Card)
 			rawDetail := detail
 			if detailErr == nil {
 				if detail.Card.ID == "" {
@@ -3365,7 +3368,7 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 
 		a.pluginControls(c, p, pl, pl.currentPos(), dur, bounds.W, alpha, wantControls)
 		if !a.clear && pl.pl.vp != nil {
-			a.miniProgress(c, prefix+"-mini-progress", pl.at, dur, !pl.paused, alpha, pal.accent)
+			a.miniProgress(c, prefix+"-mini-progress", a.fullScreen(), pl.at, dur, !pl.paused, alpha, pal.accent)
 		}
 	})
 }

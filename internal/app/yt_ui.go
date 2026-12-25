@@ -76,14 +76,12 @@ func (a *app) ytDock(c *ui.Context, y *ytApp, winH float32) {
 		{key: "mine", icon: iconUser, label: "我的", root: ytRootMine},
 	}
 
-	dock, look := a.dockFrame(c, "yt-dock", winH, len(items)+3, 1) // 历史、本地收藏、下载 and divider
+	dock, look := a.dockFrame(c, "yt-dock", winH, len(items)+2+a.localFavDockRows(), 1) // 历史、本地收藏、下载 and divider
 	dock.Children(func() {
 		if dockRow(c, "yt-dock:hist", iconHistory, "历史", a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, pal.accent, look, "") {
 			a.openHubHistory()
 		}
-		if dockRow(c, "yt-dock:local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.accent, look, "") {
-			a.openHubBookmarks()
-		}
+		a.localFavDockRow(c, "yt-dock:local-fav", pal.accent, look)
 		if dockRow(c, "yt-dock:downloads", iconDownload, "下载列表", y.downloadsOpen, pal.accent, look, "") {
 			y.downloadsOpen = true
 		}
@@ -125,7 +123,7 @@ func (a *app) ytTopBar(c *ui.Context, y *ytApp) {
 		field.Children(func() {
 			in := ui.TextInputBase(c.Key("yt-search"), &a.query).Bind(&y.searchBox).Grow(1).MinWidth(0).
 				Placeholder(tl("搜索 YouTube 视频、频道或粘贴链接/ID")).FontSize(13.5).Label(tl("搜索 YouTube"))
-			if in.Submitted() {
+			if searchEntered(c, in, a.query) {
 				a.ytSearch(a.query)
 			} else if in.Changed() {
 				a.ytSuggest()

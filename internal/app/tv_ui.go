@@ -376,14 +376,12 @@ func (a *app) tvDock(c *ui.Context, t *tvApp, winH float32) {
 		{"live", iconLive, "直播", tvRootLive},
 		{"mine", iconUser, "我的", tvRootMine},
 	}
-	dock, look := a.dockFrame(c, "tv-dock", winH, len(items)+3, 2) // 历史, 本地收藏, 片源 and their dividers
+	dock, look := a.dockFrame(c, "tv-dock", winH, len(items)+2+a.localFavDockRows(), 2) // 历史, 本地收藏, 片源 and their dividers
 	dock.Children(func() {
 		if dockRow(c, "tv-dock:hist", iconHistory, "历史", a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, pal.accent, look, "") {
 			a.openHubHistory()
 		}
-		if dockRow(c, "tv-dock:local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.accent, look, "") {
-			a.openHubBookmarks()
-		}
+		a.localFavDockRow(c, "tv-dock:local-fav", pal.accent, look)
 		ui.Box(c.Key("tv-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
 			on := len(t.stack) == 0 && t.root == it.root
@@ -985,7 +983,7 @@ func (a *app) tvVodCard(c *ui.Context, t *tvApp, v tvbox.Vod, siteBadge bool) ui
 
 func (a *app) tvVodCardBody(c *ui.Context, t *tvApp, v tvbox.Vod, siteBadge bool) {
 	a.tvPosterButton(c, t, tvPoster{
-		title: v.Title, cover: v.CoverURL, badge: onOff(siteBadge, v.SiteName, ""),
+		preview: v, title: v.Title, cover: v.CoverURL, badge: onOff(siteBadge, v.SiteName, ""),
 		remarks: v.Remarks, score: v.Score, meta: tvJoin(v.Year, v.Area, v.TypeName, onOff(siteBadge, "", v.SiteName)),
 		openInTab: func(bg bool) { a.browserOpenTVVodTab(v, bg) },
 	}, func() { a.tvOpenVod(v) })
@@ -1102,6 +1100,10 @@ func (a *app) tvMergedGrid(c *ui.Context, t *tvApp, s *tvSearchState) {
 }
 
 func (a *app) tvMergedCard(c *ui.Context, t *tvApp, m tvbox.MergedVod) ui.Element {
+	var preview tvbox.Vod
+	if len(m.Hits) > 0 {
+		preview = m.Hits[0]
+	}
 	badge := fmt.Sprintf("%d 个片源", len(m.Hits))
 	if len(m.Hits) == 1 {
 		badge = m.Hits[0].SiteName
@@ -1109,7 +1111,7 @@ func (a *app) tvMergedCard(c *ui.Context, t *tvApp, m tvbox.MergedVod) ui.Elemen
 	wrap := ui.Column(c).AlignItems(ui.Stretch)
 	wrap.Children(func() {
 		a.tvPosterButton(c, t, tvPoster{
-			title: m.Title, cover: m.CoverURL, badge: badge, multi: len(m.Hits) > 1,
+			preview: preview, title: m.Title, cover: m.CoverURL, badge: badge, multi: len(m.Hits) > 1,
 			remarks: m.Remarks, score: m.Score, meta: tvJoin(m.Year, m.Area),
 			openInTab: func(bg bool) { a.browserOpenTVMergedVodTab(m, bg) },
 		}, func() { a.tvOpenMergedVod(m) })
@@ -1119,6 +1121,7 @@ func (a *app) tvMergedCard(c *ui.Context, t *tvApp, m tvbox.MergedVod) ui.Elemen
 
 // tvPoster is what one 2:3 poster card shows.
 type tvPoster struct {
+	preview        tvbox.Vod
 	title, cover   string
 	badge          string // top-left: the site, or N 个片源
 	multi          bool   // badge counts sources: violet
@@ -1169,6 +1172,7 @@ func (a *app) tvPosterButton(c *ui.Context, t *tvApp, p tvPoster, onClick func()
 					}
 				})
 			}
+			a.tvCoverPreview(c, t, cover, p.preview)
 		})
 		ui.Box(c).MinHeight(38).Children(func() {
 			ui.Text(c, tl(p.title)).FontSize(13.5).FontWeight(600).LineHeight(1.38).TextColor(onOff(hovered, pal.accent, pal.text)).MaxLines(2)

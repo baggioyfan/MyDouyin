@@ -123,6 +123,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import dev.margbug.mydouyin.tv.LocalPipController
 import dev.margbug.mydouyin.tv.core.CoreClient
+import dev.margbug.mydouyin.tv.core.DanmakuItem
 import dev.margbug.mydouyin.tv.core.Detail
 import dev.margbug.mydouyin.tv.core.DownloadRequest
 import dev.margbug.mydouyin.tv.core.MediaCard
@@ -599,7 +600,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                         DanmakuLayer(
                             pb, vm.settings, state.live,
                             Modifier.align(Alignment.TopCenter).padding(top = if (fullscreen || sideBySide) 12.dp else 4.dp),
-                            baseSp = 14.5f, paused = !pb.isPlaying,
+                            paused = !pb.isPlaying,
                         )
                         SubtitleLayer(
                             pb, vm.settings,
@@ -810,7 +811,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 LongSheet.More -> session?.let { MoreSheet(vm, it, card, grid, onOpen = { next -> sheet = next }) { sheet = null } }
                 is LongSheet.Picker -> session?.let { PhoneLongPickerSheet(vm, it, open.tab) { sheet = null } }
                 is LongSheet.Settings -> session?.let { SettingsSheet(vm, it, open.section) { sheet = null } }
-                is LongSheet.Channels -> ChannelsSheet(vm, open.addToGrid, onAddRoom = { pool.addRoom(it) }) { sheet = null }
+                is LongSheet.Channels -> ChannelsSheet(vm, pool, open.addToGrid) { sheet = null }
                 LongSheet.Comments -> comments?.let { PhoneCommentsSheet(it, core, vm::startVerification) { sheet = null } }
             }
         }
@@ -919,7 +920,7 @@ private fun ScrubPill(s: ScrubState, preview: SeekPreview?, frameWidth: Dp, modi
 
 /**
  * Every stage gesture of the iOS player: taps follow [longStageTap] (the 暂停手势 tap plays or pauses, a double
- * tap at either side seeks 10 s), a press held 300 ms plays 2×, a horizontal pan scrubs, the left and right edges' vertical
+ * tap at either side seeks 10 s, and live always pauses on a double tap), a press held 300 ms plays 2×, a horizontal pan scrubs, the left and right edges' vertical
  * pans set brightness and volume, and the middle's vertical swipe enters, leaves or closes.
  */
 @Composable
@@ -979,8 +980,8 @@ private fun BoxScope.StageGestureLayer(
                     }
                     2 -> {
                         val delta = if (live) 0 else doubleTapSeekDelta(xf, seeks)
-                        val single = longStageTap(double = false, mode, delta)
-                        val double = longStageTap(double = true, mode, delta)
+                        val single = longStageTap(double = false, mode, delta, live)
+                        val double = longStageTap(double = true, mode, delta, live)
                         if (double == StageTap.NONE) {
                             tap(single)
                             return@awaitEachGesture
@@ -1584,17 +1585,10 @@ private fun DanmakuPill(vm: AppViewModel, onSettings: () -> Unit) {
     }
 }
 
-/** The live room's chat, newest at the bottom; it follows new lines unless scrolled up to read. */
 @Composable
 private fun LiveChat(vm: AppViewModel) {
     val tokens = MyDouyinColors.current
-    val accent = LocalAccent.current
     val items = vm.playback.liveChatItems
-    val list = rememberLazyListState()
-    LaunchedEffect(items.size) {
-        val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-        if (items.isNotEmpty() && last >= list.layoutInfo.totalItemsCount - 3) list.animateScrollToItem(items.lastIndex)
-    }
     if (items.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             PhoneText(
@@ -1604,7 +1598,26 @@ private fun LiveChat(vm: AppViewModel) {
         }
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LiveChatList(items)
+}
+
+/** The live room's chat, newest at the bottom; it follows new lines unless scrolled up to read. */
+@Composable
+internal fun LiveChatList(items: List<DanmakuItem>) {
+    val tokens = MyDouyinColors.current
+    val accent = LocalAccent.current
+    val list = rememberLazyListState()
+    var followed by remember { mutableIntStateOf(0) } // the lines there when it last followed
+    LaunchedEffect(items) {
+        val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        val atEnd = last >= followed - 3
+        followed = items.size
+        if (atEnd) list.scrollToItem(items.lastIndex)
+    }
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("live_chat_list"), state = list,
+        contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         itemsIndexed(items) { _, item ->
             Row(
                 Modifier.clip(RoundedCornerShape(MyDouyinRadius.control)).background(tokens.surfaceElevated).padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1749,9 +1762,9 @@ internal fun DanmakuSection(vm: AppViewModel) {
     row("不透明度", listOf(0.5f to "50%", 0.85f to "85%", 1f to "100%"), settings.danmakuOpacity) { o -> vm.updateSettings { it.copy(danmakuOpacity = o) } }
 }
 
-/** Live channels: switches the main room, or with [addToGrid] adds one beside it. */
+/** Live channels: switches the room that is heard (#1508), or with [addToGrid] adds one beside the rest. */
 @Composable
-private fun ChannelsSheet(vm: AppViewModel, addToGrid: Boolean, onAddRoom: (MediaCard) -> Boolean, onDismiss: () -> Unit) {
+private fun ChannelsSheet(vm: AppViewModel, pool: MultiLivePlayerPool, addToGrid: Boolean, onDismiss: () -> Unit) {
     val tokens = MyDouyinColors.current
     val live = vm.liveList
     PhoneBottomSheet(onDismiss = onDismiss, detent = 0.65f) {
@@ -1761,7 +1774,12 @@ private fun ChannelsSheet(vm: AppViewModel, addToGrid: Boolean, onAddRoom: (Medi
             PhoneText("没有可切换的直播间", Modifier.padding(16.dp), style = PhoneTypography.caption, color = tokens.textSecondary)
             return@PhoneBottomSheet
         }
-        val currentId = vm.playback.session?.id
+        val main = vm.currentPlayerCard()
+        val grid = pool.mode != LiveGridMode.SINGLE
+        if (grid && !addToGrid) PhoneText(
+            "选中的频道会放进红框窗格（第 ${pool.activeIndex + 1} 格）", Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            style = PhoneTypography.meta, color = tokens.textTertiary,
+        )
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
             var flat = 0
             live.groups.forEach { (group, cards) ->
@@ -1772,13 +1790,14 @@ private fun ChannelsSheet(vm: AppViewModel, addToGrid: Boolean, onAddRoom: (Medi
                 }
                 itemsIndexed(cards, key = { i, c -> "c:${offset + i}:${c.id}" }) { i, ch ->
                     val index = offset + i
-                    val current = ch.id == currentId
+                    val inMain = main != null && ch.source == main.source && ch.id == main.id
+                    val current = inMain || pool.shows(ch)
                     Row(
                         Modifier.fillMaxWidth().clickable(enabled = !(addToGrid && current)) {
                             if (addToGrid) {
-                                if (!onAddRoom(ch)) vm.showToast("这个直播间已在屏上或没有空位")
-                            } else if (!current) {
-                                vm.playLiveChannel(index)
+                                if (!pool.addRoom(ch)) vm.showToast("这个直播间已在屏上或没有空位")
+                            } else pool.pick(ch, main)?.let { next ->
+                                vm.playLiveChannel(live.flat.indexOfFirst { it.source == next.source && it.id == next.id }, keepLive = grid)
                             }
                             close()
                         }.padding(horizontal = 16.dp, vertical = 10.dp),

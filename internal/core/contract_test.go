@@ -57,6 +57,7 @@ func contractFixtures() map[string]any {
 	settings.SkipAds = true
 	settings.DouyinFilter.Commerce, settings.DouyinFilter.AdsInPicks = true, true
 	settings.DouyinFilter.BlockedAuthors = []dy.BlockedAuthor{{SecUID: "sec-ad", UID: "9", Name: "官方号"}}
+	settings.DouyinFilter.Keywords = []string{"广告"}
 	settings.HideDouyinHot = true
 	settings.HideTVBoxDisk = true
 	settings.HiddenModes = []Mode{ModeTikTok}
@@ -492,6 +493,15 @@ func contractFixtures() map[string]any {
 			"filterAds":     true,
 		},
 		"addSourceRequest": TVSourceInput{Kind: "disk", Name: "家里 NAS", URL: "http://192.168.1.20:5005", Type: "webdav", Username: "admin", Password: "secret", Token: ""},
+		"importSourcesRequest": TVImportInput{
+			Text: `{"urls":[{"name":"主源","url":"https://example.com/a.json"}]}`,
+			Name: "sources.json",
+		},
+		"importSourcesResult": TVImportResult{
+			Added:      []TVSourceAdded{{ID: "sub-2", Kind: "sub", Name: "主源"}},
+			Duplicates: 1,
+			Failed:     []TVImportFailure{{Name: "备用源", Message: "404 Not Found"}},
+		},
 		"downloadRequest": DownloadRequest{
 			Source: ModeBili, ID: "BV1xx411c7mD", Title: "标题", Subtitle: "第1集", Author: "UP主",
 			Cover: "https://example.com/cover.jpg", Aspect: "16:9", RouteID: "route-0", EpisodeIndex: 0,
@@ -819,6 +829,7 @@ func contractFixtures() map[string]any {
 // TestContractFixturesInSync guarantees internal/core/testdata/contract_fixtures.json
 // matches the real Go structs marshaled over /api/v1/* (decoded by Android's ContractJsonTest).
 func TestContractFixturesInSync(t *testing.T) {
+	t.Parallel()
 	got, err := json.MarshalIndent(contractFixtures(), "", "  ")
 	if err != nil {
 		t.Fatalf("marshal contract fixtures: %v", err)
@@ -846,6 +857,7 @@ func TestContractFixturesInSync(t *testing.T) {
 // TestCoreBridgeJNIExportsMatchKotlinAndBuildScript verifies JNI symbol parity
 // across cmd/tvcore/main.go, Kotlin CoreBridge.kt, and scripts/build-android-tv-core.sh.
 func TestCoreBridgeJNIExportsMatchKotlinAndBuildScript(t *testing.T) {
+	t.Parallel()
 	goSrc, err := os.ReadFile(filepath.Join("..", "..", "cmd", "tvcore", "main.go"))
 	if err != nil {
 		t.Fatalf("read cmd/tvcore/main.go: %v", err)
@@ -878,6 +890,7 @@ func TestCoreBridgeJNIExportsMatchKotlinAndBuildScript(t *testing.T) {
 // TestCoreRoutesCoverKotlinClientPaths verifies every HTTP method + /api/v1/* path
 // called by Kotlin CoreClient.kt is registered in internal/core/server.go.
 func TestCoreRoutesCoverKotlinClientPaths(t *testing.T) {
+	t.Parallel()
 	srvSrc, err := os.ReadFile("server.go")
 	if err != nil {
 		t.Fatalf("read server.go: %v", err)
@@ -960,6 +973,7 @@ func TestCoreRoutesCoverKotlinClientPaths(t *testing.T) {
 // model introduced in Models.kt and referenced by CoreClient.kt is also covered
 // by ContractJsonTest.kt (preventing silent Go/Kotlin contract drift).
 func TestContractFixturesCoverCoreClientModels(t *testing.T) {
+	t.Parallel()
 	modelsSrc, err := os.ReadFile(filepath.Join("..", "..", "tv", "android", "app", "src", "main", "java", "dev", "margbug", "mydouyin", "tv", "core", "Models.kt"))
 	if err != nil {
 		t.Fatalf("read Models.kt: %v", err)
@@ -995,6 +1009,7 @@ func TestContractFixturesCoverCoreClientModels(t *testing.T) {
 // TestCoreEventsMatchKotlinParser ensures every WS /api/v1/events type emitted
 // by Go internal/core/events.go is handled by Kotlin Events.kt and vice versa.
 func TestCoreEventsMatchKotlinParser(t *testing.T) {
+	t.Parallel()
 	goSrc, err := os.ReadFile("events.go")
 	if err != nil {
 		t.Fatalf("read events.go: %v", err)

@@ -115,6 +115,7 @@ type settings struct {
 	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
 	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
+	LocalFavDockOff       bool          `json:"localFavDockOff,omitempty"` // 本地收藏 hidden in the sidebars but 抖音's and B 站's, which list theirs (#1512)
 	HGDirect              *bool         `json:"hgDirect,omitempty"`
 	HGSignerURL           string        `json:"hgSignerURL,omitempty"`
 	HGSignerToken         string        `json:"hgSignerToken,omitempty"`
@@ -144,6 +145,7 @@ type settings struct {
 	ProxyURL              string        `json:"proxyUrl,omitempty"`              // TikTok's proxy, http(s):// or socks5://; "" finds the system's
 	TikTokRegion          string        `json:"tiktokRegion,omitempty"`          // e.g. "US", "JP", "GB"
 	TikTokAutoTranslate   *bool         `json:"tiktokAutoTranslate,omitempty"`   // nil or true auto-translates TikTok captions & comments (#1190)
+	CommentBilingual      bool          `json:"commentBilingual,omitempty"`      // 自动双语: YouTube's comments and X's replies translate by themselves (#1510)
 	Subtitles             *bool         `json:"subtitles,omitempty"`             // nil or true shows WebVTT subtitles on TikTok, a local video and in plugins
 	SubTranslate          *bool         `json:"subTranslate,omitempty"`          // nil or true translates TikTok's non-Chinese subtitles to Chinese
 	SubtitleSize          float32       `json:"subtitleSize,omitempty"`          // 字幕大小, a scale of subSizes; 0 for 标准
@@ -159,6 +161,7 @@ type settings struct {
 	KeepOverlays          bool          `json:"keepOverlays,omitempty"`          // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`        // 切换视频时显示文案 in 沉浸播放 (#765)
 	KeepIdleCaption       bool          `json:"keepIdleCaption,omitempty"`       // 空闲时保留标题 in 沉浸播放 (#795)
+	FSHideProgressBar     bool          `json:"fullscreenHideProgress,omitempty"` // 全屏隐藏进度条 (#1513)
 	ClearScreen           bool          `json:"clearScreen,omitempty"`           // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
 	ClearDanmaku          bool          `json:"clearDanmaku,omitempty"`          // 清屏时保留弹幕, as the bar's 弹幕 or B left it in 清屏 (#902)
 	LiveChatHidden        bool          `json:"liveChatHidden,omitempty"`        // Douyin chat opens by default in existing settings (#952)
@@ -167,6 +170,8 @@ type settings struct {
 	LiveHideGifts         bool          `json:"liveHideGifts,omitempty"`         // 屏蔽直播礼物消息: live chats leave out gifts (#1137)
 	TurnToastsOff         bool          `json:"turnToastsOff,omitempty"`         // 点赞 / 收藏操作提示 off (#976)
 	WorksStepOff          bool          `json:"worksStepOff,omitempty"`          // 打开「TA的作品」时优先切换作者作品 off (#1003)
+	DramaPreviewOff       bool          `json:"dramaPreviewOff,omitempty"`
+	DramaPreviewSound     bool          `json:"dramaPreviewSound,omitempty"`
 	DramaAutoLineOff      bool          `json:"dramaAutoLineOff,omitempty"`      // 影视剧集自动换线路 off (#1064); absent, as in older files, it is on
 	KeyHintsOff           bool          `json:"keyHintsOff,omitempty"`           // 界面快捷键提示浮层 off (#1004)
 	KeyHintKey            string        `json:"keyHintKey,omitempty"`            // its trigger: "?" or "/" alone; both when empty
@@ -239,7 +244,7 @@ type settings struct {
 	BiliPauseOnSwitch     bool           `json:"biliPauseOnSwitch,omitempty"`
 	BiliFocusMainOnReturn bool           `json:"biliFocusMainOnReturn,omitempty"`
 	BiliNoHoverPreview    bool           `json:"biliNoHoverPreview,omitempty"`
-	BiliReplyAutoLoad     bool           `json:"biliReplyAutoLoad,omitempty"` // 楼中楼回复自动加载 (#1164); off, a thread pages by 加载更多回复
+	ReplyAutoLoad         bool           `json:"biliReplyAutoLoad,omitempty"` // 楼中楼回复自动加载, B站's alone at first (#1164), then every mode's (#1505)
 	LiveWindowSize        [2]int         `json:"liveWindowSize,omitzero"`
 	LiveRoomDelays        map[string]int `json:"liveRoomDelays,omitempty"`  // MyLive per-room playback delay in seconds (1..30)
 	BiliWindowSize        [2]int         `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
@@ -302,11 +307,13 @@ type settings struct {
 	BrowserAutoPip         bool                `json:"browserAutoPip,omitempty"`
 	BrowserSleepMinutes    int                 `json:"browserSleepMinutes,omitempty"`
 	BrowserDirectPreview   bool                `json:"browserDirectPreview,omitempty"`
+	LinksInBrowser         bool                `json:"linksInBrowser,omitempty"`   // links to other channels' content leave the app (#1443)
 	BrowserQuickPins       []string            `json:"browserQuickPins,omitempty"` // channels pinned in +'s 快速打开频道, by appMode.String (#1346)
 	ChannelUses            map[string]int      `json:"channelUses,omitempty"`      // times each channel was opened, by appMode.String (#1346)
 	BrowserSavedTabs       []browserSavedTab   `json:"browserSavedTabs,omitempty"`
 	BrowserSavedGroups     []browserSavedGroup `json:"browserSavedGroups,omitempty"`
 	BrowserSavedActive     int                 `json:"browserSavedActive,omitempty"`
+	BrowserSavedWindows    []browserSavedWindow `json:"browserSavedWindows,omitempty"` // the windows besides the first (#1347)
 
 	PluginInputPrefs map[string]pluginInputPrefs `json:"pluginInputPrefs,omitempty"`
 	PluginThemes     map[string]string           `json:"pluginThemes,omitempty"` // per-plugin theme override: "light" or "dark"; absent means follow global (#1326)
@@ -428,6 +435,7 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
 		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
+		s.LocalFavDockOff == other.LocalFavDockOff &&
 		d1 == d2 &&
 		s.HGSignerURL == other.HGSignerURL &&
 		s.HGSignerToken == other.HGSignerToken &&
@@ -453,6 +461,7 @@ func (s settings) equal(other settings) bool {
 		s.ProxyURL == other.ProxyURL &&
 		s.TikTokRegion == other.TikTokRegion &&
 		eqBoolPtr(s.TikTokAutoTranslate, other.TikTokAutoTranslate, true) &&
+		s.CommentBilingual == other.CommentBilingual &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
 		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
 		eqBoolPtr(s.YTSubtitles, other.YTSubtitles, true) &&
@@ -473,6 +482,7 @@ func (s settings) equal(other settings) bool {
 		s.KeepOverlays == other.KeepOverlays &&
 		s.RevealOnSwitch == other.RevealOnSwitch &&
 		s.KeepIdleCaption == other.KeepIdleCaption &&
+		s.FSHideProgressBar == other.FSHideProgressBar &&
 		s.ClearScreen == other.ClearScreen &&
 		s.ClearDanmaku == other.ClearDanmaku &&
 		s.LiveChatHidden == other.LiveChatHidden &&
@@ -482,6 +492,8 @@ func (s settings) equal(other settings) bool {
 		s.TurnToastsOff == other.TurnToastsOff &&
 		s.WorksStepOff == other.WorksStepOff &&
 		s.DramaAutoLineOff == other.DramaAutoLineOff &&
+		s.DramaPreviewOff == other.DramaPreviewOff &&
+		s.DramaPreviewSound == other.DramaPreviewSound &&
 		s.CommentFind.normal() == other.CommentFind.normal() &&
 		s.KeyHintsOff == other.KeyHintsOff &&
 		s.KeyHintKey == other.KeyHintKey &&
@@ -534,7 +546,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliPauseOnSwitch == other.BiliPauseOnSwitch &&
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
-		s.BiliReplyAutoLoad == other.BiliReplyAutoLoad &&
+		s.ReplyAutoLoad == other.ReplyAutoLoad &&
 		s.LiveWindowSize == other.LiveWindowSize &&
 		maps.Equal(normalizeLiveRoomDelays(s.LiveRoomDelays), normalizeLiveRoomDelays(other.LiveRoomDelays)) &&
 		s.BiliWindowSize == other.BiliWindowSize &&
@@ -573,11 +585,13 @@ func (s settings) equal(other settings) bool {
 		s.BrowserAutoPip == other.BrowserAutoPip &&
 		normalizeBrowserSleepMinutes(s.BrowserSleepMinutes) == normalizeBrowserSleepMinutes(other.BrowserSleepMinutes) &&
 		s.BrowserDirectPreview == other.BrowserDirectPreview &&
+		s.LinksInBrowser == other.LinksInBrowser &&
 		slices.Equal(s.BrowserQuickPins, other.BrowserQuickPins) &&
 		maps.Equal(s.ChannelUses, other.ChannelUses) &&
 		slices.Equal(s.BrowserSavedTabs, other.BrowserSavedTabs) &&
 		slices.Equal(s.BrowserSavedGroups, other.BrowserSavedGroups) &&
 		s.BrowserSavedActive == other.BrowserSavedActive &&
+		slices.EqualFunc(s.BrowserSavedWindows, other.BrowserSavedWindows, browserSavedWindow.equal) &&
 		maps.EqualFunc(s.HiddenDMs, other.HiddenDMs, maps.Equal[map[string]int64, map[string]int64])
 }
 
@@ -811,6 +825,25 @@ func (a *app) loadSettings(file string) {
 			}
 		}
 	}
+	a.applySettings(s, true, file)
+	a.backup.dav = loadWebDAV(webdavFile(file))
+	a.backup.saved = a.backup.dav
+	a.settingsSave.setUnknown(unknown)
+	a.settingsSave.setLoadBlocked(loadBlocked, file)
+	a.settingsSave.setPath(file)
+	a.settingsFile, a.saved = file, a.current()
+	a.saved.LiveVolumes = maps.Clone(a.liveVolumes)
+	a.settingsRev++
+	if a.win != nil {
+		a.syncDMWatch()
+	}
+	a.syncTray()
+}
+
+// applySettings makes s the settings in use. load has them read from file,
+// at launch or from a backup: the mode, the tabs and the window's place come
+// with them, which a change another window made (#1347) leaves alone.
+func (a *app) applySettings(s settings, load bool, file string) {
 	setUILang(s.Lang)
 	hgDirect := true
 	if s.HGDirect != nil {
@@ -861,35 +894,42 @@ func (a *app) loadSettings(file string) {
 	a.browser.autoPip = s.BrowserAutoPip
 	a.browser.sleepMinutes = normalizeBrowserSleepMinutes(s.BrowserSleepMinutes)
 	a.browser.dyDirectPreview = s.BrowserDirectPreview
+	a.linksInBrowser = s.LinksInBrowser
 	a.browser.quickPins = slices.Clone(s.BrowserQuickPins)
 	a.browser.channelUses = maps.Clone(s.ChannelUses)
-	a.browserClearPendingRestore()
-	reg := a.initPluginRegistryForSettingsFile(file, s.ProxyURL)
 	a.orbit.theme = s.Theme
-	a.mode = parseModeWith(s.Mode, reg)
-	if a.mode.isPlugin() {
-		a.activePluginID = a.resolvePluginID(a.mode)
-	} else {
-		a.activePluginID = ""
+	reg := a.pluginReg
+	if load {
+		a.browserClearPendingRestore()
+		reg = a.initPluginRegistryForSettingsFile(file, s.ProxyURL)
+		a.mode = parseModeWith(s.Mode, reg)
+		if a.mode.isPlugin() {
+			a.activePluginID = a.resolvePluginID(a.mode)
+		} else {
+			a.activePluginID = ""
+		}
+		a.recordGroupMode(a.mode)
+		if s.BrowserMode != a.browser.on {
+			a.setBrowserMode(s.BrowserMode)
+		}
 	}
-	a.recordGroupMode(a.mode)
-	if s.BrowserMode != a.browser.on {
-		a.setBrowserMode(s.BrowserMode)
-	}
-	if a.browser.on && a.browser.restoreSession && len(s.BrowserSavedTabs) > 0 {
+	if load && a.browser.on && a.browser.restoreSession && len(s.BrowserSavedTabs) > 0 {
 		if a.win == nil {
+			a.browser.pendingRestoreWindows = slices.Clone(s.BrowserSavedWindows)
 			a.browser.pendingRestoreTabs = slices.Clone(s.BrowserSavedTabs)
 			a.browser.pendingRestoreGroups = slices.Clone(s.BrowserSavedGroups)
 			a.browser.pendingRestoreActive = s.BrowserSavedActive
 			a.browser.pendingRestoreReady = true
 		} else {
 			a.browserRestoreSavedSession(s.BrowserSavedTabs, s.BrowserSavedGroups, s.BrowserSavedActive)
+			a.restoreWindows(s.BrowserSavedWindows)
 		}
 	}
 	if slices.ContainsFunc(launchPages, func(l struct{ value, label string }) bool { return l.value == s.StartPage }) {
 		a.launchPage = s.StartPage
 	}
 	a.modes, a.dockOff = parseModeLayoutWithRegistry(s.ModeOrder, s.HiddenModes, reg), s.EdgeDockOff
+	a.localFavDockOff = s.LocalFavDockOff
 	a.dyDock = parseDyDockLayout(s.DockOrder, s.HiddenDock)
 	a.setHiddenPickTabs(s.HiddenDouyinPickTabs)
 	a.setPickLayout(pickLayout(s.PickLayout))
@@ -936,20 +976,20 @@ func (a *app) loadSettings(file string) {
 	a.ext.enhance = normalizeExtEnhance(s.ExtEnhance)
 	a.ext.localDefault = s.ExtLocalDefault
 	setDownloadDir(s.DownloadDir)
-	a.dl.saveCover = s.DownloadCover
-	a.dl.saveDanmakuSub = s.DownloadDanmakuSub
+	a.dls().saveCover = s.DownloadCover
+	a.dls().saveDanmakuSub = s.DownloadDanmakuSub
 	a.subPanel.sidebar, a.subPanel.dlSubs, a.subPanel.aiCache = s.SubtitleSidebar, s.DownloadWithSubtitles, s.AISubAutoCache
 	if strings.TrimSpace(s.DownloadDanmakuFormat) != "" {
-		a.dl.danmakuFormat = normalizeDanmakuFormat(s.DownloadDanmakuFormat)
+		a.dls().danmakuFormat = normalizeDanmakuFormat(s.DownloadDanmakuFormat)
 	} else {
-		a.dl.danmakuFormat = ""
+		a.dls().danmakuFormat = ""
 	}
 	a.applyThemeSource()
 	a.loudnessNorm = s.LoudnessNorm
 	loudnessNormNow.Store(a.loudnessNorm)
 	a.volumeBoost, a.volumeMaxPct = s.VolumeBoost, normalizeVolumeMax(s.VolumeMax)
 	a.muteOnStartup = s.MuteOnStartup
-	if a.settingsFile == "" { // first load only, not a backup restore
+	if load && a.settingsFile == "" { // first load only, not a backup restore
 		a.globalMute = a.muteOnStartup
 		if a.startupVolPct > 0 {
 			s.Volume = float64(a.startupVolPct) / 100
@@ -1005,15 +1045,20 @@ func (a *app) loadSettings(file string) {
 	a.refreshSavesProgress = s.RefreshSavesProgress
 	a.escapeRefresh = s.EscapeRefresh
 	a.defaultVideoPanel = normalizeDefaultVideoPanel(s.DefaultVideoPanel)
+	wasDefault := a.defaultSpeeds // set anew, a default is the speed played at too
 	a.defaultSpeeds = [modeCount]float64{}
 	if s.DouyinDefaultSpeed > 0 && !math.IsNaN(s.DouyinDefaultSpeed) && !math.IsInf(s.DouyinDefaultSpeed, 0) {
 		a.defaultSpeeds[modeDouyin] = clampSpeed(s.DouyinDefaultSpeed)
-		a.speeds[modeDouyin] = a.defaultSpeeds[modeDouyin]
+		if load || a.defaultSpeeds[modeDouyin] != wasDefault[modeDouyin] {
+			a.speeds[modeDouyin] = a.defaultSpeeds[modeDouyin]
+		}
 	}
 	a.biliAudioQuality = bili.NormalizeAudioTier(s.BiliAudioQuality)
 	if s.BiliDefaultSpeed > 0 && !math.IsNaN(s.BiliDefaultSpeed) && !math.IsInf(s.BiliDefaultSpeed, 0) {
 		a.defaultSpeeds[modeBili] = clampSpeed(s.BiliDefaultSpeed)
-		a.speeds[modeBili] = a.defaultSpeeds[modeBili]
+		if load || a.defaultSpeeds[modeBili] != wasDefault[modeBili] {
+			a.speeds[modeBili] = a.defaultSpeeds[modeBili]
+		}
 	}
 	a.settingsSave.boostRate = normalizeBoostRate(s.BoostRate)
 	a.applyRate()
@@ -1039,6 +1084,7 @@ func (a *app) loadSettings(file string) {
 	a.ytSubTransOnly = s.YTSubTransOnly
 	a.ttAutoTranslate = s.TikTokAutoTranslate == nil || *s.TikTokAutoTranslate
 	a.ttAutoTransSet = true
+	a.commentBilingual = s.CommentBilingual
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	if slices.ContainsFunc(pipShapes, func(p struct{ value, label string }) bool { return p.value == s.PipShape }) {
@@ -1056,6 +1102,7 @@ func (a *app) loadSettings(file string) {
 	a.keepOverlay = s.KeepOverlays
 	a.revealOnSwitch = s.RevealOnSwitch
 	a.keepIdleCaption = s.KeepIdleCaption
+	a.fsHideProgress = s.FSHideProgressBar
 	a.setClear(s.ClearScreen)
 	a.clearDanmaku = s.ClearDanmaku
 	a.setLiveChatHidden(s.LiveChatHidden)
@@ -1064,6 +1111,7 @@ func (a *app) loadSettings(file string) {
 	a.turnToastsOff = s.TurnToastsOff
 	a.worksStepOff = s.WorksStepOff
 	a.dramaAutoLineOff = s.DramaAutoLineOff
+	a.dramaPreviewOff, a.dramaPreviewSound = s.DramaPreviewOff, s.DramaPreviewSound
 	a.commentFindPrefs = s.CommentFind
 	a.keyHintsOff, a.keyHintTrigger = s.KeyHintsOff, parseKeyHintTrigger(s.KeyHintKey)
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
@@ -1089,7 +1137,9 @@ func (a *app) loadSettings(file string) {
 	if validUIScale(s.UIScale) {
 		a.uiScale = s.UIScale
 	}
-	a.windowBounds = cloneWindowBounds(s.WindowBounds)
+	if load {
+		a.windowBounds = cloneWindowBounds(s.WindowBounds)
+	}
 	a.wheelZoom = s.WheelZoom
 	a.incognito = s.Incognito
 	a.refreshOnEnter = s.RefreshOnEnter
@@ -1104,13 +1154,17 @@ func (a *app) loadSettings(file string) {
 	}
 	a.ytTheater = s.YTTheater
 	a.ytAnonymous.Store(s.YTAnonymousPlay)
+	var aiSub aisub.Config
 	if s.AISub != nil {
-		a.aiSub.cfg = s.AISub.Normalized()
-	} else {
-		a.aiSub.cfg = aisub.Config{}
+		aiSub = s.AISub.Normalized()
 	}
-	a.aiSub.configChanged()
-	a.setAISubAuto(s.AISubAuto)
+	if load || aiSub != a.aiSub.cfg {
+		a.aiSub.cfg = aiSub
+		a.aiSub.configChanged()
+	}
+	if load || s.AISubAuto != a.aiSub.autoEnable {
+		a.setAISubAuto(s.AISubAuto)
+	}
 	a.biliGridDensity = normalizeBiliGridDensity(s.BiliGridDensity)
 	a.biliDynamicGridDensity = normalizeBiliDynamicGridDensity(s.BiliDynamicGridDensity)
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
@@ -1119,7 +1173,7 @@ func (a *app) loadSettings(file string) {
 	a.settingsSave.biliWheelVolumeOff = s.BiliWheelVolumeOff
 	a.settingsSave.biliPauseOnSwitch = s.BiliPauseOnSwitch
 	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
-	a.settingsSave.biliReplyAutoLoad = s.BiliReplyAutoLoad
+	a.settingsSave.replyAutoLoad = s.ReplyAutoLoad
 	a.settingsSave.liveWindowSize = s.LiveWindowSize
 	a.settingsSave.liveRoomDelays = normalizeLiveRoomDelays(s.LiveRoomDelays)
 	a.settingsSave.biliWindowSize = s.BiliWindowSize
@@ -1155,22 +1209,13 @@ func (a *app) loadSettings(file string) {
 	a.fqSidecarChapterPath = strings.TrimSpace(s.FQSidecarChapterPath)
 	a.applyFQTTSSettings(s.FQTTS)
 	a.applyTikTokRegion(s.TikTokRegion)
-	if s.ProxyURL != "" {
+	if a.host != nil {
+		a.proxyURL = s.ProxyURL // the services are the first window's, which sets theirs
+	} else if s.ProxyURL != "" && load || s.ProxyURL != a.proxyURL {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
 			a.toast = "代理设置无效：" + err.Error()
 		}
 	}
-	a.backup.dav = loadWebDAV(webdavFile(file))
-	a.backup.saved = a.backup.dav
-	a.settingsSave.setUnknown(unknown)
-	a.settingsSave.setLoadBlocked(loadBlocked, file)
-	a.settingsSave.setPath(file)
-	a.settingsFile, a.saved = file, a.current()
-	a.saved.LiveVolumes = maps.Clone(a.liveVolumes)
-	if a.win != nil {
-		a.syncDMWatch()
-	}
-	a.syncTray()
 }
 
 // current is the settings as they are now.
@@ -1239,9 +1284,11 @@ func (a *app) current() settings {
 		browserSavedTabs   []browserSavedTab
 		browserSavedGroups []browserSavedGroup
 		browserSavedActive int
+		browserSavedWins   []browserSavedWindow
 	)
 	if a.browser.on && a.browser.restoreSession {
 		browserSavedTabs, browserSavedGroups, browserSavedActive = a.browserExportSavedSession()
+		browserSavedWins = a.exportSavedWindows()
 	}
 	return settings{
 		AutoNext:            a.autoNext,
@@ -1320,6 +1367,7 @@ func (a *app) current() settings {
 		BiliDockOrder:         biliOrder,
 		HiddenBiliDock:        hiddenBili,
 		EdgeDockOff:           a.dockOff,
+		LocalFavDockOff:       a.localFavDockOff,
 		HGDirect:              &hgDirect,
 		HGSignerURL:           strings.TrimSpace(a.hgSignerURL),
 		HGSignerToken:         strings.TrimSpace(a.hgSignerToken),
@@ -1340,15 +1388,16 @@ func (a *app) current() settings {
 		ExtEnhance:            normalizeExtEnhance(a.ext.enhance),
 		ExtLocalDefault:       a.ext.localDefault,
 		DownloadDir:           customDownloadDir(),
-		DownloadCover:         a.dl.saveCover,
-		DownloadDanmakuSub:    a.dl.saveDanmakuSub,
-		DownloadDanmakuFormat: a.dl.danmakuFormat,
+		DownloadCover:         a.dls().saveCover,
+		DownloadDanmakuSub:    a.dls().saveDanmakuSub,
+		DownloadDanmakuFormat: a.dls().danmakuFormat,
 		SubtitleSidebar:       a.subPanel.sidebar,
 		DownloadWithSubtitles: a.subPanel.dlSubs,
 		AISubAutoCache:        a.subPanel.aiCache,
 		ProxyURL:              a.proxyURL,
 		TikTokRegion:          region,
 		TikTokAutoTranslate:   onOff(!a.ttAutoTransSet || a.ttAutoTranslate, (*bool)(nil), new(false)),
+		CommentBilingual:      a.commentBilingual,
 		Subtitles:             subs,
 		SubTranslate:          subTr,
 		YTSubtitles:           new(!a.ytSubtitlesOff),
@@ -1369,6 +1418,7 @@ func (a *app) current() settings {
 		KeepOverlays:          a.keepOverlay,
 		RevealOnSwitch:        a.revealOnSwitch,
 		KeepIdleCaption:       a.keepIdleCaption,
+		FSHideProgressBar:     a.fsHideProgress,
 		ClearScreen:           a.clear,
 		ClearDanmaku:          a.clearDanmaku,
 		LiveChatHidden:        a.liveChatHidden,
@@ -1378,6 +1428,8 @@ func (a *app) current() settings {
 		TurnToastsOff:         a.turnToastsOff,
 		WorksStepOff:          a.worksStepOff,
 		DramaAutoLineOff:      a.dramaAutoLineOff,
+		DramaPreviewOff:       a.dramaPreviewOff,
+		DramaPreviewSound:     a.dramaPreviewSound,
 		CommentFind:           a.commentFindPrefs,
 		KeyHintsOff:           a.keyHintsOff,
 		KeyHintKey:            keyHintTriggerIDs[a.keyHintTrigger],
@@ -1439,7 +1491,7 @@ func (a *app) current() settings {
 		BiliWheelVolumeOff:    a.settingsSave.biliWheelVolumeOff,
 		BiliPauseOnSwitch:     a.settingsSave.biliPauseOnSwitch,
 		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
-		BiliReplyAutoLoad:     a.settingsSave.biliReplyAutoLoad,
+		ReplyAutoLoad:         a.settingsSave.replyAutoLoad,
 		LiveWindowSize:        a.settingsSave.liveWindowSize,
 		LiveRoomDelays:        normalizeLiveRoomDelays(a.settingsSave.liveRoomDelays),
 		BiliWindowSize:        a.settingsSave.biliWindowSize,
@@ -1482,11 +1534,13 @@ func (a *app) current() settings {
 		BrowserAutoPip:         a.browser.autoPip,
 		BrowserSleepMinutes:    normalizeBrowserSleepMinutes(a.browser.sleepMinutes),
 		BrowserDirectPreview:   a.browser.dyDirectPreview,
+		LinksInBrowser:         a.linksInBrowser,
 		BrowserQuickPins:       a.browser.quickPins,
 		ChannelUses:            a.browser.channelUses,
 		BrowserSavedTabs:       browserSavedTabs,
 		BrowserSavedGroups:     browserSavedGroups,
 		BrowserSavedActive:     browserSavedActive,
+		BrowserSavedWindows:    browserSavedWins,
 	}
 }
 
@@ -1522,7 +1576,7 @@ type settingsWriter struct {
 	biliWheelVolumeOff    bool
 	biliPauseOnSwitch     bool
 	biliNoHoverPreview    bool
-	biliReplyAutoLoad     bool
+	replyAutoLoad         bool
 	liveWindowSize        [2]int
 	liveRoomDelays        map[string]int
 	biliWindowSize        [2]int
@@ -1593,8 +1647,26 @@ func (w *settingsWriter) setLoadBlocked(blocked bool, path string) {
 	w.mu.Unlock()
 }
 
+// clone copies what s shares with the app it came from.
+func (s settings) clone() settings {
+	s.DanmakuBlock = slices.Clone(s.DanmakuBlock)
+	s.KeyBindings = maps.Clone(s.KeyBindings)
+	s.MutedVideos = slices.Clone(s.MutedVideos)
+	s.LiveRoomDelays = maps.Clone(s.LiveRoomDelays)
+	s.LiveVolumes = maps.Clone(s.LiveVolumes)
+	s.BrowserQuickPins = slices.Clone(s.BrowserQuickPins)
+	s.ChannelUses = maps.Clone(s.ChannelUses)
+	s.BrowserSavedTabs = slices.Clone(s.BrowserSavedTabs)
+	s.BrowserSavedGroups = slices.Clone(s.BrowserSavedGroups)
+	return s
+}
+
 // saveSettings queues the latest changed settings at the end of a frame.
 func (a *app) saveSettings() {
+	if a.host != nil {
+		a.shareSettings()
+		return
+	}
 	if a.settingsFile == "" {
 		return
 	}
@@ -1615,16 +1687,12 @@ func (a *app) saveSettings() {
 			return
 		}
 	}
-	s.DanmakuBlock = slices.Clone(s.DanmakuBlock)
-	s.KeyBindings = maps.Clone(s.KeyBindings)
-	s.MutedVideos = slices.Clone(s.MutedVideos)
-	s.LiveRoomDelays = maps.Clone(s.LiveRoomDelays)
-	s.LiveVolumes = maps.Clone(s.LiveVolumes)
-	s.BrowserQuickPins = slices.Clone(s.BrowserQuickPins)
-	s.ChannelUses = maps.Clone(s.ChannelUses)
-	s.BrowserSavedTabs = slices.Clone(s.BrowserSavedTabs)
-	s.BrowserSavedGroups = slices.Clone(s.BrowserSavedGroups)
+	s = s.clone()
 	a.saved = s
+	a.settingsRev++
+	for _, w := range a.windows {
+		w.invalidateWindow()
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.setPathLocked(a.settingsFile)
@@ -1922,9 +1990,13 @@ func (a *app) openTVEngineSettings() {
 // with a global search box on the left, a single-row 6-group bar inside
 // 各模式专属 (zero secondary sub-tabs), and grouped cards on the right.
 func (a *app) settingsDialog(c *ui.Context) {
+	mode := a.mode
+	if a.settingsWin != nil {
+		mode = a.settingsWin.mode // of the window it shows in
+	}
 	if a.settingsOpen && !a.settingsWasOpen {
 		a.settingsPage = settingsModes
-		a.settingsModeGroup = modeGroupOf(a.mode)
+		a.settingsModeGroup = modeGroupOf(mode)
 		a.settingsQuery = ""
 	}
 	// The signer's fields apply as they lose focus, the page or the dialog
@@ -1962,13 +2034,13 @@ func (a *app) settingsDialog(c *ui.Context) {
 						curBadge := ui.ButtonBase(c.Key("settings-nav-cur-mode")).Row().Height(22).PaddingX(7).Gap(4).Radius(6).
 							AlignItems(ui.Center).FocusRing(false).Background(pal.press).Label(tl("当前模式"))
 						curBadge.Children(func() {
-							if bmp := a.modeLogo(a.mode); bmp != nil {
+							if bmp := a.modeLogo(mode); bmp != nil {
 								ui.Image(c, bmp).Size(13, 13).Radius(3)
 							}
-							ui.Text(c, tl(a.modeAboutOf(a.mode).short)).FontSize(11).FontWeight(500).TextColor(pal.text).SingleLine()
+							ui.Text(c, tl(a.modeAboutOf(mode).short)).FontSize(11).FontWeight(500).TextColor(pal.text).SingleLine()
 						})
 						if curBadge.Clicked() {
-							a.openModeSettings(a.mode)
+							a.openModeSettings(mode)
 						}
 					})
 					ui.Row(c.Key("settings-search-wrap")).Height(30).PaddingX(9).Gap(5).Radius(8).Margin(0, 2, 6, 2).AlignItems(ui.Center).
@@ -2002,7 +2074,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 							b.Children(func() {
 								ui.Box(c).Width(3).Height(17).Radius(2).Background(onOff(on, pal.accent, ui.Transparent))
 								if p == settingsModes {
-									if bmp := a.modeLogo(a.mode); bmp != nil {
+									if bmp := a.modeLogo(mode); bmp != nil {
 										ui.Image(c, bmp).Size(15, 15).Radius(3)
 									} else {
 										ui.Icon(c, settingsPageIcons[p]).Size(15, 15).TextColor(onOff(on, pal.strong, pal.muted))
@@ -2061,13 +2133,13 @@ func (a *app) settingsDialog(c *ui.Context) {
 								AlignItems(ui.Center).FocusRing(false).Border(1, pal.hairline).Label(tl("当前模式设置"))
 							jb.Background(onOff(jb.Hovered() || jb.FocusVisible(), pal.press, pal.hover))
 							jb.Children(func() {
-								if bmp := a.modeLogo(a.mode); bmp != nil {
+								if bmp := a.modeLogo(mode); bmp != nil {
 									ui.Image(c, bmp).Size(15, 15).Radius(3)
 								}
-								ui.Text(c, tl(a.modeAboutOf(a.mode).short+" 设置")).FontSize(12).FontWeight(500).TextColor(pal.text).SingleLine()
+								ui.Text(c, tl(a.modeAboutOf(mode).short+" 设置")).FontSize(12).FontWeight(500).TextColor(pal.text).SingleLine()
 							})
 							if jb.Clicked() {
-								a.openModeSettings(a.mode)
+								a.openModeSettings(mode)
 							}
 						}
 						if !searching && a.settingsPage == settingsPlugins {
@@ -2112,8 +2184,8 @@ func (a *app) settingsDialog(c *ui.Context) {
 									b.Background(pal.hover).Border(1, pal.hairline)
 								}
 								logoMode := gModes[0]
-								if slices.Contains(gModes, a.mode) {
-									logoMode = a.mode
+								if slices.Contains(gModes, mode) {
+									logoMode = mode
 								}
 								b.Children(func() {
 									if bmp := a.modeLogo(logoMode); bmp != nil {
@@ -2893,12 +2965,6 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					}
 				}
 			})
-			s.row("楼中楼回复自动加载", "展开评论的回复后滚到底自动加载下一页；关闭时点「加载更多回复」一次加载一页，一级评论不受影响", func() {
-				on := a.settingsSave.biliReplyAutoLoad
-				if ui.Switch(c.Key("biliReplyAutoLoad"), &on).Label(tl("楼中楼回复自动加载开关")).Changed() {
-					a.settingsSave.biliReplyAutoLoad = on
-				}
-			})
 			for i, what := range [2]struct{ key, title, note string }{
 				{"biliRightClick", "B 站画面右键单击", "在 B 站视频画面上按一下鼠标右键"},
 				{"biliRightDouble", "B 站画面右键双击", "设了双击时，单击会稍等片刻确认不是双击"},
@@ -3176,6 +3242,21 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				ui.Text(c, fmt.Sprintf("%d%%", a.wheelVolumeStep())).FontSize(13).TextColor(pal.muted).Width(36)
 			})
 		})
+		s.row("悬停封面预览", "在红果、影视插件、人人视频和 MyTV 悬停预览，播放片段会使用流量", func() {
+			on := !a.dramaPreviewOff
+			if ui.Switch(c.Key("dramaPreview"), &on).Label(tl("悬停封面预览开关")).Changed() {
+				a.dramaPreviewOff = !on
+				if !on {
+					a.stopHoverPreview()
+				}
+			}
+		})
+		s.row("预览默认静音", "关闭后预览跟随播放音量，也可在封面上单独切换声音", func() {
+			muted := !a.dramaPreviewSound
+			if ui.Switch(c.Key("dramaPreviewMuted"), &muted).Label(tl("预览默认静音开关")).Changed() {
+				a.dramaPreviewSound = !muted
+			}
+		})
 		s.row("调速步进", "按 [ / ] 快捷键增减倍速的幅度", func() {
 			labels := make([]string, len(speedSteps))
 			for i, step := range speedSteps {
@@ -3253,6 +3334,16 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				ui.Switch(c.Key("keepIdleCaption"), &a.keepIdleCaption).Label(tl("空闲时保留标题开关"))
 			})
 		}
+		s.row("全屏隐藏进度条", "全屏播放时，控制栏隐藏后不再显示画面底部的细进度条。动一下鼠标，控制栏和进度条照常出现", func() {
+			ui.Switch(c.Key("fsHideProgress"), &a.fsHideProgress).Label(tl("全屏隐藏进度条开关"))
+		})
+		s.row("在应用内打开链接", "评论、简介和帖子里指向其他频道或已安装插件的视频、作者等链接，直接在对应频道打开。关闭后交给系统浏览器；按住 Alt 点击或右键也可临时用浏览器打开", func() {
+			on := !a.linksInBrowser
+			if ui.Switch(c.Key("linksInApp"), &on).Label(tl("在应用内打开链接开关")).Changed() {
+				a.linksInBrowser = !on
+				a.saveSettings()
+			}
+		})
 		s.row("默认展开抖音直播互动面板", "在直播间手动开关面板也会更新此设置", func() {
 			on := !a.liveChatHidden
 			if ui.Switch(c.Key("liveChat"), &on).Label(tl("默认展开抖音直播互动面板开关")).Changed() {
@@ -3341,6 +3432,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				a.commentsBelow = v == "下方"
 			})
 		})
+		s.row("楼中楼回复自动加载", "TikTok、B 站、YouTube、红果、人人视频与番茄的评论展开回复后，滚到底自动加载下一页；关闭时点一次按钮加载一批。抖音始终手动展开，一级评论不受影响", func() {
+			ui.Switch(c.Key("replyAutoLoad"), &a.settingsSave.replyAutoLoad).Label(tl("楼中楼回复自动加载开关"))
+		})
 		s.row("竖屏宽屏三栏布局", "抖音窗口足够宽且播放竖屏视频时，左栏常驻相关推荐或合集、右栏常驻评论区，点头像或按 F 在右栏原位切到 TA的作品；横屏视频、窗口变窄或互动面板在下方时收起左栏", func() {
 			ui.Switch(c.Key("threeCol"), &a.threeCol).Label(tl("竖屏宽屏三栏布局开关"))
 		})
@@ -3414,17 +3508,17 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		a.downloadDirRow(c, s.row)
 		a.portableModeRow(c, s.row)
 		s.row("下载时保存封面", "剧集与合集目录保存 poster.jpg，单视频保存同名 .jpg，适配 Emby / Jellyfin / Plex 媒体库", func() {
-			ui.Switch(c.Key("downloadCover"), &a.dl.saveCover).Label(tl("下载时保存封面开关"))
+			ui.Switch(c.Key("downloadCover"), &a.dls().saveCover).Label(tl("下载时保存封面开关"))
 		})
 		s.row("下载时保存字幕与弹幕", "同时保存可用的 .srt 字幕与 .ass / .xml 弹幕到视频同目录，获取失败不影响视频下载", func() {
-			ui.Switch(c.Key("downloadDanmakuSub"), &a.dl.saveDanmakuSub).Label(tl("下载时保存字幕与弹幕开关"))
+			ui.Switch(c.Key("downloadDanmakuSub"), &a.dls().saveDanmakuSub).Label(tl("下载时保存字幕与弹幕开关"))
 		})
 		s.row("下载视频时同步下载可用字幕", "抖音、TikTok 与 B 站视频有字幕时，同时保存同名 .srt 到视频旁，不含弹幕", func() {
 			ui.Switch(c.Key("downloadWithSubtitles"), &a.subPanel.dlSubs).Label(tl("下载视频时同步下载可用字幕开关"))
 		})
 		s.row("弹幕保存格式", "ASS 可被 PotPlayer / MPV / VLC / Jellyfin / Emby 自动加载，XML 供内置离线播放与归档工具使用", func() {
 			cur := "ASS + XML"
-			switch normalizeDanmakuFormat(a.dl.danmakuFormat) {
+			switch normalizeDanmakuFormat(a.dls().danmakuFormat) {
 			case danmakuFormatASS:
 				cur = "仅 ASS"
 			case danmakuFormatXML:
@@ -3433,17 +3527,17 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			s.seg("downloadDanmakuFormat", "弹幕保存格式选择", cur, []string{"ASS + XML", "仅 ASS", "仅 XML"}, func(v string) {
 				switch v {
 				case "仅 ASS":
-					a.dl.danmakuFormat = danmakuFormatASS
+					a.dls().danmakuFormat = danmakuFormatASS
 				case "仅 XML":
-					a.dl.danmakuFormat = danmakuFormatXML
+					a.dls().danmakuFormat = danmakuFormatXML
 				default:
-					a.dl.danmakuFormat = danmakuFormatBoth
+					a.dls().danmakuFormat = danmakuFormatBoth
 				}
 			})
 		})
 		s.row("批量转换已有弹幕", "将当前下载目录中已有的 .xml 弹幕批量转换为 .ass，已存在同名 .ass 时自动跳过", func() {
-			b := ui.Button(c.Key("dl-convert-xml-ass"), tl(onOff(a.dl.convertingASS, "转换中…", "转换 XML 为 ASS")))
-			if a.dl.convertingASS {
+			b := ui.Button(c.Key("dl-convert-xml-ass"), tl(onOff(a.dls().convertingASS, "转换中…", "转换 XML 为 ASS")))
+			if a.dls().convertingASS {
 				b.Disabled(true)
 			} else if b.Clicked() {
 				a.startBatchConvertDanmakuASS()
@@ -3551,6 +3645,12 @@ func (a *app) settingsLookBody(s *settingsUI) {
 		}
 		s.row("侧栏显示文字", "左侧栏图标下方常驻名称，宽度不变", func() {
 			ui.Switch(c.Key("dockLabels"), &a.dockLabels).Label(tl("侧栏显示文字开关"))
+		})
+		s.row("侧栏显示本地收藏", "用于红果、人人、YouTube、MyTV 和插件的左侧栏。抖音和 B 站在各自的侧栏设置里单独显示或隐藏。隐藏后仍可从「历史」里打开本地收藏", func() {
+			on := !a.localFavDockOff
+			if ui.Switch(c.Key("localFavDock"), &on).Label(tl("侧栏显示本地收藏开关")).Changed() {
+				a.localFavDockOff = !on
+			}
 		})
 		s.row("自动隐藏侧栏", "左侧栏收起让内容用满宽度，鼠标移到窗口左边缘时滑出", func() {
 			modes := []dockAwayMode{dockAwayOff, dockAwayPlaying, dockAwayAlways}
@@ -4207,7 +4307,7 @@ func (a *app) tiktokAccountRow(c *ui.Context, row func(string, string, func())) 
 			a.settingsOpen = false
 			if a.tt != nil {
 				_ = a.tt.Logout()
-				go clearOverseasCookies(a.overseas.session, "tiktok.com")
+				go clearOverseasCookies(a.hostApp().overseas.session, "tiktok.com")
 				a.signedIn = false
 				a.me = dy.User{}
 				a.mine = nil

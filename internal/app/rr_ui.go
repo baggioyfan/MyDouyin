@@ -98,14 +98,12 @@ func (a *app) rrDock(c *ui.Context, r *rrApp, winH float32) {
 		{key: "mine", icon: iconUser, label: "我的", root: rrRootMine},
 	}
 
-	dock, look := a.dockFrame(c, "rr-dock", winH, len(items)+2, 1) // 历史, 本地收藏 and their divider
+	dock, look := a.dockFrame(c, "rr-dock", winH, len(items)+1+a.localFavDockRows(), 1) // 历史, 本地收藏 and their divider
 	dock.Children(func() {
 		if dockRow(c, "rr-dock:hist", iconHistory, "历史", a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, pal.accent, look, "") {
 			a.openHubHistory()
 		}
-		if dockRow(c, "rr-dock:local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.accent, look, "") {
-			a.openHubBookmarks()
-		}
+		a.localFavDockRow(c, "rr-dock:local-fav", pal.accent, look)
 		ui.Box(c.Key("rr-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
 			on := len(r.stack) == 0 && r.root == it.root
@@ -142,7 +140,7 @@ func (a *app) rrTopBar(c *ui.Context, r *rrApp) {
 		field.Children(func() {
 			in := ui.TextInputBase(c.Key("rr-search"), &a.query).Bind(&r.searchBox).Grow(1).MinWidth(0).
 				Placeholder(tl("搜索美剧、韩剧、日剧、电影、动漫…")).FontSize(13.5).Label(tl("搜索人人视频"))
-			if in.Submitted() {
+			if searchEntered(c, in, a.query) {
 				a.rrSearch(a.query)
 			} else if in.Changed() {
 				a.rrSuggest()
@@ -1239,6 +1237,7 @@ func (a *app) rrDramaCard(c *ui.Context, r *rrApp, d rr.Drama, onRemove func(rr.
 						}
 					})
 				}
+				a.rrCoverPreview(c, r, cover, d.ID)
 			})
 
 			ui.Box(c).MinHeight(38).Children(func() {

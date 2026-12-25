@@ -11,6 +11,7 @@ async function attach(media, url, hls, signal, fail) {
     media.src = url
     return
   }
+  unload(media) // the last episode's, until hls.js is in
   const { default: Hls } = await import('./hls.min.mjs')
   if (signal.aborted) return
   if (!Hls.isSupported()) {
@@ -99,8 +100,58 @@ function syncAudio(video, audio, resume, signal) {
   }, { signal })
 }
 
-export function mountMedia(stage, video, session, position, signal) {
+export function unload(media) {
+  media.pause()
+  media.removeAttribute('src')
+  media.load()
+}
+
+// fullscreenButton puts the whole stage in full screen, with the messages and
+// bullet comments over the picture. A phone browser can hand a <video> in full
+// screen to a player of its own, out of reach when it closes at the end of an
+// episode (#1483), so on a touch screen this is the only button. A mouse keeps
+// the browser's too: without it, Chrome no longer pauses at a click. An iPhone
+// has only its own.
+export function fullscreenButton(stage, video) {
+  if (!stage.requestFullscreen) return null
+  if (matchMedia('(pointer: coarse)').matches) video.setAttribute('controlslist', 'nofullscreen')
+  const on = () => document.fullscreenElement === stage
+  // The browser turns the screen for a <video> only.
+  const turn = () => {
+    if (!on() || !video.videoWidth) return
+    screen.orientation?.lock?.(video.videoWidth > video.videoHeight ? 'landscape' : 'portrait').catch(() => {})
+  }
+  const control = button('全屏', () => {
+    if (on()) return document.exitFullscreen()
+    stage.requestFullscreen().then(turn).catch(() => toast('浏览器不允许全屏'))
+  }, 'stage-full')
+  stage.addEventListener('fullscreenchange', () => { control.textContent = on() ? '退出全屏' : '全屏' })
+  video.addEventListener('loadedmetadata', turn)
+  let idle
+  for (const type of ['pointermove', 'pointerdown']) {
+    stage.addEventListener(type, () => {
+      stage.classList.remove('idle')
+      clearTimeout(idle)
+      idle = setTimeout(() => stage.classList.add('idle'), 3000)
+    })
+  }
+  return control
+}
+
+// leaveFullscreen shows the page again, where a message is: a <video> in
+// full screen covers it. The stage in full screen shows it itself.
+export function leaveFullscreen(video) {
+  if (document.fullscreenElement === video) document.exitFullscreen().catch(() => {})
+  else if (video.webkitDisplayingFullscreen) video.webkitExitFullscreen()
+}
+
+// mountMedia plays session in video, which may still hold the episode before,
+// and puts what goes over the picture in overlay. Once signal aborts, video
+// keeps its last frame for the next session or unload.
+export function mountMedia(overlay, video, session, position, signal) {
+  video.replaceChildren() // the last episode's subtitles
   if (session.cover) video.poster = image(session.cover, session.source)
+  else video.removeAttribute('poster')
   const layers = el('div', { class: 'bullets', 'aria-hidden': 'true' })
   const audio = session.audioUrl ? el('audio', { preload: 'auto' }) : null
   const error = el('p', { class: 'media-error', role: 'alert' })
@@ -113,9 +164,9 @@ export function mountMedia(stage, video, session, position, signal) {
     })
   }, 'primary media-start')
   resume.hidden = true
-  stage.replaceChildren(video, layers, resume, error)
+  overlay.replaceChildren(layers, resume, error)
   if (audio) {
-    stage.append(audio)
+    overlay.append(audio)
     syncAudio(video, audio, resume, signal)
   }
   function fail(message) {
@@ -124,6 +175,7 @@ export function mountMedia(stage, video, session, position, signal) {
     audio?.pause()
     resume.hidden = true
     error.textContent = message
+    leaveFullscreen(video)
   }
   video.onplaying = () => { resume.hidden = true }
   video.addEventListener('loadedmetadata', () => {
@@ -146,6 +198,7 @@ export function mountMedia(stage, video, session, position, signal) {
     isHLS = false
     position = 0
   } else if (codec && !canDecode(video, codec)) {
+    unload(video)
     fail(noPicture(codec))
     return { video, layers }
   }
@@ -175,11 +228,8 @@ export function mountMedia(stage, video, session, position, signal) {
     else if (err.name !== 'AbortError') fail(err.message)
   })
   signal.addEventListener('abort', () => {
-    for (const media of tracks) {
-      media.pause()
-      media.removeAttribute('src')
-      media.load()
-    }
+    video.pause()
+    if (audio) unload(audio)
   }, { once: true })
   return { video, layers }
 }
