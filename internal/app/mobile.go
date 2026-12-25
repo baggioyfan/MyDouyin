@@ -208,12 +208,8 @@ func mobS(v float32) float32 {
 	return v * k
 }
 
-// mobContentW is the width the page draws in: the whole frame on a phone,
-// and the frame less the sidebar while a wide root shows one.
+// mobContentW is the width the page draws in: the frame's width.
 func mobContentW() float32 {
-	if mob.sideW > 0 {
-		return mob.w - mob.sideW
-	}
 	return mob.w
 }
 
@@ -246,10 +242,6 @@ var mob struct {
 	// tablet says the screen is big enough to hold this frame sideways, so the
 	// turn is the device's and there is no switch to offer. Set by mobileView.
 	tablet bool
-	// sideW is the left sidebar's width plus its gutters while a wide root
-	// page draws it; 0 on the phone's bottom bar and on every full-screen
-	// page. mobContentW reads it so pages keep a readable column.
-	sideW float32
 }
 
 // mobileTabletShort is the shorter side, in points, a screen needs before it
@@ -661,14 +653,6 @@ func (a *app) mobileSourceMenu(c *ui.Context) {
 // mobileChromeH is what the frame's own chrome takes: the bottom bar always,
 // the source line on a home root only.
 func mobileChromeH() float32 {
-	if mob.sideW > 0 {
-		// A wide root has a sidebar instead of the bottom bar; only the top
-		// line and the sidebar's gutters stand outside the page.
-		if mob.root == 0 {
-			return mobS(mobSourceH) + 2*mobS(mobSidePadBase)
-		}
-		return 2 * mobS(mobSidePadBase)
-	}
 	if mob.root == 0 {
 		return mobS(mobSourceH + mobTabH)
 	}

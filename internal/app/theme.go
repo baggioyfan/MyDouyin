@@ -159,18 +159,6 @@ func parsePluginAccent(raw string) ui.Color {
 // without mutating lightPal or darkPal. Every mode shares one ground (pure
 // black when dark), so switching modes never shifts it; each has its own
 // accent only.
-// mobileClearGlass is the wider pane's glass: a sidebar sits over the plain
-// frame with no picture under it to frost, so its material stays clear and
-// light-toned rather than turning the rail into a dark slab; the rim and sheen
-// carry the glass.
-func mobileClearGlass() glass.Glass {
-	tint := ui.RGBA(255, 255, 255, 0.30)
-	if pal.dark {
-		tint = ui.RGBA(20, 22, 30, 0.22)
-	}
-	return glass.Glass{Style: glass.Clear, Tint: tint}
-}
-
 func paletteFor(dark bool, mode appMode) palette {
 	p := onOff(dark, darkPal, lightPal)
 	if mode.isPlugin() {

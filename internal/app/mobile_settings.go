@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"runtime"
 	"strconv"
 
@@ -10,8 +9,7 @@ import (
 
 // 设置 on the phone sits directly on every source's 我的 page -- no second
 // screen to open: the switches that used to sit in scattered corners (云同步,
-// 清晰度, 移动网络上限, 平台显示) are drawn in place under the account, and 平台管理
-// is its own card of switches rather than a menu leading to another page.
+// 清晰度, 移动网络上限) are drawn in place under the account.
 // It draws only what the phone actually does: 弹幕 and 平台锁 have no phone
 // player yet and are left out rather than shown as switches that do nothing.
 
@@ -105,7 +103,7 @@ func mobSetChoiceRow(c *ui.Context, key, title string, labels []string, active i
 }
 
 // mobileSettingsSections draws 设置 in place on 我的: every group stacked under
-// the account, on all sources, including the platform toggles.
+// the account, on all sources.
 func (a *app) mobileSettingsSections(c *ui.Context) {
 	ui.Text(c, "设置").FontSize(mobS(13)).FontWeight(600).TextColor(pal.muted).
 		Padding(mobS(6), 0, 0, 0)
@@ -148,31 +146,6 @@ func (a *app) mobileSettingsSections(c *ui.Context) {
 		})
 		mobSetToggleRow(c, "autonext", "自动连播", a.autoNext, false, func(v bool) {
 			a.autoNext = v
-			a.redraw()
-		})
-	})
-
-	a.ensurePluginRegistry()
-	modes := a.modes.ordered()
-	last := len(a.modes.shown()) == 1
-	mobSetGroup(c, "modes", fmt.Sprintf("平台显示 · %d 个（关闭的从来源菜单和导航隐藏，至少留一个）", len(modes)), func() {
-		for _, m := range modes {
-			m := m
-			title := a.modeTitle(m)
-			if i := mobileSourceIndexOf(m); i >= 0 {
-				title = mobileSources[i].label
-			}
-			if title == "" {
-				title = m.String()
-			}
-			shown := !a.modes.isHidden(m)
-			mobSetToggleRow(c, "mode-"+m.String(), title, shown, shown && last, func(v bool) {
-				a.modes.hide(m, !v)
-				a.redraw()
-			})
-		}
-		mobSetRow(c, "reset", "恢复默认排序与显示", "", func() {
-			a.modes.reset()
 			a.redraw()
 		})
 	})
