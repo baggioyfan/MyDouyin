@@ -541,8 +541,14 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 		}
 	}
 	// A video opens with its title and bar up, as a player's does: they are
-	// what say what is playing before the picture settles.
+	// what say what is playing before the picture settles. 续播 (a new title
+	// opening at a saved spot) is the exception: it already knows where it is,
+	// so it lands with the controls away and a tap brings them back, as a
+	// video that has been playing untouched does.
 	mobPlay.chrome, mobPlay.chromeAt = true, time.Now()
+	if after > 0 && !switching {
+		mobPlay.chrome = false
+	}
 	// A switch keeps the page it is on, so it does not show the resolve.
 	mobPlay.loading = !switching
 	mobPlay.after = after
