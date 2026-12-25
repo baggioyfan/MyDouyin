@@ -234,7 +234,7 @@ func mobileGrid(c *ui.Context, items []mobileItem, im *images, st *ui.ScrollStat
 	// right, 16 between cards, 26 under a row. Kept as they are so a phone and
 	// the desktop show the same picture of a page.
 	pad, gap := mobS(16), mobS(16)
-	inner := mob.w - 2*pad
+	inner := mobContentW() - 2*pad
 	cols := max(2, int((inner+gap)/(shape.minWidth()+gap)))
 	colW := (inner - gap*float32(cols-1)) / float32(cols)
 	grid := ui.Scroll(c.Key("mob-grid")).Grow(1).Padding(pad, pad).Gap(mobS(16))
@@ -303,7 +303,7 @@ func mobileGridList(c *ui.Context, items []mobileItem, im *images, st *ui.Scroll
 	scroll.Children(func() {
 		for i := range items {
 			it := items[i]
-			ui.Row(c.Key("mob-listrow-" + it.key)).Width(mob.w - 2*pad).Height(cw/shape.ratio()).
+			ui.Row(c.Key("mob-listrow-" + it.key)).Width(mobContentW() - 2*pad).Height(cw / shape.ratio()).
 				Gap(mobS(12)).AlignItems(ui.Center).OnClick(func() {
 				if it.open != nil {
 					it.open()
@@ -422,7 +422,7 @@ type mobFeed struct {
 // feed that only ever grows (a timeline, a following list) -- there is nothing
 // above its first page to pull down.
 func (a *app) mobileStreamFeed(c *ui.Context, items []mobileItem, im *images, p *mobPager, f *mobFeed, refresh func()) int {
-	w, h := mob.w, mob.h-mobileChromeH()
+	w, h := mobContentW(), mob.h-mobileChromeH()
 	if h < mobS(mobMinBodyH) {
 		h = mobS(mobMinBodyH)
 	}
@@ -878,7 +878,7 @@ func mobCellLines(c *ui.Context, eps []mobEpRef, lo, hi, gap, measure float32) (
 // mobileEpGrid, since a page of episodes that hangs off one side reads as a
 // column of numbers rather than as the keypad both are.
 func mobilePageEpGrid(c *ui.Context, key string, eps []mobEpRef, cur int, tap func(int)) {
-	mobileEpGridIn(c, key, eps, cur, tap, mob.w-2*mobS(18), mobS(mobCellMaxW))
+	mobileEpGridIn(c, key, eps, cur, tap, mobContentW()-2*mobS(18), mobS(mobCellMaxW))
 }
 
 // mobilePageEpGridWide is the same keypad for a 集表 that names its episodes in
@@ -935,11 +935,11 @@ func (a *app) mobileNeedLogin(c *ui.Context, title, note string) {
 	ui.Column(c.Key("mob-need-login")).Grow(1).AlignItems(ui.Center).Justify(ui.Center).
 		Gap(mobS(12)).Padding(0, 34).Children(func() {
 		ui.Text(c, title).FontSize(mobS(17)).FontWeight(600).TextColor(pal.strong).
-			TextAlign(ui.Center).MaxLines(2).Width(mob.w - 68)
+			TextAlign(ui.Center).MaxLines(2).Width(mobContentW() - 68)
 		// Same as the TVBox intro: without a width the note runs past the
 		// padding instead of wrapping inside it.
 		ui.Text(c, note).FontSize(mobS(12.5)).TextColor(pal.muted).MaxLines(4).
-			TextAlign(ui.Center).Width(mob.w - 68)
+			TextAlign(ui.Center).Width(mobContentW() - 68)
 		if au.open == nil {
 			return
 		}

@@ -331,9 +331,9 @@ func mobileSearchable(mode appMode) bool {
 // mobileSearchView is the page: the field over the source's answers.
 func (a *app) mobileSearchView(c *ui.Context) {
 	src := mobileSources[mobileSourceIndex(mobSearch.mode)]
-	ui.Column(c.Key("mob-search")).Width(mob.w).Height(mob.h).
+	ui.Column(c.Key("mob-search")).Width(mobContentW()).Height(mob.h).
 		Background(mobInk).Children(func() {
-		ui.Row(c.Key("mob-search-bar")).Width(mob.w).Height(mobS(58)).
+		ui.Row(c.Key("mob-search-bar")).Width(mobContentW()).Height(mobS(58)).
 			Padding(8, 10).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
 			ui.Box(c.Key("mob-search-back")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
@@ -409,7 +409,7 @@ func (a *app) mobileSearchHistory(c *ui.Context, source string) {
 	}
 	tok := mobTok()
 	ui.Column(c).Grow(1).Padding(mobS(12), 0, 0, 0).Gap(0).Children(func() {
-		ui.Row(c.Key("mob-search-hist-head")).Width(mob.w).Height(mobS(30)).
+		ui.Row(c.Key("mob-search-hist-head")).Width(mobContentW()).Height(mobS(30)).
 			Padding(0, 18).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconHistory).Size(mobS(13), mobS(13)).TextColor(mobDim)
 			ui.Text(c, "搜索历史").FontSize(mobS(12.5)).FontWeight(600).TextColor(mobDim)
@@ -426,7 +426,7 @@ func (a *app) mobileSearchHistory(c *ui.Context, source string) {
 		ui.Scroll(c.Key("mob-search-hist-scroll")).Grow(1).Children(func() {
 			// Chips flow left to right and wrap: a phone's search history is a
 			// cloud of words, not a list of full-width rows.
-			ui.Row(c.Key("mob-search-hist-flow")).Width(mob.w-mobS(12)).
+			ui.Row(c.Key("mob-search-hist-flow")).Width(mobContentW()-mobS(12)).
 				Padding(0, mobS(18), mobS(18), mobS(18)).Gap(mobS(8)).Wrap().
 				AlignItems(ui.Center).Children(func() {
 				for i, q := range qs {
@@ -441,7 +441,7 @@ func (a *app) mobileSearchHistory(c *ui.Context, source string) {
 							a.mobileSearchRun()
 						}).Children(func() {
 							ui.Text(c, q.Text).FontSize(mobS(13)).TextColor(tok.textPrimary).
-								MaxLines(1).MaxWidth(mob.w - mobS(110))
+								MaxLines(1).MaxWidth(mobContentW() - mobS(110))
 						})
 						ui.Box(c.Key("mob-search-hist-drop")).Size(mobS(26), mobS(26)).
 							Radius(mobS(mobRadBadge)).AlignItems(ui.Center).Justify(ui.Center).
@@ -530,7 +530,7 @@ func (a *app) mobileTVSearchResults(c *ui.Context) {
 				FontSize(mobS(12)).TextColor(mobDim).TextAlign(ui.Center).MaxLines(3)
 		})
 	default:
-		ui.Row(c).Width(mob.w).Height(mobS(26)).Padding(0, 18).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Width(mobContentW()).Height(mobS(26)).Padding(0, 18).AlignItems(ui.Center).Children(func() {
 			line := fmt.Sprintf("%d 个站 · %d 部", mobTVSearch.total, len(items))
 			if mobTVSearch.run {
 				line = fmt.Sprintf("已搜 %d/%d 个站 · %d 部", mobTVSearch.done, mobTVSearch.total, len(items))

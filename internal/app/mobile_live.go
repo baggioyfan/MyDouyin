@@ -148,8 +148,8 @@ func (a *app) mobileLIVERoot(c *ui.Context, key string) {
 // and a 订阅 that files the room under 关注.
 func (a *app) mobileLIVEDiscover(c *ui.Context) {
 	loading, errMsg, _, loaded, _, _ := mobLive.disc.snapshot()
-	ui.Column(c.Key("mob-live-disc")).Width(mob.w).Grow(1).Children(func() {
-		ui.Row(c.Key("mob-live-field")).Width(mob.w).Height(mobS(40)).
+	ui.Column(c.Key("mob-live-disc")).Width(mobContentW()).Grow(1).Children(func() {
+		ui.Row(c.Key("mob-live-field")).Width(mobContentW()).Height(mobS(40)).
 			Padding(0, mobS(16)).Gap(mobS(8)).AlignItems(ui.Center).
 			Background(ui.RGBA(255, 255, 255, 0.09)).Children(func() {
 			ui.Icon(c, iconSearch).Size(mobS(14), mobS(14)).TextColor(mobDim)
@@ -278,7 +278,7 @@ func (a *app) mobileLIVEItems(res []livepkg.SearchRoom) []mobileItem {
 // never means both.
 func (a *app) mobileLIVERow(c *ui.Context, key string, rm livepkg.SearchRoom, subscribe bool) {
 	im := a.mobileImages()
-	ui.Row(c.Key(key)).Width(mob.w-mobS(32)).Height(mobS(76)).
+	ui.Row(c.Key(key)).Width(mobContentW()-mobS(32)).Height(mobS(76)).
 		Radius(mobS(12)).Background(pal.raised).Padding(0, mobS(10)).
 		AlignItems(ui.Center).Gap(mobS(10)).Children(func() {
 		ui.Row(c.Key(key + "-open")).Grow(1).MinWidth(0).Height(mobS(66)).
@@ -346,8 +346,8 @@ func (a *app) mobileLIVESubscribe(rm livepkg.SearchRoom) {
 // find, and a 管理 that turns a row's tap into its removal.
 func (a *app) mobileLIVEFollow(c *ui.Context) {
 	l := a.ensureLive()
-	ui.Column(c.Key("mob-live-follow")).Width(mob.w).Grow(1).Children(func() {
-		ui.Row(c.Key("mob-live-add")).Width(mob.w).Height(mobS(40)).
+	ui.Column(c.Key("mob-live-follow")).Width(mobContentW()).Grow(1).Children(func() {
+		ui.Row(c.Key("mob-live-add")).Width(mobContentW()).Height(mobS(40)).
 			Padding(0, mobS(16)).Gap(mobS(8)).AlignItems(ui.Center).
 			Background(ui.RGBA(255, 255, 255, 0.09)).Children(func() {
 			ui.TextInputBase(c.Key("mob-live-add-in"), &mobLive.addQuery).
@@ -363,7 +363,7 @@ func (a *app) mobileLIVEFollow(c *ui.Context) {
 				ui.Text(c, onOff(doing, "添加中…", "添加")).FontSize(mobS(12.5)).FontWeight(600).TextColor(mobRail)
 			})
 		})
-		ui.Row(c.Key("mob-live-follow-head")).Width(mob.w).Padding(0, mobS(16)).
+		ui.Row(c.Key("mob-live-follow-head")).Width(mobContentW()).Padding(0, mobS(16)).
 			Height(mobS(36)).AlignItems(ui.Center).Children(func() {
 			ui.Box(c.Key("mob-live-manage")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 				AlignItems(ui.Center).Justify(ui.Center).
@@ -412,7 +412,7 @@ func (a *app) mobileLIVEFollowRow(c *ui.Context, key string, ch livepkg.Channel)
 	}
 	on := ok && st.State == livepkg.StateLive
 	im := a.mobileImages()
-	ui.Row(c.Key(key)).Width(mob.w-mobS(32)).Height(mobS(76)).
+	ui.Row(c.Key(key)).Width(mobContentW()-mobS(32)).Height(mobS(76)).
 		Radius(mobS(12)).Background(pal.raised).Padding(0, mobS(10)).
 		AlignItems(ui.Center).Gap(mobS(10)).OnClick(func() {
 		if mobLive.trackEdit {

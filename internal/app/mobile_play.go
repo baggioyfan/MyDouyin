@@ -1020,7 +1020,7 @@ func (a *app) mobilePlayerPage(c *ui.Context) {
 		}
 	}
 
-	ui.Box(c.Key("mob-play-page")).Width(mob.w).Grow(1).Clip().
+	ui.Box(c.Key("mob-play-page")).Width(mobContentW()).Grow(1).Clip().
 		Children(func() {
 			// The poster is under the surface: a phone's player fills over it,
 			// and a loading or failed page still has something to show.
@@ -1192,8 +1192,8 @@ func (a *app) mobileLockLayer(c *ui.Context, h float32) {
 			mobLock.shown = false
 		}
 	}
-	cx, cy := mob.w/2, h-mobS(140)
-	box := ui.Box(c.Key("mob-lock")).Absolute().Top(0).Left(0).Width(mob.w).Height(h).
+	cx, cy := mobContentW()/2, h-mobS(140)
+	box := ui.Box(c.Key("mob-lock")).Absolute().Top(0).Left(0).Width(mobContentW()).Height(h).
 		HandleInput(func(ev ui.InputEvent) bool {
 			switch ev.Kind {
 			case ui.InputPointerDown:
@@ -1221,7 +1221,7 @@ func (a *app) mobileLockLayer(c *ui.Context, h float32) {
 		// siblings they would be the topmost hit and the box under them would
 		// hear no press at all.
 		box.Children(func() {
-			ui.Column(c.Key("mob-lock-hint")).Absolute().Left(0).Width(mob.w).
+			ui.Column(c.Key("mob-lock-hint")).Absolute().Left(0).Width(mobContentW()).
 				Top(cy - mobS(36)).AlignItems(ui.Center).Gap(mobS(10)).Children(func() {
 				ui.Row(c).Size(mobS(72), mobS(72)).Radius(mobS(mobRadGroup)).
 					Background(ui.RGBA(0, 0, 0, 0.55)).AlignItems(ui.Center).Justify(ui.Center).
@@ -1277,7 +1277,7 @@ func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 	// Draggable of their own: one layer reads the whole stage so a tap, a
 	// double tap, a hold and a drag cannot fight over the same press.
 	col := ui.Column(c.Key("mob-play-swipe")).Absolute().Top(0).Left(0).
-		Width(mob.w).Height(3*h).Translate(0, mobSwipe.at.Y)
+		Width(mobContentW()).Height(3*h).Translate(0, mobSwipe.at.Y)
 	// A drag too short to be a wish springs back to the video's page.
 	if !mobTouch.down && mobSwipe.want == 0 && mobSwipe.at.Y != -h {
 		if d := -h - mobSwipe.at.Y; d > -1 && d < 1 {
@@ -1290,7 +1290,7 @@ func (a *app) mobileSwipeStage(c *ui.Context, toggle func()) {
 	col.Children(func() {
 		a.mobileSwipePage(c, prev, hasPrev, h, endPrev)
 		// The page playing: an empty box, so the surface under it shows.
-		ui.Box(c).Width(mob.w).Height(h).Shrink(0)
+		ui.Box(c).Width(mobContentW()).Height(h).Shrink(0)
 		a.mobileSwipePage(c, next, hasNext, h, endNext)
 	})
 	// The sides' pill, the layer that reads every press on the stage, and what
@@ -1348,7 +1348,7 @@ func (a *app) mobileStageGestures(c *ui.Context, h float32, toggle func()) {
 		}
 	}
 	box := ui.Box(c.Key("mob-play-gestures")).Absolute().Top(0).Left(0).
-		Width(mob.w).Height(h).HandleInput(a.mobileStageInput(h, toggle))
+		Width(mobContentW()).Height(h).HandleInput(a.mobileStageInput(h, toggle))
 	// A press that follows the pointer is a drag of its own: without this a
 	// finger that moves past the slop is taken for a pan and the press ends
 	// before the stage hears the drag.
@@ -1395,9 +1395,9 @@ func (a *app) mobileStageInput(h float32, toggle func()) func(ui.InputEvent) boo
 				switch {
 				case ady < adx:
 					mobTouch.mode = 3
-				case mobTouch.x0 < mob.w/3:
+				case mobTouch.x0 < mobContentW()/3:
 					mobTouch.mode, mobTouch.side = 2, -1
-				case mobTouch.x0 > 2*mob.w/3:
+				case mobTouch.x0 > 2*mobContentW()/3:
 					mobTouch.mode, mobTouch.side = 2, 1
 				default:
 					mobTouch.mode = 1
@@ -1468,7 +1468,7 @@ func (a *app) mobileStageOverlay(c *ui.Context, h float32) {
 	// took the pointer would be the topmost hit and the stage under it would
 	// hear no press while the badge or the ripple was up.
 	if mobTouch.holding {
-		ui.Column(c.Key("mob-boost")).Absolute().Top(mobS(64)).Left(0).Width(mob.w).
+		ui.Column(c.Key("mob-boost")).Absolute().Top(mobS(64)).Left(0).Width(mobContentW()).
 			AlignItems(ui.Center).PassThrough().Children(func() {
 			ui.Row(c).Radius(mobS(mobRadChip)).Padding(mobS(7), mobS(14)).Gap(mobS(6)).
 				Background(ui.RGBA(0, 0, 0, 0.55)).AlignItems(ui.Center).PassThrough().Children(func() {
@@ -1528,7 +1528,7 @@ func (a *app) mobileStageOverlay(c *ui.Context, h float32) {
 // tap never leaves a playing video stopped.
 func (a *app) mobDoubleTap(x float32, at time.Time) {
 	delta := -mobSeekStep
-	if x > mob.w/2 {
+	if x > mobContentW()/2 {
 		delta = mobSeekStep
 	}
 	mobTouch.rippleAt, mobTouch.rippleUntil = at, at.Add(mobRippleLife)
@@ -1750,7 +1750,7 @@ func (a *app) mobileSideIndicator(c *ui.Context, h float32) {
 	}
 	left := float32(0)
 	if side > 0 {
-		left = 2 * (mob.w / 3)
+		left = 2 * (mobContentW() / 3)
 	}
 	label := ""
 	if side < 0 {
@@ -1762,7 +1762,7 @@ func (a *app) mobileSideIndicator(c *ui.Context, h float32) {
 		}
 		label = fmt.Sprintf("音量 %d/%d", mobSide.liveV, mx)
 	}
-	ui.Column(c.Key("mob-side-ind")).Absolute().Left(left).Width(mob.w / 3).
+	ui.Column(c.Key("mob-side-ind")).Absolute().Left(left).Width(mobContentW() / 3).
 		Top(h/2 - mobS(60)).AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Radius(mobS(mobRadChip)).Padding(mobS(6), mobS(12)).
 			Background(ui.RGBA(0, 0, 0, 0.6)).AlignItems(ui.Center).Children(func() {
@@ -1829,7 +1829,7 @@ func mobileSwipeStep(at, h float32) int {
 // neighbour's cover -- a feed's own poster, a series' cover with the episode's
 // name on it -- or the end of the walk saying so rather than a black screen.
 func (a *app) mobileSwipePage(c *ui.Context, f mobSwipeFace, ok bool, h float32, end string) {
-	ui.Box(c).Width(mob.w).Height(h).Shrink(0).Clip().Background(mobInk).
+	ui.Box(c).Width(mobContentW()).Height(h).Shrink(0).Clip().Background(mobInk).
 		Children(func() {
 			if !ok {
 				ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).
@@ -2215,7 +2215,7 @@ func mobileMenuWidth(c *ui.Context, labels []string) float32 {
 		tw, _ := c.MeasureText(0, ui.Span{Text: l, Size: mobS(13), Weight: 500})
 		w = max(w, tw+2*mobS(10)+2*mobS(mobileMenuP))
 	}
-	return min(w, mob.w/2)
+	return min(w, mobContentW()/2)
 }
 
 // mobileFootMenu is the panel: a dark plate that rises over the picture.
@@ -2489,10 +2489,10 @@ func (a *app) mobileEpisodeSheet(c *ui.Context, episodes []mobEpRef, cur int, li
 	// couple of hundred points, which is what put three oversized boxes on a
 	// line. The cells themselves are as wide as their own word, so the lanes
 	// are a measure to wrap inside rather than a fixed count.
-	side := mob.w > mob.h
+	side := mobContentW() > mob.h
 	pad := mobS(16)
 	gap := mobS(8)
-	inner := mob.w - 2*pad
+	inner := mobContentW() - 2*pad
 	panelW := float32(0)
 	panel := ui.Column(c.Key("mob-ep-sheet"))
 	switch {
@@ -2804,6 +2804,9 @@ func (a *app) mobileHGPlayable(series hg.Series, episodes []hg.Episode, idx int)
 		}
 		if pb.AudioURL != "" {
 			return nil, errors.New("这一集只有音轨，手机端暂不支持")
+		}
+		if quality == "" {
+			quality = a.mobileHGStartQuality(pb)
 		}
 		opts := media.StreamOptions{Client: h.svc.MediaClient()}
 		if pb.Protected {

@@ -369,7 +369,7 @@ func (a *app) mobileTTPlayable(key string, v dy.Video) mobilePlayableFrom {
 		}, nil
 	}
 	return func(ctx context.Context) (*mobilePlayable, error) {
-		pl, err := at("")
+		pl, err := at(a.mobileStartQuality())
 		if err != nil {
 			return nil, err
 		}

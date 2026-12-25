@@ -75,6 +75,7 @@ var mobileSources = []struct {
 		{"follow", iconFollow, "关注"},
 		{"live", iconLive, "直播"},
 		{"drama", iconDrama, "短剧"},
+		{"history", iconHistory, "历史"},
 		{"me", iconUser, "我的"},
 	}},
 	{modeHongguo, "红果", []mobileRoot{
@@ -83,12 +84,14 @@ var mobileSources = []struct {
 		{"filter", iconGrid, "分类"},
 		{"new", iconSpark, "上新"},
 		{"track", iconDrama, "追剧"},
+		{"history", iconHistory, "历史"},
 		{"me", iconUser, "我的"},
 	}},
 	{modeTikTok, "TikTok", []mobileRoot{
 		{"feed", iconSpark, "推荐"},
 		{"follow", iconFollow, "关注"},
 		{"live", iconLive, "直播"},
+		{"history", iconHistory, "历史"},
 		{"me", iconUser, "我的"},
 	}},
 	{modeBili, "B站", []mobileRoot{
@@ -98,6 +101,7 @@ var mobileSources = []struct {
 		{"rank", iconTrend, "排行榜"},
 		{"pgc", iconDrama, "番剧"},
 		{"live", iconLive, "直播"},
+		{"history", iconHistory, "历史"},
 		{"mine", iconUser, "我的"},
 	}},
 	{modeYouTube, "YouTube", []mobileRoot{
@@ -105,12 +109,14 @@ var mobileSources = []struct {
 		{"explore", iconSpark, "探索"},
 		{"subs", iconFollow, "订阅"},
 		{"live", iconLive, "直播"},
+		{"history", iconHistory, "历史"},
 		{"mine", iconUser, "我的"},
 	}},
 	{modeRenren, "人人", []mobileRoot{
 		{"home", iconCompass, "首页"},
 		{"filter", iconGrid, "分类"},
 		{"rank", iconTrend, "榜单"},
+		{"history", iconHistory, "历史"},
 		{"mine", iconUser, "我的"},
 	}},
 	{modeTVBox, "TVBox", []mobileRoot{
@@ -118,21 +124,25 @@ var mobileSources = []struct {
 		{"vod", iconGrid, "片库"},
 		{"remote", iconFolder, "网盘"},
 		{"live", iconLive, "直播"},
+		{"history", iconHistory, "历史"},
 		{"mine", iconUser, "我的"},
 	}},
 	{modeFanqie, "番茄", []mobileRoot{
 		{"shelf", iconLater, "书架"},
 		{"mall", iconCompass, "书城"},
+		{"history", iconHistory, "历史"},
 		{"me", iconUser, "我的"},
 	}},
 	{modeLive, "直播", []mobileRoot{
 		{"discover", iconCompass, "发现"},
 		{"follow", iconFollow, "关注"},
+		{"history", iconHistory, "历史"},
 		{"me", iconUser, "我的"},
 	}},
 	{modeXimalaya, "喜马拉雅", []mobileRoot{
 		{"home", iconCompass, "首页"},
 		{"discover", iconGrid, "发现"},
+		{"history", iconHistory, "历史"},
 		{"mine", iconUser, "我的"},
 	}},
 	// 懂片帝 is the built-in plugin: the app's eleventh source, and the only one
@@ -143,6 +153,7 @@ var mobileSources = []struct {
 		{"short", iconDrama, "短剧"},
 		{"calendar", iconLater, "追剧周表"},
 		{"ai", iconSpark, "AI 找片"},
+		{"history", iconHistory, "历史"},
 		{"me", iconUser, "我的"},
 	}},
 	// MyComic is the other plugin on the phone: same novel-source stack as
@@ -153,6 +164,7 @@ var mobileSources = []struct {
 		{"explore", iconCompass, "发现"},
 		{"category", iconGrid, "分类"},
 		{"sources", iconLayers, "漫源"},
+		{"history", iconHistory, "历史"},
 		{"me", iconUser, "我的"},
 	}},
 }
@@ -196,6 +208,15 @@ func mobS(v float32) float32 {
 	return v * k
 }
 
+// mobContentW is the width the page draws in: the whole frame on a phone,
+// and the frame less the sidebar while a wide root shows one.
+func mobContentW() float32 {
+	if mob.sideW > 0 {
+		return mob.w - mob.sideW
+	}
+	return mob.w
+}
+
 var (
 	// mobInk is what the frame draws on. The native short-video apps stay dark
 	// over their video whatever the system theme, so this is not in the
@@ -225,6 +246,10 @@ var mob struct {
 	// tablet says the screen is big enough to hold this frame sideways, so the
 	// turn is the device's and there is no switch to offer. Set by mobileView.
 	tablet bool
+	// sideW is the left sidebar's width plus its gutters while a wide root
+	// page draws it; 0 on the phone's bottom bar and on every full-screen
+	// page. mobContentW reads it so pages keep a readable column.
+	sideW float32
 }
 
 // mobileTabletShort is the shorter side, in points, a screen needs before it
@@ -300,6 +325,7 @@ func (a *app) mobileView(c *ui.Context) {
 	// saveSettings themselves reached settings.json -- a speed picked in the
 	// player was forgotten as soon as the app was restarted (2026-12-19).
 	defer a.saveSettings()
+	mobileNetworkEnsure()
 	a.mobileTheme(c)
 	// The phone's back gesture walks the app's own stack before the app is
 	// left, as a native app does.
@@ -417,12 +443,12 @@ func (a *app) mobileView(c *ui.Context) {
 				a.mobilePickView(c, p)
 				return
 			}
-			if mobHist != nil {
-				a.mobileHistoryView(c)
-				return
-			}
 			if mobUser != nil {
 				a.mobileUserView(c)
+				return
+			}
+			if mobSet.open {
+				a.mobileSettingsView(c)
 				return
 			}
 			// The field is a page of its own: it covers the frame the way a
@@ -431,13 +457,7 @@ func (a *app) mobileView(c *ui.Context) {
 				a.mobileSearchView(c)
 				return
 			}
-			if mob.root == 0 {
-				a.mobileTopBar(c)
-			}
-			a.mobileBody(c)
-			a.mobileTabBar(c)
-			a.mobileSourceMenu(c)
-			a.mobileLoginSheet(c)
+			a.mobileRootChrome(c)
 		})
 	})
 }
@@ -464,8 +484,8 @@ func (a *app) mobileCanPop() bool {
 	if a.mobileLoginOn() || mobPlay.open || mobSearch.open {
 		return true
 	}
-	return mobFQRead != nil || mobFQBook != nil || mob.detail != nil || mobDP.open || a.mobileComicCanPop() || mobPick != nil || mobHist != nil || mobUser != nil ||
-		mob.srcOpen || mob.root != 0
+	return mobFQRead != nil || mobFQBook != nil || mob.detail != nil || mobDP.open || a.mobileComicCanPop() || mobPick != nil || mobUser != nil ||
+		mobSet.open || mob.srcOpen || mob.root != 0
 }
 
 // mobilePop takes one step back through what the phone shows: the sheet in
@@ -523,10 +543,12 @@ func (a *app) mobilePop(c *ui.Context) {
 		a.mobileDPClose()
 	case a.mobileComicCanPop():
 		a.mobileComicPop()
-	case mobHist != nil:
-		mobHist = nil
 	case mobUser != nil:
 		mobUser = nil
+	case mobSet.open && mobSet.sub != "":
+		mobSet.sub = ""
+	case mobSet.open:
+		mobSet.open = false
 	case mob.srcOpen:
 		mob.srcOpen = false
 	case mob.root != 0:
@@ -542,7 +564,7 @@ func (a *app) mobilePop(c *ui.Context) {
 func (a *app) mobileTopBar(c *ui.Context) {
 	src := mobileSources[mob.src]
 	tok := mobTok()
-	ui.Row(c.Key("mob-topbar")).Width(mob.w).Height(mobS(mobSourceH)).
+	ui.Row(c.Key("mob-topbar")).Width(mobContentW()).Height(mobS(mobSourceH)).
 		Padding(0, mobS(mobSpaceMD)).Gap(mobS(mobSpaceSM)).
 		AlignItems(ui.Center).Children(func() {
 		// The active source as a rounded chip -- not upstream's capsule: the
@@ -645,6 +667,14 @@ func (a *app) mobileSourceMenu(c *ui.Context) {
 // mobileChromeH is what the frame's own chrome takes: the bottom bar always,
 // the source line on a home root only.
 func mobileChromeH() float32 {
+	if mob.sideW > 0 {
+		// A wide root has a sidebar instead of the bottom bar; only the top
+		// line and the sidebar's gutters stand outside the page.
+		if mob.root == 0 {
+			return mobS(mobSourceH) + 2*mobS(mobSidePadBase)
+		}
+		return 2 * mobS(mobSidePadBase)
+	}
 	if mob.root == 0 {
 		return mobS(mobSourceH + mobTabH)
 	}
@@ -657,7 +687,13 @@ func (a *app) mobileBody(c *ui.Context) {
 		mob.root = 0
 	}
 	root := src.roots[mob.root]
-	ui.Box(c.Key("mob-body")).Width(mob.w).Grow(1).Children(func() {
+	ui.Box(c.Key("mob-body")).Width(mobContentW()).Grow(1).Children(func() {
+		// 历史 is one page for every source, laid out as a root under the
+		// bottom bar rather than an overlay opened from 我的.
+		if root.key == "history" {
+			a.mobileHistoryRoot(c)
+			return
+		}
 		// MyComic draws its own pages, 我的 included (its 漫源 entry and the
 		// shelf count), so it comes before the shared account page.
 		if src.mode.isPlugin() && src.mode.pluginID() == "comic" {
@@ -712,10 +748,15 @@ func mobileRootLabel(key string) string {
 
 // mobileRootNote says what a root that has no phone page yet will draw.
 func (a *app) mobileTabBar(c *ui.Context) {
-	ui.Column(c.Key("mob-tabs")).Width(mob.w).Height(mobS(mobTabH)).Background(mobInk).Children(func() {
-		ui.Box(c).Height(1).Background(mobTok().hairline)
-		ui.Row(c.Key("mob-tabs-row")).Width(mob.w).Height(mobS(mobTabH - 1)).
-			AlignItems(ui.Center).Children(func() { a.mobileTabItems(c) })
+	pad := mobS(mobSidePadBase)
+	innerH := mobS(mobTabH) - 2*pad
+	w := mobContentW() - 2*pad
+	ui.Column(c.Key("mob-tabs")).Width(mobContentW()).Height(mobS(mobTabH)).Padding(pad, pad).Children(func() {
+		ui.Column(c.Key("mob-tabs-dock")).Width(w).Height(innerH).Radius(mobS(mobRadCard)).Clip().
+			Material(glassLook()).Shadow(0, 12, 26, -10, ui.RGBA(0, 0, 0, 0.50)).Children(func() {
+			ui.Row(c.Key("mob-tabs-row")).Width(w).Height(innerH).
+				AlignItems(ui.Center).Children(func() { a.mobileTabItems(c) })
+		})
 	})
 }
 
@@ -729,10 +770,14 @@ func (a *app) mobileTabItems(c *ui.Context) {
 		on := idx == mob.root
 		// The tab in use takes the source's accent, as the native docks do.
 		ink := onOff(on, pal.accent, tok.textSecondary)
-		ui.Column(c.Key("mob-tab-" + strconv.Itoa(i))).Height(mobS(mobTabH - 1)).
+		ui.Column(c.Key("mob-tab-" + strconv.Itoa(i))).Height(mobS(mobTabH) - 2*mobS(mobSidePadBase)).
 			Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(3)).
 			OnClick(func() {
+				moved := mob.root != idx
 				mob.root = idx
+				if moved && r.key == "history" {
+					a.mobileHistoryOpen()
+				}
 				c.Invalidate()
 			}).Children(func() {
 			ui.Icon(c, r.icon).Size(mobS(21), mobS(21)).TextColor(ink)
@@ -758,7 +803,7 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 	// here too, since a feed card's series is a shallow one without it.
 	a.mobileHGInfoEnsure(s.ID)
 	shown := a.mobileHGShownSeries(*s)
-	ui.Box(c.Key("mob-detail-page")).Width(mob.w).Grow(1).Children(func() {
+	ui.Box(c.Key("mob-detail-page")).Width(mobContentW()).Grow(1).Children(func() {
 		ui.Scroll(c.Key("mob-detail")).Grow(1).Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
 			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
 				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(mobRadTile)).Clip().Background(pal.well).Children(func() {
@@ -788,7 +833,7 @@ func (a *app) mobileDetailPage(c *ui.Context, s *hg.Series) {
 			}
 			// 番茄原著: the novel this title adapts, read in MyFanqie.
 			if novel := shown.RelatedNovel; novel != nil {
-				a.mobileHGNovelCard(c, novel, shown.Title, mob.w-mobS(36))
+				a.mobileHGNovelCard(c, novel, shown.Title, mobContentW()-mobS(36))
 			}
 			switch {
 			case loading:

@@ -65,7 +65,7 @@ func (a *app) mobileYTPlayable(v yt.Video) mobilePlayableFrom {
 		}
 		allowAV1 := y.cfg.AllowAV1
 		preferH264 := y.cfg.PreferH264 || !allowAV1
-		vFmt, aFmt := yt.PickFormats(ws.Formats, 0, preferH264, allowAV1)
+		vFmt, aFmt := yt.PickFormats(ws.Formats, a.mobileYTHeight(), preferH264, allowAV1)
 		if vFmt == nil {
 			return nil, errors.New("未找到可硬件解码的视频轨")
 		}

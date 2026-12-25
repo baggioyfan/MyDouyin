@@ -181,7 +181,7 @@ func (a *app) mobileHGRoot(c *ui.Context, key string) {
 // what the pill says is where a tap goes, and the choice is kept in the
 // settings, so the next launch opens the wall the way it was left.
 func (a *app) mobileHGWallToggle(c *ui.Context) {
-	ui.Row(c.Key("mob-hg-wall-bar")).Width(mob.w-mobS(32)).Padding(mobS(4), mobS(16)).
+	ui.Row(c.Key("mob-hg-wall-bar")).Width(mobContentW()-mobS(32)).Padding(mobS(4), mobS(16)).
 		Justify(ui.End).Children(func() {
 		ui.Row(c.Key("mob-hg-wall-toggle")).Height(mobS(28)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
 			AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.08)).OnClick(func() {
@@ -548,11 +548,11 @@ func (a *app) mobileHGTrack(c *ui.Context) {
 		a.mobilePlaceholder(c, "还没有追剧", "看过的剧集会出现在这里")
 		return
 	}
-	ui.Column(c.Key("mob-hg-track")).Width(mob.w).Grow(1).Gap(mobS(10)).Children(func() {
+	ui.Column(c.Key("mob-hg-track")).Width(mobContentW()).Grow(1).Gap(mobS(10)).Children(func() {
 		// 管理: a tap on a 最近观看 card then takes the record out of the
 		// list (the way the desktop's 删除记录 does), instead of opening it.
 		if !mobHG.trackFavs {
-			ui.Row(c).Width(mob.w).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Width(mobContentW()).AlignItems(ui.Center).Children(func() {
 				ui.Box(c.Key("mob-hg-track-gap")).Grow(1)
 				ui.Row(c.Key("mob-hg-track-edit")).Height(mobS(30)).Padding(0, mobS(14)).
 					Radius(mobS(mobRadChip)).AlignItems(ui.Center).Background(pal.raised).
@@ -771,7 +771,7 @@ func (a *app) mobileHGInfoBody(c *ui.Context, s hg.Series) {
 				ui.Text(c, "主演："+strings.Join(s.Actors, "、")).FontSize(mobS(12.5)).TextColor(mobDim)
 			}
 			if novel := s.RelatedNovel; novel != nil {
-				a.mobileHGNovelCard(c, novel, s.Title, mob.w-mobS(32))
+				a.mobileHGNovelCard(c, novel, s.Title, mobContentW()-mobS(32))
 			}
 		}
 	})

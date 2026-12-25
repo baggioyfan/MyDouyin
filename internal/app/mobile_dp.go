@@ -126,7 +126,7 @@ func (a *app) mobileDPHome(c *ui.Context, p *pluginApp) {
 		a.mobileLoading(c, "正在加载懂片帝推荐…")
 		return
 	}
-	ui.Scroll(c.Key("mob-dp-home")).Width(mob.w).Grow(1).
+	ui.Scroll(c.Key("mob-dp-home")).Width(mobContentW()).Grow(1).
 		Padding(mobS(18), mobS(16), mobS(26), mobS(16)).Gap(mobS(20)).Children(func() {
 		for i, sec := range p.homeSections {
 			section := sec
@@ -154,7 +154,7 @@ func (a *app) mobileDPHome(c *ui.Context, p *pluginApp) {
 // dozen categories without a menu.
 func (a *app) mobileDPCatalog(c *ui.Context, p *pluginApp) {
 	im := a.mobileImages()
-	ui.Column(c.Key("mob-dp-cat")).Width(mob.w).Grow(1).Children(func() {
+	ui.Column(c.Key("mob-dp-cat")).Width(mobContentW()).Grow(1).Children(func() {
 		if fgs := p.catalogFilterGroups(); len(fgs) > 0 {
 			ui.ScrollHorizontal(c.Key("mob-dp-cat-filters")).Height(mobS(42)).Gap(mobS(8)).
 				Padding(mobS(6), mobS(12)).Children(func() {
@@ -242,7 +242,7 @@ func (a *app) mobileDPCalendar(c *ui.Context, p *pluginApp) {
 		mobDP.day = 0
 	}
 	day := p.calDays[mobDP.day]
-	ui.Column(c.Key("mob-dp-cal")).Width(mob.w).Grow(1).Children(func() {
+	ui.Column(c.Key("mob-dp-cal")).Width(mobContentW()).Grow(1).Children(func() {
 		ui.ScrollHorizontal(c.Key("mob-dp-cal-days")).Height(mobS(42)).Gap(mobS(8)).
 			Padding(mobS(6), mobS(12)).Children(func() {
 			for i, d := range p.calDays {
@@ -271,7 +271,7 @@ func (a *app) mobileDPWrap(c *ui.Context, items []mobileItem) {
 	const cols = 3
 	im := a.mobileImages()
 	gap := mobS(12)
-	inner := mob.w - mobS(32)
+	inner := mobContentW() - mobS(32)
 	colW := (inner - gap*float32(cols-1)) / float32(cols)
 	for i := 0; i < len(items); i += cols {
 		ui.Row(c).Gap(gap).AlignItems(ui.Start).Children(func() {
@@ -434,7 +434,7 @@ func (a *app) mobileDPClose() {
 func (a *app) mobileDPGroupCard(c *ui.Context, g mobDPEpGroup) {
 	key := "mob-dp-ep-" + g.track
 	refs := mobileDPGroupRefs(g, a.mobileDPPlay)
-	ui.Column(c.Key(key)).Width(mob.w-2*mobS(18)).Radius(mobS(12)).
+	ui.Column(c.Key(key)).Width(mobContentW()-2*mobS(18)).Radius(mobS(12)).
 		Background(pal.raised).Border(1, pal.hairline).
 		Padding(mobS(12), 0, mobS(12), 0).Gap(mobS(10)).Children(func() {
 		ui.Row(c.Key(key+"-head")).Padding(0, mobS(12)).Gap(mobS(8)).
@@ -446,7 +446,7 @@ func (a *app) mobileDPGroupCard(c *ui.Context, g mobDPEpGroup) {
 			if i >= 0 && i < len(refs) {
 				refs[i].play()
 			}
-		}, mob.w-2*mobS(18)-2*mobS(12))
+		}, mobContentW()-2*mobS(18)-2*mobS(12))
 	})
 }
 
@@ -650,7 +650,7 @@ func (a *app) mobileDPLinesCard(c *ui.Context) {
 		}
 	}
 	active := mobileDPLineActive(chips)
-	ui.Column(c.Key("mob-dp-lines")).Width(mob.w-2*mobS(18)).Radius(mobS(12)).
+	ui.Column(c.Key("mob-dp-lines")).Width(mobContentW()-2*mobS(18)).Radius(mobS(12)).
 		Background(pal.raised).Border(1, pal.hairline).
 		Padding(mobS(12), 0, mobS(12), 0).Gap(mobS(8)).Children(func() {
 		ui.Row(c.Key("mob-dp-lines-head")).Padding(0, mobS(12)).Gap(mobS(8)).
@@ -713,7 +713,7 @@ func mobileDPLineActive(chips []plugin.LineOption) int {
 func (a *app) mobileDPDetailPage(c *ui.Context) {
 	im := a.mobileImages()
 	card, detail := mobDP.card, mobDP.detail
-	ui.Box(c.Key("mob-dp-detail")).Width(mob.w).Grow(1).Children(func() {
+	ui.Box(c.Key("mob-dp-detail")).Width(mobContentW()).Grow(1).Children(func() {
 		ui.Scroll(c.Key("mob-dp-detail-scroll")).Grow(1).
 			Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
 			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
@@ -775,7 +775,7 @@ func (a *app) mobileDPDetailPage(c *ui.Context) {
 						if i >= 0 && i < len(refs) {
 							refs[i].play()
 						}
-					}, mob.w-2*mobS(18))
+					}, mobContentW()-2*mobS(18))
 				} else {
 					for _, g := range groups {
 						a.mobileDPGroupCard(c, g)

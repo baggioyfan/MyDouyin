@@ -38,7 +38,7 @@ func mobileLiveAuthNote(p livepkg.Platform) string {
 func (a *app) mobileLIVEMe(c *ui.Context) {
 	l := a.ensureLive()
 	ui.Scroll(c.Key("mob-live-me")).Grow(1).Padding(mobS(18), mobS(16)).Gap(mobS(14)).Children(func() {
-		ui.Column(c.Key("mob-live-me-head")).Width(mob.w - mobS(32)).Gap(mobS(4)).Children(func() {
+		ui.Column(c.Key("mob-live-me-head")).Width(mobContentW() - mobS(32)).Gap(mobS(4)).Children(func() {
 			ui.Text(c, "直播平台账号").FontSize(mobS(17)).FontWeight(700).TextColor(mobRail).SingleLine()
 			loggedCnt := 0
 			if l != nil {
@@ -66,7 +66,7 @@ func (a *app) mobileLIVEMe(c *ui.Context) {
 // already signed in, the page that says so and offers 退出登录.
 func (a *app) mobileLIVEPlatRow(c *ui.Context, l *liveApp, key string, p livepkg.Platform) {
 	logged := a.livePlatformLoggedIn(l, p)
-	ui.Row(c.Key(key)).Width(mob.w-mobS(32)).Height(mobS(60)).Radius(mobS(12)).
+	ui.Row(c.Key(key)).Width(mobContentW()-mobS(32)).Height(mobS(60)).Radius(mobS(12)).
 		Background(pal.raised).Padding(0, mobS(14)).Gap(mobS(10)).AlignItems(ui.Center).
 		OnClick(func() {
 			a.mobileLIVEAuthStart(p)
@@ -148,7 +148,7 @@ func (a *app) mobileLIVEAuthSheet(c *ui.Context) {
 	v := a.liveLoginViewOf(l, plat)
 	tint := livePlatformColor(plat)
 
-	colW := mob.w
+	colW := mobContentW()
 	if !fullWeb && colW > mobS(440) {
 		colW = mobS(440)
 	}

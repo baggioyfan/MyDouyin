@@ -331,7 +331,7 @@ func (a *app) mobileFQVoiceSheet(c *ui.Context, ink, dim ui.Color) {
 	line := ui.RGBA(0, 0, 0, 0.08)
 	red := ui.Hex("#C8554A")
 	prov := a.fqTTSProviderValue()
-	w := mob.w - mobS(32)
+	w := mobContentW() - mobS(32)
 
 	input := func(key string, box *ui.Handle, val *string, placeholder, label string, secret bool) {
 		ui.Row(c.Key(key + "-wrap")).Width(w).Height(mobS(36)).PaddingX(mobS(10)).Radius(mobS(8)).
@@ -349,7 +349,7 @@ func (a *app) mobileFQVoiceSheet(c *ui.Context, ink, dim ui.Color) {
 		})
 	}
 
-	ui.Column(c.Key("mob-fq-voice")).Width(mob.w).Grow(1).
+	ui.Column(c.Key("mob-fq-voice")).Width(mobContentW()).Grow(1).
 		Padding(mobS(8), mobS(16), mobS(16), mobS(16)).Gap(mobS(12)).Background(paper).Children(func() {
 		ui.Row(c.Key("mob-fq-voice-head")).Width(w).Height(mobS(34)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "朗读设置").FontSize(mobS(15)).FontWeight(700).TextColor(ink)
@@ -459,9 +459,9 @@ func (a *app) mobileFQListenToneSheet(c *ui.Context, ink, dim ui.Color) {
 	paper := ui.RGBA(0xF7, 0xF5, 0xF0, 1)
 	line := ui.RGBA(0, 0, 0, 0.08)
 	red := ui.Hex("#C8554A")
-	w := mob.w - mobS(32)
+	w := mobContentW() - mobS(32)
 
-	ui.Column(c.Key("mob-fq-tone")).Width(mob.w).Grow(1).
+	ui.Column(c.Key("mob-fq-tone")).Width(mobContentW()).Grow(1).
 		Padding(mobS(8), mobS(16), mobS(16), mobS(16)).Gap(mobS(10)).Background(paper).Children(func() {
 		ui.Row(c.Key("mob-fq-tone-head")).Width(w).Height(mobS(34)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "音色").FontSize(mobS(15)).FontWeight(700).TextColor(ink)

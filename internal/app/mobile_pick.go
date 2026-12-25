@@ -85,7 +85,7 @@ func (p *mobPickPage) snapshot() (title, sub, cover string, eps []mobEpRef, load
 func (a *app) mobilePickView(c *ui.Context, p *mobPickPage) {
 	im := a.mobileImages()
 	title, sub, cover, eps, loading, errMsg := p.snapshot()
-	ui.Box(c.Key("mob-pick-page")).Width(mob.w).Grow(1).Children(func() {
+	ui.Box(c.Key("mob-pick-page")).Width(mobContentW()).Grow(1).Children(func() {
 		ui.Scroll(c.Key("mob-pick")).Grow(1).Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
 			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
 				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(mobRadTile)).Clip().Background(pal.well).Children(func() {

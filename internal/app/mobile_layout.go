@@ -1,0 +1,105 @@
+package app
+
+import (
+	"strconv"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// 平板 and 横屏: the same phone pages, with the bottom bar turned into a
+// sidebar when the frame is wide enough to hold one. A phone's frame is 414
+// wide, so nothing changes there; a tablet (or a landscape window) gets a
+// frosted left rail of the source's roots beside a content column that keeps
+// the phone's proportions instead of stretching a 414-wide page across 1350.
+const (
+	mobWideMinW    float32 = 640
+	mobSidePadBase float32 = 8
+	mobSideBaseW   float32 = 186
+)
+
+// mobileWideChrome says whether the root frame is drawn with the sidebar.
+func mobileWideChrome() bool {
+	return mob.w >= mobWideMinW
+}
+
+// mobileRootChrome draws the roots under the frame: the bottom bar and top
+// line on a phone, the sidebar and content column on a wide frame, then the
+// sheets that float over either.
+func (a *app) mobileRootChrome(c *ui.Context) {
+	if mobileWideChrome() {
+		pad := mobS(mobSidePadBase)
+		sideW := mobS(mobSideBaseW)
+		if max := mob.w * 0.34; sideW > max {
+			sideW = max
+		}
+		mob.sideW = sideW + 3*pad
+		ui.Row(c.Key("mob-wide")).Width(mob.w).Height(mob.h).Padding(pad, pad).Gap(pad).Children(func() {
+			a.mobileSidebar(c, sideW, mob.h-2*pad)
+			ui.Column(c.Key("mob-wide-main")).Grow(1).Height(mob.h - 2*pad).Children(func() {
+				if mob.root == 0 {
+					a.mobileTopBar(c)
+				}
+				a.mobileBody(c)
+			})
+		})
+		mob.sideW = 0
+	} else {
+		if mob.root == 0 {
+			a.mobileTopBar(c)
+		}
+		a.mobileBody(c)
+		a.mobileTabBar(c)
+	}
+	a.mobileSourceMenu(c)
+	a.mobileLoginSheet(c)
+}
+
+// mobileSidebar is the left rail of a wide root: the source in use over the
+// same roots the phone's bottom bar lists, each with its mark and word, the
+// one shown taking the accent and a lifted plate, under Liquid Glass.
+func (a *app) mobileSidebar(c *ui.Context, width, height float32) {
+	src := mobileSources[mob.src]
+	tok := mobTok()
+	ui.Column(c.Key("mob-side")).Width(width).Height(height).
+		Padding(mobS(14), mobS(10)).Gap(mobS(4)).Radius(mobS(mobRadCard)).Clip().
+		Material(glassLook()).Shadow(0, 14, 32, -10, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
+		ui.Row(c.Key("mob-side-brand")).Height(mobS(44)).Padding(0, mobS(8)).
+			Gap(mobS(8)).AlignItems(ui.Center).OnClick(func() {
+			mob.srcOpen = !mob.srcOpen
+			c.Invalidate()
+		}).Children(func() {
+			ui.Box(c).Size(mobS(8), mobS(8)).Radius(mobS(3)).Background(pal.accent)
+			ui.Text(c, src.label).FontSize(mobS(15)).FontWeight(600).
+				TextColor(tok.textPrimary).MaxLines(1)
+			ui.Box(c).Grow(1)
+			ui.Icon(c, iconChevronDown).Size(mobS(14), mobS(14)).TextColor(tok.textSecondary)
+		})
+		ui.Box(c).Height(1).Background(tok.hairline)
+		ui.Column(c.Key("mob-side-roots")).Grow(1).Gap(mobS(4)).Children(func() {
+			for i, r := range src.roots {
+				idx, root := i, r
+				on := idx == mob.root
+				ink := onOff(on, pal.accent, tok.textSecondary)
+				bg := ui.Transparent
+				if on {
+					bg = ui.RGBA(255, 255, 255, 0.10)
+				}
+				ui.Row(c.Key("mob-side-root-"+strconv.Itoa(i))).Height(mobS(42)).
+					Padding(0, mobS(10)).Radius(mobS(12)).Gap(mobS(10)).
+					AlignItems(ui.Center).Background(bg).OnClick(func() {
+					moved := mob.root != idx
+					mob.root = idx
+					if moved && root.key == "history" {
+						a.mobileHistoryOpen()
+					}
+					c.Invalidate()
+				}).Children(func() {
+					ui.Icon(c, root.icon).Size(mobS(19), mobS(19)).TextColor(ink)
+					ui.Text(c, root.label).FontSize(mobS(13.5)).
+						FontWeight(onOff(on, 600, 400)).
+						TextColor(onOff(on, pal.strong, tok.textSecondary)).MaxLines(1)
+				})
+			}
+		})
+	})
+}

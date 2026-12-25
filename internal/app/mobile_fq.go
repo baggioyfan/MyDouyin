@@ -150,7 +150,7 @@ func (a *app) mobileFQMall(c *ui.Context) {
 		a.mobileLoading(c, "正在加载书城…")
 		return
 	}
-	ui.Column(c.Key("mob-fq-mall")).Width(mob.w).Grow(1).Children(func() {
+	ui.Column(c.Key("mob-fq-mall")).Width(mobContentW()).Grow(1).Children(func() {
 		mobileGrid(c, items, a.mobileImages(), &mobFQ.mallScroll, mobCovers34)
 		if loading {
 			ui.Row(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -210,7 +210,7 @@ func (a *app) mobileFQShelf(c *ui.Context) {
 	mobFQ.shelf = svc.ListShelf()
 	im := a.mobileImages()
 	if len(mobFQ.shelf) == 0 {
-		ui.Column(c.Key("mob-fq-shelf-empty")).Width(mob.w).Grow(1).
+		ui.Column(c.Key("mob-fq-shelf-empty")).Width(mobContentW()).Grow(1).
 			AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(10)).Padding(0, mobS(30)).Children(func() {
 			ui.Text(c, "书架还是空的").FontSize(mobS(15)).FontWeight(600).TextColor(pal.strong)
 			ui.Text(c, "去书城找一本书，点开它的页面加进书架；看过的位置会记在这里。").
@@ -248,7 +248,7 @@ func (a *app) mobileFQShelf(c *ui.Context) {
 			open:   open,
 		})
 	}
-	ui.Row(c).Width(mob.w).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Width(mobContentW()).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Grow(1)
 		ui.Row(c.Key("mob-fq-shelf-edit")).Height(mobS(30)).Padding(0, mobS(14)).
 			Radius(mobS(mobRadChip)).AlignItems(ui.Center).Background(pal.raised).
@@ -453,7 +453,7 @@ func (a *app) mobileFQCacheRow(c *ui.Context, b *mobFQBookPage) {
 func (a *app) mobileFQView(c *ui.Context) {
 	b := mobFQBook
 	im := a.mobileImages()
-	ui.Box(c.Key("mob-fq-book")).Width(mob.w).Grow(1).Background(mobInk).Children(func() {
+	ui.Box(c.Key("mob-fq-book")).Width(mobContentW()).Grow(1).Background(mobInk).Children(func() {
 		ui.Scroll(c.Key("mob-fq-book-scroll")).Grow(1).TrackScroll(nil).
 			Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
 			switch {
@@ -852,7 +852,7 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 			c.After(250 * time.Millisecond)
 		}
 	}
-	ui.Column(c.Key("mob-fq-read")).Width(mob.w).Grow(1).Background(paper).Children(func() {
+	ui.Column(c.Key("mob-fq-read")).Width(mobContentW()).Grow(1).Background(paper).Children(func() {
 		// A pending restore applies once the scroll has laid out: the saved
 		// ratio first, the measured paragraph's Y when the frame has one, and
 		// the paragraph's share of the chapter as the last resort -- the same
@@ -915,7 +915,7 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 			}
 		}
 		// The chapter's own line, the back mark floating at its left.
-		ui.Row(c).Width(mob.w).Height(mobS(46)).Padding(0, mobS(44)).
+		ui.Row(c).Width(mobContentW()).Height(mobS(46)).Padding(0, mobS(44)).
 			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			ui.Column(c).AlignItems(ui.Center).Gap(mobS(1)).Children(func() {
 				ui.Text(c, fqFirstNonEmpty(r.title, "番茄小说")).FontSize(mobS(11)).TextColor(dim).MaxLines(1)
@@ -931,19 +931,19 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 		// rather than stacking under the bar, so one back-ish tap returns.
 		switch {
 		case mobFQL.on && mobFQL.open:
-			ui.Box(c.Key("mob-fq-listen-slot")).Width(mob.w).Grow(1).Children(func() {
+			ui.Box(c.Key("mob-fq-listen-slot")).Width(mobContentW()).Grow(1).Children(func() {
 				a.mobileFQListenView(c, ink, dim)
 			})
 		case r.dirOpen:
-			ui.Box(c.Key("mob-fq-dir-slot")).Width(mob.w).Grow(1).Children(func() {
+			ui.Box(c.Key("mob-fq-dir-slot")).Width(mobContentW()).Grow(1).Children(func() {
 				a.mobileFQDirSheet(c, r, ink, dim)
 			})
 		case r.typesetOpen:
-			ui.Box(c.Key("mob-fq-typeset-slot")).Width(mob.w).Grow(1).Children(func() {
+			ui.Box(c.Key("mob-fq-typeset-slot")).Width(mobContentW()).Grow(1).Children(func() {
 				a.mobileFQTypesetSheet(c, r, rp, ink, dim)
 			})
 		default:
-			sc := ui.Scroll(c.Key("mob-fq-read-body")).Width(mob.w).Grow(1).TrackScroll(&r.scroll).
+			sc := ui.Scroll(c.Key("mob-fq-read-body")).Width(mobContentW()).Grow(1).TrackScroll(&r.scroll).
 				Padding(mobS(8), mobS(22), mobS(30), mobS(22)).Gap(mobS(14))
 			var scrollTop float32
 			hasTop := false
@@ -1006,7 +1006,7 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 			})
 		}
 		// The bar: turn the page, open the 目录, size the words.
-		ui.Row(c).Width(mob.w).Height(mobS(50)).Padding(0, mobS(8)).Background(paper).
+		ui.Row(c).Width(mobContentW()).Height(mobS(50)).Padding(0, mobS(8)).Background(paper).
 			AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Height(mobS(44)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
 				OnClick(func() { a.mobileFQStep(-1) }).Children(func() {
@@ -1067,7 +1067,7 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 // buttons sat below the fold, out of sight and out of reach.
 func (a *app) mobileFQDirSheet(c *ui.Context, r *mobFQReadPage, ink, dim ui.Color) {
 	n := len(r.chapters)
-	ui.Column(c.Key("mob-fq-dir-body")).Width(mob.w).Grow(1).Padding(mobS(10), mobS(16), mobS(10), mobS(16)).Gap(mobS(8)).Children(func() {
+	ui.Column(c.Key("mob-fq-dir-body")).Width(mobContentW()).Grow(1).Padding(mobS(10), mobS(16), mobS(10), mobS(16)).Gap(mobS(8)).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Text(c, "目录"+onOff(n > 0, " · 共 "+strconv.Itoa(n)+" 章", "")).FontSize(mobS(14)).FontWeight(600).TextColor(ink)
 			ui.Row(c).Height(mobS(28)).Padding(mobS(10), mobS(6)).Radius(mobS(mobRadChip)).Background(ui.RGBA(0, 0, 0, 0.06)).
@@ -1157,9 +1157,9 @@ func (a *app) mobileFQTypesetSheet(c *ui.Context, r *mobFQReadPage, rp fqReaderP
 	size := a.fqFontSizeValue()
 	linePct := a.fqLineHeightPctValue()
 	theme := a.fqPaperThemeValue()
-	ui.Column(c.Key("mob-fq-typeset")).Width(mob.w).Grow(1).Padding(mobS(12), mobS(18), mobS(16), mobS(18)).
+	ui.Column(c.Key("mob-fq-typeset")).Width(mobContentW()).Grow(1).Padding(mobS(12), mobS(18), mobS(16), mobS(18)).
 		Gap(mobS(16)).Background(rp.bg).Children(func() {
-		ui.Row(c.Key("mob-fq-ts-head")).Width(mob.w - mobS(36)).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("mob-fq-ts-head")).Width(mobContentW() - mobS(36)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "排版").FontSize(mobS(15)).FontWeight(700).TextColor(ink)
 			ui.Spacer(c)
 			ui.Row(c.Key("mob-fq-ts-close")).Height(mobS(30)).Padding(0, mobS(12)).Radius(mobS(mobRadChip)).
@@ -1171,7 +1171,7 @@ func (a *app) mobileFQTypesetSheet(c *ui.Context, r *mobFQReadPage, rp fqReaderP
 			})
 		})
 		// The size stepper, the desktop's own bounds.
-		ui.Row(c.Key("mob-fq-ts-size")).Width(mob.w - mobS(36)).Gap(mobS(10)).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("mob-fq-ts-size")).Width(mobContentW() - mobS(36)).Gap(mobS(10)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "字号").FontSize(mobS(13)).TextColor(ink).Grow(1)
 			ui.Row(c.Key("mob-fq-ts-minus")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
 				Justify(ui.Center).Background(rp.hairline).OnClick(func() {
@@ -1193,7 +1193,7 @@ func (a *app) mobileFQTypesetSheet(c *ui.Context, r *mobFQReadPage, rp fqReaderP
 			})
 		})
 		// The line-height slider, the desktop's 1.30..2.40 range.
-		ui.Column(c.Key("mob-fq-ts-line")).Width(mob.w - mobS(36)).Gap(mobS(6)).Children(func() {
+		ui.Column(c.Key("mob-fq-ts-line")).Width(mobContentW() - mobS(36)).Gap(mobS(6)).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "行距").FontSize(mobS(13)).TextColor(ink).Grow(1)
 				ui.Text(c, fmt.Sprintf("%.2f", float64(linePct)/100)).FontSize(mobS(12.5)).TextColor(dim)
@@ -1207,7 +1207,7 @@ func (a *app) mobileFQTypesetSheet(c *ui.Context, r *mobFQReadPage, rp fqReaderP
 			}
 		})
 		// The paper swatches, the desktop's five.
-		ui.Column(c.Key("mob-fq-ts-paper")).Width(mob.w - mobS(36)).Gap(mobS(8)).Children(func() {
+		ui.Column(c.Key("mob-fq-ts-paper")).Width(mobContentW() - mobS(36)).Gap(mobS(8)).Children(func() {
 			ui.Text(c, "纸张主题").FontSize(mobS(13)).TextColor(ink)
 			ui.Row(c).Gap(mobS(10)).Children(func() {
 				for _, sw := range fqReaderThemeSwatches {
@@ -1230,7 +1230,7 @@ func (a *app) mobileFQTypesetSheet(c *ui.Context, r *mobFQReadPage, rp fqReaderP
 			})
 		})
 		// The indent toggle, the desktop's own paragraph habit.
-		ui.Row(c.Key("mob-fq-ts-indent")).Width(mob.w - mobS(36)).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("mob-fq-ts-indent")).Width(mobContentW() - mobS(36)).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).Gap(mobS(1)).Children(func() {
 				ui.Text(c, "段落缩进").FontSize(mobS(13)).TextColor(ink)
 				ui.Text(c, "中文段落开头空两格").FontSize(mobS(11)).TextColor(dim)

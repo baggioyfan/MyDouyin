@@ -390,8 +390,8 @@ func (a *app) mobileUserView(c *ui.Context) {
 	}
 	im := a.mobileImages()
 	loading, errMsg, items, _, more, cursor := p.list.snapshot()
-	ui.Column(c.Key("mob-user")).Width(mob.w).Grow(1).Children(func() {
-		ui.Row(c).Width(mob.w).Padding(mobS(54), mobS(18), mobS(12), mobS(18)).
+	ui.Column(c.Key("mob-user")).Width(mobContentW()).Grow(1).Children(func() {
+		ui.Row(c).Width(mobContentW()).Padding(mobS(54), mobS(18), mobS(12), mobS(18)).
 			Gap(mobS(12)).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(mobS(54), mobS(54)).Radius(mobS(mobRadGroup)).Clip().
 				Background(pal.well).Center().Children(func() {
@@ -574,7 +574,7 @@ func (a *app) mobileDYPlayable(key string, v dy.Video) mobilePlayableFrom {
 		}, nil
 	}
 	return func(ctx context.Context) (*mobilePlayable, error) {
-		pl, err := at("")
+		pl, err := at(a.mobileStartQuality())
 		if err != nil {
 			return nil, err
 		}

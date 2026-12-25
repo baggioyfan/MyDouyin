@@ -54,7 +54,7 @@ func (a *app) mobileXmRoot(c *ui.Context, root string) {
 	x.session = x.svc.CurrentSession()
 	a.xmEnsureActiveLoaded()
 
-	ui.Column(c.Key("mob-xm")).Width(mob.w).Grow(1).Background(mobInk).Children(func() {
+	ui.Column(c.Key("mob-xm")).Width(mobContentW()).Grow(1).Background(mobInk).Children(func() {
 		if mobXm.playerOpen {
 			a.mobileXmPlayer(c, x)
 			return
@@ -139,7 +139,7 @@ func mobileXmAlbumMeta(al xm.Album) string {
 func mobileXmGridCols() int {
 	gap := mobS(12)
 	target := mobS(150)
-	n := int((mob.w - mobS(32) + gap) / (target + gap))
+	n := int((mobContentW() - mobS(32) + gap) / (target + gap))
 	if n < 2 {
 		n = 2
 	}
@@ -158,10 +158,10 @@ func (a *app) mobileXmAlbumGrid(c *ui.Context, x *xmApp, key string, items []xm.
 	}
 	gap := mobS(12)
 	cols := mobileXmGridCols()
-	w := (mob.w - mobS(32) - gap*float32(cols-1)) / float32(cols)
+	w := (mobContentW() - mobS(32) - gap*float32(cols-1)) / float32(cols)
 	for row := 0; row*cols < len(items); row++ {
 		at := row
-		ui.Row(c.Key(fmt.Sprintf("%s-r%d", key, at))).Width(mob.w - mobS(32)).Gap(gap).Children(func() {
+		ui.Row(c.Key(fmt.Sprintf("%s-r%d", key, at))).Width(mobContentW() - mobS(32)).Gap(gap).Children(func() {
 			for k := 0; k < cols; k++ {
 				i := at*cols + k
 				if i >= len(items) {
@@ -176,7 +176,7 @@ func (a *app) mobileXmAlbumGrid(c *ui.Context, x *xmApp, key string, items []xm.
 // mobileXmErrorRow is a failed page section: what went wrong, one way back.
 // mobileError fills the frame; a root's section only owns a strip of it.
 func (a *app) mobileXmErrorRow(c *ui.Context, key, msg string, retry func()) {
-	ui.Column(c.Key(key)).Width(mob.w - mobS(32)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
+	ui.Column(c.Key(key)).Width(mobContentW() - mobS(32)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, msg).FontSize(mobS(12)).TextColor(mobDim).MaxLines(3).TextAlign(ui.Center)
 		ui.Box(c.Key(key + "-retry")).Height(mobS(30)).PaddingX(mobS(14)).Radius(mobS(mobRadChip)).
 			AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
@@ -196,8 +196,8 @@ func (a *app) mobileXmHome(c *ui.Context, x *xmApp) {
 	if len(x.hotWords) > 0 {
 		hint = "大家都在搜：" + x.hotWords[0]
 	}
-	ui.Column(c.Key("mob-xm-home")).Width(mob.w).Grow(1).Children(func() {
-		ui.Row(c.Key("mob-xm-field")).Width(mob.w).Height(mobS(40)).
+	ui.Column(c.Key("mob-xm-home")).Width(mobContentW()).Grow(1).Children(func() {
+		ui.Row(c.Key("mob-xm-field")).Width(mobContentW()).Height(mobS(40)).
 			Padding(0, mobS(16)).Gap(mobS(8)).AlignItems(ui.Center).
 			Background(ui.RGBA(255, 255, 255, 0.09)).Children(func() {
 			ui.Icon(c, iconSearch).Size(mobS(14), mobS(14)).TextColor(mobDim)
@@ -277,7 +277,7 @@ func (a *app) mobileXmHome(c *ui.Context, x *xmApp) {
 // tablet, the half hanging off the edge over an empty page (2026-12-09).
 func mobileXmShelfCols() (cols int, cardW float32) {
 	gap := mobS(10)
-	avail := mob.w - mobS(32)
+	avail := mobContentW() - mobS(32)
 	cols = int((avail + gap) / (mobS(108) + gap))
 	if cols < 3 {
 		cols = 3
@@ -310,7 +310,7 @@ func (a *app) mobileXmShelfRow(c *ui.Context, x *xmApp, sh xm.Shelf) {
 		for row := 0; row*cols < len(sh.Items); row++ {
 			at := row
 			ui.Row(c.Key(fmt.Sprintf("mob-xm-shelf:%s-r%d", sh.ID, at))).
-				Width(mob.w - mobS(32)).Gap(mobS(10)).Children(func() {
+				Width(mobContentW() - mobS(32)).Gap(mobS(10)).Children(func() {
 				for k := 0; k < cols; k++ {
 					i := at*cols + k
 					if i >= len(sh.Items) {
@@ -322,7 +322,7 @@ func (a *app) mobileXmShelfRow(c *ui.Context, x *xmApp, sh xm.Shelf) {
 		}
 		return
 	}
-	ui.Scroll(c.Key("mob-xm-shelf:" + sh.ID)).Width(mob.w - mobS(32)).Height(mobileXmShelfH(cardW)).
+	ui.Scroll(c.Key("mob-xm-shelf:" + sh.ID)).Width(mobContentW() - mobS(32)).Height(mobileXmShelfH(cardW)).
 		Gap(mobS(10)).Children(func() {
 		ui.Row(c).Gap(mobS(10)).Children(func() {
 			for i, al := range sh.Items {
@@ -335,7 +335,7 @@ func (a *app) mobileXmShelfRow(c *ui.Context, x *xmApp, sh xm.Shelf) {
 // mobileXmDiscover is 分类, with a pill that turns it into 榜单.
 func (a *app) mobileXmCategory(c *ui.Context, x *xmApp) {
 	a.xmEnsureCategoryLoaded()
-	ui.Column(c.Key("mob-xm-cat")).Width(mob.w).Grow(1).Children(func() {
+	ui.Column(c.Key("mob-xm-cat")).Width(mobContentW()).Grow(1).Children(func() {
 		ui.Box(c).Padding(mobS(10), mobS(16), 0, mobS(16)).Children(func() {
 			a.mobilePillRow(c, "mob-xm-root", []string{"分类", "榜单"}, 0, func(i int) {
 				mobXm.rankOn = i == 1
@@ -399,7 +399,7 @@ func (a *app) mobileXmCatPills(c *ui.Context, x *xmApp) {
 // mobileXmRank is 榜单: the boards as pills, the board's albums under them.
 func (a *app) mobileXmRank(c *ui.Context, x *xmApp) {
 	a.xmEnsureRankLoaded(false)
-	ui.Column(c.Key("mob-xm-rank")).Width(mob.w).Grow(1).Children(func() {
+	ui.Column(c.Key("mob-xm-rank")).Width(mobContentW()).Grow(1).Children(func() {
 		ui.Box(c).Padding(mobS(10), mobS(16), 0, mobS(16)).Children(func() {
 			a.mobilePillRow(c, "mob-xm-root", []string{"分类", "榜单"}, 1, func(i int) {
 				mobXm.rankOn = i == 1
@@ -440,7 +440,7 @@ func (a *app) mobileXmRank(c *ui.Context, x *xmApp) {
 // desktop merges into the timeline.
 func (a *app) mobileXmMine(c *ui.Context, x *xmApp) {
 	a.xmEnsureSubLoaded(x.subTab == xmSubHistory)
-	ui.Column(c.Key("mob-xm-mine")).Width(mob.w).Grow(1).Children(func() {
+	ui.Column(c.Key("mob-xm-mine")).Width(mobContentW()).Grow(1).Children(func() {
 		ui.Box(c).Padding(mobS(10), mobS(16), 0, mobS(16)).Children(func() {
 			a.mobilePillRow(c, "mob-xm-mine-tab", []string{"订阅", "收听历史"},
 				onOff(x.subTab == xmSubHistory, 1, 0), func(i int) {
@@ -492,7 +492,7 @@ func (a *app) mobileXmHistory(c *ui.Context, x *xmApp) {
 }
 
 func (a *app) mobileXmHistoryRow(c *ui.Context, x *xmApp, key string, h xm.HistoryEntry) {
-	ui.Row(c.Key(key)).Width(mob.w - mobS(32)).Radius(mobS(12)).
+	ui.Row(c.Key(key)).Width(mobContentW() - mobS(32)).Radius(mobS(12)).
 		Background(ui.RGBA(255, 255, 255, 0.05)).Padding(mobS(10)).Gap(mobS(10)).
 		AlignItems(ui.Center).OnClick(func() {
 		al := xm.Album{ID: h.AlbumID, Title: h.AlbumTitle, Author: h.Author, CoverURL: h.CoverURL}
@@ -539,8 +539,8 @@ func (a *app) mobileXmHistoryRow(c *ui.Context, x *xmApp, key string, h xm.Histo
 // mobileXmStackPage draws what a push put on the desktop's page stack: a
 // search, or an album. The back button is xmPop itself.
 func (a *app) mobileXmStackPage(c *ui.Context, x *xmApp, top *xmPage) {
-	ui.Column(c.Key("mob-xm-page")).Width(mob.w).Grow(1).Children(func() {
-		ui.Row(c.Key("mob-xm-page-bar")).Width(mob.w).Height(mobS(48)).
+	ui.Column(c.Key("mob-xm-page")).Width(mobContentW()).Grow(1).Children(func() {
+		ui.Row(c.Key("mob-xm-page-bar")).Width(mobContentW()).Height(mobS(48)).
 			Padding(0, mobS(12)).Gap(mobS(8)).AlignItems(ui.Center).Children(func() {
 			ui.Box(c.Key("mob-xm-back")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
@@ -566,7 +566,7 @@ func (a *app) mobileXmSearch(c *ui.Context, x *xmApp, st *xmSearchState) {
 	if st == nil {
 		return
 	}
-	ui.Column(c.Key("mob-xm-search")).Width(mob.w).Grow(1).Children(func() {
+	ui.Column(c.Key("mob-xm-search")).Width(mobContentW()).Grow(1).Children(func() {
 		ui.Box(c).Padding(0, mobS(16)).Children(func() {
 			a.mobilePillRow(c, "mob-xm-stab", []string{"专辑", "声音"},
 				onOff(st.tab == xmSearchTabTracks, 1, 0), func(i int) {
@@ -623,7 +623,7 @@ func (a *app) mobileXmAlbumPage(c *ui.Context, x *xmApp, key string, l *xmAlbumL
 // cover, the title, what it belongs to. A tap plays it where it stands.
 func (a *app) mobileXmTrackLine(c *ui.Context, x *xmApp, key string, tr xm.Track, sub string) {
 	isPlaying := x.player.active && x.player.track.ID == tr.ID
-	ui.Row(c.Key(key)).Width(mob.w - mobS(32)).Radius(mobS(12)).
+	ui.Row(c.Key(key)).Width(mobContentW() - mobS(32)).Radius(mobS(12)).
 		Background(ui.RGBA(255, 255, 255, 0.05)).Padding(mobS(10)).Gap(mobS(10)).
 		AlignItems(ui.Center).OnClick(func() {
 		a.xmPlayStandaloneTrack(tr, 0)
@@ -663,8 +663,8 @@ func (a *app) mobileXmAlbum(c *ui.Context, x *xmApp, d *xmDetailState) {
 	al := d.album
 	ui.Scroll(c.Key("mob-xm-alb")).Grow(1).Padding(mobS(12), mobS(16), mobS(20), mobS(16)).
 		Gap(mobS(12)).TrackScroll(&mobXm.pageSC).Children(func() {
-		ui.Row(c.Key("mob-xm-alb-hero")).Width(mob.w - mobS(32)).Gap(mobS(12)).AlignItems(ui.Center).Children(func() {
-			hero := max(mobS(96), min(mob.w*0.12, mobS(170)))
+		ui.Row(c.Key("mob-xm-alb-hero")).Width(mobContentW() - mobS(32)).Gap(mobS(12)).AlignItems(ui.Center).Children(func() {
+			hero := max(mobS(96), min(mobContentW()*0.12, mobS(170)))
 			ui.Box(c.Key("mob-xm-alb-cv")).Size(hero, hero).Radius(mobS(12)).Clip().
 				Background(ui.RGBA(255, 255, 255, 0.06)).Shrink(0).Children(func() {
 				a.xmCoverImage(c, x, al.CoverURL, al.Title, thumbEdge)
@@ -683,7 +683,7 @@ func (a *app) mobileXmAlbum(c *ui.Context, x *xmApp, d *xmDetailState) {
 		// 播放 and 订阅 keep a phone's measure even when the screen is a
 		// tablet's: two buttons across 1350 points read as banners, not taps
 		// (2026-12-09).
-		opsW := min(mob.w-mobS(32), mobS(520))
+		opsW := min(mobContentW()-mobS(32), mobS(520))
 		ui.Row(c.Key("mob-xm-alb-ops")).Width(opsW).Gap(mobS(10)).Children(func() {
 			playW := (opsW - mobS(10)) * 2 / 3
 			ui.Box(c.Key("mob-xm-alb-play")).Width(playW).Height(mobS(38)).Radius(mobS(mobRadControl)).
@@ -711,7 +711,7 @@ func (a *app) mobileXmAlbum(c *ui.Context, x *xmApp, d *xmDetailState) {
 				})
 			})
 		})
-		ui.Row(c.Key("mob-xm-alb-order")).Width(mob.w - mobS(32)).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("mob-xm-alb-order")).Width(mobContentW() - mobS(32)).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, fmt.Sprintf("共 %d 集", max(d.totalTracks, al.TrackCount))).FontSize(mobS(12)).
 				TextColor(mobDim).Grow(1).SingleLine()
 			ui.Box(c.Key("mob-xm-alb-order-btn")).Height(mobS(28)).PaddingX(mobS(12)).Radius(mobS(mobRadChip)).
@@ -751,7 +751,7 @@ func (a *app) mobileXmDetailTrack(c *ui.Context, x *xmApp, d *xmDetailState, idx
 		}
 	}
 	key := "mob-xm-dtr:" + tr.ID
-	ui.Row(c.Key(key)).Width(mob.w-mobS(32)).Radius(mobS(10)).Height(mobS(46)).
+	ui.Row(c.Key(key)).Width(mobContentW()-mobS(32)).Radius(mobS(10)).Height(mobS(46)).
 		Background(onOff(isCurrent, ui.Hex("#7C9EF5").Alpha(0.15), ui.RGBA(255, 255, 255, 0.04))).
 		Padding(0, mobS(10)).Gap(mobS(10)).AlignItems(ui.Center).OnClick(func() {
 		if isCurrent {
@@ -794,9 +794,9 @@ func (a *app) mobileXmMiniBar(c *ui.Context, x *xmApp) {
 	if !pl.active || pl.track.ID == "" {
 		return
 	}
-	ui.Box(c.Key("mob-xm-bar")).Width(mob.w).Height(mobS(56)).Background(mobInk).Children(func() {
+	ui.Box(c.Key("mob-xm-bar")).Width(mobContentW()).Height(mobS(56)).Background(mobInk).Children(func() {
 		ui.Box(c).Height(1).Background(ui.RGBA(255, 255, 255, 0.07))
-		ui.Row(c.Key("mob-xm-bar-r")).Width(mob.w).Height(mobS(55)).Padding(0, mobS(12)).
+		ui.Row(c.Key("mob-xm-bar-r")).Width(mobContentW()).Height(mobS(55)).Padding(0, mobS(12)).
 			Gap(mobS(10)).AlignItems(ui.Center).Children(func() {
 			ui.Row(c.Key("mob-xm-bar-open")).Grow(1).MinWidth(0).Height(mobS(46)).
 				AlignItems(ui.Center).Gap(mobS(10)).OnClick(func() {
@@ -838,9 +838,9 @@ func (a *app) mobileXmMiniBar(c *ui.Context, x *xmApp) {
 // the run of it, and how fast the voice goes.
 func (a *app) mobileXmPlayer(c *ui.Context, x *xmApp) {
 	pl := &x.player
-	ui.Column(c.Key("mob-xm-player")).Width(mob.w).Grow(1).Padding(mobS(8), mobS(16), mobS(16), mobS(16)).
+	ui.Column(c.Key("mob-xm-player")).Width(mobContentW()).Grow(1).Padding(mobS(8), mobS(16), mobS(16), mobS(16)).
 		Gap(mobS(12)).Background(mobInk).Children(func() {
-		ui.Row(c.Key("mob-xm-player-bar")).Width(mob.w - mobS(32)).Height(mobS(40)).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("mob-xm-player-bar")).Width(mobContentW() - mobS(32)).Height(mobS(40)).AlignItems(ui.Center).Children(func() {
 			ui.Box(c.Key("mob-xm-player-back")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
 				mobXm.playerOpen = false
@@ -855,7 +855,7 @@ func (a *app) mobileXmPlayer(c *ui.Context, x *xmApp) {
 		// screen wider than it is tall, where the width alone would push the
 		// controls under the page. There it gives way to the height left over
 		// (2026-12-09).
-		side := mob.w - mobS(64)
+		side := mobContentW() - mobS(64)
 		if byHeight := (mob.h - mobS(340)) * 0.92; byHeight < side {
 			side = byHeight
 		}
@@ -876,7 +876,7 @@ func (a *app) mobileXmPlayer(c *ui.Context, x *xmApp) {
 			ui.Text(c, msg).FontSize(mobS(12)).TextColor(ui.Hex("#e6a23c")).MaxLines(2)
 		}
 		a.mobileXmSeekRow(c, x)
-		ui.Row(c.Key("mob-xm-player-ctl")).Width(mob.w - mobS(32)).Height(mobS(64)).
+		ui.Row(c.Key("mob-xm-player-ctl")).Width(mobContentW() - mobS(32)).Height(mobS(64)).
 			AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(36)).Children(func() {
 			ui.Box(c.Key("mob-xm-prev")).Size(mobS(44), mobS(44)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
 				Justify(ui.Center).OnClick(func() {
@@ -904,7 +904,7 @@ func (a *app) mobileXmPlayer(c *ui.Context, x *xmApp) {
 		})
 		// Speed: the presets in a row, the one in use filled. The voice slows
 		// and quickens without dropping its pitch, which the player sets.
-		ui.Row(c.Key("mob-xm-speeds")).Width(mob.w - mobS(32)).Gap(mobS(8)).Children(func() {
+		ui.Row(c.Key("mob-xm-speeds")).Width(mobContentW() - mobS(32)).Gap(mobS(8)).Children(func() {
 			for _, rate := range xmSpeedPresets {
 				r := rate
 				on := a.speedOf(modeXimalaya) == rate
@@ -933,8 +933,8 @@ func (a *app) mobileXmSeekRow(c *ui.Context, x *xmApp) {
 		mobXm.seekV = pos
 	}
 	hi := max(dur, 1)
-	ui.Column(c.Key("mob-xm-seek")).Width(mob.w - mobS(32)).Gap(mobS(2)).Children(func() {
-		ui.Row(c.Key("mob-xm-seek-times")).Width(mob.w - mobS(32)).Children(func() {
+	ui.Column(c.Key("mob-xm-seek")).Width(mobContentW() - mobS(32)).Gap(mobS(2)).Children(func() {
+		ui.Row(c.Key("mob-xm-seek-times")).Width(mobContentW() - mobS(32)).Children(func() {
 			ui.Text(c, xmDurationClock(int(pos))).FontSize(mobS(11)).TextColor(mobDim).SingleLine()
 			ui.Spacer(c)
 			ui.Text(c, xmDurationClock(int(dur))).FontSize(mobS(11)).TextColor(mobDim).SingleLine()
@@ -958,7 +958,7 @@ func (a *app) mobileXmSeekRow(c *ui.Context, x *xmApp) {
 // stand-in for the desktop grid's auto foot.
 func (a *app) mobileXmMoreRow(c *ui.Context, key string, loading, hasMore bool, have int, empty string, load func()) {
 	if loading {
-		ui.Row(c.Key(key + "-load")).Width(mob.w - mobS(32)).Justify(ui.Center).Children(func() {
+		ui.Row(c.Key(key + "-load")).Width(mobContentW() - mobS(32)).Justify(ui.Center).Children(func() {
 			ui.Spinner(c).TextColor(mobDim)
 		})
 		return
@@ -972,7 +972,7 @@ func (a *app) mobileXmMoreRow(c *ui.Context, key string, loading, hasMore bool, 
 	if !hasMore {
 		return
 	}
-	ui.Box(c.Key(key)).Width(mob.w - mobS(32)).Height(mobS(36)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
+	ui.Box(c.Key(key)).Width(mobContentW() - mobS(32)).Height(mobS(36)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
 		Justify(ui.Center).OnClick(load).Background(ui.RGBA(255, 255, 255, 0.06)).Children(func() {
 		ui.Text(c, "加载更多").FontSize(mobS(12.5)).FontWeight(600).TextColor(mobRail).SingleLine()
 	})

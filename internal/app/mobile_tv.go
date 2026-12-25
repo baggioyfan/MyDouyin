@@ -117,7 +117,7 @@ func (a *app) mobileTVIntro(c *ui.Context) {
 		// a text asks for one line.
 		ui.Text(c, "接入内置的 11 个免费站源就能直接看；想换订阅，在桌面端的 MyTV 里添加。").
 			FontSize(mobS(12)).TextColor(pal.muted).MaxLines(4).TextAlign(ui.Center).
-			Width(mob.w - 68)
+			Width(mobContentW() - 68)
 		ui.Row(c).Padding(mobS(24), mobS(11)).Radius(mobS(10)).Background(pal.accent).OnClick(func() {
 			a.tvUseBuiltinCineFlow()
 			a.redraw()

@@ -54,8 +54,8 @@ func TestMobileFanqieSourceRegistered(t *testing.T) {
 	for _, r := range src.roots {
 		keys = append(keys, r.key)
 	}
-	if len(keys) != 3 || keys[0] != "shelf" || keys[1] != "mall" || keys[2] != "me" {
-		t.Fatalf("roots = %v, want shelf/mall/me", keys)
+	if len(keys) != 4 || keys[0] != "shelf" || keys[1] != "mall" || keys[2] != "history" || keys[3] != "me" {
+		t.Fatalf("roots = %v, want shelf/mall/history/me", keys)
 	}
 }
 

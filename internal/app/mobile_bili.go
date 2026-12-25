@@ -216,7 +216,7 @@ func (a *app) mobileBiliPGCPlayable(s bili.PGCSeason, eps []bili.PGCEpisode, ep 
 		if b == nil || b.svc == nil {
 			return nil, errors.New("B站客户端未就绪")
 		}
-		pb, err := b.svc.PGCPlayURL(ctx, ep.EPID, ep.CID, 0)
+		pb, err := b.svc.PGCPlayURL(ctx, ep.EPID, ep.CID, a.mobileStartQN())
 		if err != nil {
 			return nil, err
 		}
@@ -492,7 +492,7 @@ func (a *app) mobileBiliPlayable(v bili.Video) mobilePlayableFrom {
 		if cid <= 0 {
 			return nil, errors.New("这条视频没有可播放的分P")
 		}
-		pb, err := b.svc.PlayURL(ctx, v.BVID, cid, 0)
+		pb, err := b.svc.PlayURL(ctx, v.BVID, cid, a.mobileStartQN())
 		if err != nil {
 			return nil, err
 		}
@@ -553,7 +553,7 @@ func (a *app) mobileBiliPartPlayable(v bili.Video, pages []bili.Page, idx int) m
 			return nil, errors.New("B站客户端未就绪")
 		}
 		p := pages[idx]
-		pb, err := b.svc.PlayURL(ctx, v.BVID, p.CID, 0)
+		pb, err := b.svc.PlayURL(ctx, v.BVID, p.CID, a.mobileStartQN())
 		if err != nil {
 			return nil, err
 		}

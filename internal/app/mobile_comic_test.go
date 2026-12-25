@@ -25,7 +25,7 @@ func TestMobileComicSource(t *testing.T) {
 	if src.label != "MyComic" {
 		t.Errorf("label = %q, want MyComic", src.label)
 	}
-	want := []string{"shelf", "explore", "category", "sources", "me"}
+	want := []string{"shelf", "explore", "category", "sources", "history", "me"}
 	if len(src.roots) != len(want) {
 		t.Fatalf("roots = %d, want %d", len(src.roots), len(want))
 	}

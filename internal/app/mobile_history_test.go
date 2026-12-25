@@ -85,7 +85,7 @@ func TestMobileHistoryFilterRow(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.mobileTheme(c)
 		ui.Column(c).Fill().Background(mobInk).Children(func() {
-			a.mobileHistoryView(c)
+			a.mobileHistoryRoot(c)
 		})
 	}, 390, 844)
 	tt.Frame()

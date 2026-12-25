@@ -21,7 +21,7 @@ func TestMobileDouyinBarDropsFriends(t *testing.T) {
 			t.Fatalf("the bar still has 朋友: %v", keys)
 		}
 	}
-	want := []string{"feed", "picks", "follow", "live", "drama", "me"}
+	want := []string{"feed", "picks", "follow", "live", "drama", "history", "me"}
 	if len(keys) != len(want) {
 		t.Fatalf("the bar is %v, want %v", keys, want)
 	}

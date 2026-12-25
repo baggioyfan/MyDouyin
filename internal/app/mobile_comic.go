@@ -168,13 +168,13 @@ func (a *app) mobileComicEmpty(c *ui.Context, mgr *comic.Manager) {
 			title = "暂无漫画内容"
 		}
 	}
-	ui.Column(c.Key("mob-comic-empty")).Width(mob.w).Grow(1).AlignItems(ui.Center).
+	ui.Column(c.Key("mob-comic-empty")).Width(mobContentW()).Grow(1).AlignItems(ui.Center).
 		Justify(ui.Center).Gap(mobS(12)).Padding(0, mobS(30)).Children(func() {
 		ui.Icon(c, iconLayers).Size(mobS(30), mobS(30)).TextColor(pal.accent)
 		ui.Text(c, title).FontSize(mobS(17)).FontWeight(700).TextColor(pal.strong)
 		ui.Text(c, "添加 Venera 漫源仓库（index.json）或直接安装 .js 漫源脚本，即可聚合搜索、追更与阅读漫画。").
 			FontSize(mobS(12.5)).TextColor(pal.muted).TextAlign(ui.Center).MaxLines(4).
-			Width(mob.w - mobS(64))
+			Width(mobContentW() - mobS(64))
 		ui.Row(c.Key("mob-comic-empty-cta")).Height(mobS(40)).Padding(0, mobS(18)).Radius(mobS(10)).
 			Background(pal.accent).AlignItems(ui.Center).OnClick(func() {
 			a.mobileComicGotoRoot("sources")
@@ -198,8 +198,8 @@ func (a *app) mobileComicShelf(c *ui.Context, p *pluginApp) {
 	}
 	st := &p.comic.sources
 	entries := mgr.Shelf()
-	ui.Column(c.Key("mob-comic-shelf")).Width(mob.w).Grow(1).Children(func() {
-		ui.Row(c.Key("mob-comic-shelf-head")).Width(mob.w).Height(mobS(46)).
+	ui.Column(c.Key("mob-comic-shelf")).Width(mobContentW()).Grow(1).Children(func() {
+		ui.Row(c.Key("mob-comic-shelf-head")).Width(mobContentW()).Height(mobS(46)).
 			Padding(0, mobS(16)).AlignItems(ui.Center).Gap(mobS(8)).Children(func() {
 			ui.Text(c, "书架 · "+strconv.Itoa(len(entries))+" 部").FontSize(mobS(14)).
 				FontWeight(600).TextColor(pal.strong)
@@ -226,19 +226,19 @@ func (a *app) mobileComicShelf(c *ui.Context, p *pluginApp) {
 			if st.statusErr != "" {
 				line, ink = st.statusErr, pal.accent
 			}
-			ui.Box(c.Key("mob-comic-shelf-note")).Width(mob.w - mobS(32)).Margin(0, mobS(16)).
+			ui.Box(c.Key("mob-comic-shelf-note")).Width(mobContentW()-mobS(32)).Margin(0, mobS(16)).
 				Padding(mobS(8), mobS(12)).Radius(mobS(10)).
 				Background(ui.RGBA(255, 255, 255, 0.06)).Children(func() {
 				ui.Text(c, line).FontSize(mobS(12)).TextColor(ink).MaxLines(3)
 			})
 		}
 		if len(entries) == 0 {
-			ui.Column(c.Key("mob-comic-shelf-empty")).Width(mob.w).Grow(1).AlignItems(ui.Center).
+			ui.Column(c.Key("mob-comic-shelf-empty")).Width(mobContentW()).Grow(1).AlignItems(ui.Center).
 				Justify(ui.Center).Gap(mobS(10)).Padding(0, mobS(30)).Children(func() {
 				ui.Text(c, "书架还是空的").FontSize(mobS(15)).FontWeight(600).TextColor(pal.strong)
 				ui.Text(c, "去发现里找一部漫画，点开它的页面加入书架；看过的位置会记在这里。").
 					FontSize(mobS(12)).TextColor(pal.muted).TextAlign(ui.Center).MaxLines(3).
-					Width(mob.w - mobS(64))
+					Width(mobContentW() - mobS(64))
 				ui.Row(c.Key("mob-comic-shelf-go")).Height(mobS(38)).Padding(0, mobS(18)).
 					Radius(mobS(10)).Background(pal.accent).AlignItems(ui.Center).OnClick(func() {
 					a.mobileComicGotoRoot("explore")
@@ -290,7 +290,7 @@ func (a *app) mobileComicExplore(c *ui.Context, p *pluginApp) {
 		return
 	}
 	im := a.mobileImages()
-	ui.Column(c.Key("mob-comic-explore")).Width(mob.w).Grow(1).Children(func() {
+	ui.Column(c.Key("mob-comic-explore")).Width(mobContentW()).Grow(1).Children(func() {
 		// Pills first, fixed under the top bar: the source row and the channel
 		// row scroll sideways, the way native category bars do.
 		if len(sources) > 1 {
@@ -350,7 +350,7 @@ func (a *app) mobileComicExplore(c *ui.Context, p *pluginApp) {
 					// The follow shelf is 书架's own page on the phone.
 					continue
 				}
-				ui.Column(c.Key("mob-comic-exp-sec-"+strconv.Itoa(si))).Gap(mobS(10)).Children(func() {
+				ui.Column(c.Key("mob-comic-exp-sec-" + strconv.Itoa(si))).Gap(mobS(10)).Children(func() {
 					ui.Text(c, section.Title).FontSize(mobS(15.5)).FontWeight(700).TextColor(pal.strong)
 					a.mobileComicRows(c, a.mobileComicCards(p, section.Cards), im)
 				})
@@ -363,7 +363,7 @@ func (a *app) mobileComicExplore(c *ui.Context, p *pluginApp) {
 			}
 			if p.homeLoading && len(p.homeSections) > 0 {
 				ui.Text(c, "正在加载更多…").FontSize(mobS(12)).TextColor(pal.faint).
-					Width(mob.w - mobS(24)).TextAlign(ui.Center)
+					Width(mobContentW() - mobS(24)).TextAlign(ui.Center)
 			}
 		})
 	})
@@ -373,7 +373,7 @@ func (a *app) mobileComicExplore(c *ui.Context, p *pluginApp) {
 func (a *app) mobileComicRows(c *ui.Context, items []mobileItem, im *images) {
 	const cols = 3
 	gap := mobS(12)
-	inner := mob.w - mobS(24)
+	inner := mobContentW() - mobS(24)
 	colW := (inner - gap*float32(cols-1)) / float32(cols)
 	for i := 0; i < len(items); i += cols {
 		ui.Row(c).Gap(gap).AlignItems(ui.Start).Children(func() {
@@ -421,7 +421,7 @@ func (a *app) mobileComicCategory(c *ui.Context, p *pluginApp) {
 	}
 	cached, hasCached := cat.cache[active]
 	im := a.mobileImages()
-	ui.Column(c.Key("mob-comic-cat")).Width(mob.w).Grow(1).Children(func() {
+	ui.Column(c.Key("mob-comic-cat")).Width(mobContentW()).Grow(1).Children(func() {
 		// Filter area scrolls sideways in rows, fixed above the grid.
 		if len(catSources) > 1 {
 			ui.ScrollHorizontal(c.Key("mob-comic-cat-src")).Height(mobS(42)).Gap(mobS(8)).
@@ -512,7 +512,7 @@ func (a *app) mobileComicCategory(c *ui.Context, p *pluginApp) {
 			if p.catalog.loading || cat.loadingSource != "" || !p.catalog.loaded {
 				a.mobileLoading(c, "正在加载漫画分类…")
 			} else {
-				ui.Column(c.Key("mob-comic-cat-empty")).Width(mob.w).Grow(1).
+				ui.Column(c.Key("mob-comic-cat-empty")).Width(mobContentW()).Grow(1).
 					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Text(c, "没有符合筛选条件的漫画").FontSize(mobS(13.5)).TextColor(pal.muted)
 				})
@@ -531,7 +531,7 @@ func (a *app) mobileComicCategory(c *ui.Context, p *pluginApp) {
 func (a *app) mobileComicSources(c *ui.Context, p *pluginApp) {
 	mgr := pluginComicManager(p)
 	st := &p.comic.sources
-	ui.Scroll(c.Key("mob-comic-sources")).Width(mob.w).Grow(1).TrackScroll(&st.scroll).
+	ui.Scroll(c.Key("mob-comic-sources")).Width(mobContentW()).Grow(1).TrackScroll(&st.scroll).
 		Padding(mobS(14), mobS(14), mobS(26), mobS(14)).Gap(mobS(14)).Children(func() {
 		var sources []comic.SourceMeta
 		var repos []comic.RepoSubscription
@@ -553,7 +553,7 @@ func (a *app) mobileComicSources(c *ui.Context, p *pluginApp) {
 			if st.statusErr != "" {
 				line, ink = st.statusErr, pal.accent
 			}
-			ui.Box(c.Key("mob-comic-src-status")).Width(mob.w - mobS(28)).Padding(mobS(8), mobS(12)).
+			ui.Box(c.Key("mob-comic-src-status")).Width(mobContentW()-mobS(28)).Padding(mobS(8), mobS(12)).
 				Radius(mobS(10)).Background(ui.RGBA(255, 255, 255, 0.06)).Children(func() {
 				ui.Text(c, line).FontSize(mobS(12)).TextColor(ink).MaxLines(3)
 			})
@@ -585,69 +585,69 @@ func (a *app) mobileComicSources(c *ui.Context, p *pluginApp) {
 				ui.Column(c.Key("mob-comic-repo-"+strconv.Itoa(ri))).Padding(mobS(10), mobS(12)).
 					Gap(mobS(8)).Radius(mobS(10)).Background(ui.RGBA(255, 255, 255, 0.05)).
 					Children(func() {
-					ui.Text(c, pluginFirstNonEmpty(rp.Name, rp.URL)).FontSize(mobS(13.5)).
-						FontWeight(600).TextColor(pal.strong).MaxLines(1)
-					ui.Text(c, rp.URL).FontSize(mobS(11)).TextColor(pal.faint).MaxLines(2)
-					ui.Row(c).Gap(mobS(6)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, strconv.Itoa(len(rp.Sources))+" 个漫源").FontSize(mobS(11.5)).
-							TextColor(pal.muted).Grow(1)
-						mobileComicBtn(c, "mob-comic-repo-exp-"+strconv.Itoa(ri), onOff(expanded, "收起", "展开"), false,
-							ui.RGBA(255, 255, 255, 0.08), pal.muted, func() {
-								if st.expandedRepos == nil {
-									st.expandedRepos = map[string]bool{}
-								}
-								st.expandedRepos[rp.URL] = !expanded
-								a.redraw()
-							})
-						mobileComicBtn(c, "mob-comic-repo-ref-"+strconv.Itoa(ri), onOff(refreshing, "刷新中…", "刷新"), refreshing,
-							ui.RGBA(255, 255, 255, 0.08), pal.muted, func() {
-								a.pluginComicRefreshRepo(p, rp.URL)
-								a.redraw()
-							})
-						mobileComicBtn(c, "mob-comic-repo-del-"+strconv.Itoa(ri), "删除", false,
-							ui.RGBA(255, 255, 255, 0.08), pal.accent, func() {
-								a.pluginComicRemoveRepo(p, rp.URL)
-								a.redraw()
-							})
-					})
-					if expanded {
-						for si, entry := range rp.Sources {
-							ent := entry
-							busy := st.installBusyKey == ent.Key
-							installed := installedKeys[ent.Key]
-							ui.Row(c.Key("mob-comic-rent-"+strconv.Itoa(ri)+"-"+strconv.Itoa(si))).
-								Padding(mobS(8), mobS(10)).Gap(mobS(8)).Radius(mobS(8)).
-								AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.04)).Children(func() {
-								ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(mobS(2)).Children(func() {
-									name := pluginFirstNonEmpty(ent.Name, ent.Key)
-									if ent.Version != "" {
-										name += "  v" + ent.Version
+						ui.Text(c, pluginFirstNonEmpty(rp.Name, rp.URL)).FontSize(mobS(13.5)).
+							FontWeight(600).TextColor(pal.strong).MaxLines(1)
+						ui.Text(c, rp.URL).FontSize(mobS(11)).TextColor(pal.faint).MaxLines(2)
+						ui.Row(c).Gap(mobS(6)).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, strconv.Itoa(len(rp.Sources))+" 个漫源").FontSize(mobS(11.5)).
+								TextColor(pal.muted).Grow(1)
+							mobileComicBtn(c, "mob-comic-repo-exp-"+strconv.Itoa(ri), onOff(expanded, "收起", "展开"), false,
+								ui.RGBA(255, 255, 255, 0.08), pal.muted, func() {
+									if st.expandedRepos == nil {
+										st.expandedRepos = map[string]bool{}
 									}
-									ui.Text(c, name).FontSize(mobS(12.5)).FontWeight(600).
-										TextColor(pal.text).MaxLines(1)
-									if ent.Description != "" {
-										ui.Text(c, ent.Description).FontSize(mobS(11)).
-											TextColor(pal.muted).MaxLines(1)
-									}
+									st.expandedRepos[rp.URL] = !expanded
+									a.redraw()
 								})
-								btnLbl := "安装"
-								if busy {
-									btnLbl = "安装中…"
-								} else if installed {
-									btnLbl = "已安装"
-								}
-								mobileComicBtn(c, "mob-comic-rent-inst-"+strconv.Itoa(ri)+"-"+strconv.Itoa(si),
-									btnLbl, busy || st.installBusyKey != "", pal.accent, white, func() {
-										if installed || st.installBusyKey != "" {
-											return
+							mobileComicBtn(c, "mob-comic-repo-ref-"+strconv.Itoa(ri), onOff(refreshing, "刷新中…", "刷新"), refreshing,
+								ui.RGBA(255, 255, 255, 0.08), pal.muted, func() {
+									a.pluginComicRefreshRepo(p, rp.URL)
+									a.redraw()
+								})
+							mobileComicBtn(c, "mob-comic-repo-del-"+strconv.Itoa(ri), "删除", false,
+								ui.RGBA(255, 255, 255, 0.08), pal.accent, func() {
+									a.pluginComicRemoveRepo(p, rp.URL)
+									a.redraw()
+								})
+						})
+						if expanded {
+							for si, entry := range rp.Sources {
+								ent := entry
+								busy := st.installBusyKey == ent.Key
+								installed := installedKeys[ent.Key]
+								ui.Row(c.Key("mob-comic-rent-"+strconv.Itoa(ri)+"-"+strconv.Itoa(si))).
+									Padding(mobS(8), mobS(10)).Gap(mobS(8)).Radius(mobS(8)).
+									AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.04)).Children(func() {
+									ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(mobS(2)).Children(func() {
+										name := pluginFirstNonEmpty(ent.Name, ent.Key)
+										if ent.Version != "" {
+											name += "  v" + ent.Version
 										}
-										a.pluginComicInstallSourceURL(p, ent.URL, rp.URL, false, ent.Key)
-										a.redraw()
+										ui.Text(c, name).FontSize(mobS(12.5)).FontWeight(600).
+											TextColor(pal.text).MaxLines(1)
+										if ent.Description != "" {
+											ui.Text(c, ent.Description).FontSize(mobS(11)).
+												TextColor(pal.muted).MaxLines(1)
+										}
 									})
-							})
+									btnLbl := "安装"
+									if busy {
+										btnLbl = "安装中…"
+									} else if installed {
+										btnLbl = "已安装"
+									}
+									mobileComicBtn(c, "mob-comic-rent-inst-"+strconv.Itoa(ri)+"-"+strconv.Itoa(si),
+										btnLbl, busy || st.installBusyKey != "", pal.accent, white, func() {
+											if installed || st.installBusyKey != "" {
+												return
+											}
+											a.pluginComicInstallSourceURL(p, ent.URL, rp.URL, false, ent.Key)
+											a.redraw()
+										})
+								})
+							}
 						}
-					}
-				})
+					})
 			}
 		})
 
@@ -686,54 +686,54 @@ func (a *app) mobileComicSources(c *ui.Context, p *pluginApp) {
 				ui.Column(c.Key("mob-comic-src-"+strconv.Itoa(idx)+"-"+s.Key)).Padding(mobS(10), mobS(12)).
 					Gap(mobS(8)).Radius(mobS(10)).Background(ui.RGBA(255, 255, 255, 0.05)).
 					Children(func() {
-					ui.Row(c).Gap(mobS(6)).AlignItems(ui.Center).Children(func() {
-						name := pluginFirstNonEmpty(s.Name, s.Key)
-						if s.Version != "" {
-							name += "  v" + s.Version
+						ui.Row(c).Gap(mobS(6)).AlignItems(ui.Center).Children(func() {
+							name := pluginFirstNonEmpty(s.Name, s.Key)
+							if s.Version != "" {
+								name += "  v" + s.Version
+							}
+							ui.Text(c, name).FontSize(mobS(13.5)).FontWeight(600).TextColor(pal.strong).
+								MaxLines(1).Grow(1).Shrink(1).MinWidth(0)
+							if s.SignedIn {
+								ui.Text(c, "已登录").FontSize(mobS(10.5)).FontWeight(600).TextColor(pal.accent)
+							}
+						})
+						if s.Description != "" {
+							ui.Text(c, s.Description).FontSize(mobS(11.5)).TextColor(pal.muted).MaxLines(2)
 						}
-						ui.Text(c, name).FontSize(mobS(13.5)).FontWeight(600).TextColor(pal.strong).
-							MaxLines(1).Grow(1).Shrink(1).MinWidth(0)
-						if s.SignedIn {
-							ui.Text(c, "已登录").FontSize(mobS(10.5)).FontWeight(600).TextColor(pal.accent)
-						}
+						ui.Row(c).Gap(mobS(6)).AlignItems(ui.Center).Children(func() {
+							status := "已停用"
+							if s.Enabled {
+								status = "已启用"
+							}
+							mobileComicBtn(c, "mob-comic-src-en-"+s.Key, status, false,
+								onOff(s.Enabled, pal.accent.Alpha(0.22), ui.RGBA(255, 255, 255, 0.08)),
+								onOff(s.Enabled, pal.accent, pal.muted), func() {
+									if err := mgr.SetSourceEnabled(s.Key, !s.Enabled); err != nil {
+										st.statusErr = err.Error()
+									} else {
+										a.pluginComicRefreshViews(p)
+									}
+									a.redraw()
+								})
+							localLbl := "局域网: 关"
+							if s.AllowLocal {
+								localLbl = "局域网: 开"
+							}
+							mobileComicBtn(c, "mob-comic-src-local-"+s.Key, localLbl, false,
+								ui.RGBA(255, 255, 255, 0.08), pal.muted, func() {
+									if err := mgr.SetSourceAllowLocal(s.Key, !s.AllowLocal); err != nil {
+										st.statusErr = err.Error()
+									}
+									a.redraw()
+								})
+							ui.Box(c).Grow(1)
+							mobileComicBtn(c, "mob-comic-src-rm-"+s.Key, "卸载", false,
+								ui.RGBA(255, 255, 255, 0.08), pal.accent, func() {
+									a.pluginComicRemoveSource(p, s.Key)
+									a.redraw()
+								})
+						})
 					})
-					if s.Description != "" {
-						ui.Text(c, s.Description).FontSize(mobS(11.5)).TextColor(pal.muted).MaxLines(2)
-					}
-					ui.Row(c).Gap(mobS(6)).AlignItems(ui.Center).Children(func() {
-						status := "已停用"
-						if s.Enabled {
-							status = "已启用"
-						}
-						mobileComicBtn(c, "mob-comic-src-en-"+s.Key, status, false,
-							onOff(s.Enabled, pal.accent.Alpha(0.22), ui.RGBA(255, 255, 255, 0.08)),
-							onOff(s.Enabled, pal.accent, pal.muted), func() {
-								if err := mgr.SetSourceEnabled(s.Key, !s.Enabled); err != nil {
-									st.statusErr = err.Error()
-								} else {
-									a.pluginComicRefreshViews(p)
-								}
-								a.redraw()
-							})
-						localLbl := "局域网: 关"
-						if s.AllowLocal {
-							localLbl = "局域网: 开"
-						}
-						mobileComicBtn(c, "mob-comic-src-local-"+s.Key, localLbl, false,
-							ui.RGBA(255, 255, 255, 0.08), pal.muted, func() {
-								if err := mgr.SetSourceAllowLocal(s.Key, !s.AllowLocal); err != nil {
-									st.statusErr = err.Error()
-								}
-								a.redraw()
-							})
-						ui.Box(c).Grow(1)
-						mobileComicBtn(c, "mob-comic-src-rm-"+s.Key, "卸载", false,
-							ui.RGBA(255, 255, 255, 0.08), pal.accent, func() {
-								a.pluginComicRemoveSource(p, s.Key)
-								a.redraw()
-							})
-					})
-				})
 			}
 		})
 
@@ -752,7 +752,7 @@ func (a *app) mobileComicSources(c *ui.Context, p *pluginApp) {
 
 // mobileComicSection is one rounded card of 漫源管理.
 func mobileComicSection(c *ui.Context, title string, body func()) {
-	ui.Column(c.Key("mob-comic-sec-" + title)).Width(mob.w - mobS(28)).Padding(mobS(12), mobS(14)).
+	ui.Column(c.Key("mob-comic-sec-"+title)).Width(mobContentW()-mobS(28)).Padding(mobS(12), mobS(14)).
 		Gap(mobS(10)).Radius(mobS(12)).Background(pal.raised).
 		Border(1, pal.hairline).Children(func() {
 		ui.Text(c, title).FontSize(mobS(14)).FontWeight(700).TextColor(pal.strong)
@@ -782,7 +782,7 @@ func (a *app) mobileComicMine(c *ui.Context, p *pluginApp) {
 		total = len(mgr.Sources())
 		enabled = len(mgr.EnabledSources())
 	}
-	ui.Scroll(c.Key("mob-comic-mine")).Width(mob.w).Grow(1).
+	ui.Scroll(c.Key("mob-comic-mine")).Width(mobContentW()).Grow(1).
 		Padding(mobS(18), mobS(64)).Gap(mobS(14)).Children(func() {
 		ui.Text(c, "MyComic").FontSize(mobS(20)).FontWeight(700).TextColor(pal.strong)
 		ui.Text(c, "书架 "+strconv.Itoa(shelf)+" 部 · 已启用漫源 "+strconv.Itoa(enabled)+" / "+strconv.Itoa(total)).
@@ -821,7 +821,7 @@ func (a *app) mobileComicDetailPage(c *ui.Context, p *pluginApp, pg *pluginPage)
 		}
 		card = detailCard
 	}
-	ui.Box(c.Key("mob-comic-detail")).Width(mob.w).Grow(1).Children(func() {
+	ui.Box(c.Key("mob-comic-detail")).Width(mobContentW()).Grow(1).Children(func() {
 		switch {
 		case !st.loaded && st.loading:
 			a.mobileLoading(c, "正在读取漫画信息…")
@@ -968,7 +968,7 @@ func (a *app) mobileComicDetailPage(c *ui.Context, p *pluginApp, pg *pluginPage)
 					if isCur {
 						ink = pal.accent
 					}
-					ui.Row(c.Key("mob-comic-ch-"+chID)).Width(mob.w-mobS(36)).Height(mobS(42)).
+					ui.Row(c.Key("mob-comic-ch-"+chID)).Width(mobContentW()-mobS(36)).Height(mobS(42)).
 						Padding(0, mobS(12)).Radius(mobS(10)).
 						Background(ui.RGBA(255, 255, 255, 0.04)).AlignItems(ui.Center).Gap(mobS(8)).
 						OnClick(func() {
@@ -1020,11 +1020,11 @@ func (a *app) mobileComicReaderPage(c *ui.Context, p *pluginApp, pg *pluginPage)
 	if r == nil {
 		return
 	}
-	ui.Box(c.Key("mob-comic-reader")).Width(mob.w).Height(mob.h).
+	ui.Box(c.Key("mob-comic-reader")).Width(mobContentW()).Height(mob.h).
 		Background(ui.Hex("#0d0f14")).Children(func() {
 		switch {
 		case r.loading && len(r.chapter.Pages) == 0:
-			ui.Column(c).Width(mob.w).Height(mob.h).AlignItems(ui.Center).
+			ui.Column(c).Width(mobContentW()).Height(mob.h).AlignItems(ui.Center).
 				Justify(ui.Center).Children(func() {
 				ui.Text(c, "正在加载漫画章节…").FontSize(mobS(14)).
 					TextColor(ui.RGBA(255, 255, 255, 0.78))
@@ -1036,7 +1036,7 @@ func (a *app) mobileComicReaderPage(c *ui.Context, p *pluginApp, pg *pluginPage)
 				a.redraw()
 			})
 		case len(r.chapter.Pages) == 0:
-			ui.Column(c).Width(mob.w).Height(mob.h).AlignItems(ui.Center).
+			ui.Column(c).Width(mobContentW()).Height(mob.h).AlignItems(ui.Center).
 				Justify(ui.Center).Children(func() {
 				ui.Text(c, "本话暂无可显示的图片").FontSize(mobS(14)).
 					TextColor(ui.RGBA(255, 255, 255, 0.72))
@@ -1079,7 +1079,7 @@ func (a *app) mobileComicWebtoonCanvas(c *ui.Context, p *pluginApp, r *pluginCom
 	if len(r.pageHeights) != len(pages) {
 		r.pageHeights = make([]float32, len(pages))
 	}
-	colW := mob.w
+	colW := mobContentW()
 	topPad := float32(0)
 	if r.toolbarVisible {
 		topPad = mobS(52)
@@ -1123,7 +1123,7 @@ func (a *app) mobileComicWebtoonCanvas(c *ui.Context, p *pluginApp, r *pluginCom
 		}
 	}
 	comicWarmPages(p, pages, r.pageIdx, 3)
-	ui.Scroll(c.Key("mob-comic-wt:"+r.chapter.ChapterID)).Width(mob.w).Height(mob.h).
+	ui.Scroll(c.Key("mob-comic-wt:"+r.chapter.ChapterID)).Width(mobContentW()).Height(mob.h).
 		Padding(topPad, 0, mobS(32), 0).Gap(0).AlignItems(ui.Center).
 		TrackScroll(&r.scroll).Children(func() {
 		if r.chapter.PrevID != "" {
@@ -1151,7 +1151,7 @@ func (a *app) mobileComicWebtoonCanvas(c *ui.Context, p *pluginApp, r *pluginCom
 					sliceH = colW * float32(pg.Height) / float32(pg.Width)
 				}
 				r.pageHeights[i] = sliceH
-				slot := ui.Box(c.Key("mob-comic-wt-p-"+strconv.Itoa(i))).Width(colW).
+				slot := ui.Box(c.Key("mob-comic-wt-p-" + strconv.Itoa(i))).Width(colW).
 					Height(sliceH).Center().Background(ui.Hex("#141720"))
 				slot.Children(func() {
 					if bmp != nil {
@@ -1194,7 +1194,7 @@ func (a *app) mobileComicSingleCanvas(c *ui.Context, p *pluginApp, r *pluginComi
 	pages := r.chapter.Pages
 	idx := max(0, min(len(pages)-1, r.pageIdx))
 	comicWarmPages(p, pages, idx, 2)
-	ui.Box(c.Key("mob-comic-single")).Width(mob.w).Height(mob.h).AlignItems(ui.Center).
+	ui.Box(c.Key("mob-comic-single")).Width(mobContentW()).Height(mob.h).AlignItems(ui.Center).
 		Justify(ui.Center).Children(func() {
 		pg := pages[idx]
 		var bmp *ui.Bitmap
@@ -1202,7 +1202,7 @@ func (a *app) mobileComicSingleCanvas(c *ui.Context, p *pluginApp, r *pluginComi
 			bmp = p.img.getReadable(pg.URL)
 		}
 		if bmp != nil {
-			ui.Image(c, bmp).Width(mob.w).Height(mob.h - mobS(52)).Fit(ui.Contain)
+			ui.Image(c, bmp).Width(mobContentW()).Height(mob.h - mobS(52)).Fit(ui.Contain)
 		} else if p.img != nil && p.img.failedAt("@read:"+pg.URL) {
 			ui.Text(c, "图片加载失败").FontSize(mobS(13)).TextColor(ui.RGBA(255, 255, 255, 0.6))
 		} else {
@@ -1220,8 +1220,8 @@ func (a *app) mobileComicDualCanvas(c *ui.Context, p *pluginApp, r *pluginComicR
 	if r.pageIdx+1 < len(pages) {
 		comicWarmPages(p, pages, r.pageIdx, 3)
 	}
-	slotW := mob.w / 2
-	ui.Row(c.Key("mob-comic-dual")).Width(mob.w).Height(mob.h).AlignItems(ui.Center).Children(func() {
+	slotW := mobContentW() / 2
+	ui.Row(c.Key("mob-comic-dual")).Width(mobContentW()).Height(mob.h).AlignItems(ui.Center).Children(func() {
 		for _, idx := range []int{leftIdx, rightIdx} {
 			if idx < 0 || idx >= len(pages) {
 				ui.Box(c).Width(slotW).Height(mob.h)
@@ -1248,15 +1248,15 @@ func (a *app) mobileComicDualCanvas(c *ui.Context, p *pluginApp, r *pluginComicR
 // the toolbar: left turns back, right forwards, middle toggles the toolbar.
 func (a *app) mobileComicZones(c *ui.Context, p *pluginApp, r *pluginComicReaderState, key string) {
 	ui.Row(c.Key(key + "-zones")).Absolute().Top(mobS(52)).Left(0).Right(0).Bottom(0).Children(func() {
-		ui.Box(c.Key(key+"-zone-left")).Grow(1).FillHeight().OnClick(func() {
+		ui.Box(c.Key(key + "-zone-left")).Grow(1).FillHeight().OnClick(func() {
 			a.pluginComicTurnByArrow(p, r, -1)
 			a.redraw()
 		})
-		ui.Box(c.Key(key+"-zone-mid")).Grow(1).FillHeight().OnClick(func() {
+		ui.Box(c.Key(key + "-zone-mid")).Grow(1).FillHeight().OnClick(func() {
 			r.toolbarVisible = !r.toolbarVisible
 			a.redraw()
 		})
-		ui.Box(c.Key(key+"-zone-right")).Grow(1).FillHeight().OnClick(func() {
+		ui.Box(c.Key(key + "-zone-right")).Grow(1).FillHeight().OnClick(func() {
 			a.pluginComicTurnByArrow(p, r, 1)
 			a.redraw()
 		})
@@ -1268,7 +1268,7 @@ func (a *app) mobileComicZones(c *ui.Context, p *pluginApp, r *pluginComicReader
 func (a *app) mobileComicToolbar(c *ui.Context, p *pluginApp, r *pluginComicReaderState) {
 	ui.Column(c.Key("mob-comic-toolbar")).Absolute().Top(0).Left(0).Right(0).
 		Background(ui.Hex("#0d0f14").Alpha(0.92)).Children(func() {
-		ui.Row(c.Key("mob-comic-toolbar-row")).Width(mob.w).Height(mobS(48)).
+		ui.Row(c.Key("mob-comic-toolbar-row")).Width(mobContentW()).Height(mobS(48)).
 			Padding(0, mobS(8)).Gap(mobS(6)).AlignItems(ui.Center).Children(func() {
 			ui.Box(c.Key("mob-comic-tb-back")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
 				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
@@ -1316,7 +1316,7 @@ func (a *app) mobileComicToolbar(c *ui.Context, p *pluginApp, r *pluginComicRead
 			})
 		})
 		if r.loading {
-			ui.Row(c.Key("mob-comic-tb-loading")).Width(mob.w).Height(mobS(26)).
+			ui.Row(c.Key("mob-comic-tb-loading")).Width(mobContentW()).Height(mobS(26)).
 				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Text(c, "正在加载章节…").FontSize(mobS(11)).
 					TextColor(ui.RGBA(255, 255, 255, 0.66))
@@ -1333,7 +1333,7 @@ func (a *app) mobileComicTOC(c *ui.Context, p *pluginApp, r *pluginComicReaderSt
 		r.tocOpen = false
 		a.redraw()
 	})
-	panelW := min(mob.w*mobS(0.76), mobS(320))
+	panelW := min(mobContentW()*mobS(0.76), mobS(320))
 	ui.Column(c.Key("mob-comic-toc")).Absolute().Top(0).Right(0).Bottom(0).Width(panelW).
 		Padding(mobS(14), mobS(12)).Gap(mobS(8)).Background(ui.Hex("#14161c")).
 		Border(1, ui.RGBA(255, 255, 255, 0.1)).Children(func() {
@@ -1359,7 +1359,7 @@ func (a *app) mobileComicTOC(c *ui.Context, p *pluginApp, r *pluginComicReaderSt
 					if on {
 						ink = pal.accent
 					}
-					ui.Row(c.Key("mob-comic-toc-"+chID)).Width(panelW - mobS(24)).Height(mobS(40)).
+					ui.Row(c.Key("mob-comic-toc-"+chID)).Width(panelW-mobS(24)).Height(mobS(40)).
 						Padding(0, mobS(10)).Radius(mobS(8)).
 						Background(onOff(on, pal.accent.Alpha(0.16), ui.Transparent)).
 						AlignItems(ui.Center).OnClick(func() {

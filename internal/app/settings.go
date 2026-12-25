@@ -70,12 +70,13 @@ type settings struct {
 	DanmakuStroke         string        `json:"danmakuStroke,omitempty"`
 	DanmakuOpacity        float32       `json:"danmakuOpacity,omitempty"`
 	DanmakuArea           float32       `json:"danmakuArea,omitempty"`
-	DanmakuMerge          *bool         `json:"danmakuMerge,omitempty"`     // nil or true folds repeats into one, as 来了×12
-	DanmakuMergeText      bool          `json:"danmakuMergeText,omitempty"` // the count as 来了(12) in the comment's white (#349)
-	DanmakuOverBars       bool          `json:"danmakuOverBars,omitempty"`  // comments take the black bar above the picture (#349)
-	DanmakuBlock          []string      `json:"danmakuBlock,omitempty"`     // words whose bullet comments are not shown
-	Quality               string        `json:"quality"`                    // "" or 智能 for Douyin's pick
-	LiveQuality           string        `json:"liveQuality,omitempty"`      // "" or 智能 for live default
+	DanmakuMerge          *bool         `json:"danmakuMerge,omitempty"`        // nil or true folds repeats into one, as 来了×12
+	DanmakuMergeText      bool          `json:"danmakuMergeText,omitempty"`    // the count as 来了(12) in the comment's white (#349)
+	DanmakuOverBars       bool          `json:"danmakuOverBars,omitempty"`     // comments take the black bar above the picture (#349)
+	DanmakuBlock          []string      `json:"danmakuBlock,omitempty"`        // words whose bullet comments are not shown
+	Quality               string        `json:"quality"`                       // "" or 智能 for Douyin's pick
+	MobileDataMaxHeight   int           `json:"mobileDataMaxHeight,omitempty"` // 移动网络清晰度上限: 0 不限制, 或 1080/720/480
+	LiveQuality           string        `json:"liveQuality,omitempty"`         // "" or 智能 for live default
 	Volume                float64       `json:"volume"`
 	StartupVolumePct      int           `json:"startupVolumePct,omitempty"`
 	PlaybackSpeed         float64       `json:"playbackSpeed"`
@@ -114,7 +115,7 @@ type settings struct {
 	DyCoverPreviewMouse   bool          `json:"dyCoverPreviewMouse,omitempty"`
 	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
-	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
+	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"`     // the window's left edge brings no mode dock out
 	LocalFavDockOff       bool          `json:"localFavDockOff,omitempty"` // 本地收藏 hidden in the sidebars but 抖音's and B 站's, which list theirs (#1512)
 	HGDirect              *bool         `json:"hgDirect,omitempty"`
 	HGSignerURL           string        `json:"hgSignerURL,omitempty"`
@@ -122,106 +123,106 @@ type settings struct {
 	HGNewKind             int           `json:"hgNewKind,omitempty"`
 	HGRankContent         string        `json:"hgRankContent,omitempty"`
 	HGOrbitSource         int           `json:"hgOrbitSource,omitempty"`
-	HGFeedScope           string        `json:"hgFeedScope,omitempty"`           // what 红果刷剧 plays: "" for all, 真人剧 or 漫剧
-	HGFeedEpisodes        bool          `json:"hgFeedEpisodes,omitempty"`        // 刷剧's navigation goes to the next episode, not drama
-	HGWheelAction         string        `json:"hgWheelAction,omitempty"`         // "volume" or "episode" (default)
-	HGNextSeason          *bool         `json:"hgNextSeason,omitempty"`          // nil or true: a season's last episode goes on to the next season's first (#189)
-	HGSourceReader        bool          `json:"hgSourceReader,omitempty"`        // Media Engine here rejected 红果's HEVC (#52)
-	HGDenseGrid           bool          `json:"hgDenseGrid,omitempty"`           // 红果's series grids show smaller cards, more to a screen (#199)
-	HGCompactList         bool          `json:"hgCompactList,omitempty"`         // 红果's poster walls take the compact list, one drama a row (#689)
-	HGTrackWaterfall      bool          `json:"hgTrackWaterfall,omitempty"`      // 红果追剧/最近观看/预约瀑布流视图 (#509)
-	ExtPlayer             string        `json:"extPlayer,omitempty"`             // 外部播放器's ID, "" for the first found (#185)
-	ExtPlayerPath         string        `json:"extPlayerPath,omitempty"`         // the player program picked by hand
-	ExtPlayerArgs         string        `json:"extPlayerArgs,omitempty"`         // the options it starts with: 超分, 插帧
-	ExtEnhance            extEnhance    `json:"extEnhance,omitempty"`            // composable mpv 超分 / 画面增强 / 60·90·120 补帧 (#546)
-	ExtLocalDefault       bool          `json:"extLocalDefault,omitempty"`       // 本地视频默认使用外部播放器打开 (#1311)
-	DownloadDir           string        `json:"downloadDir,omitempty"`           // 下载位置, "" for the system's Downloads (#366)
-	DownloadCover         bool          `json:"downloadCover,omitempty"`         // 下载时保存封面 (#473)
-	DownloadDanmakuSub    bool          `json:"downloadDanmakuSub,omitempty"`    // 下载时保存字幕与弹幕 (#473)
-	DownloadDanmakuFormat string        `json:"downloadDanmakuFormat,omitempty"` // 弹幕保存格式: "", "both", "ass", or "xml" (#473)
-	SubtitleSidebar       bool          `json:"subtitleSidebar,omitempty"`       // 启用侧栏字幕列表 (#920)
-	DownloadWithSubtitles bool          `json:"downloadWithSubtitles,omitempty"` // 下载视频时同步下载可用字幕 (#921)
-	AISubAutoCache        bool          `json:"aiSubAutoCache,omitempty"`        // AI 字幕识别完成后自动缓存为本地 .srt (#921)
-	ProxyURL              string        `json:"proxyUrl,omitempty"`              // TikTok's proxy, http(s):// or socks5://; "" finds the system's
-	TikTokRegion          string        `json:"tiktokRegion,omitempty"`          // e.g. "US", "JP", "GB"
-	TikTokAutoTranslate   *bool         `json:"tiktokAutoTranslate,omitempty"`   // nil or true auto-translates TikTok captions & comments (#1190)
-	CommentBilingual      bool          `json:"commentBilingual,omitempty"`      // 自动双语: YouTube's comments and X's replies translate by themselves (#1510)
-	Subtitles             *bool         `json:"subtitles,omitempty"`             // nil or true shows WebVTT subtitles on TikTok, a local video and in plugins
-	SubTranslate          *bool         `json:"subTranslate,omitempty"`          // nil or true translates TikTok's non-Chinese subtitles to Chinese
-	SubtitleSize          float32       `json:"subtitleSize,omitempty"`          // 字幕大小, a scale of subSizes; 0 for 标准
-	SeeThrough            float64       `json:"seeThrough,omitempty"`            // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
-	PipShape              string        `json:"pipShape,omitempty"`              // 小窗方向: "" follows the picture, "portrait" or "landscape" (#371)
-	CloseToTray           bool          `json:"closeToTray,omitempty"`           // 关闭窗口时缩到托盘 rather than quit
-	MinimizeToTray        bool          `json:"minimizeToTray,omitempty"`        // 最小化窗口时缩到托盘 (#362)
-	AlwaysShowTray        bool          `json:"alwaysShowTray,omitempty"`        // 托盘图标常驻 (#503)
-	TrayKeepsPlaying      bool          `json:"trayPlaying,omitempty"`           // 缩到托盘时继续播放 rather than pause (#362)
-	BlurKeepLive          bool          `json:"blurKeepLive,omitempty"`          // 直播时不自动暂停 (#1448)
-	BookOverlap           bool          `json:"bookOverlap,omitempty"`           // 听书时允许其他平台同时出声 (#1469)
-	BlurAction            string        `json:"blurAction,omitempty"`            // 切走窗口时: "", "pause" or "pip" (#220)
-	KeepOverlays          bool          `json:"keepOverlays,omitempty"`          // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
-	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`        // 切换视频时显示文案 in 沉浸播放 (#765)
-	KeepIdleCaption       bool          `json:"keepIdleCaption,omitempty"`       // 空闲时保留标题 in 沉浸播放 (#795)
+	HGFeedScope           string        `json:"hgFeedScope,omitempty"`            // what 红果刷剧 plays: "" for all, 真人剧 or 漫剧
+	HGFeedEpisodes        bool          `json:"hgFeedEpisodes,omitempty"`         // 刷剧's navigation goes to the next episode, not drama
+	HGWheelAction         string        `json:"hgWheelAction,omitempty"`          // "volume" or "episode" (default)
+	HGNextSeason          *bool         `json:"hgNextSeason,omitempty"`           // nil or true: a season's last episode goes on to the next season's first (#189)
+	HGSourceReader        bool          `json:"hgSourceReader,omitempty"`         // Media Engine here rejected 红果's HEVC (#52)
+	HGDenseGrid           bool          `json:"hgDenseGrid,omitempty"`            // 红果's series grids show smaller cards, more to a screen (#199)
+	HGCompactList         bool          `json:"hgCompactList,omitempty"`          // 红果's poster walls take the compact list, one drama a row (#689)
+	HGTrackWaterfall      bool          `json:"hgTrackWaterfall,omitempty"`       // 红果追剧/最近观看/预约瀑布流视图 (#509)
+	ExtPlayer             string        `json:"extPlayer,omitempty"`              // 外部播放器's ID, "" for the first found (#185)
+	ExtPlayerPath         string        `json:"extPlayerPath,omitempty"`          // the player program picked by hand
+	ExtPlayerArgs         string        `json:"extPlayerArgs,omitempty"`          // the options it starts with: 超分, 插帧
+	ExtEnhance            extEnhance    `json:"extEnhance,omitempty"`             // composable mpv 超分 / 画面增强 / 60·90·120 补帧 (#546)
+	ExtLocalDefault       bool          `json:"extLocalDefault,omitempty"`        // 本地视频默认使用外部播放器打开 (#1311)
+	DownloadDir           string        `json:"downloadDir,omitempty"`            // 下载位置, "" for the system's Downloads (#366)
+	DownloadCover         bool          `json:"downloadCover,omitempty"`          // 下载时保存封面 (#473)
+	DownloadDanmakuSub    bool          `json:"downloadDanmakuSub,omitempty"`     // 下载时保存字幕与弹幕 (#473)
+	DownloadDanmakuFormat string        `json:"downloadDanmakuFormat,omitempty"`  // 弹幕保存格式: "", "both", "ass", or "xml" (#473)
+	SubtitleSidebar       bool          `json:"subtitleSidebar,omitempty"`        // 启用侧栏字幕列表 (#920)
+	DownloadWithSubtitles bool          `json:"downloadWithSubtitles,omitempty"`  // 下载视频时同步下载可用字幕 (#921)
+	AISubAutoCache        bool          `json:"aiSubAutoCache,omitempty"`         // AI 字幕识别完成后自动缓存为本地 .srt (#921)
+	ProxyURL              string        `json:"proxyUrl,omitempty"`               // TikTok's proxy, http(s):// or socks5://; "" finds the system's
+	TikTokRegion          string        `json:"tiktokRegion,omitempty"`           // e.g. "US", "JP", "GB"
+	TikTokAutoTranslate   *bool         `json:"tiktokAutoTranslate,omitempty"`    // nil or true auto-translates TikTok captions & comments (#1190)
+	CommentBilingual      bool          `json:"commentBilingual,omitempty"`       // 自动双语: YouTube's comments and X's replies translate by themselves (#1510)
+	Subtitles             *bool         `json:"subtitles,omitempty"`              // nil or true shows WebVTT subtitles on TikTok, a local video and in plugins
+	SubTranslate          *bool         `json:"subTranslate,omitempty"`           // nil or true translates TikTok's non-Chinese subtitles to Chinese
+	SubtitleSize          float32       `json:"subtitleSize,omitempty"`           // 字幕大小, a scale of subSizes; 0 for 标准
+	SeeThrough            float64       `json:"seeThrough,omitempty"`             // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
+	PipShape              string        `json:"pipShape,omitempty"`               // 小窗方向: "" follows the picture, "portrait" or "landscape" (#371)
+	CloseToTray           bool          `json:"closeToTray,omitempty"`            // 关闭窗口时缩到托盘 rather than quit
+	MinimizeToTray        bool          `json:"minimizeToTray,omitempty"`         // 最小化窗口时缩到托盘 (#362)
+	AlwaysShowTray        bool          `json:"alwaysShowTray,omitempty"`         // 托盘图标常驻 (#503)
+	TrayKeepsPlaying      bool          `json:"trayPlaying,omitempty"`            // 缩到托盘时继续播放 rather than pause (#362)
+	BlurKeepLive          bool          `json:"blurKeepLive,omitempty"`           // 直播时不自动暂停 (#1448)
+	BookOverlap           bool          `json:"bookOverlap,omitempty"`            // 听书时允许其他平台同时出声 (#1469)
+	BlurAction            string        `json:"blurAction,omitempty"`             // 切走窗口时: "", "pause" or "pip" (#220)
+	KeepOverlays          bool          `json:"keepOverlays,omitempty"`           // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
+	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`         // 切换视频时显示文案 in 沉浸播放 (#765)
+	KeepIdleCaption       bool          `json:"keepIdleCaption,omitempty"`        // 空闲时保留标题 in 沉浸播放 (#795)
 	FSHideProgressBar     bool          `json:"fullscreenHideProgress,omitempty"` // 全屏隐藏进度条 (#1513)
-	ClearScreen           bool          `json:"clearScreen,omitempty"`           // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
-	ClearDanmaku          bool          `json:"clearDanmaku,omitempty"`          // 清屏时保留弹幕, as the bar's 弹幕 or B left it in 清屏 (#902)
-	LiveChatHidden        bool          `json:"liveChatHidden,omitempty"`        // Douyin chat opens by default in existing settings (#952)
+	ClearScreen           bool          `json:"clearScreen,omitempty"`            // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
+	ClearDanmaku          bool          `json:"clearDanmaku,omitempty"`           // 清屏时保留弹幕, as the bar's 弹幕 or B left it in 清屏 (#902)
+	LiveChatHidden        bool          `json:"liveChatHidden,omitempty"`         // Douyin chat opens by default in existing settings (#952)
 	LiveAnonymous         bool          `json:"liveAnonymous,omitempty"`
-	LiveDanmakuOff        bool          `json:"liveDanmakuOff,omitempty"`        // MyLive's 全部弹幕 off (#1193); absent, as in older files, it is on
-	LiveHideGifts         bool          `json:"liveHideGifts,omitempty"`         // 屏蔽直播礼物消息: live chats leave out gifts (#1137)
-	TurnToastsOff         bool          `json:"turnToastsOff,omitempty"`         // 点赞 / 收藏操作提示 off (#976)
-	WorksStepOff          bool          `json:"worksStepOff,omitempty"`          // 打开「TA的作品」时优先切换作者作品 off (#1003)
+	LiveDanmakuOff        bool          `json:"liveDanmakuOff,omitempty"` // MyLive's 全部弹幕 off (#1193); absent, as in older files, it is on
+	LiveHideGifts         bool          `json:"liveHideGifts,omitempty"`  // 屏蔽直播礼物消息: live chats leave out gifts (#1137)
+	TurnToastsOff         bool          `json:"turnToastsOff,omitempty"`  // 点赞 / 收藏操作提示 off (#976)
+	WorksStepOff          bool          `json:"worksStepOff,omitempty"`   // 打开「TA的作品」时优先切换作者作品 off (#1003)
 	DramaPreviewOff       bool          `json:"dramaPreviewOff,omitempty"`
 	DramaPreviewSound     bool          `json:"dramaPreviewSound,omitempty"`
-	DramaAutoLineOff      bool          `json:"dramaAutoLineOff,omitempty"`      // 影视剧集自动换线路 off (#1064); absent, as in older files, it is on
-	KeyHintsOff           bool          `json:"keyHintsOff,omitempty"`           // 界面快捷键提示浮层 off (#1004)
-	KeyHintKey            string        `json:"keyHintKey,omitempty"`            // its trigger: "?" or "/" alone; both when empty
-	CommentsBelow         bool          `json:"commentsBelow,omitempty"`         // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
-	CommentsHeight        float32       `json:"commentsHeight,omitempty"`        // their height there, as the divider left it; 0 for the default
-	CommentsWidth         float32       `json:"commentsWidth,omitempty"`         // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
-	ThreeCol              bool          `json:"threeCol,omitempty"`              // 竖屏宽屏三栏布局 (#982)
-	ThreeColLeftWidth     float32       `json:"threeColLeftWidth,omitempty"`     // its left column's width, as its divider left it; 0 for the default
-	BiliDrawerWidth       float32       `json:"biliDrawerWidth,omitempty"`       // MyBili video's side panel's, as its edge left it; 0 for the default (#349)
-	DockLabels            bool          `json:"dockLabels,omitempty"`            // 侧栏显示文字: each dock entry's name under its icon (#151)
-	DockAway              bool          `json:"dockAway,omitempty"`              // compatibility with the playback-only toggle
-	DockAwayMode          string        `json:"dockAwayMode,omitempty"`          // "" (off), "playing", or "always"
-	SoftwareRender        bool          `json:"softwareRender,omitempty"`        // Windows 兼容渲染模式 (MYGO_GPU=0, #457)
-	FullScreenMaximized   bool          `json:"fullScreenMaximized,omitempty"`   // Windows 全屏时使用最大化窗口形态, for top-edge tools (#757)
-	RightClickFullScreen  bool          `json:"rightClickFullScreen,omitempty"`  // RightClickAction is "fullscreen", for builds before it (#963)
-	RightClickAction      string        `json:"rightClickAction,omitempty"`      // 播放画面鼠标右键单击: "", "fullscreen" or "theater" (#963)
-	MiddleClickAction     string        `json:"middleClickAction,omitempty"`     // 播放画面鼠标中键单击, as RightClickAction (#963)
-	StageWheel            string        `json:"stageWheel,omitempty"`            // 播放画面鼠标滚轮: "", "volume", "leftVideo" or "leftVolume" (#972)
-	StageClock            string        `json:"stageClock,omitempty"`            // 播放画面时间显示: "", "fullScreen" or "always" (#1077)
-	StageClockFixed       bool          `json:"stageClockFixed,omitempty"`       // 固定时间位置 (#1365)
-	StageClockLeft        bool          `json:"stageClockLeft,omitempty"`        // the time at the top left, not the top right (#1077)
-	StageClockSeconds     bool          `json:"stageClockSeconds,omitempty"`     // 精确到秒 (#1177)
-	StageClockDate        bool          `json:"stageClockDate,omitempty"`        // 显示日期 (#1177)
-	StageClockHideYear    bool          `json:"stageClockHideYear,omitempty"`    // 隐藏年份 (#1177)
-	StageClockTZ          string        `json:"stageClockTZ,omitempty"`          // 地区 / 时区, "" defaults to Asia/Shanghai (#1177)
-	Companion             bool          `json:"companion,omitempty"`             // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
-	CompanionMode         string        `json:"companionMode,omitempty"`         // "off", "server", or "client" (#416)
-	UIScale               float32       `json:"uiScale,omitempty"`               // 界面大小, one of uiScales or a wheel's 5% step; 0 for 100%
-	WindowBounds          *windowBounds `json:"windowBounds,omitempty"`          // last normal main-window frame (#1114)
-	WheelZoom             bool          `json:"wheelZoom,omitempty"`             // 允许 Ctrl + 鼠标滚轮缩放界面 (#965)
-	Incognito             bool          `json:"incognito,omitempty"`             // 无痕模式: no watch record, and 观看记录 hides what it has (#1151)
-	RefreshOnEnter        bool          `json:"refreshOnEnter,omitempty"`        // 进入时刷新: 抖音, TikTok and 红果 load anew each time one is switched to (#1154)
-	RefreshSavesProgress  bool          `json:"refreshSavesProgress,omitempty"`  // 刷新时保留列表与位置，供侧键后退恢复 (#1181)
-	EscapeRefresh         bool          `json:"escapeRefresh,omitempty"`         // 根页 Esc 无可退时刷新 (#1182)
-	DefaultVideoPanel     string        `json:"defaultVideoPanel,omitempty"`     // "", "comments", "author" or "related" (#1185)
-	MouseGestures         bool          `json:"mouseGestures,omitempty"`         // 鼠标手势: the right button held and dragged goes back, forward, to the top or refreshes (#1130)
-	MouseSideNavigation   *bool         `json:"mouseSideNavigation,omitempty"`   // 鼠标侧键作为浏览器前进 / 后退, absent means on (#1180)
-	WheelZoomStep         int           `json:"wheelZoomStep,omitempty"`         // its step in percent, 0 for 10
-	WheelZoomMin          int           `json:"wheelZoomMin,omitempty"`          // the least it zooms to in percent, 0 for 80
-	WheelZoomMax          int           `json:"wheelZoomMax,omitempty"`          // the most, 0 for 150
-	UIFont                string        `json:"uiFont,omitempty"`                // 界面字体, "" for default, preset value, or custom family list (#498)
-	YTQuality             int           `json:"ytQuality,omitempty"`             // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
-	YTTheater             bool          `json:"ytTheater,omitempty"`             // MyYouTube opens videos in 剧场 (#130)
-	YTSubtitles           *bool         `json:"ytSubtitles,omitempty"`           // Subtitles for MyYouTube; nil, from before it had its own, follows that (#758)
-	YTSubTranslate        *bool         `json:"ytSubTranslate,omitempty"`        // SubTranslate for MyYouTube, nil as YTSubtitles
-	YTSubTransOnly        bool          `json:"ytSubTransOnly,omitempty"`        // MyYouTube's 仅显示译文 (#758)
-	YTAnonymousPlay       bool          `json:"ytAnonymousPlay,omitempty"`       // 播放时携带 YouTube 登录态 is off (#1349)
-	AISub                 *aisub.Config `json:"aiSub,omitempty"`                 // AI 实时字幕接口与本地模型配置
-	AISubAuto             bool          `json:"aiSubAuto,omitempty"`             // 无自带字幕时自动启用 AI 字幕
-	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Chinese, "en" for English (#228)
+	DramaAutoLineOff      bool          `json:"dramaAutoLineOff,omitempty"`     // 影视剧集自动换线路 off (#1064); absent, as in older files, it is on
+	KeyHintsOff           bool          `json:"keyHintsOff,omitempty"`          // 界面快捷键提示浮层 off (#1004)
+	KeyHintKey            string        `json:"keyHintKey,omitempty"`           // its trigger: "?" or "/" alone; both when empty
+	CommentsBelow         bool          `json:"commentsBelow,omitempty"`        // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
+	CommentsHeight        float32       `json:"commentsHeight,omitempty"`       // their height there, as the divider left it; 0 for the default
+	CommentsWidth         float32       `json:"commentsWidth,omitempty"`        // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
+	ThreeCol              bool          `json:"threeCol,omitempty"`             // 竖屏宽屏三栏布局 (#982)
+	ThreeColLeftWidth     float32       `json:"threeColLeftWidth,omitempty"`    // its left column's width, as its divider left it; 0 for the default
+	BiliDrawerWidth       float32       `json:"biliDrawerWidth,omitempty"`      // MyBili video's side panel's, as its edge left it; 0 for the default (#349)
+	DockLabels            bool          `json:"dockLabels,omitempty"`           // 侧栏显示文字: each dock entry's name under its icon (#151)
+	DockAway              bool          `json:"dockAway,omitempty"`             // compatibility with the playback-only toggle
+	DockAwayMode          string        `json:"dockAwayMode,omitempty"`         // "" (off), "playing", or "always"
+	SoftwareRender        bool          `json:"softwareRender,omitempty"`       // Windows 兼容渲染模式 (MYGO_GPU=0, #457)
+	FullScreenMaximized   bool          `json:"fullScreenMaximized,omitempty"`  // Windows 全屏时使用最大化窗口形态, for top-edge tools (#757)
+	RightClickFullScreen  bool          `json:"rightClickFullScreen,omitempty"` // RightClickAction is "fullscreen", for builds before it (#963)
+	RightClickAction      string        `json:"rightClickAction,omitempty"`     // 播放画面鼠标右键单击: "", "fullscreen" or "theater" (#963)
+	MiddleClickAction     string        `json:"middleClickAction,omitempty"`    // 播放画面鼠标中键单击, as RightClickAction (#963)
+	StageWheel            string        `json:"stageWheel,omitempty"`           // 播放画面鼠标滚轮: "", "volume", "leftVideo" or "leftVolume" (#972)
+	StageClock            string        `json:"stageClock,omitempty"`           // 播放画面时间显示: "", "fullScreen" or "always" (#1077)
+	StageClockFixed       bool          `json:"stageClockFixed,omitempty"`      // 固定时间位置 (#1365)
+	StageClockLeft        bool          `json:"stageClockLeft,omitempty"`       // the time at the top left, not the top right (#1077)
+	StageClockSeconds     bool          `json:"stageClockSeconds,omitempty"`    // 精确到秒 (#1177)
+	StageClockDate        bool          `json:"stageClockDate,omitempty"`       // 显示日期 (#1177)
+	StageClockHideYear    bool          `json:"stageClockHideYear,omitempty"`   // 隐藏年份 (#1177)
+	StageClockTZ          string        `json:"stageClockTZ,omitempty"`         // 地区 / 时区, "" defaults to Asia/Shanghai (#1177)
+	Companion             bool          `json:"companion,omitempty"`            // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
+	CompanionMode         string        `json:"companionMode,omitempty"`        // "off", "server", or "client" (#416)
+	UIScale               float32       `json:"uiScale,omitempty"`              // 界面大小, one of uiScales or a wheel's 5% step; 0 for 100%
+	WindowBounds          *windowBounds `json:"windowBounds,omitempty"`         // last normal main-window frame (#1114)
+	WheelZoom             bool          `json:"wheelZoom,omitempty"`            // 允许 Ctrl + 鼠标滚轮缩放界面 (#965)
+	Incognito             bool          `json:"incognito,omitempty"`            // 无痕模式: no watch record, and 观看记录 hides what it has (#1151)
+	RefreshOnEnter        bool          `json:"refreshOnEnter,omitempty"`       // 进入时刷新: 抖音, TikTok and 红果 load anew each time one is switched to (#1154)
+	RefreshSavesProgress  bool          `json:"refreshSavesProgress,omitempty"` // 刷新时保留列表与位置，供侧键后退恢复 (#1181)
+	EscapeRefresh         bool          `json:"escapeRefresh,omitempty"`        // 根页 Esc 无可退时刷新 (#1182)
+	DefaultVideoPanel     string        `json:"defaultVideoPanel,omitempty"`    // "", "comments", "author" or "related" (#1185)
+	MouseGestures         bool          `json:"mouseGestures,omitempty"`        // 鼠标手势: the right button held and dragged goes back, forward, to the top or refreshes (#1130)
+	MouseSideNavigation   *bool         `json:"mouseSideNavigation,omitempty"`  // 鼠标侧键作为浏览器前进 / 后退, absent means on (#1180)
+	WheelZoomStep         int           `json:"wheelZoomStep,omitempty"`        // its step in percent, 0 for 10
+	WheelZoomMin          int           `json:"wheelZoomMin,omitempty"`         // the least it zooms to in percent, 0 for 80
+	WheelZoomMax          int           `json:"wheelZoomMax,omitempty"`         // the most, 0 for 150
+	UIFont                string        `json:"uiFont,omitempty"`               // 界面字体, "" for default, preset value, or custom family list (#498)
+	YTQuality             int           `json:"ytQuality,omitempty"`            // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
+	YTTheater             bool          `json:"ytTheater,omitempty"`            // MyYouTube opens videos in 剧场 (#130)
+	YTSubtitles           *bool         `json:"ytSubtitles,omitempty"`          // Subtitles for MyYouTube; nil, from before it had its own, follows that (#758)
+	YTSubTranslate        *bool         `json:"ytSubTranslate,omitempty"`       // SubTranslate for MyYouTube, nil as YTSubtitles
+	YTSubTransOnly        bool          `json:"ytSubTransOnly,omitempty"`       // MyYouTube's 仅显示译文 (#758)
+	YTAnonymousPlay       bool          `json:"ytAnonymousPlay,omitempty"`      // 播放时携带 YouTube 登录态 is off (#1349)
+	AISub                 *aisub.Config `json:"aiSub,omitempty"`                // AI 实时字幕接口与本地模型配置
+	AISubAuto             bool          `json:"aiSubAuto,omitempty"`            // 无自带字幕时自动启用 AI 字幕
+	Lang                  string        `json:"lang,omitempty"`                 // 界面语言: "" for Chinese, "en" for English (#228)
 
 	IsolatedSearch      map[hub.Source]bool `json:"isolatedSearch,omitempty"`
 	SearchRetentionDays int                 `json:"searchRetentionDays,omitempty"` // 搜索历史保留天数: 0/365=1年, -1=长期保存 (#1252)
@@ -295,24 +296,24 @@ type settings struct {
 	ModeSpeeds map[string]float64 `json:"modeSpeeds,omitempty"`
 
 	// PluginMarketURLs are custom remote Plugin Market index URLs added by the user.
-	PluginMarketURLs       []string            `json:"pluginMarketURLs,omitempty"`
-	PluginAutoUpdate       bool                `json:"pluginAutoUpdate,omitempty"`
-	BrowserMode            bool                `json:"browserMode,omitempty"`
-	BrowserTabLayout       string              `json:"browserTabLayout,omitempty"`
-	BrowserTabOpenPosition string              `json:"browserTabOpenPosition,omitempty"`
-	BrowserWheelSwitchKey  string              `json:"browserWheelSwitchKey,omitempty"` // ctrl, alt or shift; empty is off (#1208)
-	BrowserWheelReverse    bool                `json:"browserWheelSwitchReverse,omitempty"`
-	BrowserSideCollapsed   bool                `json:"browserSideCollapsed,omitempty"`
-	BrowserRestoreSession  *bool               `json:"browserRestoreSession,omitempty"`
-	BrowserAutoPip         bool                `json:"browserAutoPip,omitempty"`
-	BrowserSleepMinutes    int                 `json:"browserSleepMinutes,omitempty"`
-	BrowserDirectPreview   bool                `json:"browserDirectPreview,omitempty"`
-	LinksInBrowser         bool                `json:"linksInBrowser,omitempty"`   // links to other channels' content leave the app (#1443)
-	BrowserQuickPins       []string            `json:"browserQuickPins,omitempty"` // channels pinned in +'s 快速打开频道, by appMode.String (#1346)
-	ChannelUses            map[string]int      `json:"channelUses,omitempty"`      // times each channel was opened, by appMode.String (#1346)
-	BrowserSavedTabs       []browserSavedTab   `json:"browserSavedTabs,omitempty"`
-	BrowserSavedGroups     []browserSavedGroup `json:"browserSavedGroups,omitempty"`
-	BrowserSavedActive     int                 `json:"browserSavedActive,omitempty"`
+	PluginMarketURLs       []string             `json:"pluginMarketURLs,omitempty"`
+	PluginAutoUpdate       bool                 `json:"pluginAutoUpdate,omitempty"`
+	BrowserMode            bool                 `json:"browserMode,omitempty"`
+	BrowserTabLayout       string               `json:"browserTabLayout,omitempty"`
+	BrowserTabOpenPosition string               `json:"browserTabOpenPosition,omitempty"`
+	BrowserWheelSwitchKey  string               `json:"browserWheelSwitchKey,omitempty"` // ctrl, alt or shift; empty is off (#1208)
+	BrowserWheelReverse    bool                 `json:"browserWheelSwitchReverse,omitempty"`
+	BrowserSideCollapsed   bool                 `json:"browserSideCollapsed,omitempty"`
+	BrowserRestoreSession  *bool                `json:"browserRestoreSession,omitempty"`
+	BrowserAutoPip         bool                 `json:"browserAutoPip,omitempty"`
+	BrowserSleepMinutes    int                  `json:"browserSleepMinutes,omitempty"`
+	BrowserDirectPreview   bool                 `json:"browserDirectPreview,omitempty"`
+	LinksInBrowser         bool                 `json:"linksInBrowser,omitempty"`   // links to other channels' content leave the app (#1443)
+	BrowserQuickPins       []string             `json:"browserQuickPins,omitempty"` // channels pinned in +'s 快速打开频道, by appMode.String (#1346)
+	ChannelUses            map[string]int       `json:"channelUses,omitempty"`      // times each channel was opened, by appMode.String (#1346)
+	BrowserSavedTabs       []browserSavedTab    `json:"browserSavedTabs,omitempty"`
+	BrowserSavedGroups     []browserSavedGroup  `json:"browserSavedGroups,omitempty"`
+	BrowserSavedActive     int                  `json:"browserSavedActive,omitempty"`
 	BrowserSavedWindows    []browserSavedWindow `json:"browserSavedWindows,omitempty"` // the windows besides the first (#1347)
 
 	PluginInputPrefs map[string]pluginInputPrefs `json:"pluginInputPrefs,omitempty"`
@@ -393,6 +394,7 @@ func (s settings) equal(other settings) bool {
 		s.DanmakuOverBars == other.DanmakuOverBars &&
 		slices.Equal(s.DanmakuBlock, other.DanmakuBlock) &&
 		s.Quality == other.Quality &&
+		s.MobileDataMaxHeight == other.MobileDataMaxHeight &&
 		s.LiveQuality == other.LiveQuality &&
 		s.Volume == other.Volume &&
 		s.StartupVolumePct == other.StartupVolumePct &&
@@ -850,6 +852,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 		hgDirect = *s.HGDirect
 	}
 	a.autoNext, a.dmOff, a.quality, a.liveQuality, a.upd.auto = s.AutoNext, !s.Danmaku, s.Quality, s.LiveQuality, s.AutoUpdate
+	a.mobileDataMaxHeight = mobileDataCapValid(s.MobileDataMaxHeight)
 	a.systemMediaControlsOff = s.SystemMediaControls != nil && !*s.SystemMediaControls
 	a.upd.autoDownload = s.AutoDownloadUpdate
 	a.setReleaseSource(s.ReleaseSource)
@@ -1319,6 +1322,7 @@ func (a *app) current() settings {
 		DanmakuOverBars:     a.dmOverBars,
 		DanmakuBlock:        a.dmBlock,
 		Quality:             a.quality,
+		MobileDataMaxHeight: a.mobileDataMaxHeight,
 		LiveQuality:         a.liveQuality,
 		Volume:              a.volume,
 		StartupVolumePct:    a.startupVolPct,

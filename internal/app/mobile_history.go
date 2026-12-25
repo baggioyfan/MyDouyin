@@ -20,7 +20,7 @@ import (
 )
 
 // The phone's 观看历史: the cross-mode timeline the desktop's 历史 panel draws,
-// over the frame from 我的. One page serves every source, as the account page
+// under the bottom bar's 历史 tab. One page serves every source, as the account page
 // does: what a phone watched -- a short video played through, a series'
 // episode, a TVBox film -- lands on the same timeline the desktop records
 // (markWatched, the players' recordItem), and what the signed-in sources
@@ -324,15 +324,20 @@ func (a *app) mobileHistoryFilters(c *ui.Context, items []hub.Item) {
 	})
 }
 
-// mobileHistoryView is the page itself: the grid over the frame, the back mark
-// floating over it, as a detail page is.
-func (a *app) mobileHistoryView(c *ui.Context) {
+// mobileHistoryRoot is the page itself, drawn as a root under the bottom bar:
+// every source keeps a 历史 tab beside 我的, so the timeline is one tap away
+// rather than an overlay opened from the account page.
+func (a *app) mobileHistoryRoot(c *ui.Context) {
+	if mobHist == nil {
+		a.mobilePlaceholder(c, "观看历史", "正在读取观看记录…")
+		return
+	}
 	im := a.mobileImages()
 	loading, items := mobHist.snapshot()
-	ui.Box(c.Key("mob-hist")).Width(mob.w).Grow(1).Children(func() {
+	ui.Box(c.Key("mob-hist")).Width(mobContentW()).Grow(1).Children(func() {
 		ui.Scroll(c.Key("mob-hist-scroll")).Grow(1).
-			Padding(mobS(54), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
-			ui.Text(c, "观看历史").FontSize(mobS(19)).FontWeight(600).TextColor(pal.strong)
+			Padding(mobS(18), mobS(18), mobS(26), mobS(18)).Gap(mobS(14)).Children(func() {
+			ui.Text(c, "观看历史").FontSize(mobS(22)).FontWeight(600).TextColor(pal.strong)
 			switch {
 			case loading && len(items) == 0:
 				a.mobileLoading(c, "正在读取观看历史…")
@@ -343,6 +348,5 @@ func (a *app) mobileHistoryView(c *ui.Context) {
 				mobileGrid(c, items, im, nil, mobCovers34)
 			}
 		})
-		a.mobileBack(c)
 	})
 }

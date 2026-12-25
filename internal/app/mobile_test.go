@@ -37,8 +37,8 @@ func TestMobileSources(t *testing.T) {
 		if len(s.roots) == 0 {
 			t.Errorf("%s has no roots, so its frame would have an empty bottom bar", s.mode)
 		}
-		if len(s.roots) > 7 {
-			t.Errorf("%s has %d roots; the bottom bar fits seven", s.mode, len(s.roots))
+		if len(s.roots) > 8 {
+			t.Errorf("%s has %d roots; the bottom bar fits eight", s.mode, len(s.roots))
 		}
 		seenRoot := map[string]bool{}
 		for _, r := range s.roots {
