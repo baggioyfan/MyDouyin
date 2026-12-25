@@ -610,7 +610,7 @@ func (a *app) hgTrackLayoutToggle(c *ui.Context, h *hgApp) {
 			}
 			b.Background(bg).Children(func() {
 				ui.Icon(c, icon).Size(13, 13).TextColor(tc)
-				ui.Text(c, tl(text)).FontSize(12).FontWeight(onOff(active, 600, 500)).TextColor(tc).SingleLine()
+				ui.Text(c, tl(text)).FontSize(12).FontWeight(boldWeight(onOff(active, 600, 500))).TextColor(tc).SingleLine()
 			})
 			return b.Clicked()
 		}
@@ -673,6 +673,30 @@ func hgGroupDone(g hgSeasonGroup[hgTrackEntry]) bool {
 		}
 	}
 	return true
+}
+
+// hgWithNextSeason is g with the later season under way not followed, if there
+// is one, as a season of its own its card speaks for (#1528).
+func hgWithNextSeason(g hgSeasonGroup[hgTrackEntry]) hgSeasonGroup[hgTrackEntry] {
+	i := slices.IndexFunc(g.All, func(m hgSeasonMember[hgTrackEntry]) bool { return m.Item.nextUnderWay() })
+	if i < 0 {
+		return g
+	}
+	next := g.All[i].Item.resumeEntry()
+	p := hgParseSeasonInfo(next.Title, "", next.AlbumID)
+	num := cmp.Or(p.seasonNum, p.bareNum)
+	label := p.seasonLabel
+	if label == "" && num > 0 {
+		label = hgFormatSeasonLabel(num, p.seasonUnit)
+	}
+	all := slices.Clone(g.All)
+	for i := range all {
+		all[i].IsPrimary = false
+	}
+	g.Primary = hgSeasonMember[hgTrackEntry]{Item: next, SeasonNum: num, SeasonLabel: label, IsPrimary: true}
+	g.All = append(all, g.Primary)
+	g.Members = g.All
+	return g
 }
 
 // hgUnfinishedView is g as 未看完 lists it: only the seasons left to watch,
@@ -849,28 +873,25 @@ func hgOrderTrackUnwatchedFirst(groups []hgSeasonGroup[hgTrackEntry]) []hgSeason
 // (hgFinishedView), and updated ones under 有更新 (#978, #1107, #1315). Keeping
 // finished seasons in 已看完 even when another season of the same drama (such
 // as an unfollowed later season in 最近观看 or an unstarted followed season in
-// 我的追剧) is unfinished preserves len(未看完)+len(已看完) == len(全部) and keeps
-// watched counts consistent between 我的追剧 and 最近观看.
+// 我的追剧) is unfinished keeps watched counts consistent between 我的追剧 and
+// 最近观看. A later season under way not followed is listed under 未看完 too, as
+// 最近观看 does and the card's 继续观看 says (#1528); 全部 is what is followed, so
+// len(未看完)+len(已看完) is over len(全部) by those seasons alone.
 func hgSplitTrack(entries []hgTrackEntry) (split [4][]hgTrackEntry, groups [4][]hgSeasonGroup[hgTrackEntry]) {
 	all := hgGroupTrackEntries(entries)
 	split[0], groups[0] = entries, all
 	for _, g := range all {
-		if hgGroupDone(g) {
-			groups[2] = append(groups[2], g)
-			for _, m := range g.Members {
-				split[2] = append(split[2], m.Item)
-			}
-		} else {
-			unfin := hgUnfinishedView(g)
+		if whole := hgWithNextSeason(g); !hgGroupDone(whole) {
+			unfin := hgUnfinishedView(whole)
 			groups[1] = append(groups[1], unfin)
 			for _, m := range unfin.Members {
 				split[1] = append(split[1], m.Item)
 			}
-			if done, ok := hgFinishedView(g); ok {
-				groups[2] = append(groups[2], done)
-				for _, m := range done.Members {
-					split[2] = append(split[2], m.Item)
-				}
+		}
+		if done, ok := hgFinishedView(g); ok {
+			groups[2] = append(groups[2], done)
+			for _, m := range done.Members {
+				split[2] = append(split[2], m.Item)
 			}
 		}
 		updated := false
@@ -1042,7 +1063,7 @@ func hgCompactActionBtnLabeled(c *ui.Context, key, label, seasonBadge string, pr
 		bg, tc = pal.tabHoverBg, pal.strong
 	}
 	b.Background(bg).Border(1, bd).Children(func() {
-		ui.Text(c, tl(label)).FontSize(11.5).FontWeight(onOff(primary, 600, 500)).TextColor(tc).SingleLine()
+		ui.Text(c, tl(label)).FontSize(11.5).FontWeight(boldWeight(onOff(primary, 600, 500))).TextColor(tc).SingleLine()
 	})
 	return b.Clicked()
 }
@@ -1064,7 +1085,7 @@ func hgExpandSeasonBtn(c *ui.Context, key string, count int, expanded bool) bool
 		bg, tc = pal.tabHoverBg, pal.text
 	}
 	b.Background(bg).Border(1, bd).Children(func() {
-		ui.Text(c, tl(label)).FontSize(12).FontWeight(600).TextColor(tc).SingleLine()
+		ui.Text(c, tl(label)).FontSize(12).FontWeight(boldWeight(600)).TextColor(tc).SingleLine()
 		ui.Icon(c, icon).Size(12, 12).TextColor(tc)
 	})
 	return b.Clicked()
@@ -1094,7 +1115,7 @@ func (a *app) hgTrackGroupListCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 					})
 					ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, tl(g.BaseTitle)).FontSize(14.5).FontWeight(600).
+							ui.Text(c, tl(g.BaseTitle)).FontSize(14.5).FontWeight(boldWeight(600)).
 								TextColor(onOff(openBtn.Hovered(), pal.strong, pal.text)).SingleLine().Shrink(1).MinWidth(0)
 							hgTag(c, hgDramaText(g, false), pal.accent)
 							hgUpdateBadge(c, primary)
@@ -1170,7 +1191,7 @@ func (a *app) hgTrackSeasonSubRow(c *ui.Context, h *hgApp, tab int, m hgSeasonMe
 			})
 			hgTag(c, seasonBadge, onOff(m.IsPrimary, pal.accent, pal.muted))
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, tl(hgFirstNonEmpty(s.Title, seasonBadge))).FontSize(13).FontWeight(600).
+				ui.Text(c, tl(hgFirstNonEmpty(s.Title, seasonBadge))).FontSize(13).FontWeight(boldWeight(600)).
 					TextColor(onOff(openBtn.Hovered(), pal.strong, pal.text)).SingleLine()
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if tab == 0 {
@@ -1198,7 +1219,11 @@ func (a *app) hgTrackSeasonSubRow(c *ui.Context, h *hgApp, tab int, m hgSeasonMe
 			}
 			switch tab {
 			case 0:
-				if e.FanqieOnly() {
+				if !e.followed() {
+					if hgCompactActionBtnLabeled(c, "track-fav:"+s.ID, "追剧", seasonBadge, false) {
+						a.hgSetFavorite(s, true)
+					}
+				} else if e.FanqieOnly() {
 					if hgCompactActionBtnLabeled(c, "track-add-hg:"+s.ID, "加入红果追剧", seasonBadge, false) {
 						a.hgSetFavorite(s, true)
 					}
@@ -1244,7 +1269,7 @@ func (a *app) hgResGroupListCard(c *ui.Context, h *hgApp, g hgSeasonGroup[hgRese
 					})
 					ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, tl(g.BaseTitle)).FontSize(14.5).FontWeight(600).
+							ui.Text(c, tl(g.BaseTitle)).FontSize(14.5).FontWeight(boldWeight(600)).
 								TextColor(onOff(primary.Playable && openBtn.Hovered(), pal.strong, pal.text)).SingleLine().Shrink(1).MinWidth(0)
 							hgTag(c, fmt.Sprintf("共 %d 季", len(g.Members)), pal.accent)
 						})
@@ -1319,7 +1344,7 @@ func (a *app) hgResSeasonSubRow(c *ui.Context, h *hgApp, m hgSeasonMember[hgRese
 			})
 			hgTag(c, seasonBadge, onOff(it.Online, pal.accent, ui.Hex("#e08b36")))
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, tl(hgFirstNonEmpty(s.Title, seasonBadge))).FontSize(13).FontWeight(600).
+				ui.Text(c, tl(hgFirstNonEmpty(s.Title, seasonBadge))).FontSize(13).FontWeight(boldWeight(600)).
 					TextColor(onOff(it.Playable && openBtn.Hovered(), pal.strong, pal.text)).SingleLine()
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if it.Online {
@@ -1411,7 +1436,7 @@ func hgWaterfallTitle(c *ui.Context, key, title string, dense, playable bool) bo
 	size := onOff(dense, float32(12.5), 13.5)
 	btn := ui.ButtonBase(c.Key(key)).Row().FillWidth().Height(2 * size * lineHeight).AlignItems(ui.Start).Justify(ui.Start).FocusRing(false).Label(tl(title)).Disabled(!playable)
 	btn.Children(func() {
-		ui.Text(c, tl(title)).FontSize(size).FontWeight(600).LineHeight(lineHeight).MaxLines(2).Shrink(1).MinWidth(0).
+		ui.Text(c, tl(title)).FontSize(size).FontWeight(boldWeight(600)).LineHeight(lineHeight).MaxLines(2).Shrink(1).MinWidth(0).
 			TextColor(onOff(playable && btn.Hovered(), pal.strong, pal.text))
 	})
 	return playable && btn.Clicked()
@@ -1447,7 +1472,7 @@ func (a *app) hgTrackWaterfallCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 					if badge, tone := hgGroupSourceBadge(g, showSource); badge != "" {
 						ui.Row(c).Absolute().Top(8).Left(8).Height(22).PaddingX(8).Radius(11).
 							AlignItems(ui.Center).Background(tone.Alpha(0.92)).Label(tl(badge)).Children(func() {
-							ui.Text(c, tl(badge)).FontSize(10.5).FontWeight(700).TextColor(white).SingleLine()
+							ui.Text(c, tl(badge)).FontSize(10.5).FontWeight(boldWeight(700)).TextColor(white).SingleLine()
 						})
 					}
 				}
@@ -1456,7 +1481,7 @@ func (a *app) hgTrackWaterfallCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 					badge := ui.ButtonBase(c.Key("wf-badge:" + g.Key)).Absolute().Top(8).Right(8).Row().Height(22).PaddingX(8).Radius(11).
 						AlignItems(ui.Center).FocusRing(false).Label(tl(badgeText))
 					badge.Background(onOff(badge.Hovered() || expanded, pal.accent, ui.RGBA(0, 0, 0, 0.72))).Children(func() {
-						ui.Text(c, tl(badgeText)).FontSize(10.5).FontWeight(700).TextColor(white).SingleLine()
+						ui.Text(c, tl(badgeText)).FontSize(10.5).FontWeight(boldWeight(700)).TextColor(white).SingleLine()
 					})
 					if badge.Clicked() {
 						toggledSeason = true
@@ -1469,7 +1494,7 @@ func (a *app) hgTrackWaterfallCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 				}
 				ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(22, 8, 7, 8).AlignItems(ui.Center).
 					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.78), 180).Children(func() {
-					ui.Text(c, tl(pill)).FontSize(onOff(dense, float32(10), 11)).FontWeight(600).TextColor(white).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+					ui.Text(c, tl(pill)).FontSize(onOff(dense, float32(10), 11)).FontWeight(boldWeight(600)).TextColor(white).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 				})
 			})
 		})
@@ -1563,7 +1588,7 @@ func (a *app) hgTrackWaterfallSeasonItem(c *ui.Context, h *hgApp, tab int, m hgS
 			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(tl(hgFirstNonEmpty(s.Title, seasonBadge)))
 		head.Children(func() {
 			hgTag(c, seasonBadge, onOff(m.IsPrimary, pal.accent, pal.muted))
-			ui.Text(c, tl(hgFirstNonEmpty(s.Title, seasonBadge))).FontSize(11.5).FontWeight(600).
+			ui.Text(c, tl(hgFirstNonEmpty(s.Title, seasonBadge))).FontSize(11.5).FontWeight(boldWeight(600)).
 				TextColor(onOff(head.Hovered(), pal.strong, pal.text)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 		})
 		if head.Clicked() {
@@ -1590,7 +1615,11 @@ func (a *app) hgTrackWaterfallSeasonItem(c *ui.Context, h *hgApp, tab int, m hgS
 			}
 			switch tab {
 			case 0:
-				if e.FanqieOnly() {
+				if !e.followed() {
+					if hgCompactActionBtnLabeled(c, "track-fav:"+s.ID, "追剧", seasonBadge, false) {
+						a.hgSetFavorite(s, true)
+					}
+				} else if e.FanqieOnly() {
 					if hgCompactActionBtnLabeled(c, "track-add-hg:"+s.ID, "加入红果追剧", seasonBadge, false) {
 						a.hgSetFavorite(s, true)
 					}
@@ -1657,7 +1686,7 @@ func (a *app) hgResWaterfallCard(c *ui.Context, h *hgApp, g hgSeasonGroup[hgRese
 					badge := ui.ButtonBase(c.Key("wf-res-badge:" + g.Key)).Absolute().Top(8).Right(8).Row().Height(22).PaddingX(8).Radius(11).
 						AlignItems(ui.Center).FocusRing(false).Label(tl(badgeText))
 					badge.Background(onOff(badge.Hovered() || expanded, pal.accent, ui.RGBA(0, 0, 0, 0.72))).Children(func() {
-						ui.Text(c, tl(badgeText)).FontSize(10.5).FontWeight(700).TextColor(white).SingleLine()
+						ui.Text(c, tl(badgeText)).FontSize(10.5).FontWeight(boldWeight(700)).TextColor(white).SingleLine()
 					})
 					if badge.Clicked() {
 						toggledSeason = true
@@ -1683,7 +1712,7 @@ func (a *app) hgResWaterfallCard(c *ui.Context, h *hgApp, g hgSeasonGroup[hgRese
 				}
 				ui.Row(c).Absolute().Left(0).Right(0).Bottom(0).Padding(22, 8, 7, 8).AlignItems(ui.Center).
 					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.78), 180).Children(func() {
-					ui.Text(c, tl(statusText)).FontSize(onOff(dense, float32(10), 11)).FontWeight(600).TextColor(white).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+					ui.Text(c, tl(statusText)).FontSize(onOff(dense, float32(10), 11)).FontWeight(boldWeight(600)).TextColor(white).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 				})
 			})
 		})
@@ -1756,7 +1785,7 @@ func (a *app) hgResWaterfallSeasonItem(c *ui.Context, h *hgApp, m hgSeasonMember
 			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(tl(hgFirstNonEmpty(s.Title, seasonBadge))).Disabled(!it.Playable)
 		head.Children(func() {
 			hgTag(c, seasonBadge, onOff(it.Online, pal.accent, ui.Hex("#e08b36")))
-			ui.Text(c, tl(hgFirstNonEmpty(s.Title, seasonBadge))).FontSize(11.5).FontWeight(600).
+			ui.Text(c, tl(hgFirstNonEmpty(s.Title, seasonBadge))).FontSize(11.5).FontWeight(boldWeight(600)).
 				TextColor(onOff(it.Playable && head.Hovered(), pal.strong, pal.text)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 		})
 		if it.Playable && head.Clicked() {

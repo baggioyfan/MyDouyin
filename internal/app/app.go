@@ -563,8 +563,8 @@ type app struct {
 	defaultSpeeds  [modeCount]float64  // per-mode global default speed (#576); 0 remembers last speed
 	pluginSpeeds   map[string]float64  // per-plugin speeds keyed by plugin ID
 	speedStep      float64             // 调速步进, one of speedSteps; 0 for the default
-	volumeStepPct  int                 // 音量步进 in percent; 0 defaults to 10
-	wheelStepPct   int                 // 滚轮音量步进 in percent (#1000), apart from the keys'; 0 defaults to 10
+	volumeStepPct  int                 // 音量步进 in percent; 0 defaults to 5
+	wheelStepPct   int                 // 滚轮音量步进 in percent (#1000), apart from the keys'; 0 defaults to 5
 	seekStepSec    int                 // 快进 / 快退步进 in seconds (#1046); 0 defaults to 5
 	holdForward    holdForward         // 长按前进键行为 (#1045)
 	volumeBoost    bool                // 超 100% 音量增益: the volume goes up to volumeMaxPct (#922)
@@ -661,6 +661,7 @@ type app struct {
 	dockLabels     bool          // 侧栏显示文字: the dock's names stay under its icons (#151)
 	theater        bool          // 网页全屏: the video fills the window, the dock and bars away
 	theaterPrev    bool          // theater as it was when full screen came on, which leaving it by toggle restores (#24)
+	tookScreen     bool          // the player made the window full screen, and takes it out again; false for one the user made so (#1544)
 	winFS          bool          // window full-screen state when win is nil (tests)
 	topLeftEnd     float32       // the top bar's left group's right edge, as laid out last (searchField)
 	topRightX      float32       // the top-right buttons' left edge, as laid out last
@@ -693,13 +694,14 @@ type app struct {
 	pipWins        []pipWindow      // every 小窗 window opened that has not reported closed (#977)
 	newPip         func() pipWindow // a test's 小窗 window; nil opens a real one
 	pipPress       pipPress
-	pipUnpinned    bool      // false keeps 小窗 pinned over other windows by default (#531)
-	pipRatio       float64   // the width/height 小窗 was last shaped to (fitPip), 0 for none yet
-	pipShape       string    // 小窗方向, a pipShapes value: "" follows the picture (#371)
-	pipNavAt       time.Time // 小窗's last wheel or ↑/↓ step (pipStep)
-	stealth        stealth   // 隐身模式 (#370)
-	alwaysOnTop    bool      // 窗口置顶: session-only, resets to false on restart
-	seeThrough     float64   // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
+	pipUnpinned    bool       // false keeps 小窗 pinned over other windows by default (#531)
+	pipRatio       float64    // the width/height 小窗 was last shaped to (fitPip), 0 for none yet
+	pipShape       string     // 小窗方向, a pipShapes value: "" follows the picture (#371)
+	pipNavAt       time.Time  // 小窗's last wheel or ↑/↓ step (pipStep)
+	stealth        stealth    // 隐身模式 (#370)
+	pipThrough     pipThrough // 小窗鼠标穿透 (#1523)
+	alwaysOnTop    bool       // 窗口置顶: session-only, resets to false on restart
+	seeThrough     float64    // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
 	// minimizeToTray hides the window in the tray as it is minimized, and
 	// trayKeepsPlaying keeps what plays playing there (#362).
 	// alwaysShowTray keeps the system tray icon resident from launch (#503).
@@ -955,10 +957,13 @@ type app struct {
 	modes                 modeLayout // their order and the ones hidden from the lists (#197)
 	dyDock                dockLayout
 	biliSidebar           dockLayout
-	edge                  modeDock      // the mode switcher out of the window's left edge
-	edgeModesOpen         bool          // the other modes listed beside a dock at the edge over a video (#890)
-	dockOff               bool          // 边缘浮窗 off: the left edge brings no dock out
-	localFavDockOff       bool          // 本地收藏 is left out of the sidebars localFavDockRow draws it in
+	edge                  modeDock            // the mode switcher out of the window's left edge
+	edgeModesOpen         bool                // the other modes listed beside a dock at the edge over a video (#890)
+	dockOff               bool                // 边缘浮窗 off: the left edge brings no dock out
+	localFavDockOff       bool                // 本地收藏 is left out of the sidebars modeDock draws
+	hiddenDocks           map[string][]string // what modeDock's sidebars hide, by appMode.String (#1540)
+	sidebarMode           appMode             // whose sidebar 设置 lists, once sidebarModeSet
+	sidebarModeSet        bool
 	dragTrack             modeDragTrack // a mode dragged out of the menu or the dock, to go beside (split_drag.go)
 	hg                    *hgApp
 	bili                  *biliApp
@@ -1075,6 +1080,9 @@ type app struct {
 	newRRService         func(rr.Config) rr.Service // test hook for lazy Renren Video service creation
 	openRRStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	openExternalURL      func(rawURL string) error // test hook for external browser launches
+	linkEmbeds           map[string]*linkEmbed     // what links in posts lead to, by address (link_embeds.go)
+	linkEmbedSlots       chan struct{}             // how many are asked for at once
+	linkEmbedTransport   http.RoundTripper         // tests' own
 	linksInBrowser       bool                      // links to what another channel shows go to the browser (#1443)
 	newTVService         func(tvbox.Config) tvbox.Service
 	newFQService         func(fq.Config) (*fq.Service, error) // test hook for lazy Fanqie novel service creation
@@ -2441,7 +2449,7 @@ func (a *app) setVolumeBoost(on bool, pct int) {
 
 // setVolume sets the sound of every video, muted or at v from 0 to maxVolume.
 func (a *app) setVolume(v float64, muted bool) {
-	a.volume, a.muted = max(0, min(a.maxVolume(), v)), muted
+	a.volume, a.muted = max(0, min(a.maxVolume(), cleanVolume(v))), muted
 	a.refreshTrayMenu()
 	a.videoMuteOn = a.shownVideoMuted()
 	a.videoMuteAppliedKey = a.temporaryMuteKey()
@@ -2589,6 +2597,7 @@ func (a *app) setPip(on bool) {
 	a.pipOn = true
 	a.pipGen++
 	a.pipPress = pipPress{}
+	a.applyPipThroughKey()
 	a.pipRatio = 0 // shaped to the picture as it first shows
 	open := a.newPip
 	if open == nil {
@@ -2608,6 +2617,7 @@ func (a *app) setPip(on bool) {
 			a.pipVideo.hide()
 			a.pip, a.pipOn = nil, false
 			a.pipPress = pipPress{}
+			a.endPipThrough()
 			a.showMain()
 			a.redraw()
 		}
@@ -2632,6 +2642,7 @@ func (a *app) dismissPip() {
 	a.pipPress = pipPress{}
 	a.pipVideo.hide()
 	a.pip = nil
+	a.endPipThrough()
 	a.closePips()
 	a.redraw()
 }
@@ -4010,7 +4021,7 @@ func (a *app) escape() {
 		if a.hgCloseAuthDialogs() {
 			return
 		}
-		if a.theater || a.fullScreen() {
+		if a.enlarged() {
 			a.setFullScreen(false)
 			return
 		}
@@ -4043,7 +4054,7 @@ func (a *app) escape() {
 				return
 			}
 		}
-		if a.theater || a.fullScreen() {
+		if a.enlarged() {
 			a.setFullScreen(false)
 			return
 		}
@@ -4079,7 +4090,7 @@ func (a *app) escape() {
 				return
 			}
 		}
-		if a.theater || a.fullScreen() {
+		if a.enlarged() {
 			a.setFullScreen(false)
 			return
 		}
@@ -4108,7 +4119,7 @@ func (a *app) escape() {
 				return
 			}
 		}
-		if a.theater || a.fullScreen() {
+		if a.enlarged() {
 			a.setFullScreen(false)
 			return
 		}
@@ -7156,7 +7167,7 @@ func (a *app) shutdown(source string) {
 // Leave fullscreen before the first frame, keeping normal bounds and maximize.
 func (a *app) restoreLaunchWindow(goos string) {
 	if goos == "windows" && a.fullScreen() {
-		a.setFullScreen(false)
+		a.setWindowFull(false)
 	}
 }
 
@@ -7225,6 +7236,7 @@ func (a *app) watchWindow() {
 	a.win.OnFocus(a.windowFocused)
 	a.followWhileMinimized(a.win)
 	a.win.OnLeaveFullScreen(func() {
+		a.tookScreen = false
 		a.syncAlwaysOnTop()
 		a.healWindowBoundsLater()
 	})

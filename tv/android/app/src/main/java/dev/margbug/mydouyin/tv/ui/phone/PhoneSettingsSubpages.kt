@@ -123,6 +123,7 @@ internal const val TVBOX_DISK_TAB_SETTING = "MyTV（影视）显示网盘页"
 internal enum class SettingsSubpage(val title: String) {
     DANMAKU("弹幕与双语字幕"),
     PLATFORMS("平台显隐与分组"),
+    TABS("顶栏标签排序与显隐"),
     ACCOUNTS("平台账号与代理"),
     PLUGINS("插件市场"),
     OVERLAY("界面显隐与防烧屏"),
@@ -894,7 +895,7 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                             PhoneIcons.ShieldCheck,
                             "本机 T3 DEX 引擎（实验）",
                             s.tvboxLocalT3,
-                            subtitle = if (s.tvboxLocalT3) "仅支持含 classes.dex 的 JAR，不支持 Python / JS 脚本；请仅启用可信订阅。" else "独立隔离进程运行 JAR 源",
+                            subtitle = if (s.tvboxLocalT3) "仅支持含 classes.dex 的 JAR，不支持 Python / JS 脚本；请仅启用可信订阅。" else "桌面伴侣未配对或断开时，由本机在独立进程运行 TVBox 的 JAR 源",
                         ) { on -> set { it.copy(tvboxLocalT3 = on) } }
                     }
                 }
