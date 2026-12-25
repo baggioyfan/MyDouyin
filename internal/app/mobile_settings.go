@@ -6,8 +6,6 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
-
-	"douyin/internal/netproxy"
 )
 
 // 设置 on the phone: one page every source opens from 我的, so the switches
@@ -187,27 +185,6 @@ func (a *app) mobileSettingsHome(c *ui.Context) {
 
 	ui.Text(c, "云同步").FontSize(mobS(12)).TextColor(pal.muted).Padding(0, mobS(4))
 	a.mobileSyncSection(c)
-
-	mobSetGroup(c, "update", "更新", func() {
-		hosts := append([]string{""}, netproxy.ReleaseSources()...)
-		labels := make([]string, len(hosts))
-		active := 0
-		cur := a.upd.source
-		for i, h := range hosts {
-			labels[i] = releaseSourceLabel(h)
-			if h == cur || (i == 0 && cur == "") {
-				active = i
-			}
-		}
-		mobSetChoiceRow(c, "release", "更新线路", labels, active, func(i int) {
-			a.setReleaseSource(hosts[i])
-			a.redraw()
-		})
-		mobSetToggleRow(c, "autocheck", "自动检查更新", a.upd.auto, false, func(v bool) {
-			a.upd.auto = v
-			a.redraw()
-		})
-	})
 
 	netLabel := "未知"
 	if st := mobileNetStatus(); st.Metered {
