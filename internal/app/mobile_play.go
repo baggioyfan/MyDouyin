@@ -518,6 +518,11 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 	mobLock.on, mobLock.shown = false, false
 	mobPlay.mu.Lock()
 	switching := after > 0 && mobPlay.open
+	// 连播: the next episode the player opens on its own goes on with the
+	// controls away, as one that has been playing untouched does -- the
+	// episode before it ended, and the panel coming back would cover the
+	// picture the user is already watching. A tap brings it back.
+	autoNext := mobPlay.advancing
 	if mobPlay.keepPanel {
 		// A line switch asked for the panel to stay: it is not a new title.
 		switching, mobPlay.keepPanel = true, false
@@ -541,12 +546,10 @@ func (a *app) mobilePlayResolve(resolve mobilePlayableFrom, title, sub string, a
 		}
 	}
 	// A video opens with its title and bar up, as a player's does: they are
-	// what say what is playing before the picture settles. 续播 (a new title
-	// opening at a saved spot) is the exception: it already knows where it is,
-	// so it lands with the controls away and a tap brings them back, as a
-	// video that has been playing untouched does.
+	// what say what is playing before the picture settles. 自动连播 is the
+	// exception: it opens the next episode the user is already waiting for.
 	mobPlay.chrome, mobPlay.chromeAt = true, time.Now()
-	if after > 0 && !switching {
+	if autoNext {
 		mobPlay.chrome = false
 	}
 	// A switch keeps the page it is on, so it does not show the resolve.
