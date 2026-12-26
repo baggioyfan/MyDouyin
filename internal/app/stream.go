@@ -60,10 +60,12 @@ type streamPlayer struct {
 	// purpose, unlike a slide or a cover with sound; thaw watches it.
 	movesAlways bool
 	frozen      frozenPicture
+	unseenAt    time.Time // when watchUnseen last ran
 	// MYDOUYIN_VIDEO_DIAG: whether the picture was ready, and when the
 	// position last moved on.
 	diagReady bool
 	diagMoved time.Time
+	cadence   pictureCadence
 
 	// Upstream byte progress while waiting for a picture (#408).
 	lastBytes  int64
@@ -211,6 +213,10 @@ func (p *streamPlayer) update() {
 	}
 	if p.engine != nil {
 		p.syncEngine()
+		if now := time.Now(); p.live != nil && now.Sub(p.lastUpdate) > time.Second { // no window draws it: watch does not run
+			live, ok := any(p.live).(hgEndReporter)
+			p.watchUnseen(now, p.live.Position(), p.engine.Ended() || ok && live.Ended())
+		}
 		return
 	}
 	now := time.Now()
@@ -292,6 +298,10 @@ func (p *streamPlayer) watch(c *ui.Context) {
 	mustAdvance := playing && !e.Muted()
 	if media.VideoDiag() {
 		p.diag(now, ready, buffering, mustAdvance, pos)
+		if line := p.cadence.note(now, ready && playing && !buffering, e.PictureCount(), pos); line != "" {
+			w, h := e.Size()
+			media.VideoDiagf("player cadence %s %dx%d: %s", p.decoderName(), w, h, line)
+		}
 	}
 	p.watchState(now, ready, buffering, mustAdvance, pos, e.PictureCount())
 	p.thaw(now)
@@ -301,6 +311,32 @@ func (p *streamPlayer) watch(c *ui.Context) {
 		} else {
 			c.After(500 * time.Millisecond)
 		}
+	}
+}
+
+// unseenStall is how long a video no window draws may stand still. One
+// without sound moves only as Live.Sync wakes it, every 15 s.
+const unseenStall = 30 * time.Second
+
+// watchUnseen fails an on-demand video that stands still at pos while no
+// window draws it: a stream that stopped sending reports no error (#1617).
+func (p *streamPlayer) watchUnseen(now time.Time, pos time.Duration, ended bool) {
+	if p.room {
+		return
+	}
+	moved, slept := pos != p.lastPos, now.Sub(p.unseenAt) > 5*time.Second
+	p.lastPos, p.unseenAt = pos, now
+	if moved || slept || p.paused || ended {
+		p.waitFrom = now
+		p.resetByteProgress()
+		if moved && errors.Is(p.err, errNoPicture) {
+			p.err = nil
+		}
+		return
+	}
+	p.noteByteProgress(now)
+	if wait := p.noPictureWait(now); p.err == nil && wait >= unseenStall && p.engine.Err() == nil {
+		p.failWithStall(errNoPicture, wait, p.engine.Ready(), p.engine.Buffering(), pos, p.engine.PictureCount())
 	}
 }
 
@@ -479,6 +515,15 @@ func streamEngineFor(live *media.Live) streamEngine {
 		return vp
 	}
 	return nil
+}
+
+// decoderName is what plays the video, for the diagnostic log. Media Engine
+// does not tell whether the GPU decodes for it.
+func (p *streamPlayer) decoderName() string {
+	if p.live != nil && p.live.UsedSourceReader() {
+		return "Source Reader (CPU decoding)"
+	}
+	return "system engine (GPU decoding where the driver has it)"
 }
 
 func (p *streamPlayer) syncEngine() {

@@ -19,7 +19,7 @@ func (a *app) splitWindowTitle() string {
 
 func (a *app) syncSplitWindowTitle() {
 	if a.splitWin != nil {
-		a.splitWin.SetTitle(tl(a.splitWindowTitle()))
+		a.splitWin.SetTitle(a.osWindowTitle(tl(a.splitWindowTitle())))
 	}
 }
 
@@ -96,7 +96,7 @@ func (a *app) ensureSplitWindow() {
 	p := a.paletteFor(a.isDarkFor(sideMode), sideMode)
 	a.split.winBg = p.bgHex
 	opts := mygo.WindowOptions{
-		Title:           tl(a.splitWindowTitle()),
+		Title:           rawStr(a.osWindowTitle(tl(a.splitWindowTitle()))),
 		Width:           1024,
 		Height:          640,
 		MinWidth:        splitWindowMinW,
@@ -106,7 +106,7 @@ func (a *app) ensureSplitWindow() {
 		Content:         ui.View(a.splitWindowView),
 	}
 	hidePlayerTitleBar(&opts, splitWindowBarH)
-	w := mygo.NewWindow(opts)
+	w := a.newWindow(opts)
 	a.splitWin = w
 	w.SetAlwaysOnTop(a.split.winPinned)
 	w.OnBlur(a.windowBlurred)
@@ -269,7 +269,8 @@ func (a *app) openSplitWindow(m appMode) {
 		a.split.on = true
 		a.split.detached = true
 		a.split.zoomed = false
-		a.split.setSide(m)
+		back := a.fallbackMainMode(m)
+		a.moveMainToSide(back)
 		a.split.sideMuted, a.split.sideVolumeSet, a.split.picker.open = a.muted, false, false
 		if leftYT {
 			a.ytWeb.touch()
@@ -277,7 +278,6 @@ func (a *app) openSplitWindow(m appMode) {
 		if !wasSplit {
 			a.split.winPinned = false
 		}
-		back := a.fallbackMainMode(m)
 		a.switchMode(back)
 		a.ensureSplitWindow()
 		a.syncSplitWindowTitle()

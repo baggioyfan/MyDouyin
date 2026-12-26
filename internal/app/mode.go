@@ -278,7 +278,7 @@ func (a *app) ensureHG() *hgApp {
 	}
 	cfg := a.hgConfig()
 	h := newHGApp(cfg)
-	a.landInstance(h)
+	a.startInstance(h)
 	newSvc := a.newHGService
 	if newSvc == nil {
 		newSvc = func(c hg.Config) (hg.Service, error) {
@@ -462,9 +462,7 @@ func (a *app) ensureBili() *biliApp {
 	}
 	cfg := a.biliConfig()
 	b := newBiliApp(cfg)
-	if a.biliSidebar.hidden["home"] {
-		b.root = a.firstBiliRoot()
-	}
+	b.root = a.biliStartRoot()
 	newSvc := a.newBiliService
 	if newSvc == nil {
 		newSvc = func(c bili.Config) bili.Service {
@@ -544,7 +542,7 @@ func (a *app) ensureYT() *ytApp {
 	}
 	cfg := a.ytConfig()
 	y := newYTApp(cfg)
-	a.landInstance(y)
+	a.startInstance(y)
 	cfg.OnSessionExpired = func() {
 		a.post(func() {
 			if a.yt == y && !y.logoutBusy && !y.svc.HasSession() {
@@ -633,7 +631,7 @@ func (a *app) ensureRR() *rrApp {
 	}
 	cfg := a.rrConfig()
 	r := newRRApp(cfg)
-	a.landInstance(r)
+	a.startInstance(r)
 	newSvc := a.newRRService
 	if newSvc == nil {
 		newSvc = func(c rr.Config) rr.Service {
@@ -702,7 +700,7 @@ func (a *app) ensureTV() *tvApp {
 		newSvc = func(c tvbox.Config) tvbox.Service { return tvbox.New(c) }
 	}
 	t := newTVApp(cfg, newSvc(cfg), tvbox.NewStore(cfg.ProfileDir))
-	a.landInstance(t)
+	a.startInstance(t)
 	t.initImages(a)
 	a.tv = t
 	return t
@@ -756,7 +754,7 @@ func (a *app) fqConfig() fq.Config {
 	cfg := fq.DefaultConfig(a.fqDir())
 	cfg.CacheLimitMB = a.fqCacheLimitMBValue()
 	cfg.Secrets = a.fqNewSecretStore()
-	cfg.Paused = func() bool { return a.hub.Paused() }
+	cfg.Paused = func(sourceID string) bool { return a.hub.Pause().For(fqHubSource(sourceID)) }
 	cfg.Sidecar = fq.SidecarConfig{
 		BaseURL:     strings.TrimSpace(a.fqSidecarURL),
 		AllowRemote: a.fqSidecarAllowRemote,
@@ -777,7 +775,7 @@ func (a *app) ensureFQ() *fqApp {
 	}
 	cfg := a.fqConfig()
 	f := newFQApp(cfg)
-	a.landInstance(f)
+	a.startInstance(f)
 	// Publish a.fq before newSvc(cfg) because reading OS secrets via
 	// mygo.Secrets pumps the native event loop on the main thread and may
 	// trigger a reentrant fqView() frame before newSvc returns.
@@ -859,7 +857,7 @@ func (a *app) ensureXM() *xmApp {
 		newSvc = func(c xm.Config) xm.Service { return xm.New(c) }
 	}
 	x := newXMApp(cfg, newSvc(cfg))
-	a.landInstance(x)
+	a.startInstance(x)
 	x.initImages(a)
 	a.xm = x
 	return x
@@ -957,7 +955,7 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 
 	out := a.mode
 	if a.split.on && next == a.split.side { // 分屏: the side's mode comes here, this one goes beside it
-		a.split.setSide(onOff(sideable(out), out, modeNone))
+		a.moveMainToSide(next)
 		a.muted, a.split.sideMuted = a.split.sideMuted, a.muted // each pane's sound goes with what it plays
 		a.volume, a.split.sideVolume, a.split.sideVolumeSet = a.sideVolume(), a.volume, true
 	}
@@ -997,7 +995,7 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 		a.ytWeb.touch() // shorten idle timeout after leaving YouTube
 	}
 	if a.win != nil {
-		a.win.SetTitle(tl(a.windowTitle()))
+		a.win.SetTitle(a.osWindowTitle(tl(a.windowTitle())))
 	}
 	a.syncSplitWindowTitle()
 	fresh := a.refreshOnEnter && refreshesOnEnter(next)
@@ -1829,7 +1827,7 @@ var builtinModeAbout = [int(modePlugin)]modeAboutInfo{
 	modeRenren:   {"人人", "人人视频 · 美剧韩剧 · 弹幕"},
 	modeTVBox:    {"MyTV", "TVBox 订阅 · T4 / CMS · 直播"},
 	modeFanqie:   {"番茄", "番茄小说 · 书架 · 阅读"},
-	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音 · Twitch"},
+	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音 · Twitch · Kick · SOOP"},
 	modeXimalaya: {"喜马拉雅", "喜马拉雅 · 有声书 · 播客 · 榜单"},
 }
 

@@ -19,6 +19,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -54,6 +55,7 @@ import dev.margbug.mydouyin.tv.core.legacyHevcDecoder
 import java.io.EOFException
 import java.net.ProtocolException
 import java.net.SocketException
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -82,7 +84,7 @@ internal fun PlaySession.keepingWatchedFrom(previous: PlaySession?): PlaySession
 internal val PlaySession?.needsLegacyHevcWorkaround: Boolean
     get() = this != null && source == Mode.HONGGUO && legacyHevcDecoder &&
         when (videoCodec.trim().lowercase().replace("h.265", "h265").substringBefore('.')) {
-            "bytevc1", "hevc", "h265", "hvc1", "hev1" -> legacyAmlogic || legacyMstar
+            "bytevc1", "hevc", "h265", "hvc1", "hev1" -> legacyAmlogic
             else -> false
         }
 
@@ -138,6 +140,8 @@ class PlaybackController(
     private val onUndecodable: () -> Unit = {},
     /** YouTube 空降助手 (#758): whether playing into a sponsor, intro or outro SponsorBlock marked skips it. */
     private val youtubeSponsorBlock: () -> Boolean = { false },
+    /** The label of the embedded subtitle picked last (#1610), "" when a file beside the stream was. */
+    private val embeddedSubtitlePick: () -> String = { "" },
     /** Whether this is a TV, whose old MediaTek decoders garble portrait 1080P without failing (#1030). */
     private val isTv: Boolean = false,
     /** Whether the TV interface shows, which a box detected as a touch device gets too (#489). */
@@ -224,6 +228,12 @@ class PlaybackController(
         private set
     /** Embedded audio tracks exposed by ExoPlayer for DirectPlay containers (e.g. multi-audio MKV/MP4). */
     var embeddedAudioTracks by mutableStateOf<List<QualityOption>>(emptyList())
+        private set
+    /** The subtitle tracks inside the stream, as an MKV's (#1610). [subtitleId] is one's id while it shows. */
+    var embeddedSubtitles by mutableStateOf<List<EmbeddedSubtitle>>(emptyList())
+        private set
+    /** What the embedded subtitle shows now: text, or PGS's pictures. */
+    var embeddedCues by mutableStateOf<List<androidx.media3.common.text.Cue>>(emptyList())
         private set
 
     val danmaku = DanmakuScheduler()
@@ -332,9 +342,14 @@ class PlaybackController(
             handlePlayerError(e)
         }
         override fun onVideoSizeChanged(size: VideoSize) = onVideoSize(size)
+        override fun onCues(cueGroup: CueGroup) {
+            embeddedCues = cueGroup.cues
+        }
         override fun onTracksChanged(tracks: Tracks) {
             if (switching) return
             embeddedAudioTracks = extractEmbeddedAudioTracks(tracks)
+            embeddedSubtitles = extractEmbeddedSubtitles(tracks)
+            pickEmbeddedSubtitle()
             checkVideoDecodable(tracks)
         }
     }
@@ -363,6 +378,7 @@ class PlaybackController(
         liveEchoes.clear()
         loadedSegments.clear()
         embeddedAudioTracks = emptyList()
+        embeddedSubtitles = emptyList()
         switching = true
         switchingTo = null
         pausedForSleep = false
@@ -420,6 +436,7 @@ class PlaybackController(
         vodDanmaku = VodDanmaku()
         loadedSegments.clear()
         embeddedAudioTracks = emptyList()
+        embeddedSubtitles = emptyList()
         switching = true
         switchingTo = null
         preserveSeriesFrame = true
@@ -518,6 +535,7 @@ class PlaybackController(
         if (!sameEpisode && !sameSeries && !landscapeLocked) manualLandscape = null
         measuredAspect = null
         embeddedAudioTracks = emptyList()
+        embeddedSubtitles = emptyList()
         if (session.source != Mode.BILI || session.isLive != previous?.isLive) biliAudioOnly = false
         this.session = session.keepingWatchedFrom(previous)
         this.request = request
@@ -588,7 +606,9 @@ class PlaybackController(
         buffering = false
         error = null
         cues = null
+        embeddedCues = emptyList()
         embeddedAudioTracks = emptyList()
+        embeddedSubtitles = emptyList()
         danmaku.clear()
         vodDanmaku = VodDanmaku()
         liveChatItems = emptyList()
@@ -630,8 +650,8 @@ class PlaybackController(
         if (player == null || s.isLive || s.source == Mode.XIMALAYA) return false
         // Software decoding was the way to keep the quality (#1030); failing too, the quality goes.
         if (builtSoftwareVideo && s.decodesInSoftware) return softwareDecodeFailed(s, reason, failed)
-        // A format past every decoder's declared profile or level fails the same way on a fresh
-        // player, as High@5.2 AVC on MTK tablets (#930): step down at once instead. Not one that has
+        // A format past every decoder's declared profile or level that none would start on fails the same
+        // way on a fresh player, as High@5.2 AVC on MTK tablets (#930): step down at once instead. Not one that has
         // played here: 红果 declares Level 5.1 at every quality, past what old TV decoders claim, so a
         // single failure between episodes took 1080P to 720P, and the next one to 540P (#1278).
         val beyondDecoders = beyondDevice && failed?.decodeKey !in playedFormats
@@ -786,6 +806,7 @@ class PlaybackController(
      * surface first, so a new player on the same view does not find it still connected (#930).
      */
     private fun releasePlayer(p: ExoPlayer) {
+        tvAudioFocus?.stopAsking()
         p.removeListener(listener)
         p.addListener(releaseWatch)
         p.clearVideoSurface()
@@ -856,7 +877,11 @@ class PlaybackController(
             val recovered = when {
                 !s.isLive -> onVodCodecOrFreezeError(
                     s, e.errorCodeName, video?.rendererFormat ?: player?.videoFormat,
-                    beyondDevice = video?.rendererFormatSupport == C.FORMAT_EXCEEDS_CAPABILITIES,
+                    // Only a decoder that would not start proves the declared limit. One that broke while decoding
+                    // had taken the stream: an MTK TV plays HEVC past the level it declares, and a single
+                    // failure there cost playable videos their quality (#1546).
+                    beyondDevice = e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED &&
+                        video?.rendererFormatSupport == C.FORMAT_EXCEEDS_CAPABILITIES,
                 )
                 renderer == null || video != null -> onLiveDecodeFailure(s, e.errorCodeName)
                 else -> false
@@ -1123,6 +1148,7 @@ class PlaybackController(
         }
         player?.playWhenReady = playing
         if (!playing) {
+            tvAudioFocus?.stopAsking()
             isPlaying = false
             if (!switching && !endedFired) reportProgress(flush = true)
         }
@@ -1279,11 +1305,40 @@ class PlaybackController(
     fun selectSubtitle(track: SubtitleTrack?) {
         subtitleId = track?.id
         cues = null
+        playTextTrack(null)
         if (track == null) return
         scope.launch {
             val text = runCatching { client()?.subtitleText(track.url) }.getOrNull() ?: return@launch
             if (subtitleId == track.id) cues = CueTrack(SubtitleParser.parse(text), track.bilingual)
         }
+    }
+
+    /** Shows a subtitle inside the stream in place of one beside it. */
+    fun selectEmbeddedSubtitle(track: EmbeddedSubtitle) {
+        subtitleId = track.id
+        cues = null
+        playTextTrack(track.id)
+    }
+
+    /** The tracks came: the embedded subtitle picked last shows, or with no file beside the stream its default one. */
+    private fun pickEmbeddedSubtitle() {
+        if (embeddedSubtitles.isEmpty()) return
+        val pick = embeddedSubtitles.firstOrNull { it.label == embeddedSubtitlePick() }
+            ?: embeddedSubtitles.firstOrNull { it.default && session?.subtitles.isNullOrEmpty() }
+        if (pick != null && settings().subtitlesEnabled) selectEmbeddedSubtitle(pick) else playTextTrack(null)
+    }
+
+    /** Has the player decode the text track [id] only, or with null none. */
+    private fun playTextTrack(id: String?) {
+        val p = player ?: return
+        val params = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, id == null)
+        if (id != null) {
+            val (group, track) = parseEmbeddedAudioTrackId(id) ?: return
+            params.addOverride(TrackSelectionOverride(p.currentTracks.groups[group].mediaTrackGroup, track))
+        }
+        p.trackSelectionParameters = params.build()
     }
 
     /** Switches to an embedded ExoPlayer audio track identified by `exo:<groupIndex>:<trackIndex>`. */
@@ -1361,7 +1416,11 @@ class PlaybackController(
                 it.addListener(listener)
                 loudnessProcessor?.follow(it)
                 diagnostics.attach(it, managesFocus)
-                tvAudioFocus = if (managesFocus) TvAudioFocus(it, showsTv, clockMs, ::onFocusGivenUp).also(it::addListener) else null
+                tvAudioFocus = if (!managesFocus) null else TvAudioFocus(
+                    it, showsTv, clockMs, ::onFocusGivenUp,
+                    canAskAgain = { !switching && !pausedForSleep && !suspendedInBackground && !heldInBackground && error == null },
+                    onAskAgain = { diagnostics.record("audio_focus_asked_again") },
+                ).also(it::addListener)
                 it.addAnalyticsListener(DecoderSizeWatch(isTv, ::onDecoderSizeUnsupported))
                 it.videoScalingMode = videoScaling
                 player = it
@@ -1825,6 +1884,49 @@ internal fun formatEmbeddedAudioTrackLabel(format: Format, ordinal: Int): String
     val channels = format.channelCount.takeIf { it > 0 }?.let { "${it}ch" }.orEmpty()
     val meta = listOf(codec, channels).filter { it.isNotEmpty() }.joinToString(" · ")
     return if (meta.isEmpty() || base.contains(codec, ignoreCase = true)) base else "$base ($meta)"
+}
+
+/** A subtitle track inside the stream; [label] is unique in it. */
+data class EmbeddedSubtitle(val id: String, val label: String, val default: Boolean = false)
+
+/** The stream's subtitles, but not the closed captions Media3 supposes in every HLS stream. */
+@OptIn(UnstableApi::class)
+internal fun extractEmbeddedSubtitles(tracks: Tracks): List<EmbeddedSubtitle> {
+    val out = mutableListOf<EmbeddedSubtitle>()
+    tracks.groups.forEachIndexed { groupIndex, group ->
+        if (group.type != C.TRACK_TYPE_TEXT) return@forEachIndexed
+        for (trackIndex in 0 until group.length) {
+            val format = group.getTrackFormat(trackIndex)
+            if (!group.isTrackSupported(trackIndex) || format.sampleMimeType in CLOSED_CAPTIONS) continue
+            val label = embeddedSubtitleLabel(format, out.size + 1)
+            out += EmbeddedSubtitle(
+                id = "$EMBEDDED_AUDIO_TRACK_PREFIX$groupIndex:$trackIndex",
+                label = if (out.any { it.label == label }) "$label ${out.size + 1}" else label,
+                default = format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
+            )
+        }
+    }
+    return out
+}
+
+private val CLOSED_CAPTIONS = setOf(MimeTypes.APPLICATION_CEA608, MimeTypes.APPLICATION_CEA708)
+
+/** Name, language and kind, as 简体中文 · 中文 (PGS). */
+@OptIn(UnstableApi::class)
+private fun embeddedSubtitleLabel(format: Format, ordinal: Int): String {
+    val language = format.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }?.let { Locale.forLanguageTag(it).getDisplayName(Locale.CHINA) }
+    val name = listOfNotNull(format.label?.trim(), language).filter { it.isNotEmpty() }.distinct().joinToString(" · ").ifEmpty { "字幕 $ordinal" }
+    // Media3 turns every kind into its own cues as it reads them, and keeps the original in codecs.
+    val mime = if (format.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) format.codecs else format.sampleMimeType
+    val kind = when (mime) {
+        MimeTypes.APPLICATION_PGS -> "PGS"
+        MimeTypes.APPLICATION_VOBSUB -> "VobSub"
+        MimeTypes.APPLICATION_DVBSUBS -> "DVB"
+        MimeTypes.TEXT_SSA -> "ASS"
+        MimeTypes.APPLICATION_SUBRIP -> "SRT"
+        else -> "文本"
+    }
+    return "$name ($kind)"
 }
 
 /**

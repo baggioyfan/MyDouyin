@@ -83,6 +83,11 @@ type StreamOptions struct {
 	preloadHead   bool // a background MP4 probe must not download past its cached prefix
 	// SourceReader uses the Windows file decoder for a VOD that Media Engine rejects.
 	SourceReader bool
+	// SoftwareDecode plays a Windows VOD MP4 through Source Reader, which has
+	// no GPU to decode with, reading the stream as it plays: for a GPU driver
+	// that drops pictures under Media Engine (#1441). What Source Reader does
+	// not open plays in Media Engine.
+	SoftwareDecode bool
 	// ManualReaderFallback leaves the retry to a caller that also manages
 	// alternative renditions, so the same MP4 isn't downloaded twice.
 	ManualReaderFallback bool
@@ -1948,6 +1953,26 @@ func ExposeLANProxy(ctx context.Context, source string, opts StreamOptions, vod 
 	return lanProxy.registerAt(ctx, ip, source, opts, vod)
 }
 
+// ExposeLANCoreProxy is ExposeLANProxy for what the core plays: split DASH and
+// SABR tracks go out muxed, and a live FLV or endless MPEG-TS cut into HLS,
+// which a television opens where it does not open those.
+func ExposeLANCoreProxy(ctx context.Context, source string, opts StreamOptions, vod bool, targetHost string) (string, func(), error) {
+	ip, err := lanIPFor(targetHost)
+	if err != nil {
+		return "", nil, err
+	}
+	// iOS may have taken the listener's socket back while the app was in the
+	// background (EnsureLoopbackAlive).
+	if _, err := lanProxy.EnsureLoopbackAlive(); err != nil {
+		return "", nil, err
+	}
+	opts.passthrough = vod
+	if muxed, ok := muxedForExternal(opts); ok {
+		opts = muxed
+	}
+	return lanProxy.registerAt(ctx, ip, source, opts, vod)
+}
+
 // lanIPFor returns this machine's IPv4 address on the route to targetHost (a
 // host or host:port; "" means the SSDP multicast group). Dialing UDP sends
 // nothing, it only picks the route.
@@ -2093,7 +2118,7 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 		sp, serr := newSABRPlan(ctx, routeCtx, client, opts.SABR, hdrs)
 		if serr != nil {
 			routeCancel()
-			return "", nil, serr
+			return "", nil, &SourceError{serr}
 		}
 		route.sabr = sp
 		if opts.SABR.Live {

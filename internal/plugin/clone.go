@@ -104,6 +104,7 @@ func cloneAuthSpec(in *AuthSpec) *AuthSpec {
 		PreferWebQR:     in.PreferWebQR,
 		LoginURL:        strings.Clone(in.LoginURL),
 		WarmupURL:       strings.Clone(in.WarmupURL),
+		CookieDomains:   cloneStringSlice(in.CookieDomains),
 		ClearCookies:    cloneStringSlice(in.ClearCookies),
 		VolatileCookies: cloneStringSlice(in.VolatileCookies),
 		PopupHosts:      cloneStringSlice(in.PopupHosts),
@@ -534,6 +535,7 @@ func cloneWorkDetail(wd WorkDetail) WorkDetail {
 		TotalEpisodeCount:   wd.TotalEpisodeCount,
 		EpisodeProgressText: strings.Clone(wd.EpisodeProgressText),
 		Variants:            vars,
+		Related:             cloneCatalogCards(wd.Related),
 		Tags:                cloneTagLinks(wd.Tags),
 		Social:              cloneNoteSocial(wd.Social),
 	}

@@ -27,7 +27,7 @@ const (
 	DefaultMarketURL = "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/index.json"
 
 	maxMarketIndexBytes = 2 << 20 // 2 MiB
-	marketFetchTimeout  = 15 * time.Second
+	marketFetchTimeout  = 20 * time.Second
 )
 
 // MarketItem describes one plugin card in the Plugin Market catalog.
@@ -190,6 +190,18 @@ func SeedMarketItems() []MarketItem {
 			jfCaps = slices.Clone(m.Capabilities)
 			if strings.TrimSpace(m.Version) != "" {
 				jfVer = strings.TrimSpace(m.Version)
+			}
+		}
+	}
+	var davPNG []byte
+	var davCaps []string
+	davVer := "0.1.0"
+	if sub, err := fs.Sub(builtinFS, "builtin/webdav"); err == nil {
+		if m, merr := readManifestFromFS(sub, true, ""); merr == nil {
+			davPNG = m.PNGBytes
+			davCaps = slices.Clone(m.Capabilities)
+			if strings.TrimSpace(m.Version) != "" {
+				davVer = strings.TrimSpace(m.Version)
 			}
 		}
 	}
@@ -405,6 +417,24 @@ func SeedMarketItems() []MarketItem {
 			IconPNG:       jfPNG,
 		},
 		{
+			ID:            "webdav",
+			Name:          "MyWebDAV",
+			Label:         "网盘影视",
+			LabelEn:       "WebDAV",
+			Version:       davVer,
+			Author:        "MyDouyin Official",
+			Description:   "直接播放 Alist / OpenList 与任意 WebDAV 里的影视：多服务器、文件夹浏览与海报墙、按文件名自动整理剧集和电影、原片直连与 302 直链、同目录外挂字幕、继续观看、可选 TMDB 海报简介与弹弹play 弹幕，服务器不转码，低性能主机也流畅",
+			DescriptionEn: "Play films and series straight from Alist, OpenList or any WebDAV server: multiple servers, folder browsing and a poster wall organized from file names, DirectPlay with 302 links, sidecar subtitles, Continue Watching, optional TMDB metadata and Dandanplay danmaku, with no server-side transcoding",
+			Group:         GroupVODDrama,
+			AccentColor:   "#0D9488",
+			Capabilities:  davCaps,
+			Tags:          []string{"官方精选", "Alist", "WebDAV", "网盘影视", "原片直连", "弹幕"},
+			TagsEn:        []string{"Official", "Alist", "WebDAV", "Cloud Drive", "DirectPlay", "Danmaku"},
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/webdav-" + davVer + ".mdp",
+			Official:      true,
+			IconPNG:       davPNG,
+		},
+		{
 			ID:            "reddit",
 			Name:          "MyReddit",
 			Label:         "Reddit",
@@ -426,16 +456,18 @@ func SeedMarketItems() []MarketItem {
 }
 
 // NewMarketHTTPClient builds an HTTP client for market index and bundle pulls,
-// honoring optional proxyURL for non-loopback targets. The official plugins
-// come through the release mirrors.
+// honoring optional proxyURL, otherwise OS system proxy (Windows Internet
+// Settings, macOS scutil, Android runtime proxy) and HTTP(S)_PROXY env vars,
+// while bypassing loopback targets. The official plugins come through the
+// release mirrors.
 func NewMarketHTTPClient(proxyURL string) *http.Client {
 	trimmed := strings.TrimSpace(proxyURL)
-	var parsed *url.URL
+	if trimmed != "" && !strings.Contains(trimmed, "://") {
+		trimmed = "http://" + trimmed
+	}
+	var resolver netproxy.Resolver
 	if trimmed != "" {
-		if !strings.Contains(trimmed, "://") {
-			trimmed = "http://" + trimmed
-		}
-		parsed, _ = url.Parse(trimmed)
+		_ = resolver.Set(trimmed)
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = (&net.Dialer{
@@ -448,10 +480,7 @@ func NewMarketHTTPClient(proxyURL string) *http.Client {
 		if req == nil || req.URL == nil || isLoopbackHost(req.URL.Hostname()) {
 			return nil, nil
 		}
-		if parsed != nil {
-			return parsed, nil
-		}
-		return http.ProxyFromEnvironment(req)
+		return resolver.Proxy(req)
 	}
 	return &http.Client{
 		Transport: netproxy.WithReleaseMirror(tr),
@@ -468,9 +497,19 @@ func marketHTTPClient(client *http.Client) *http.Client {
 
 // FetchMarket loads the official seed catalog and merges remote MarketIndex
 // entries from DefaultMarketURL and any user-configured extraSources.
-// Failure on DefaultMarketURL alone falls back cleanly to SeedMarketItems;
-// explicit extraSources return an error only when every requested extra source fails.
+// SeedMarketItems are always returned so the UI renders even offline, while
+// failures on DefaultMarketURL or extraSources are returned to the caller so
+// explicit user refreshes can surface the reason instead of silently faking
+// a successful refresh.
 func FetchMarket(ctx context.Context, client *http.Client, extraSources []string) ([]MarketItem, error) {
+	defaultURL := DefaultMarketURL
+	if testing.Testing() {
+		defaultURL = ""
+	}
+	return fetchMarketWithDefault(ctx, client, defaultURL, extraSources)
+}
+
+func fetchMarketWithDefault(ctx context.Context, client *http.Client, defaultURL string, extraSources []string) ([]MarketItem, error) {
 	hc := marketHTTPClient(client)
 	items := SeedMarketItems()
 	byID := make(map[string]int, len(items))
@@ -510,16 +549,19 @@ func FetchMarket(ctx context.Context, client *http.Client, extraSources []string
 		}
 	}
 
-	if !testing.Testing() {
-		if idx, err := FetchMarketIndex(ctx, hc, DefaultMarketURL); err == nil {
+	var defaultErr error
+	if src := strings.TrimSpace(defaultURL); src != "" {
+		if idx, err := FetchMarketIndex(ctx, hc, src); err == nil {
 			merge(idx.Plugins)
+		} else {
+			defaultErr = err
 		}
 	}
 
 	var firstExtraErr error
 	for _, src := range extraSources {
 		src = strings.TrimSpace(src)
-		if src == "" || src == DefaultMarketURL {
+		if src == "" || src == defaultURL || src == DefaultMarketURL {
 			continue
 		}
 		idx, err := FetchMarketIndex(ctx, hc, src)
@@ -530,6 +572,9 @@ func FetchMarket(ctx context.Context, client *http.Client, extraSources []string
 			continue
 		}
 		merge(idx.Plugins)
+	}
+	if defaultErr != nil {
+		return items, defaultErr
 	}
 	return items, firstExtraErr
 }

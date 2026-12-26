@@ -130,6 +130,7 @@ type settings struct {
 	HGWheelAction         string        `json:"hgWheelAction,omitempty"`          // "volume" or "episode" (default)
 	HGNextSeason          *bool         `json:"hgNextSeason,omitempty"`           // nil or true: a season's last episode goes on to the next season's first (#189)
 	HGSourceReader        bool          `json:"hgSourceReader,omitempty"`         // Media Engine here rejected 红果's HEVC (#52)
+	HGOneEngine           *bool         `json:"hgOneEngine,omitempty"`            // 单解码引擎 as chosen here; nil, as the GPU needs (#1561)
 	HGDenseGrid           bool          `json:"hgDenseGrid,omitempty"`            // 红果's series grids show smaller cards, more to a screen (#199)
 	HGCompactList         bool          `json:"hgCompactList,omitempty"`          // 红果's poster walls take the compact list, one drama a row (#689)
 	HGTrackWaterfall      bool          `json:"hgTrackWaterfall,omitempty"`       // 红果追剧/最近观看/预约瀑布流视图 (#509)
@@ -163,6 +164,7 @@ type settings struct {
 	BlurAction            string        `json:"blurAction,omitempty"`             // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays          bool          `json:"keepOverlays,omitempty"`           // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`         // 切换视频时显示文案 in 沉浸播放 (#765)
+	SlideAlways           bool          `json:"slideAlways,omitempty"`            // 系统关闭动画时保留上下滑动 (#1555)
 	KeepIdleCaption       bool          `json:"keepIdleCaption,omitempty"`        // 空闲时保留标题 in 沉浸播放 (#795)
 	FSHideProgressBar     bool          `json:"fullscreenHideProgress,omitempty"` // 全屏隐藏进度条 (#1513)
 	ClearScreen           bool          `json:"clearScreen,omitempty"`            // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
@@ -181,6 +183,7 @@ type settings struct {
 	CommentsBelow         bool          `json:"commentsBelow,omitempty"`        // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	CommentsHeight        float32       `json:"commentsHeight,omitempty"`       // their height there, as the divider left it; 0 for the default
 	CommentsWidth         float32       `json:"commentsWidth,omitempty"`        // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
+	CommentsFullWidth     float32       `json:"commentsFullWidth,omitempty"`    // the same in full screen (#1608): -1 for the default; absent, as in older files, commentsWidth
 	ThreeCol              bool          `json:"threeCol,omitempty"`             // 竖屏宽屏三栏布局 (#982)
 	ThreeColLeftWidth     float32       `json:"threeColLeftWidth,omitempty"`    // its left column's width, as its divider left it; 0 for the default
 	BiliDrawerWidth       float32       `json:"biliDrawerWidth,omitempty"`      // MyBili video's side panel's, as its edge left it; 0 for the default (#349)
@@ -188,7 +191,10 @@ type settings struct {
 	DockAway              bool          `json:"dockAway,omitempty"`             // compatibility with the playback-only toggle
 	DockAwayMode          string        `json:"dockAwayMode,omitempty"`         // "" (off), "playing", or "always"
 	SoftwareRender        bool          `json:"softwareRender,omitempty"`       // Windows 兼容渲染模式 (MYGO_GPU=0, #457)
+	PluginSoftDecode      bool          `json:"pluginSoftDecode,omitempty"`     // Windows 插件视频软件解码 (#1441)
 	FullScreenMaximized   bool          `json:"fullScreenMaximized,omitempty"`  // Windows 全屏时使用最大化窗口形态, for top-edge tools (#757)
+	TaskMgrName           string        `json:"taskMgrName,omitempty"`          // Windows 任务管理器主进程显示名称 (#1549)
+	TaskMgrBranchName     string        `json:"taskMgrBranchName,omitempty"`    // Windows 任务管理器展开分支 / 窗口标题 (#1549)
 	RightClickFullScreen  bool          `json:"rightClickFullScreen,omitempty"` // RightClickAction is "fullscreen", for builds before it (#963)
 	RightClickAction      string        `json:"rightClickAction,omitempty"`     // 播放画面鼠标右键单击: "", "fullscreen" or "theater" (#963)
 	MiddleClickAction     string        `json:"middleClickAction,omitempty"`    // 播放画面鼠标中键单击, as RightClickAction (#963)
@@ -228,6 +234,7 @@ type settings struct {
 	Lang                  string        `json:"lang,omitempty"`                 // 界面语言: "" for Chinese, "en" for English (#228)
 
 	IsolatedSearch      map[hub.Source]bool `json:"isolatedSearch,omitempty"`
+	IncognitoSources    map[hub.Source]bool `json:"incognitoSources,omitempty"`    // 按平台单独设置: where 无痕模式 differs from Incognito (#1603)
 	SearchRetentionDays int                 `json:"searchRetentionDays,omitempty"` // 搜索历史保留天数: 0/365=1年, -1=长期保存 (#1252)
 
 	// CommentFind is 评论区查找's 加载更多 and 自动加载更多评论 (#1048).
@@ -249,6 +256,7 @@ type settings struct {
 	BiliFocusMainOnReturn bool           `json:"biliFocusMainOnReturn,omitempty"`
 	BiliNoHoverPreview    bool           `json:"biliNoHoverPreview,omitempty"`
 	BiliWatchLaterReverse bool           `json:"biliWatchLaterReverse,omitempty"` // 稍后再看 shown last to first (#1532)
+	BiliWatchLaterDrop    bool           `json:"biliWatchLaterDrop,omitempty"`    // a video of 稍后再看 played through leaves it (#1567)
 	ReplyAutoLoad         bool           `json:"biliReplyAutoLoad,omitempty"`     // 楼中楼回复自动加载, B站's alone at first (#1164), then every mode's (#1505)
 	LiveWindowSize        [2]int         `json:"liveWindowSize,omitzero"`
 	LiveRoomDelays        map[string]int `json:"liveRoomDelays,omitempty"`  // MyLive per-room playback delay in seconds (1..30)
@@ -310,6 +318,7 @@ type settings struct {
 	BrowserSideCollapsed   bool                 `json:"browserSideCollapsed,omitempty"`
 	BrowserRestoreSession  *bool                `json:"browserRestoreSession,omitempty"`
 	BrowserAutoPip         bool                 `json:"browserAutoPip,omitempty"`
+	BrowserTabOwnVolume    bool                 `json:"browserTabOwnVolume,omitempty"` // each tab its own volume; Volume is a new tab's (#1574)
 	BrowserSleepMinutes    int                  `json:"browserSleepMinutes,omitempty"`
 	BrowserDirectPreview   bool                 `json:"browserDirectPreview,omitempty"`
 	LinksInBrowser         bool                 `json:"linksInBrowser,omitempty"`   // links to other channels' content leave the app (#1443)
@@ -326,6 +335,12 @@ type settings struct {
 	// HiddenDocks are the entries hidden in the sidebars of the plugins and of
 	// every mode but 抖音 and B 站, by appMode.String (#1540).
 	HiddenDocks map[string][]string `json:"hiddenDocks,omitempty"`
+	// RailFlipped are the buttons of the video's rail taken off it, and those
+	// put on it that are not there at first, by railButtons' ids (#1570).
+	RailFlipped []string `json:"railFlipped,omitempty"`
+	// StartPages are the sidebar entries the modes but 抖音 open on, by
+	// appMode.String (#1568).
+	StartPages map[string]string `json:"startPages,omitempty"`
 }
 
 // biliAutoNext is B 站's 连播: 抖音's in a file from before it had its own.
@@ -448,6 +463,8 @@ func (s settings) equal(other settings) bool {
 		s.EdgeDockOff == other.EdgeDockOff &&
 		s.LocalFavDockOff == other.LocalFavDockOff &&
 		maps.EqualFunc(s.HiddenDocks, other.HiddenDocks, slices.Equal[[]string]) &&
+		maps.Equal(s.StartPages, other.StartPages) &&
+		slices.Equal(s.RailFlipped, other.RailFlipped) &&
 		d1 == d2 &&
 		s.HGSignerURL == other.HGSignerURL &&
 		s.HGSignerToken == other.HGSignerToken &&
@@ -460,6 +477,7 @@ func (s settings) equal(other settings) bool {
 		s.HGWheelAction == other.HGWheelAction &&
 		eqBoolPtr(s.HGNextSeason, other.HGNextSeason, true) &&
 		s.HGSourceReader == other.HGSourceReader &&
+		(s.HGOneEngine == nil) == (other.HGOneEngine == nil) && eqBoolPtr(s.HGOneEngine, other.HGOneEngine, false) &&
 		s.HGDenseGrid == other.HGDenseGrid &&
 		s.HGCompactList == other.HGCompactList &&
 		s.HGTrackWaterfall == other.HGTrackWaterfall &&
@@ -494,6 +512,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliRightDouble == other.BiliRightDouble &&
 		s.KeepOverlays == other.KeepOverlays &&
 		s.RevealOnSwitch == other.RevealOnSwitch &&
+		s.SlideAlways == other.SlideAlways &&
 		s.KeepIdleCaption == other.KeepIdleCaption &&
 		s.FSHideProgressBar == other.FSHideProgressBar &&
 		s.ClearScreen == other.ClearScreen &&
@@ -513,13 +532,17 @@ func (s settings) equal(other settings) bool {
 		s.CommentsBelow == other.CommentsBelow &&
 		s.CommentsHeight == other.CommentsHeight &&
 		s.CommentsWidth == other.CommentsWidth &&
+		s.CommentsFullWidth == other.CommentsFullWidth &&
 		s.ThreeCol == other.ThreeCol && s.ThreeColLeftWidth == other.ThreeColLeftWidth &&
 		s.BiliDrawerWidth == other.BiliDrawerWidth &&
 		s.DockLabels == other.DockLabels &&
 		s.DockAway == other.DockAway &&
 		s.DockAwayMode == other.DockAwayMode &&
 		s.SoftwareRender == other.SoftwareRender &&
+		s.PluginSoftDecode == other.PluginSoftDecode &&
 		s.FullScreenMaximized == other.FullScreenMaximized &&
+		normalizeTaskMgrName(s.TaskMgrName) == normalizeTaskMgrName(other.TaskMgrName) &&
+		normalizeTaskMgrName(s.TaskMgrBranchName) == normalizeTaskMgrName(other.TaskMgrBranchName) &&
 		s.RightClickFullScreen == other.RightClickFullScreen &&
 		s.RightClickAction == other.RightClickAction &&
 		s.MiddleClickAction == other.MiddleClickAction &&
@@ -535,6 +558,7 @@ func (s settings) equal(other settings) bool {
 		equalWindowBounds(s.WindowBounds, other.WindowBounds) &&
 		s.WheelZoom == other.WheelZoom &&
 		s.Incognito == other.Incognito &&
+		maps.Equal(s.IncognitoSources, other.IncognitoSources) &&
 		s.RefreshOnEnter == other.RefreshOnEnter &&
 		s.RefreshSavesProgress == other.RefreshSavesProgress &&
 		s.EscapeRefresh == other.EscapeRefresh &&
@@ -561,6 +585,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
 		s.BiliWatchLaterReverse == other.BiliWatchLaterReverse &&
+		s.BiliWatchLaterDrop == other.BiliWatchLaterDrop &&
 		s.ReplyAutoLoad == other.ReplyAutoLoad &&
 		s.LiveWindowSize == other.LiveWindowSize &&
 		maps.Equal(normalizeLiveRoomDelays(s.LiveRoomDelays), normalizeLiveRoomDelays(other.LiveRoomDelays)) &&
@@ -598,6 +623,7 @@ func (s settings) equal(other settings) bool {
 		s.BrowserSideCollapsed == other.BrowserSideCollapsed &&
 		eqBoolPtr(s.BrowserRestoreSession, other.BrowserRestoreSession, true) &&
 		s.BrowserAutoPip == other.BrowserAutoPip &&
+		s.BrowserTabOwnVolume == other.BrowserTabOwnVolume &&
 		normalizeBrowserSleepMinutes(s.BrowserSleepMinutes) == normalizeBrowserSleepMinutes(other.BrowserSleepMinutes) &&
 		s.BrowserDirectPreview == other.BrowserDirectPreview &&
 		s.LinksInBrowser == other.LinksInBrowser &&
@@ -908,6 +934,13 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.browser.sideCollapsed = s.BrowserSideCollapsed
 	a.browser.restoreSession = s.BrowserRestoreSession == nil || *s.BrowserRestoreSession
 	a.browser.autoPip = s.BrowserAutoPip
+	a.browser.ownVolume = s.BrowserTabOwnVolume
+	if load && a.settingsFile == "" { // first load only, not a backup restore
+		if a.startupVolPct > 0 {
+			s.Volume = float64(a.startupVolPct) / 100
+		}
+		a.volume, a.muted = s.Volume, s.Muted // which the first tab takes
+	}
 	a.browser.sleepMinutes = normalizeBrowserSleepMinutes(s.BrowserSleepMinutes)
 	a.browser.dyDirectPreview = s.BrowserDirectPreview
 	a.linksInBrowser = s.LinksInBrowser
@@ -947,6 +980,8 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.modes, a.dockOff = parseModeLayoutWithRegistry(s.ModeOrder, s.HiddenModes, reg), s.EdgeDockOff
 	a.localFavDockOff = s.LocalFavDockOff
 	a.hiddenDocks = parseHiddenDocks(s.HiddenDocks)
+	a.startPages = parseStartPages(s.StartPages)
+	a.railFlipped = parseRailFlipped(s.RailFlipped)
 	a.dyDock = parseDyDockLayout(s.DockOrder, s.HiddenDock)
 	a.setHiddenPickTabs(s.HiddenDouyinPickTabs)
 	a.setPickLayout(pickLayout(s.PickLayout))
@@ -969,6 +1004,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.hgWheelVolume = s.HGWheelAction == "volume"
 	a.hgNextSeasonOff = s.HGNextSeason != nil && !*s.HGNextSeason
 	a.hgSourceReader = s.HGSourceReader
+	a.hgOneEngineSet = s.HGOneEngine
 	a.hgDenseGrid = s.HGDenseGrid
 	a.hgCompactList = s.HGCompactList
 	if s.HGNewKind < 0 || s.HGNewKind > int(hgNewKindComic) {
@@ -1009,11 +1045,8 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.muteOnStartup = s.MuteOnStartup
 	if load && a.settingsFile == "" { // first load only, not a backup restore
 		a.globalMute = a.muteOnStartup
-		if a.startupVolPct > 0 {
-			s.Volume = float64(a.startupVolPct) / 100
-		}
 	}
-	a.setVolume(s.Volume, s.Muted)
+	a.loadVolume(s.Volume, s.Muted)
 	a.pluginSpeeds = nil
 	for i := range modeCount {
 		m := appMode(i)
@@ -1119,6 +1152,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.biliRight = [2]biliRightAction{parseBiliRightAction(s.BiliRightClick), parseBiliRightAction(s.BiliRightDouble)}
 	a.keepOverlay = s.KeepOverlays
 	a.revealOnSwitch = s.RevealOnSwitch
+	a.slideAlways = s.SlideAlways
 	a.keepIdleCaption = s.KeepIdleCaption
 	a.fsHideProgress = s.FSHideProgressBar
 	a.setClear(s.ClearScreen)
@@ -1133,12 +1167,21 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.commentFindPrefs = s.CommentFind
 	a.keyHintsOff, a.keyHintTrigger = s.KeyHintsOff, parseKeyHintTrigger(s.KeyHintKey)
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
+	a.commentsFullW = max(0, onOff(s.CommentsFullWidth == 0, s.CommentsWidth, s.CommentsFullWidth))
 	a.threeCol, a.threeColLeftW = s.ThreeCol, max(0, s.ThreeColLeftWidth)
 	a.biliDrawerW = max(0, s.BiliDrawerWidth)
 	a.dockLabels = s.DockLabels
 	a.dockAwayMode = dockAwayMode(normalizeDockAwayMode(s.DockAwayMode, s.DockAway))
 	a.softwareRender = s.SoftwareRender
+	pluginSoftDecodeNow.Store(s.PluginSoftDecode)
 	a.fullScreenMaximized = s.FullScreenMaximized
+	tm := normalizeTaskMgrDisguise(s.TaskMgrName, s.TaskMgrBranchName)
+	a.taskMgrName = tm.ProcessName
+	a.taskMgrBranchName = tm.BranchName
+	if load {
+		a.taskMgrNameDraft = tm.ProcessName
+		a.taskMgrBranchDraft = tm.BranchName
+	}
 	right := parsePictureAction(s.RightClickAction)
 	if right == pictureNone && s.RightClickFullScreen {
 		right = pictureFullScreen // the switch before the choice
@@ -1159,12 +1202,12 @@ func (a *app) applySettings(s settings, load bool, file string) {
 		a.windowBounds = cloneWindowBounds(s.WindowBounds)
 	}
 	a.wheelZoom = s.WheelZoom
-	a.incognito = s.Incognito
+	a.incognito, a.incognitoSources = s.Incognito, maps.Clone(s.IncognitoSources)
 	a.refreshOnEnter = s.RefreshOnEnter
 	a.mouseGestures = s.MouseGestures
 	a.mouseSideNavigationConfigured = true
 	a.mouseSideNavigation = s.MouseSideNavigation == nil || *s.MouseSideNavigation
-	a.hub.SetPaused(a.incognito)
+	a.hub.SetPause(a.incognitoPause())
 	a.wheelZoomStep, a.wheelZoomMin, a.wheelZoomMax = s.WheelZoomStep, s.WheelZoomMin, s.WheelZoomMax
 	a.setUIFont(s.UIFont)
 	setUIBoldMax(s.UIBoldMax)
@@ -1193,6 +1236,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.settingsSave.biliPauseOnSwitch = s.BiliPauseOnSwitch
 	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
 	a.settingsSave.biliWatchLaterReverse = s.BiliWatchLaterReverse
+	a.settingsSave.biliWatchLaterDrop = s.BiliWatchLaterDrop
 	a.settingsSave.replyAutoLoad = s.ReplyAutoLoad
 	a.settingsSave.liveWindowSize = s.LiveWindowSize
 	a.settingsSave.liveRoomDelays = normalizeLiveRoomDelays(s.LiveRoomDelays)
@@ -1306,6 +1350,7 @@ func (a *app) current() settings {
 		browserSavedActive int
 		browserSavedWins   []browserSavedWindow
 	)
+	volume, muted := a.savedVolume()
 	if a.browser.on && a.browser.restoreSession {
 		browserSavedTabs, browserSavedGroups, browserSavedActive = a.browserExportSavedSession()
 		browserSavedWins = a.exportSavedWindows()
@@ -1341,7 +1386,7 @@ func (a *app) current() settings {
 		Quality:             a.quality,
 		MobileDataMaxHeight: a.mobileDataMaxHeight,
 		LiveQuality:         a.liveQuality,
-		Volume:              a.volume,
+		Volume:              volume,
 		StartupVolumePct:    a.startupVolPct,
 		LiveVolumes:         a.liveVolumes,
 		PlaybackSpeed:       playbackSpeed,
@@ -1367,7 +1412,7 @@ func (a *app) current() settings {
 		VolumeMax:             a.volumeMaxPct,
 		SpeedStep:             a.playSpeedStep(),
 		BoostRate:             onOff(boostRate == defaultBoostRate, 0, boostRate),
-		Muted:                 a.muted,
+		Muted:                 muted,
 		MuteOnStartup:         a.muteOnStartup,
 		AutoUpdate:            a.upd.auto,
 		AutoDownloadUpdate:    a.upd.autoDownload,
@@ -1391,6 +1436,8 @@ func (a *app) current() settings {
 		EdgeDockOff:           a.dockOff,
 		LocalFavDockOff:       a.localFavDockOff,
 		HiddenDocks:           a.hiddenDocks,
+		StartPages:            a.startPages,
+		RailFlipped:           slices.Sorted(maps.Keys(a.railFlipped)),
 		HGDirect:              &hgDirect,
 		HGSignerURL:           strings.TrimSpace(a.hgSignerURL),
 		HGSignerToken:         strings.TrimSpace(a.hgSignerToken),
@@ -1403,6 +1450,7 @@ func (a *app) current() settings {
 		HGWheelAction:         onOff(a.hgWheelVolume, "volume", "episode"),
 		HGNextSeason:          nextSeason,
 		HGSourceReader:        a.hgSourceReader,
+		HGOneEngine:           a.hgOneEngineSet,
 		HGDenseGrid:           a.hgDenseGrid,
 		HGCompactList:         a.hgCompactList,
 		HGTrackWaterfall:      a.hgTrackWaterfallValue(),
@@ -1441,6 +1489,7 @@ func (a *app) current() settings {
 		BiliRightDouble:       string(a.biliRight[1]),
 		KeepOverlays:          a.keepOverlay,
 		RevealOnSwitch:        a.revealOnSwitch,
+		SlideAlways:           a.slideAlways,
 		KeepIdleCaption:       a.keepIdleCaption,
 		FSHideProgressBar:     a.fsHideProgress,
 		ClearScreen:           a.clear,
@@ -1460,6 +1509,7 @@ func (a *app) current() settings {
 		CommentsBelow:         a.commentsBelow,
 		CommentsHeight:        a.commentsH,
 		CommentsWidth:         a.commentsW,
+		CommentsFullWidth:     onOff(a.commentsFullW <= 0 && a.commentsW > 0, -1, a.commentsFullW),
 		ThreeCol:              a.threeCol,
 		ThreeColLeftWidth:     a.threeColLeftW,
 		BiliDrawerWidth:       a.biliDrawerW,
@@ -1467,7 +1517,10 @@ func (a *app) current() settings {
 		DockAway:              a.dockAwayMode != dockAwayOff,
 		DockAwayMode:          string(a.dockAwayMode),
 		SoftwareRender:        a.softwareRender,
+		PluginSoftDecode:      pluginSoftDecodeNow.Load(),
 		FullScreenMaximized:   a.fullScreenMaximized,
+		TaskMgrName:           a.taskMgrName,
+		TaskMgrBranchName:     a.taskMgrBranchName,
 		RightClickFullScreen:  a.pictureButtonAction(1) == pictureFullScreen,
 		RightClickAction:      string(a.pictureButtonAction(1)),
 		MiddleClickAction:     string(a.middleClick),
@@ -1485,6 +1538,7 @@ func (a *app) current() settings {
 		WindowBounds:          a.savedMainWindowBounds(),
 		WheelZoom:             a.wheelZoom,
 		Incognito:             a.incognito,
+		IncognitoSources:      maps.Clone(a.incognitoSources),
 		RefreshOnEnter:        a.refreshOnEnter,
 		RefreshSavesProgress:  a.refreshSavesProgress,
 		EscapeRefresh:         a.escapeRefresh,
@@ -1517,6 +1571,7 @@ func (a *app) current() settings {
 		BiliPauseOnSwitch:     a.settingsSave.biliPauseOnSwitch,
 		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
 		BiliWatchLaterReverse: a.settingsSave.biliWatchLaterReverse,
+		BiliWatchLaterDrop:    a.settingsSave.biliWatchLaterDrop,
 		ReplyAutoLoad:         a.settingsSave.replyAutoLoad,
 		LiveWindowSize:        a.settingsSave.liveWindowSize,
 		LiveRoomDelays:        normalizeLiveRoomDelays(a.settingsSave.liveRoomDelays),
@@ -1558,6 +1613,7 @@ func (a *app) current() settings {
 		BrowserSideCollapsed:   a.browser.sideCollapsed,
 		BrowserRestoreSession:  onOff(a.browser.restoreSession, (*bool)(nil), new(false)),
 		BrowserAutoPip:         a.browser.autoPip,
+		BrowserTabOwnVolume:    a.browser.ownVolume,
 		BrowserSleepMinutes:    normalizeBrowserSleepMinutes(a.browser.sleepMinutes),
 		BrowserDirectPreview:   a.browser.dyDirectPreview,
 		LinksInBrowser:         a.linksInBrowser,
@@ -1603,6 +1659,7 @@ type settingsWriter struct {
 	biliPauseOnSwitch     bool
 	biliNoHoverPreview    bool
 	biliWatchLaterReverse bool
+	biliWatchLaterDrop    bool
 	replyAutoLoad         bool
 	liveWindowSize        [2]int
 	liveRoomDelays        map[string]int
@@ -1714,6 +1771,7 @@ func (a *app) saveSettings() {
 			return
 		}
 	}
+	a.syncChanged()
 	s = s.clone()
 	a.saved = s
 	a.settingsRev++
@@ -2713,6 +2771,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.launchPage = launchPages[slices.Index(labels, v)].value
 				})
 			})
+			a.railSettings(s)
 			a.defaultSpeedRow(s, modeDouyin, "douyinDefaultSpeed", "抖音全局倍速选择", "每条视频起播时的默认倍速，临时调速仅对当前视频生效，直播保持原速")
 			s.row("跳过直播间", "推荐与关注流自动跳过直播，直播页不受影响", func() {
 				on := a.skipLive
@@ -2799,6 +2858,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeTikTok:
 		a.settingsModeCard(s, modeTikTok, "TikTok（MyTikTok）", isCurrent, collapsible, func() {
 			a.tiktokAccountRow(c, s.row)
+			a.startPageRow(c, s.row, modeTikTok)
 			curRegion, ok := normalizeTikTokRegion(a.ttRegion)
 			if !ok {
 				curRegion = "US"
@@ -2888,6 +2948,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeHongguo:
 		a.settingsModeCard(s, modeHongguo, "红果短剧 · 播放与浏览", isCurrent, false, func() {
 			a.hgAccountSettingsRow(c, s.row)
+			a.startPageRow(c, s.row, modeHongguo)
 			s.row("播放页鼠标滚轮", "按住 Alt 滚动可临时切换操作", func() {
 				cur := onOff(a.hgWheelVolume, "音量调节", "上下集切换")
 				s.seg("hgWheelAction", "播放页鼠标滚轮", cur, []string{"上下集切换", "音量调节"}, func(v string) {
@@ -2903,6 +2964,20 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			s.row("紧凑海报网格", "发现与分类页同屏展示更多短剧封面卡片", func() {
 				ui.Switch(c.Key("hgDenseGrid"), &a.hgDenseGrid).Label(tl("紧凑海报网格开关"))
 			})
+			if a.hgOpenAhead { // Windows
+				s.row("单解码引擎", "播放快结束时卡死可开启：不再提前打开下一集，切集会慢一点，悬停封面预览也会停用。较旧的核显默认开启", func() {
+					on := a.oneEngine()
+					if ui.Switch(c.Key("hgOneEngine"), &on).Label(tl("红果单解码引擎开关")).Changed() {
+						a.hgOneEngineSet = &on
+						if on { // one open beside the episode already goes too
+							a.stopHoverPreview()
+							if a.hg != nil && a.hg.player != nil {
+								a.hg.player.closeAhead()
+							}
+						}
+					}
+				})
+			}
 		})
 		if s.searching() {
 			s.breadcrumb = "各模式专属 · 红果"
@@ -2932,6 +3007,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeBili:
 		a.settingsModeCard(s, modeBili, "哔哩哔哩（MyBili）", isCurrent, collapsible, func() {
 			a.biliAccountRow(c, s.row)
+			a.startPageRow(c, s.row, modeBili)
 			s.row("窗口模式", "多窗口模式下，点击 B 站视频会独立弹出播放窗口，可同时观看多个视频", func() {
 				cur := onOff(a.biliMultiWindow(), "多窗口", "单窗口")
 				s.seg("biliWindowMode", "窗口模式选择", cur, []string{"单窗口", "多窗口"}, func(v string) {
@@ -3011,6 +3087,9 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					})
 				})
 			}
+			s.row("稍后再看播完移出", biliWatchLaterDropNote, func() {
+				ui.Switch(c.Key("biliWatchLaterDrop"), &a.settingsSave.biliWatchLaterDrop).Label(tl("稍后再看播完移出开关"))
+			})
 			sponsorPill := onOff(a.sponsor.ready(), "已开启", "未开启")
 			s.disclosure("sponsor", "B 站空降助手", "按社区标注跳过广告、片头片尾，兼容 SponsorBlock 协议", sponsorPill, a.sponsor.ready(), &a.settingsSponsorOpen, func() {
 				a.sponsorRows(c, s.row, s.seg)
@@ -3024,6 +3103,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeYouTube:
 		a.settingsModeCard(s, modeYouTube, "YouTube（MyYouTube）", isCurrent, collapsible, func() {
 			a.ytAccountRow(c, s.row)
+			a.startPageRow(c, s.row, modeYouTube)
 			s.row("YouTube 默认画质", "视频没有所选画质时，优先选用最接近的较低画质，没有更低的则选用最接近的较高画质", func() {
 				labels := make([]string, len(ytQualities))
 				label := ""
@@ -3075,11 +3155,13 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeRenren:
 		a.settingsModeCard(s, modeRenren, "人人视频（MyRenren）", isCurrent, collapsible, func() {
 			a.rrAccountRow(c, s.row)
+			a.startPageRow(c, s.row, modeRenren)
 		})
 
 	case modeTVBox:
 		a.settingsModeCard(s, modeTVBox, "MyTV 影视（TVBox 订阅与网盘）", isCurrent, collapsible, func() {
 			a.tvChannelRows(c, s.row)
+			a.startPageRow(c, s.row, modeTVBox)
 			s.disclosure("tv-adv", "MyTV 高级 · TMDB 与安卓源引擎", "TMDB 密钥与本地安卓源引擎（T3 / Jar）", "", false, &a.settingsTVAdvOpen, func() {
 				if a.tv == nil && a.mode != modeTVBox {
 					s.row("MyTV 尚未启动", "切换到 MyTV 后可配置 TMDB 密钥与安卓源引擎", func() {
@@ -3111,6 +3193,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					}
 				})
 			}
+			a.startPageRow(c, s.row, modeLive)
 			s.row("直播默认清晰度", "打开直播间时默认优先选择的清晰度档位", func() {
 				cur := a.liveQuality
 				if cur == "" || !slices.Contains(liveQualityChoices, cur) {
@@ -3146,6 +3229,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeXimalaya:
 		a.settingsModeCard(s, modeXimalaya, "喜马拉雅（MyXimalaya）", isCurrent, collapsible, func() {
 			a.xmAccountRow(c, s.row)
+			a.startPageRow(c, s.row, modeXimalaya)
 			a.bookOverlapRow(c, s.row)
 		})
 
@@ -3159,6 +3243,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			a.settingsModeCard(s, m, cardTitle, isCurrent, collapsible, func() {
 				a.pluginAccountRow(c, pm, s.row)
 				a.pluginThemeSettingRow(s, pm.ID)
+				a.startPageRow(c, s.row, m)
 				if pm.HasCapability(plugin.CapReader) {
 					s.row("书架与阅读", "首页同步书架，点书直接阅读；字号和行距在阅读页顶部调整", nil)
 				} else if pm.ID == "dongpian" || pm.HasCapability(plugin.CapAISearch) {
@@ -3178,6 +3263,22 @@ func (a *app) settingsChannelsBody(s *settingsUI, includeAccounts bool) {
 		s.row("无痕模式（停止并隐藏观看记录）", "开启后不再记录观看进度，观看记录与继续观看暂时隐藏；已有记录不会删除，关闭后恢复显示", func() {
 			if ui.Switch(c.Key("incognito"), &a.incognito).Label(tl("无痕模式开关")).Changed() {
 				a.applyIncognito()
+			}
+		})
+		pill := ""
+		if n := len(a.incognitoSources); n > 0 {
+			pill = fmt.Sprintf("%d 个单独设置", n)
+		}
+		s.disclosure("incognito-sources", "按平台单独设置", "只给某个平台开启或关闭无痕模式，其余跟随上面的总开关", pill, pill != "", &a.hubUI.incognitoOpen, func() {
+			for _, src := range a.allHubSources() {
+				label := a.hubSourceLabel(src)
+				_, own := a.incognitoSources[src]
+				s.row(label, onOff(own, "已单独设置，不随总开关变化", ""), func() {
+					on := a.incognitoFor(src)
+					if ui.Switch(c.Key("incognito:"+string(src)), &on).Label(tl(fmt.Sprintf("%s 无痕模式", label))).Changed() {
+						a.setIncognitoFor(src, on)
+					}
+				})
 			}
 		})
 	})
@@ -3227,6 +3328,14 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				a.dramaAutoLineOff = !on
 			}
 		})
+		if runtime.GOOS == "windows" {
+			s.row("插件视频软件解码", "Emby 等插件的 MP4 视频画面一顿一顿、掉帧，而外部播放器流畅时可开启：改用 CPU 解码，更费电，开播和拖动进度会慢一点。重新打开视频后生效", func() {
+				on := pluginSoftDecodeNow.Load()
+				if ui.Switch(c.Key("pluginSoftDecode"), &on).Label(tl("插件视频软件解码开关")).Changed() {
+					pluginSoftDecodeNow.Store(on)
+				}
+			})
+		}
 		s.row("启动音量", "默认记住上次音量，MyLive 各格单独记忆。指定后，下次启动和新建直播画面使用固定音量", func() {
 			cur := onOff(a.startupVolPct > 0, "固定音量", "记住上次")
 			s.seg("startupVolume", "启动音量选择", cur, []string{"记住上次", "固定音量"}, func(v string) {
@@ -3363,6 +3472,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				ui.Switch(c.Key("keepIdleCaption"), &a.keepIdleCaption).Label(tl("空闲时保留标题开关"))
 			})
 		}
+		s.row("系统关闭动画时保留上下滑动", "系统关闭「动画效果」或开启「减弱动态效果」时，抖音用滚轮或 ↑ / ↓ 切换视频仍整页滑动。默认跟随系统，直接切换", func() {
+			ui.Switch(c.Key("slideAlways"), &a.slideAlways).Label(tl("系统关闭动画时保留上下滑动开关"))
+		})
 		s.row("全屏隐藏进度条", "全屏播放时，控制栏隐藏后不再显示画面底部的细进度条。动一下鼠标，控制栏和进度条照常出现", func() {
 			ui.Switch(c.Key("fsHideProgress"), &a.fsHideProgress).Label(tl("全屏隐藏进度条开关"))
 		})
@@ -3479,6 +3591,20 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 					a.setDanmakuStyle(st)
 				}
 				ui.Text(c, fmt.Sprintf("%dpx", int(math.Round(float64(a.danmakuStyle().Size))))).FontSize(13).TextColor(pal.muted).Width(44)
+			})
+		})
+		s.row("弹幕字体粗细", "觉得弹幕偏粗时可以调细，与播放栏「弹幕设置」中的粗细同步。字体没有的粗细会用相近的代替", func() {
+			st := a.danmakuStyle()
+			labels, cur := make([]string, len(dmWeightChoices)), ""
+			for i, ch := range dmWeightChoices {
+				labels[i] = ch.label
+				if ch.val == st.Weight {
+					cur = ch.label
+				}
+			}
+			s.seg("danmakuWeight", "弹幕字体粗细选择", cur, labels, func(v string) {
+				st.Weight = dmWeightChoices[slices.Index(labels, v)].val
+				a.setDanmakuStyle(st)
 			})
 		})
 		merge := !a.dmMergeOff
@@ -3769,6 +3895,9 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				ui.Switch(c.Key("fullScreenMaximized"), &a.fullScreenMaximized).Label(tl("全屏时使用最大化窗口形态"))
 			})
 		}
+		if a.showTaskMgrSettings() {
+			a.taskMgrSettingsSection(s)
+		}
 		s.row("启用系统媒体控制", "向 Windows SMTC、macOS Now Playing 与 Linux MPRIS 上报正在播放信息，并响应多媒体键。关闭后立即清理系统媒体会话", func() {
 			on := !a.systemMediaControlsOff
 			if ui.Switch(c.Key("systemMediaControls"), &on).Label(tl("系统媒体控制开关")).Changed() {
@@ -3814,6 +3943,12 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.browser.restoreSession = on
 				a.saveSettings()
 				a.redraw()
+			}
+		})
+		s.row("标签页独立音量", "在播放器里调音量或静音，只影响当前标签页，右键菜单的「标签页音量」也直接设置它。新标签页从固定启动音量开始，没有指定时用开启这一项时的音量。关闭时所有标签页的音量一起变", func() {
+			on := a.browser.ownVolume
+			if ui.Switch(c.Key("browserTabOwnVolume"), &on).Label(tl("标签页独立音量开关")).Changed() {
+				a.setTabsOwnVolume(on)
 			}
 		})
 		s.row("切走播放标签时自动弹出小窗", "切换到其他标签页时，自动将当前正在播放的视频弹出为悬浮小窗", func() {

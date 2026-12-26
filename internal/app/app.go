@@ -259,6 +259,7 @@ type page struct {
 	msg          string
 	order        worksSort
 	paused       bool         // playback state while another page is open
+	covered      coveredPage  // and its layout then (cover)
 	authorID     string       // an author's works, where is_top is meaningful
 	replays      bool         // this creator's 直播回放 grid
 	dramas       *dyDramaList // creator or saved 短剧 poster list (#1236)
@@ -426,6 +427,7 @@ type app struct {
 	lastNav                   time.Time
 	liveSkip                  liveSkip  // 连播's wait over a live room in a short-video feed (#995)
 	slide                     *slide    // the step to the video shown, sliding in over the last, or nil
+	slideAlways               bool      // 抖音's steps slide though the system asks for less motion (#1555)
 	slides                    int       // steps so far, each slide's own
 	swipeAt                   time.Time // the last trackpad scroll of the swipe on the stage
 	descScrollHit             bool      // current wheel event hit an unfolded caption scroll box (#424)
@@ -448,6 +450,7 @@ type app struct {
 	liveHideGifts             bool // 屏蔽礼物: live chats leave out gift messages (#1137)
 
 	searchBox      ui.Handle
+	searchFieldEl  ui.Element // the field around searchBox this frame, which searchList drops from
 	portableSwitch portableSwitch
 	toast          string     // a message to show once
 	indicator      indicator  // the speed or volume a key set, in the stage's middle (#26)
@@ -738,6 +741,8 @@ type app struct {
 	uiFontListFn  func() []string // optional installed-font provider for tests; nil uses cached ui.FontFamilies()
 	tray          trayHandle
 	trayVisTimer  *time.Timer
+	trayTipBase   string
+	trayIconID    string                     // taskMgrIconID of what it shows
 	newTray       func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
 	setDockVisFn  func(visible bool)         // nil uses mygo.App.Dock.Show/Hide when a.win != nil
 	trayCheckWait time.Duration              // 0 uses 400ms for post-layout occlusion recheck (#1214)
@@ -777,6 +782,7 @@ type app struct {
 	commentsBelow  bool    // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	commentsH      float32 // their height there; 0 until first laid out
 	commentsW      float32 // 抖音's comments' width beside the video, as the divider left it; 0 for sideW's (#226)
+	commentsFullW  float32 // the same while the window fills the screen (#1608)
 	biliDrawerW    float32 // MyBili video's side panel's, as its edge left it; 0 for sideW's (#349)
 	commentsDrag   sideDrag
 	biliDrawerDrag sideDrag
@@ -805,7 +811,18 @@ type app struct {
 	softwareRender bool
 	// fullScreenMaximized has Windows full screen keep the window maximized,
 	// so that tools at the screen's top edge still show over it (#757).
-	fullScreenMaximized bool
+	fullScreenMaximized  bool
+	taskMgrName          string       // Windows Task Manager process display name (#1549)
+	taskMgrBranchName    string       // Windows Task Manager branch / OS window title (#1549)
+	taskMgrNameDraft     string       // draft text in Settings for taskMgrName
+	taskMgrBranchDraft   string       // draft text in Settings for taskMgrBranchName
+	taskMgrNameBox       ui.Handle    // focus handle for taskMgrName input
+	taskMgrBranchBox     ui.Handle    // focus handle for taskMgrBranchName input
+	taskMgrRunningName   string       // alias process name currently active in this process
+	taskMgrIcon          *taskMgrIcon // the user's own icon, nil for the app's (#1598)
+	taskMgrRunningIcon   string       // taskMgrIconID of the icon in this process's alias
+	settingsTaskMgrOpen  bool         // whether Task Manager display name disclosure is open
+	taskMgrSettingsForce bool         // tests may force showing the Windows-only settings section
 	// rightClick and middleClick are what a click of the right and the middle
 	// button does on a playing video's picture, in place of its menu (#963).
 	// rightClickFullScreen is the right button's former switch, kept in step
@@ -924,18 +941,20 @@ type app struct {
 	saved                    settings    // latest settings queued for disk
 	settingsSave             settingsWriter
 	backup                   backupState // the settings' 备份 page (#189)
+	davSync                  *webdavSync // 坚果云 / WebDAV 自动同步, on the first window
 
 	isolatedSearch       map[hub.Source]bool
-	searchRetentionDays  int        // 搜索历史保留时长（天）；0=默认 365 天，-1=长期保存 (#1252)
-	hub                  *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
-	hubUI                hubUIState // its 历史 / 全部来源搜索 panel
-	hubRev               int        // counts what was recorded, so the panel reloads after one
-	incognito            bool       // 无痕模式, which pauses the hub's log (#1151)
-	refreshOnEnter       bool       // 进入时刷新 (#1154): see refreshesOnEnter
-	refreshSavesProgress bool       // refresh snapshots can be restored by browser back (#1181)
-	escapeRefresh        bool       // Esc at an exhausted root refreshes it (#1182)
-	defaultVideoPanel    string     // default panel for newly opened videos (#1185)
-	hubLast              hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
+	incognitoSources     map[hub.Source]bool // where 无痕模式 is set apart from incognito; replaced, never changed (#1603)
+	searchRetentionDays  int                 // 搜索历史保留时长（天）；0=默认 365 天，-1=长期保存 (#1252)
+	hub                  *hub.Log            // the cross-mode watch timeline and recent searches (hub_ui.go)
+	hubUI                hubUIState          // its 历史 / 全部来源搜索 panel
+	hubRev               int                 // counts what was recorded, so the panel reloads after one
+	incognito            bool                // 无痕模式, which pauses the hub's log (#1151)
+	refreshOnEnter       bool                // 进入时刷新 (#1154): see refreshesOnEnter
+	refreshSavesProgress bool                // refresh snapshots can be restored by browser back (#1181)
+	escapeRefresh        bool                // Esc at an exhausted root refreshes it (#1182)
+	defaultVideoPanel    string              // default panel for newly opened videos (#1185)
+	hubLast              hub.Item            // the item recorded last, which a relaunch for an update opens again (#131)
 
 	mouseGestures                 bool         // 鼠标手势 (#1130)
 	mouseSideNavigation           bool         // 鼠标侧键作为浏览器前进 / 后退 (#1180)
@@ -962,6 +981,9 @@ type app struct {
 	dockOff               bool                // 边缘浮窗 off: the left edge brings no dock out
 	localFavDockOff       bool                // 本地收藏 is left out of the sidebars modeDock draws
 	hiddenDocks           map[string][]string // what modeDock's sidebars hide, by appMode.String (#1540)
+	railFlipped           map[string]bool     // the railButtons not as they are at first (#1570)
+	settingsRailOpen      bool                // their rows, unfolded in 设置
+	startPages            map[string]string   // the dockSpec.id each mode but 抖音 opens on, by appMode.String (#1568)
 	sidebarMode           appMode             // whose sidebar 设置 lists, once sidebarModeSet
 	sidebarModeSet        bool
 	dragTrack             modeDragTrack // a mode dragged out of the menu or the dock, to go beside (split_drag.go)
@@ -998,6 +1020,9 @@ type app struct {
 	pluginMarketLoading   bool
 	pluginMarketFilter    string
 	pluginMarketDraft     string
+	pluginSourcesOpen     bool
+	pluginPrefsOpen       string // the plugin whose 播放偏好 show in 插件市场
+	pluginMenuOpen        string // the plugin whose ⋯ menu shows there
 	pluginMarketURLBox    ui.Handle
 	pluginURLPulling      bool
 	pluginInstalling      map[string]bool
@@ -1046,7 +1071,8 @@ type app struct {
 	hgNextSeasonOff      bool   // a season's last episode ends there, not on the next season's first (#189)
 	hgSourceReader       bool   // Media Engine here rejected 红果's HEVC: open episodes with Source Reader (#52)
 	hgOpenAhead          bool   // open the next episode before this one ends, on Windows, where opening takes long (#1381)
-	hgOneEngine          bool   // the GPU's driver hangs with a second Media Engine open beside the one playing (#1442)
+	hgOneEngine          bool   // the GPU's driver hangs with a second Media Engine open beside the one playing (#1442, #1561)
+	hgOneEngineSet       *bool  // 单解码引擎 as chosen in 设置, nil for as hgOneEngine (#1561)
 	hgDenseGrid          bool   // 红果's series grids show smaller cards, more to a screen (#199)
 	hgCompactList        bool   // 红果's poster walls take the compact list, one drama a row (#689)
 	hgSignerURLBox       ui.Handle
@@ -2387,19 +2413,9 @@ func (a *app) setLiveQuality(q string) {
 	a.fill()
 }
 
-// volumeNow is the volume streams play at, which the player of a stream
-// reads as it plays; the view sets it.
-var volumeNow atomicFloat
-
 // loudnessNormNow is whether streams level their loudness (音量均衡): a
 // stream takes it as it opens, and again whenever its sound is set.
 var loudnessNormNow atomic.Bool
-
-// atomicFloat is a float64 that goroutines read and write.
-type atomicFloat struct{ bits atomic.Uint64 }
-
-func (f *atomicFloat) Load() float64   { return math.Float64frombits(f.bits.Load()) }
-func (f *atomicFloat) Store(v float64) { f.bits.Store(math.Float64bits(v)) }
 
 // loudness is the gain the sound plays at: the volume, or none when muted,
 // while 全局静音 is on (#981) or over a video muted for itself (#980).
@@ -2450,11 +2466,11 @@ func (a *app) setVolumeBoost(on bool, pct int) {
 // setVolume sets the sound of every video, muted or at v from 0 to maxVolume.
 func (a *app) setVolume(v float64, muted bool) {
 	a.volume, a.muted = max(0, min(a.maxVolume(), cleanVolume(v))), muted
+	a.keepTabVolume()
 	a.refreshTrayMenu()
 	a.videoMuteOn = a.shownVideoMuted()
 	a.videoMuteAppliedKey = a.temporaryMuteKey()
 	g := a.loudness()
-	volumeNow.Store(g)
 	for _, p := range a.pages {
 		for _, s := range p.list {
 			if s.ap != nil {
@@ -2657,7 +2673,7 @@ func (a *app) closePips() {
 
 func (a *app) openPipWindow() pipWindow {
 	opts := mygo.WindowOptions{
-		Title:           tl("MyDouyin 小窗"),
+		Title:           rawStr(a.osWindowTitle(tl("MyDouyin 小窗"))),
 		Width:           480,
 		Height:          270,
 		MinWidth:        240,
@@ -2673,7 +2689,7 @@ func (a *app) openPipWindow() pipWindow {
 		opts.MinWidth, opts.MinHeight = 340, 220
 		opts.Height = 420
 	}
-	return mygo.NewWindow(opts)
+	return a.newWindow(opts)
 }
 
 // pipMinSide is the least 小窗's shorter side can be.
@@ -4805,7 +4821,7 @@ func (a *app) open(p *page) {
 	if old.dmShares && p.dmShares {
 		a.pages[len(a.pages)-1] = p
 	} else {
-		old.paused = a.paused
+		a.cover(p)
 		if old.plays() && old.idx < len(old.list) {
 			a.hold(old.list[old.idx])
 		}
@@ -5243,10 +5259,42 @@ func (a *app) back() {
 	}
 	a.pages[len(a.pages)-1] = nil
 	a.pages = a.pages[:len(a.pages)-1]
-	a.sheet = nil
-	a.paused = a.cur().paused
-	a.exitTheaterIfNotPlaying()
+	a.uncover()
 	a.fill()
+}
+
+// coveredPage is how a page was laid out when one of covers opened over it.
+type coveredPage struct {
+	stage modeMemory // 网页全屏 or 全屏
+	sheet *sheet     // the panel beside its video
+}
+
+// cover keeps how the page on top is laid out, as next opens over it, for
+// uncover to bring back (#1633). A next that plays goes on in that layout,
+// and what the user makes of it there stays.
+func (a *app) cover(next *page) {
+	old := a.cur()
+	old.paused, old.covered = a.paused, coveredPage{}
+	if !next.plays() {
+		// Three columns showing open the comments again themselves.
+		old.covered = coveredPage{a.playerStage(), onOff(a.threeColOn && a.threeColOpened, nil, a.sheet)}
+	}
+}
+
+// uncover shows the page on top, the one over it gone, as cover left it.
+// Its video may have been filtered out of the list since.
+func (a *app) uncover() {
+	p := a.cur()
+	was := p.covered
+	p.covered = coveredPage{}
+	a.paused, a.sheet = p.paused, nil
+	if s := a.shownVideo(); s != nil && was.sheet != nil && was.sheet.v.ID == s.v.ID && a.notes == nil && a.dms == nil {
+		s.comments, a.sheet = was.sheet, was.sheet
+	}
+	if was.stage.stage != modeStageNormal && a.canRestoreModeStage() {
+		a.applyModeStage(was.stage)
+	}
+	a.exitTheaterIfNotPlaying()
 }
 
 func (a *app) prepare(s *slot) {
@@ -5886,6 +5934,7 @@ func (a *app) sync() {
 	}
 	p := a.cur()
 	now := a.clockNow()
+	gain, _ := a.sound(a.mode)
 	for i, s := range p.list {
 		switch {
 		case !s.opened():
@@ -5893,10 +5942,10 @@ func (a *app) sync() {
 			if a.pickPrev.paused {
 				s.pause()
 			} else {
-				s.play(a.pickPrev.sound)
+				s.play(gain, a.pickPrev.sound)
 			}
 		case !a.paused && (s == a.searchInline || i == p.idx && p.plays()):
-			s.play(true)
+			s.play(gain, true)
 			s.clock.run(now)
 		default:
 			s.pause()
@@ -5976,21 +6025,21 @@ func (a *app) syncAwake() {
 	}
 }
 
-// play plays pl's picture, and its sound if sound, else none of it.
-func (pl players) play(sound bool) {
+// play plays pl's picture, and its sound at gain if sound, else none of it.
+func (pl players) play(gain float64, sound bool) {
 	if pl.vp != nil {
 		pl.vp.Play()
 	}
 	if pl.music != nil {
 		pl.music.SetLoudnessNorm(loudnessNormNow.Load())
 		pl.music.SetMuted(!sound)
-		pl.music.SetVolume(volumeNow.Load())
+		pl.music.SetVolume(gain)
 		pl.music.Play()
 	}
 	if pl.live != nil {
 		pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		pl.live.SetMuted(!sound)
-		pl.live.SetVolume(volumeNow.Load())
+		pl.live.SetVolume(gain)
 		pl.live.Play()
 	}
 	if pl.ap != nil {
@@ -6025,7 +6074,11 @@ func (a *app) step(d int) {
 	if now.Sub(a.lastNav) < onOff(p.liveStrip, liveStripWait, 400*time.Millisecond) {
 		return
 	}
+	n := a.slides
 	a.stepVideo(p, d, now)
+	if a.slides != n && a.slide != nil {
+		a.slide.byHand = true
+	}
 }
 
 func (a *app) stepVideo(p *page, d int, now time.Time) {
@@ -6243,7 +6296,7 @@ func (a *app) followWhileMinimized(w *mygo.Window) {
 		if isMain {
 			a.awayMainMin = on
 			if on {
-				a.stopHoverPreview()
+				a.leaveHoverPreviews()
 			}
 		} else {
 			a.awaySideMin = on
@@ -6254,7 +6307,7 @@ func (a *app) followWhileMinimized(w *mygo.Window) {
 		if isMain {
 			a.awayMainOff = on
 			if on {
-				a.stopHoverPreview()
+				a.leaveHoverPreviews()
 			}
 		} else {
 			a.awaySideOff = on
@@ -6400,13 +6453,14 @@ func (a *app) followVideo() {
 	case a.ytPlaying():
 		if yp := a.yt.player; yp != nil && !yp.paused {
 			follow(yp.pl.vp)
+			a.ytTick(yp, yp.at(), yp.duration())
 		}
 	case a.rrPlaying():
 		if rp := a.rr.player; rp != nil && !rp.paused {
 			follow(rp.pl.vp)
 			a.rrTick(rp, rp.at(), rp.duration())
 		}
-	case a.tvPlaying():
+	case a.tvPlaying() || a.tvLivePlaying():
 		if tp := a.tv.player; tp != nil && !tp.paused {
 			follow(tp.pl.vp)
 		}
@@ -6453,8 +6507,7 @@ func (a *app) advanceAfterFrame(p *page, s *slot) {
 			a.toast = "倒序连播已到第一个视频"
 			return
 		}
-		a.lastNav = time.Time{}
-		a.step(d)
+		a.stepVideo(p, d, time.Now())
 	})
 }
 
@@ -7082,6 +7135,9 @@ func (a *app) shutdown(source string) {
 	a.stopHoverPreview()
 	log.Print("douyin: exit begin source=", source)
 	a.stopDMWatch()
+	if a.davSync != nil {
+		a.davSync.auto.SetOn(false, 0)
+	}
 	a.web.closed, a.ttWeb.closed, a.ytWeb.closed, a.guestSigner.closed = true, true, true, true
 	a.browserPrepareShutdown()
 	// Persist the last normal frame before any slow player or WebView teardown.
@@ -7200,7 +7256,7 @@ func (a *app) bindDouyin(c *dy.Client) {
 // dragged out to (#1347).
 func (a *app) windowOptions() mygo.WindowOptions {
 	return mygo.WindowOptions{
-		Title:     tl(a.windowTitle()),
+		Title:     rawStr(a.osWindowTitle(tl(a.windowTitle()))),
 		Width:     launchWinW,
 		Height:    launchWinH,
 		MinWidth:  minWinW,
@@ -7246,6 +7302,11 @@ func (a *app) watchWindow() {
 // Run opens the window and blocks until it closes.
 func Run() error {
 	initRuntimePaths()
+	if relaunched, err := maybeLaunchTaskMgrAlias(); err != nil {
+		log.Printf("douyin: taskmgr alias: %v", err)
+	} else if relaunched {
+		return nil
+	}
 	// One runs: two would share the login, and Douyin's scripts in each page
 	// renew the device's signing keys, which Douyin then holds the other's
 	// writes against, answering 用户未登录 and ending the session (2026-11-17,
@@ -7278,7 +7339,8 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	a := &app{hgOpenAhead: runtime.GOOS == "windows", hgOneEngine: runtime.GOOS == "windows" && hgOldIntelDriver(gpuNames()), c: c, previousExit: previous, dir: filepath.Join(cache, "Douyin", "videos"), cacheDir: filepath.Join(cache, "Douyin"),
+	a := &app{hgOpenAhead: runtime.GOOS == "windows", hgOneEngine: runtime.GOOS == "windows" && (hgOldIntelDriver(gpuNames()) || hgOldVega(gpuIDs())), c: c, previousExit: previous, dir: filepath.Join(cache, "Douyin", "videos"), cacheDir: filepath.Join(cache, "Douyin"),
+		taskMgrRunningName: activeTaskMgrRunningName, taskMgrRunningIcon: activeTaskMgrRunningIcon,
 		feed: &page{title: "推荐", next: c.Feed}, tabPages: map[int]*page{}}
 	a.picks = picksPage(c, "精选", 0)
 	a.tabPages[0] = a.picks
@@ -7307,9 +7369,13 @@ func Run() error {
 		a.pluginDevDirs = envPluginDevDirs()
 	}
 	a.loadSettings(settingsFile())
+	a.loadTaskMgrIcon()
 	log.Printf("settings: mode=%s path=%s", runtimeProfileMode(), a.settingsFile)
 	if applySoftwareRenderEnv(runtime.GOOS, a.softwareRender) {
 		log.Print("douyin: software UI rendering enabled (MYGO_GPU=0)")
+	}
+	if runtime.GOOS == "linux" {
+		mygo.App.SetDMABUFRenderer(mygo.DMABUFRendererAuto)
 	}
 	a.loadDyDownloads()
 	a.loadLocalVideos()
@@ -7318,6 +7384,7 @@ func Run() error {
 	a.openHubLog()
 	a.setCompanionMode(a.comp.effectiveMode(), false)
 	a.mobileSyncAuto()
+	a.startWebDAVSync()
 	os.RemoveAll(a.dir) // leftovers of a crashed run
 	if os.Getenv("DY_LIVE_WRITE") != "" {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)
@@ -7352,7 +7419,7 @@ func Run() error {
 			windowOptions.Position = &mygo.Point{X: r.X, Y: r.Y}
 			windowOptions.Width, windowOptions.Height = r.Width, r.Height
 		}
-		a.win = mygo.NewWindow(windowOptions)
+		a.win = a.newWindow(windowOptions)
 		a.restoreLaunchWindow(runtime.GOOS)
 		a.healWindowBounds(runtime.GOOS)
 		// Restore local account state after a.win exists so Bilibili's image
@@ -7374,7 +7441,7 @@ func Run() error {
 		a.applyBossKey()
 		a.applyStealthKey()
 		a.syncTray()
-		if runtime.GOOS == "windows" {
+		if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 			offLock := mygo.Power.OnLockScreen(func() {
 				for _, w := range a.allWindows() {
 					w.pauseOnScreenLock()

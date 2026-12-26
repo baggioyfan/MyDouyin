@@ -160,6 +160,7 @@ type hgPlayer struct {
 	holdPl         players // outgoing episode kept paused during same-series seamless switch until next opens
 	seamlessSwitch bool    // suppress cover flash during same-series episode cut-over (#502)
 	hadEpisode     bool
+	poster         string // the series' cover, held from opening without a list to the first picture (stageCover)
 	loading        bool
 	loadingDelay   time.Duration // how long loading runs before its overlay shows; zero shows it at once
 	loadingSince   time.Time
@@ -245,6 +246,14 @@ func (hp *hgPlayer) coverOf(idx int) string {
 		return hp.episodes[idx].CoverURL
 	}
 	return hp.series.CoverURL
+}
+
+// stageCover stands in for the picture until it shows. A series opened without
+// its episodes keeps its own cover until its first picture: the list, coming
+// back meanwhile, has the episode's cover, which is still to load, and the
+// stage went black (#1556).
+func (hp *hgPlayer) stageCover() string {
+	return cmp.Or(hp.poster, hp.coverOf(hp.epIdx))
 }
 
 // epKey tells episode idx of the series apart from others, as a slide's end.
@@ -899,7 +908,7 @@ func (a *app) hgFetchPlayerSeasons(hp *hgPlayer) {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
 		seasons, err := svc.Seasons(ctx, id)
 		cancel()
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.series.ID != id {
 				return
 			}
@@ -931,7 +940,7 @@ func (a *app) hgFetchPlayerDetail(hp *hgPlayer) {
 		if err != nil {
 			return
 		}
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg == h && h.player == hp && hp.series.ID == id {
 				hadNovel := hp.series.RelatedNovel != nil
 				hadGenre := hp.series.Category != "" || len(hp.series.Tags) > 0
@@ -979,6 +988,7 @@ func (a *app) hgFetchPlayerEpisodes(hp *hgPlayer) {
 	if h == nil || h.svc == nil || hp == nil || hp.series.ID == "" {
 		return
 	}
+	hp.poster = hp.series.CoverURL
 	hp.listGen++
 	hp.listLoading = true
 	hp.listLoaded = false
@@ -988,7 +998,7 @@ func (a *app) hgFetchPlayerEpisodes(hp *hgPlayer) {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
 		eps, err := svc.ListEpisodes(ctx, id)
 		cancel()
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.listGen != gen {
 				return
 			}
@@ -1055,6 +1065,9 @@ func (a *app) hgPlayEpisode(idx int) {
 	var delayLoading time.Duration
 	if hp.hadEpisode {
 		delayLoading = hgLoadingOverlayDelay
+		if idx != hp.epIdx {
+			hp.poster = "" // gone on before the first picture
+		}
 	}
 	hp.hadEpisode = true
 
@@ -1250,7 +1263,7 @@ func (a *app) hgPreviewSeason(hp *hgPlayer, sn hg.Season) {
 	go func() {
 		eps, err := svc.ListEpisodes(ctx, sn.SeriesID)
 		cancel()
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.preview != p {
 				return
 			}
@@ -1552,7 +1565,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 		if ahead == nil || o.err != nil {
 			o = open(ctx, ep, cachedPB, warm, warmURL, start)
 		}
-		a.post(func() {
+		a.postTab(h, func() {
 			a.hgNoteReader(o)
 			if a.hg != h || h.player != hp || hp.loadGen != gen || ctx.Err() != nil {
 				o.pl.close()
@@ -1784,7 +1797,6 @@ func (a *app) hgShowEpisode(h *hgApp, hp *hgPlayer, ep hg.Episode, o hgOpened, r
 		hp.lastAt = 0
 		hp.resume = 0
 	}
-	volumeNow.Store(a.loudness())
 	hp.paused = pauseOnOpen()
 	if hp.paused {
 		hp.pauseMedia()
@@ -1942,7 +1954,6 @@ func (a *app) hgTogglePlay() {
 		hp.pauseMedia()
 		a.hgCheckpoint(true)
 	} else {
-		volumeNow.Store(a.loudness())
 		hp.playMedia(a.sound(modeHongguo))
 	}
 	a.syncFollowAway()
@@ -1978,7 +1989,7 @@ func (a *app) hgStepEpisode(delta int) {
 	}
 	hp.lastNav = now
 	a.slides++ // as the feed's step slides
-	a.slide = &slide{n: a.slides, from: hp.coverOf(hp.epIdx), to: hp.epKey(next), dir: delta}
+	a.slide = &slide{n: a.slides, from: hp.stageCover(), to: hp.epKey(next), dir: delta}
 	a.hgPlayEpisode(next)
 }
 
@@ -2130,7 +2141,7 @@ func (a *app) hgPrefetchEpisode(hp *hgPlayer, ep hg.Episode) {
 	prewarm := a.win != nil && a.openHGStream == nil && !a.hgSourceReader
 	go func() {
 		pb, err := hgResolvePrefetch(svc, epID, pending)
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.prefetchGen != gen {
 				return
 			}
@@ -2149,7 +2160,40 @@ func (a *app) hgPrefetchEpisode(hp *hgPlayer, ep hg.Episode) {
 // Media Engines share one D3D11 device, and Source Reader uses none, so it
 // opens ahead on any GPU.
 func (a *app) hgOpensAhead() bool {
-	return a.hgOpenAhead && (!a.hgOneEngine || a.hgSourceReader)
+	return a.hgOpenAhead && (!a.oneEngine() || a.hgSourceReader)
+}
+
+// oneEngine reports whether to keep to one Media Engine at a time: as 设置
+// says once the user chose there, else as the GPU's driver needs (#1561).
+func (a *app) oneEngine() bool {
+	if a.hgOneEngineSet != nil {
+		return *a.hgOneEngineSet
+	}
+	return a.hgOneEngine
+}
+
+// hgOldVegaIDs are the PCI device IDs of AMD's processors with Vega graphics,
+// whose drivers AMD keeps to a legacy branch. On a Ryzen 3 2200GE (15DD) with
+// 31.0.12027.9001 the next episode opening hung the whole machine, in the
+// call #1442 hung in (#1561). Only that one is known to; the later ones are
+// taken to be like it. The ID tells them, not the name: from Renoir on it is
+// "AMD Radeon(TM) Graphics", as RDNA 2 processors' is.
+var hgOldVegaIDs = []string{
+	"15DD", // Raven Ridge
+	"15D8", // Picasso, Raven 2
+	"1636", // Renoir
+	"164C", // Lucienne
+	"1638", // Cezanne
+	"15E7", // Barcelo
+}
+
+// hgOldVega reports whether ids, as gpuIDs lists them, has one of hgOldVegaIDs.
+func hgOldVega(ids []string) bool {
+	return slices.ContainsFunc(ids, func(id string) bool {
+		_, dev, ok := strings.Cut(strings.ToUpper(id), `PCI\VEN_1002&DEV_`)
+		dev, _, _ = strings.Cut(dev, "&")
+		return ok && slices.Contains(hgOldVegaIDs, dev)
+	})
 }
 
 // hgOldIntelDriver reports whether gpus, as gpuNames lists them, has an Intel
@@ -2232,7 +2276,7 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 			pos = cur
 		}
 		pos = max(pos, hp.resumeTo)
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.loadGen != gen || hp.loading {
 				return
 			}
@@ -2329,7 +2373,7 @@ func (a *app) hgFinish(hp *hgPlayer, at, dur time.Duration) {
 	}
 	if hp.epIdx+1 < len(hp.episodes) {
 		nextIdx := hp.epIdx + 1
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg == h && h.player == hp && hp.epIdx+1 == nextIdx {
 				a.hgPlayEpisodeSeamless(nextIdx)
 				if hp.seamlessSwitch {
@@ -2354,7 +2398,7 @@ func (a *app) hgFinish(hp *hgPlayer, at, dur time.Duration) {
 		if ok && !hp.feed && !next.IsUpcoming() && !a.hgNextSeasonOff {
 			label := hgSeasonBaseLabel(next, n)
 			id := hp.series.ID
-			a.post(func() {
+			a.postTab(h, func() {
 				if a.hg == h && h.player == hp && hp.series.ID == id {
 					a.hgPlayerSwitchSeason(next, true, nil, 0)
 					a.toast = "已自动连播下一季：" + label
@@ -2406,7 +2450,7 @@ func (a *app) hgLoadDanmaku(hp *hgPlayer, ep hg.Episode, startMs int64, cursor s
 			}
 			startMs, cursor = 0, page.Cursor
 		}
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.dmGen != gen {
 				return
 			}
@@ -2489,7 +2533,7 @@ func (a *app) hgSendDanmaku(hp *hgPlayer) {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
 		posted, err := api.SendDanmaku(ctx, seriesID, ep.ID, at, text)
 		cancel()
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp {
 				return
 			}
@@ -2629,7 +2673,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		picture.Children(func() {
 			displayVP := hp.displayVP()
 			if displayVP != nil && a.pipOn { // playing in 小窗 (#150): a player shows in one place at a time
-				a.inPip(c, h.img.get(hp.coverOf(hp.epIdx)))
+				a.inPip(c, h.img.get(hp.stageCover()))
 				return
 			}
 			if displayVP != nil {
@@ -2637,11 +2681,14 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 			}
 			if videoPictureReady(hp.pl.vp) {
 				hp.seamlessSwitch = false
+				if a.slide == nil { // the slide in ends on the cover it began with
+					hp.poster = ""
+				}
 			}
 			if !videoPictureReady(displayVP) && !hp.seamlessSwitch {
-				a.hgPlaybackCover(c, h, hp.coverOf(hp.epIdx))
+				a.hgPlaybackCover(c, h, hp.stageCover())
 			}
-			a.slideIn(c, epKey, hp.coverOf(hp.epIdx), h.img, bounds.H)
+			a.slideIn(c, epKey, hp.stageCover(), h.img, bounds.H)
 			if hp.paused && hp.pl.vp != nil && hp.errInfo.Kind == hg.ErrKindNone {
 				ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
 					ui.Icon(c, iconPlay).Size(60, 60).TextColor(white).Opacity(0.85)

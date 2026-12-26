@@ -427,7 +427,6 @@ func (a *app) liveGainForCell(cell *liveCell) (float64, bool) {
 }
 
 func (a *app) livePlayStream(cell *liveCell) {
-	volumeNow.Store(a.loudness())
 	cell.pl.vp.Play()
 	cell.applyVolume(a.liveGainForCell(cell))
 	if cell.pl.live != nil {
@@ -1493,7 +1492,7 @@ func (a *app) liveUpdatePlan(cell *liveCell, plan livepkg.StreamPlan) {
 		WatchedAt: a.clockNow(),
 	})
 	if lw := cell.owner; lw != nil && lw.win != nil {
-		lw.win.SetTitle(cell.displayTitle())
+		lw.win.SetTitle(a.osWindowTitle(cell.displayTitle()))
 	}
 }
 
@@ -1725,8 +1724,9 @@ func (a *app) liveSendDanmakuForCell(cell *liveCell) {
 	plat, rid := cell.platform, cell.roomID
 
 	go func() {
-		// Douyin may first load its signed-in room page to sign the send.
-		ctx, cancel := context.WithTimeout(l.session, 30*time.Second)
+		// Douyin may first load its signed-in room page (livePageTimeout) to
+		// sign the send, which then has 12 s of its own.
+		ctx, cancel := context.WithTimeout(l.session, 45*time.Second)
 		sent, err := svc.SendDanmaku(ctx, plat, rid, txt)
 		cancel()
 		a.post(func() {
@@ -2240,6 +2240,10 @@ func (a *app) liveChatReadOnly(l *liveApp, cell *liveCell) (string, func()) {
 	switch {
 	case cell.platform == livepkg.PlatformTwitch:
 		return "Twitch 弹幕只能查看，暂不支持发送", nil
+	case cell.platform == livepkg.PlatformKick:
+		return "Kick 弹幕只能查看，暂不支持发送", nil
+	case cell.platform == livepkg.PlatformSOOP:
+		return "SOOP 弹幕只能查看，暂不支持发送", nil
 	case !a.livePlatformLoggedIn(l, cell.platform):
 		return "登录" + name + "账号后可直接发送弹幕", signIn
 	default: // signed in, without what its chat needs
@@ -3358,6 +3362,7 @@ func (a *app) liveSidePlayback() (sidePlay, bool) {
 	slotIdx := idx
 	return sidePlay{
 		vp:        cell.pl.vp,
+		target:    rotationTarget{item: cell},
 		title:     cell.displayTitle(),
 		artist:    cell.anchor,
 		err:       errMsg,
@@ -3439,13 +3444,15 @@ func (a *app) liveApplyDrop(kind liveDropKind, d liveChanDrag) {
 		a.liveOpenVideoInSlot(3, d)
 
 	case liveDropSplitLeft:
-		// Shift active #1 stream to right pane (#2), switch to 1x2, and open dragged stream on left (#1).
+		// Move the room's direction but leave each slot's sound settings in place.
 		c0 := l.cells[0]
-		oldHas := c0.hasRoom()
-		old := liveChanDrag{Platform: c0.platform, RoomID: c0.roomID, VideoID: c0.videoID, Title: c0.title, Name: c0.anchor, Cover: c0.coverURL, ChanID: c0.channelID}
 		l.layout = liveLayout1x2
-		if oldHas && !c0.matchesBroadcast(d) {
+		if c0.hasRoom() && !c0.matchesBroadcast(d) {
+			old := liveChanDrag{Platform: c0.platform, RoomID: c0.roomID, VideoID: c0.videoID, Title: c0.title, Name: c0.anchor, Cover: c0.coverURL, ChanID: c0.channelID}
 			a.liveOpenVideoInSlot(1, old)
+			c1 := l.cells[1]
+			c1.rotation.show(rotationTarget{item: c1}, c1.pl.vp)
+			c1.rotation.orientation = c0.rotation.orientation
 		}
 		a.liveOpenVideoInSlot(0, d)
 
