@@ -46,12 +46,30 @@ type mobFQBookPage struct {
 	sourceID, bookID string
 	title, cover     string
 	detail           *fq.BookDetail
+	dir              *fq.Directory
 	inShelf          bool
 	resume           fq.ShelfItem // the shelf entry's reading spot, if any
 	loading, err     string
 	msg              string // a one-line word about the batch cache
 	gen              int
 	dirFrom          int // where the 目录's page starts
+}
+
+// chapters returns the list the book page shows: the app channel's directory
+// once it has arrived. BookDetail comes from the SSR page, whose chapter list
+// marks paid chapters locked behind the web wall (WebSVIP / paid_publication)
+// even though the app channel reads every one of them whole; trusting that list
+// painted a 锁 on every chapter past the free prefix and made the rows
+// unclickable. Before the directory arrives, or if it failed, the detail's own
+// list stands in.
+func (b *mobFQBookPage) chapters() []fq.ChapterMeta {
+	if b.dir != nil && len(b.dir.Chapters) > 0 {
+		return b.dir.Chapters
+	}
+	if b.detail != nil {
+		return b.detail.Chapters
+	}
+	return nil
 }
 
 // mobFQReadPage is the reader the phone pushes over the book page.
@@ -303,6 +321,13 @@ func (a *app) mobileFQLoadBook() {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		d, err := svc.BookDetail(ctx, b.sourceID, b.bookID)
+		var dir *fq.Directory
+		if err == nil {
+			// The 目录 under the book comes from the app directory, not the
+			// SSR detail's chapter list: the latter carries the web wall's
+			// locks on chapters the app channel reads whole.
+			dir, _ = svc.Directory(ctx, b.sourceID, b.bookID, false)
+		}
 		a.post(func() {
 			if mobFQBook != b || b.gen != gen {
 				return
@@ -312,6 +337,7 @@ func (a *app) mobileFQLoadBook() {
 				b.err = err.Error()
 			} else {
 				b.detail = d
+				b.dir = dir
 				if d != nil {
 					if b.title == "" {
 						b.title = d.Title
@@ -387,7 +413,7 @@ func (a *app) mobileFQCacheBook(p *mobFQBookPage) {
 		return
 	}
 	srcID, bookID := fqNormSource(p.sourceID), p.bookID
-	chapters := append([]fq.ChapterMeta(nil), p.detail.Chapters...)
+	chapters := append([]fq.ChapterMeta(nil), p.chapters()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	f.batch.gen++
 	gen := f.batch.gen
@@ -465,6 +491,7 @@ func (a *app) mobileFQView(c *ui.Context) {
 				return
 			}
 			d := b.detail
+			chapters := b.chapters()
 			ui.Row(c).Gap(mobS(14)).AlignItems(ui.Start).Children(func() {
 				ui.Box(c).Size(mobS(96), mobS(128)).Radius(mobS(mobRadTile)).Clip().Background(pal.well).Children(func() {
 					mobileCoverArt(c, d.CoverURL, d.Title, im, mobS(34))
@@ -501,8 +528,8 @@ func (a *app) mobileFQView(c *ui.Context) {
 				if b.resume.LastTitle != "" {
 					resumeWord = "继续 · " + b.resume.LastTitle
 				}
-			} else if len(d.Chapters) > 0 {
-				resumeID = d.Chapters[0].ItemID
+			} else if len(chapters) > 0 {
+				resumeID = chapters[0].ItemID
 			}
 			ui.Row(c).Gap(mobS(10)).Children(func() {
 				ui.Row(c).Height(mobS(42)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
@@ -529,22 +556,19 @@ func (a *app) mobileFQView(c *ui.Context) {
 			// The 目录: a count and a page of chapters, 更多 asks for the next
 			// page -- a long novel's full list is thousands of rows, and a
 			// phone draws them a page at a time.
-			if n := len(d.Chapters); n > 0 {
+			if n := len(chapters); n > 0 {
 				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 					ui.Text(c, "目录 · 共 "+strconv.Itoa(n)+" 章").FontSize(mobS(14)).FontWeight(600).TextColor(pal.strong)
 				})
 				to := min(n, b.dirFrom+mobFQDirPage)
 				for i := b.dirFrom; i < to; i++ {
-					ch := d.Chapters[i]
+					ch := chapters[i]
 					idx := i
 					marked := b.resume.LastItemID == ch.ItemID
 					ink := onOff(ch.Locked, mobDim, mobRail)
 					ui.Row(c.Key("mob-fq-dir-"+strconv.Itoa(idx))).Height(mobS(40)).Padding(mobS(6), mobS(8)).
 						Radius(mobS(8)).AlignItems(ui.Center).Gap(mobS(8)).
 						OnClick(func() {
-							if ch.Locked {
-								return
-							}
 							a.mobileFQRead(b.sourceID, b.bookID, ch.ItemID, b.title, b.cover)
 						}).Children(func() {
 						ui.Text(c, strconv.Itoa(idx+1)).FontSize(mobS(12)).TextColor(mobDim)
@@ -1092,9 +1116,6 @@ func (a *app) mobileFQDirSheet(c *ui.Context, r *mobFQReadPage, ink, dim ui.Colo
 					ui.Row(c.Key("mob-fq-dir-row-"+strconv.Itoa(idx))).Height(mobS(38)).Padding(mobS(4), mobS(6)).
 						Radius(mobS(8)).AlignItems(ui.Center).Gap(mobS(8)).
 						OnClick(func() {
-							if ch.Locked {
-								return
-							}
 							r.dirOpen = false
 							r.cur = idx
 							a.mobileFQReadOpenAt(r, ch.ItemID)

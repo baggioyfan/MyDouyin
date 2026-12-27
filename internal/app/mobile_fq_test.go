@@ -121,6 +121,43 @@ func TestMobileFQBookViewPinsThePage(t *testing.T) {
 	}
 }
 
+// TestMobileFQBookPageListsTheAppDirectoryNotSSRLocks pins the book page's
+// 目录 source: BookDetail's SSR chapter list marks paid chapters locked behind
+// the web wall (paid_publication), while the app directory reads them whole.
+// Once the directory arrives it is the list the page shows, with no 锁.
+func TestMobileFQBookPageListsTheAppDirectoryNotSSRLocks(t *testing.T) {
+	resetMobileFQ(t)
+	a := fqTestApp()
+	mobFQBook = &mobFQBookPage{
+		sourceID: fq.BuiltinSourceID,
+		bookID:   "b1",
+		title:    "三体全集",
+		detail: &fq.BookDetail{
+			BookSummary: fq.BookSummary{BookID: "b1", Title: "三体全集", ChapterCount: 2},
+			Chapters: []fq.ChapterMeta{
+				{ItemID: "c1", Title: "第一章", Locked: true, LockReason: fq.LockReasonPaid},
+				{ItemID: "c2", Title: "第二章", Locked: true, LockReason: fq.LockReasonPaid},
+			},
+		},
+		dir: &fq.Directory{
+			Chapters: []fq.ChapterMeta{
+				{ItemID: "c1", Title: "第一章"},
+				{ItemID: "c2", Title: "第二章"},
+			},
+		},
+	}
+	if got := mobFQBook.chapters(); len(got) != 2 || got[0].Locked || got[1].Locked {
+		t.Fatalf("chapters = %+v, want the unlocked app directory list", got)
+	}
+	tt := fqDraw(a, func(c *ui.Context) { a.mobileFQView(c) }, 414, 800)
+	if !mobileTextHas(tt, "第一章") || !mobileTextHas(tt, "第二章") {
+		t.Fatalf("directory list missing from the book page: %v", tt.Texts())
+	}
+	if mobileTextHas(tt, "锁") {
+		t.Fatalf("book page still paints 锁 over the app directory: %v", tt.Texts())
+	}
+}
+
 // TestMobileFQReadViewPinsTheReader pins the reader's words and its page turns:
 // the chapter read, its paragraphs, the bar's buttons, and 下一章/上一章 moving
 // through the chapters the reader holds.
