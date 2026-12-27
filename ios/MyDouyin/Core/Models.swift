@@ -114,6 +114,9 @@ struct MediaCard: Hashable, Sendable {
     /// What a followed 红果 drama has new since the user last opened it: "有新季", "更新至45集" (#1578).
     var updateText: String { extra["update"]?.stringValue ?? "" }
 
+    /// A work of the same IP, as 红果 lists them (#1626).
+    var isSameIP: Bool { extra["adaptationKind"]?.stringValue == "same_ip" }
+
     var progressFraction: CGFloat {
         guard durationSec > 0, progressSec > 0 else { return 0 }
         return min(max(CGFloat(progressSec) / CGFloat(durationSec), 0), 1)
@@ -128,6 +131,11 @@ struct MediaCard: Hashable, Sendable {
             return String(format: "%d:%02d:%02d", h, m, s)
         }
         return String(format: "%02d:%02d", m, s)
+    }
+
+    /// `badge`, unless it is the video's length, which the cover's bottom right corner shows (#1664).
+    var coverBadge: String {
+        durationSec > 0 && badge.range(of: #"^\d+(:\d{2}){1,2}$"#, options: .regularExpression) != nil ? "" : badge
     }
 
     /// Where a tap on the card goes. Anything playable plays at once; the detail page is reached
@@ -380,6 +388,13 @@ struct CastMember: Hashable, Sendable {
     var followed: Bool
 }
 
+struct DetailProducer: Hashable, Sendable {
+    /// Leads a 出品方's author id, `producer:<name>`.
+    static let idPrefix = "producer:"
+    let id: String
+    let name: String
+}
+
 struct MediaDetailData: Hashable, Sendable {
     let card: MediaCard
     let seriesTitle: String
@@ -404,6 +419,8 @@ struct MediaDetailData: Hashable, Sendable {
     let comments: [CommentItem]
     /// A post's readable body (a plugin's photo note, a Bilibili article); nil for videos.
     var postBody: MediaPostBody? = nil
+    /// The 出品方 of a 红果 drama, whose page is a creator feed (#1651).
+    var producer: DetailProducer? = nil
 
     /// The card that plays `season`: this detail's own when the season is the one it describes.
     func card(for season: SeasonItem) -> MediaCard {
@@ -923,6 +940,8 @@ struct AppSettings: Hashable, Sendable {
     var appearance: AppAppearanceMode = .system
     var oledAmbientGlow: Bool = true
     var shortVideoScale: VideoScaleOption = .fitCenter
+    /// The swipe feed leaves out the author, date and title, its right rail staying (#1673). Kept by the app, not the core.
+    var hidesShortCaption: Bool = false
     var defaultMode: ModeID = .douyin
     var autoplayNext: Bool = true
     var skipIntroOutro: Bool = true
@@ -945,6 +964,22 @@ struct AppSettings: Hashable, Sendable {
     var biliAudioTier: String = "无损（跳过杜比）"
     /// 播放时携带 YouTube 登录态 (#1349).
     var youtubeSignedPlay: Bool = true
+    /// TikTok's and YouTube's captions and comments show in Chinese without a tap on each (#1651).
+    var autoTranslate: Bool = false
+    static let translatedModes: Set<ModeID> = [.tiktok, .youtube]
+
+    func autoTranslates(_ mode: ModeID) -> Bool { autoTranslate && Self.translatedModes.contains(mode) }
+    /// 无痕模式 (#1645): plays leave no record and 继续观看 hides what is there until it is off again.
+    var incognito: Bool = false
+    /// The platforms, by mode ID, where 无痕模式 differs from `incognito`; change one with `setIncognito`.
+    var incognitoSources: [String: Bool] = [:]
+
+    func isIncognito(_ mode: ModeID) -> Bool { incognitoSources[mode.rawValue] ?? incognito }
+
+    /// Switches 无痕模式 for `mode` alone. Back at the main switch's state, it follows that again.
+    mutating func setIncognito(_ on: Bool, for mode: ModeID) {
+        incognitoSources[mode.rawValue] = on == incognito ? nil : on
+    }
     var skipLiveInShortFeed: Bool = false
     /// 抖音's top tabs left out, by channel ID; one always stays (#1342).
     var hiddenDouyinChannels: [String] = []

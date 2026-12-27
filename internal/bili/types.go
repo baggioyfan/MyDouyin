@@ -953,6 +953,7 @@ type Service interface {
 	CleanInvalidFavResources(ctx context.Context, folderID int64) error
 	FollowAuthor(ctx context.Context, mid int64, follow bool) error
 	SetAuthorBlocked(ctx context.Context, mid int64, blocked bool) error
+	BlockedAuthors(ctx context.Context) ([]Author, error)
 	PostComment(ctx context.Context, aid, rootRPID, parentRPID int64, message string) (Comment, error)
 	LikeComment(ctx context.Context, aid, rpid int64, like bool) error
 	EmotePanel(ctx context.Context) ([]EmotePackage, error)

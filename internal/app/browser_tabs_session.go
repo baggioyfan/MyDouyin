@@ -2671,7 +2671,6 @@ func (a *app) browserCloneTabContext(src, dst *browserTab) {
 		}
 		dl.layout = sl.layout
 		dl.platformFilter = sl.platformFilter
-		dl.groupFilter = sl.groupFilter
 		dl.onlyLive = sl.onlyLive
 
 	case modeXimalaya:

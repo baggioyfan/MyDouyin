@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -23,6 +25,7 @@ import (
 
 type BiliBatchChecker interface {
 	LiveRoomStatusesBatch(ctx context.Context, roomIDs []int64) (map[int64]bili.LiveRoomBaseInfo, error)
+	LiveFaces(ctx context.Context, uids []int64) (map[int64]string, error)
 }
 
 type BiliSuperChatFetcher interface {
@@ -69,6 +72,9 @@ type Hub struct {
 
 	providers map[live.Platform]live.Provider
 
+	biliFaceMu sync.Mutex
+	biliFaces  map[int64]string // the avatars seen, by UID
+
 	reachMu   sync.Mutex
 	downUntil map[live.Platform]time.Time // lists of every platform leave these out until then (hot.go)
 }
@@ -108,6 +114,7 @@ func New(cfg Config) (*Hub, error) {
 		dy:           cfg.Douyin,
 		douyinWSSign: cfg.DouyinWSSign,
 		douyinChat:   cfg.DouyinChat,
+		biliFaces:    map[int64]string{},
 		downUntil:    map[live.Platform]time.Time{},
 	}
 	h.providers = map[live.Platform]live.Provider{
@@ -381,6 +388,7 @@ func (h *Hub) CheckStatuses(ctx context.Context, channels []live.Channel) map[st
 			go func() {
 				defer wg.Done()
 				batch, err := batcher.LiveRoomStatusesBatch(ctx, biliIDs)
+				faces := h.facesOf(ctx, batcher, batch)
 				var missed []live.Channel
 				now := time.Now()
 				mu.Lock()
@@ -400,6 +408,7 @@ func (h *Hub) CheckStatuses(ctx context.Context, channels []live.Channel) map[st
 								Anchor:     info.UName,
 								Category:   area,
 								Cover:      info.Cover,
+								Avatar:     faces[info.UID],
 								State:      mapBiliLiveState(info.LiveStatus),
 								CheckedAt:  now,
 							}
@@ -458,6 +467,27 @@ func (h *Hub) CheckStatuses(ctx context.Context, channels []live.Channel) map[st
 
 	wg.Wait()
 	return out
+}
+
+// facesOf are the avatars of rooms' hosts by UID. Each is asked for once: the
+// statuses are checked again every 90 seconds.
+func (h *Hub) facesOf(ctx context.Context, b BiliBatchChecker, rooms map[int64]bili.LiveRoomBaseInfo) map[int64]string {
+	h.biliFaceMu.Lock()
+	defer h.biliFaceMu.Unlock()
+	var missing []int64
+	for _, r := range rooms {
+		if h.biliFaces[r.UID] == "" && r.UID > 0 && !slices.Contains(missing, r.UID) {
+			missing = append(missing, r.UID)
+		}
+	}
+	if len(missing) > 0 {
+		faces, err := b.LiveFaces(ctx, missing)
+		if err != nil {
+			log.Printf("livehub: Bilibili avatars: %v", err)
+		}
+		maps.Copy(h.biliFaces, faces)
+	}
+	return maps.Clone(h.biliFaces)
 }
 
 type douyuProvider struct {

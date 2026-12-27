@@ -1336,9 +1336,6 @@ func (c *Client) FetchSubtitles(ctx context.Context, track SubtitleTrack) ([]Sub
 					}
 				}
 			}
-			if picked == nil && len(iosTracks) > 0 {
-				picked = &iosTracks[0]
-			}
 			if picked != nil {
 				if cues := c.tryFetchSubtitleURL(ctx, picked.BaseURL, iosUA); len(cues) > 0 {
 					return cues, nil

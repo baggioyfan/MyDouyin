@@ -2757,6 +2757,9 @@ func shortCard(e *env, mode Mode, v dy.Video) MediaCard {
 	} else if v.Duration > 0 {
 		c.Badge = fmt.Sprintf("%d:%02d", int(v.Duration.Minutes()), int(v.Duration.Seconds())%60)
 	}
+	if v.Private {
+		c.Badge = "私密"
+	}
 	return c
 }
 

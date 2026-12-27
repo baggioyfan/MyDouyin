@@ -142,6 +142,15 @@ internal data class TouchStageLayout(
 }
 
 /**
+ * An upright video on an upright screen fills it under the default 自适应居中, its sides cropped, where fitting it left
+ * black bands above and below (iOS `FeedPlayerPool.applyVideoGravity`). 置顶自适应 still shows the whole picture.
+ */
+internal fun VideoScaleMode.onStage(width: Dp, height: Dp, videoAspect: Float): VideoScaleMode {
+    val upright = width > 0.dp && height > width && videoAspect > 0f && videoAspect < 1f
+    return if (upright && this == VideoScaleMode.FIT_CENTER) VideoScaleMode.CROP_ZOOM else this
+}
+
+/**
  * Resolves the mobile short-video stage geometry and Media3 resize mode for a user-selected
  * [VideoScaleMode] (#519).
  */
@@ -157,11 +166,11 @@ internal fun resolveTouchStageLayout(
     val safeH = stageHeight.coerceAtLeast(0.dp)
     val safeTop = topSafeInset.coerceIn(0.dp, safeH)
     val portrait = safeH >= safeW
-    return when (mode) {
+    return when (val shown = mode.onStage(safeW, safeH, videoAspect)) {
         VideoScaleMode.FIT_CENTER -> TouchStageLayout(
-            mode = mode,
-            resizeMode = mode.playerResizeMode(),
-            coverScale = mode.coverContentScale(),
+            mode = shown,
+            resizeMode = shown.playerResizeMode(),
+            coverScale = shown.coverContentScale(),
             alignment = Alignment.Center,
             topPadding = 0.dp,
             stageSize = if (safeW > 0.dp && safeH > 0.dp) fittedVideoSize(safeW, safeH, videoAspect) else null,
@@ -170,18 +179,18 @@ internal fun resolveTouchStageLayout(
             val topPad = if (portrait) safeTop else 0.dp
             val availH = (safeH - topPad).coerceAtLeast(0.dp)
             TouchStageLayout(
-                mode = mode,
-                resizeMode = mode.playerResizeMode(),
-                coverScale = mode.coverContentScale(),
+                mode = shown,
+                resizeMode = shown.playerResizeMode(),
+                coverScale = shown.coverContentScale(),
                 alignment = Alignment.TopCenter,
                 topPadding = topPad,
                 stageSize = if (safeW > 0.dp && availH > 0.dp) fittedVideoSize(safeW, availH, videoAspect) else null,
             )
         }
         VideoScaleMode.CROP_ZOOM, VideoScaleMode.STRETCH_FILL -> TouchStageLayout(
-            mode = mode,
-            resizeMode = mode.playerResizeMode(),
-            coverScale = mode.coverContentScale(),
+            mode = shown,
+            resizeMode = shown.playerResizeMode(),
+            coverScale = shown.coverContentScale(),
             alignment = Alignment.Center,
             topPadding = 0.dp,
             stageSize = null,
@@ -781,7 +790,7 @@ internal fun sidewaysZone(y: Float, height: Float): SidewaysZone = when {
 }
 
 /** How far a sideways swipe above the bottom quarter must travel before it counts. */
-private val SidewaysSwipe = 56.dp
+internal val SidewaysSwipe = 56.dp
 
 /** A vertical drag a stage takes for itself instead of a step (#1081): [move] gets its dy in px from the press, [end] its lift. */
 internal interface VerticalPan {
@@ -859,12 +868,15 @@ internal fun TouchStageGestures(
     verticalPan: ((at: Offset, stage: IntSize) -> VerticalPan?)? = null,
     /** What a horizontal drag from anywhere moves instead of seeking or [onSideways]: a 图文 post's pictures (#1388). */
     sidewaysPan: SidewaysPan? = null,
+    /** The page a leftward drag from this zone pulls in, instead of [onSideways] on release (#1660). */
+    pageFrom: ((SidewaysZone) -> SidewaysPan?)? = null,
     content: @Composable () -> Unit = {},
 ) {
     val sessionId = pb.session?.sessionId
     val sideways by rememberUpdatedState(onSideways)
     val panFrom by rememberUpdatedState(verticalPan)
     val panSideways by rememberUpdatedState(sidewaysPan)
+    val pullsPage by rememberUpdatedState(pageFrom)
     val tap by rememberUpdatedState(onTap)
     val accepts by rememberUpdatedState(acceptsDown)
     val stepsAt by rememberUpdatedState(stepsFrom)
@@ -908,7 +920,8 @@ internal fun TouchStageGestures(
                 if (slide != null) slide.release(dir, step) else dir?.let(step)
                 return@awaitEachGesture
             }
-            panSideways?.let { pan ->
+            val zone = sidewaysZone(down.position.y, size.height.toFloat())
+            (panSideways ?: pullsPage?.takeIf { delta.x < 0 }?.invoke(zone))?.let { pan ->
                 var dx = delta.x
                 pan.begin()
                 pan.moveTo(dx)
@@ -925,7 +938,6 @@ internal fun TouchStageGestures(
                 return@awaitEachGesture
             }
             val swipe = sideways
-            val zone = sidewaysZone(down.position.y, size.height.toFloat())
             if (swipe != null && zone != SidewaysZone.BOTTOM) {
                 var dx = delta.x
                 val released = drag(first.id) {

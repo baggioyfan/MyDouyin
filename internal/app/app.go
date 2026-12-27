@@ -445,6 +445,7 @@ type app struct {
 	picViewer                 picViewer
 	liveChat                  *liveRoomView
 	liveChatHidden            bool // Douyin room preference, independent of clear and theater modes
+	liveFullscreenCompose     bool // the live comment composer floating over fullscreen video (#1637)
 	liveAnonymous             bool
 	liveDanmakuOff            bool // MyLive's 全部弹幕 off, as last chosen (#1193)
 	liveHideGifts             bool // 屏蔽礼物: live chats leave out gift messages (#1137)
@@ -618,24 +619,26 @@ type app struct {
 	dmSprites      dmSpriteCache           // cached GPU canvases for flying bullet comments
 	dmSettingsOpen bool                    // the bar's danmaku style popover
 
-	quality             string  // the definition chosen, "" or "智能" for Douyin's pick
-	mobileDataMaxHeight int     // 移动网络清晰度上限: 0 不限制, 1080/720/480
-	liveQuality         string  // the live room definition chosen, "" or "智能" for live default
-	ytQuality           int     // MyYouTube's 固定画质: the height each video starts at, 0 for 自动 (#128)
-	ytTheater           bool    // MyYouTube opens videos in 剧场, as its 剧场 button last left it (#130)
-	volume              float64 // 0 to maxVolume()
-	muted               bool
-	muteOnStartup       bool
-	startupVolPct       int
-	globalMute          bool // 全局静音 (#981): every player silent, its own volume and mute kept for after
-	clear               bool // 清屏: the video alone, without its text, rail or bullet comments
-	clearDanmaku        bool // 清屏时保留弹幕: Douyin's bullet comments keep flying in 清屏 (#902)
-	keepOverlay         bool // 沉浸播放 off: Douyin's bar, caption and rail stay while it plays (#143)
-	revealOnSwitch      bool // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
-	keepIdleCaption     bool // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)
-	fsHideProgress      bool // 全屏隐藏进度条: no miniProgress in 全屏 (#1513)
-	turnToastsOff       bool // 点赞 / 收藏操作提示 off: a like or a save turns its icon without the toast saying so (#976)
-	worksStepOff        bool // 打开「TA的作品」时优先切换作者作品 off: the wheel and keys step the feed until 正在播放 locates the video (#1003)
+	quality              string  // the definition chosen, "" or "智能" for Douyin's pick
+	mobileDataMaxHeight  int     // 移动网络清晰度上限: 0 不限制, 1080/720/480
+	liveQuality          string  // the live room definition chosen, "" or "智能" for live default
+	ytQuality            int     // MyYouTube's 固定画质: the height each video starts at, 0 for 自动 (#128)
+	ytTheater            bool    // MyYouTube opens videos in 剧场, as its 剧场 button last left it (#130)
+	volume               float64 // 0 to maxVolume()
+	muted                bool
+	muteOnStartup        bool
+	startupVolPct        int
+	platformVolumeMemory bool // remember manual volume separately per platform (#1670)
+	platformVolumes      map[string]float64
+	globalMute           bool // 全局静音 (#981): every player silent, its own volume and mute kept for after
+	clear                bool // 清屏: the video alone, without its text, rail or bullet comments
+	clearDanmaku         bool // 清屏时保留弹幕: Douyin's bullet comments keep flying in 清屏 (#902)
+	keepOverlay          bool // 沉浸播放 off: Douyin's bar, caption and rail stay while it plays (#143)
+	revealOnSwitch       bool // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
+	keepIdleCaption      bool // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)
+	fsHideProgress       bool // 全屏隐藏进度条: no miniProgress in 全屏 (#1513)
+	turnToastsOff        bool // 点赞 / 收藏操作提示 off: a like or a save turns its icon without the toast saying so (#976)
+	worksStepOff         bool // 打开「TA的作品」时优先切换作者作品 off: the wheel and keys step the feed until 正在播放 locates the video (#1003)
 
 	// 影视剧集自动换线路 off: a line that fails or shows no picture stays
 	// until the user picks another (#1064).
@@ -1124,11 +1127,12 @@ type app struct {
 	fqPageWidth          int    // default 760 (520..1200)
 	comicWheelZoom       bool   // 漫画滚轮缩放 (#1361)
 	comicWebtoonWidthPct int    // 条漫阅读宽度百分比 (35..100, default 65) (#1300)
-	fqPaperTheme         string // "", "follow", "paper", "sepia", "green", "night"
+	fqPaperTheme         string // one of fqPaperThemes
 	fqReaderFont         string
 	fqPageAnimation      string
 	fqPageMode           string // "", "scroll", "paged", "double"
 	fqSpineStyle         string
+	fqBookPaper          bool   // 书页质感
 	fqTapTurn            string // "", "off", "lr", "lcr"
 	fqCacheLimitMB       int    // default 100 (0..2048); paired with fqCacheLimitSet
 	fqCacheLimitSet      bool   // true once explicitly configured (keeps 0 distinct from default)
@@ -7422,6 +7426,9 @@ func Run() error {
 			windowOptions.Width, windowOptions.Height = r.Width, r.Height
 		}
 		a.win = a.newWindow(windowOptions)
+		if a.taskMgrIcon != nil {
+			a.syncDockIcon()
+		}
 		a.restoreLaunchWindow(runtime.GOOS)
 		a.healWindowBounds(runtime.GOOS)
 		// Restore local account state after a.win exists so Bilibili's image

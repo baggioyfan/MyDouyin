@@ -809,6 +809,9 @@ func (m *Manager) Detail(ctx context.Context, sourceKey, comicID string) (ComicD
 	}
 	src, err := m.sourceByKey(sourceKey)
 	if err != nil {
+		if saved, ok := m.offlineComic(sourceKey, comicID); ok { // its source was removed since
+			return saved.Detail, nil
+		}
 		return ComicDetail{}, err
 	}
 	ck := EncodeComicID(sourceKey, comicID)
@@ -853,6 +856,10 @@ func (m *Manager) runDetailFlight(ctx context.Context, src *VeneraSource, ck, co
 	detail, err = src.LoadInfo(ctx, comicID)
 	if err == nil {
 		m.putCachedDetail(detail)
+	} else if sourceKey, _, _ := DecodeComicID(ck); ctx.Err() == nil {
+		if saved, ok := m.offlineComic(sourceKey, comicID); ok {
+			return saved.Detail, nil
+		}
 	}
 	return detail, err
 }
@@ -885,7 +892,12 @@ func (m *Manager) getCachedDetail(sourceKey, comicID string) (ComicDetail, bool)
 func (m *Manager) ChapterPages(ctx context.Context, sourceKey, comicID, chapterID string) (ComicChapter, error) {
 	var pages []ComicPage
 	var err error
-	if sourceKey == LocalSourceKey {
+	saved, isSaved := m.offlinePages(sourceKey, comicID, chapterID)
+	if isSaved {
+		for _, p := range saved {
+			pages = append(pages, p.ComicPage)
+		}
+	} else if sourceKey == LocalSourceKey {
 		pages, err = m.localPages(comicID, chapterID)
 	} else if src, serr := m.sourceByKey(sourceKey); serr != nil {
 		err = serr
@@ -904,6 +916,10 @@ func (m *Manager) ChapterPages(ctx context.Context, sourceKey, comicID, chapterI
 	}
 
 	detail, ok := m.getCachedDetail(sourceKey, comicID)
+	if !ok && isSaved { // a saved chapter opens without waiting for the source
+		c, savedToo := m.offlineComic(sourceKey, comicID)
+		detail, ok = c.Detail, savedToo
+	}
 	if !ok {
 		if loaded, derr := m.Detail(ctx, sourceKey, comicID); derr == nil {
 			detail = loaded
@@ -946,6 +962,9 @@ func flattenChapters(groups []ChapterGroup) []ChapterItem {
 func (m *Manager) FetchImage(ctx context.Context, ticket ImageTicket) ([]byte, string, error) {
 	if ticket.SourceKey == LocalSourceKey {
 		return m.localImage(ticket)
+	}
+	if data, ct, ok := m.offlineImage(ticket); ok {
+		return data, ct, nil
 	}
 	src, err := m.sourceByKey(ticket.SourceKey)
 	if err != nil {

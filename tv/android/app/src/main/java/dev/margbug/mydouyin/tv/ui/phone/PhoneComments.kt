@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -386,6 +387,9 @@ private fun CommentsPanel(
         if (target != null) scope.launch { listState.scrollToItem(target + above) }
     }
 
+    val autoTranslates = controller.autoTranslate?.on == true
+    LaunchedEffect(autoTranslates, rows) { if (autoTranslates) controller.translateShown() }
+
     val panelBg = if (inlineMode && !tokens.isDark) tokens.surface else Color.Transparent
     Column(modifier.fillMaxWidth().background(panelBg).imePadding()) {
         if (inlineMode) {
@@ -616,6 +620,7 @@ private fun InlineCommentsHeader(controller: CommentsController, count: Long = 0
             style = PhoneTypography.label.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
             color = tokens.textPrimary,
         )
+        AutoTranslateToggle(controller)
         Row(
             Modifier.clip(CircleShape).clickable(role = Role.Button) { controller.toggleSort() }
                 .semantics { contentDescription = if (controller.sortByTime) "按时间排序" else "按热度排序" }
@@ -627,6 +632,20 @@ private fun InlineCommentsHeader(controller: CommentsController, count: Long = 0
             PhoneText(if (controller.sortByTime) "按时间" else "按热度", style = PhoneTypography.meta.copy(fontSize = 12.5.sp), color = tokens.textSecondary)
         }
     }
+}
+
+/** 自动翻译 over TikTok's and YouTube's comments, lit while on: every foreign one shows in Chinese (#1651). */
+@Composable
+private fun AutoTranslateToggle(controller: CommentsController) {
+    val auto = controller.autoTranslate ?: return
+    val on = auto.on
+    PhoneText(
+        "自动翻译",
+        Modifier.clip(CircleShape).toggleable(on, role = Role.Switch) { controller.toggleAutoTranslate() }.padding(horizontal = 8.dp, vertical = 6.dp),
+        style = PhoneTypography.meta.copy(fontSize = 12.5.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
+        color = if (on) LocalAccent.current else MyDouyinColors.current.textSecondary,
+        maxLines = 1,
+    )
 }
 
 @Composable
@@ -684,6 +703,7 @@ private fun CommentsHeader(
                 showUnderline = true,
             ) { onDanmakuSelected(true) }
             Spacer(Modifier.weight(1f))
+            if (showComments) AutoTranslateToggle(controller)
             if (showComments) Row(
                 Modifier.clip(CircleShape).clickable(role = Role.Button) { controller.toggleSort() }
                     .semantics { contentDescription = if (controller.sortByTime) "按时间排序" else "按热度排序" }

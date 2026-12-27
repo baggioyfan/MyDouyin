@@ -97,6 +97,8 @@ final class CommentsSheetController: UIViewController {
     private var underlineCenterXToPrimary: NSLayoutConstraint!
     private var underlineCenterXToSecondary: NSLayoutConstraint!
     private let sortButton = UIButton(type: .custom)
+    private let autoTranslateButton = AutoTranslateButton()
+    private var offersAutoTranslate: Bool { AppSettings.translatedModes.contains(card.source) }
     private let closeButton = UIButton(type: .system)
     private let headerHairline = UIView()
 
@@ -276,6 +278,9 @@ final class CommentsSheetController: UIViewController {
         tabBarRow.addSubview(secondaryTabButton)
         tabBarRow.addSubview(titleUnderline)
         tabBarRow.addSubview(sortButton)
+        autoTranslateButton.isHidden = !offersAutoTranslate
+        autoTranslateButton.addTarget(self, action: #selector(didToggleAutoTranslate), for: .touchUpInside)
+        tabBarRow.addSubview(autoTranslateButton)
         tabBarRow.addSubview(closeButton)
 
         let sortTrailing = closeButton.isHidden
@@ -293,7 +298,9 @@ final class CommentsSheetController: UIViewController {
 
             secondaryTabButton.leadingAnchor.constraint(equalTo: primaryTabButton.trailingAnchor, constant: 18),
             secondaryTabButton.centerYAnchor.constraint(equalTo: tabBarRow.centerYAnchor),
-            secondaryTabButton.trailingAnchor.constraint(lessThanOrEqualTo: sortButton.leadingAnchor, constant: -8),
+            secondaryTabButton.trailingAnchor.constraint(lessThanOrEqualTo: offersAutoTranslate ? autoTranslateButton.leadingAnchor : sortButton.leadingAnchor, constant: -8),
+            autoTranslateButton.trailingAnchor.constraint(equalTo: sortButton.leadingAnchor),
+            autoTranslateButton.centerYAnchor.constraint(equalTo: tabBarRow.centerYAnchor),
 
             titleUnderline.widthAnchor.constraint(equalToConstant: 30),
             titleUnderline.bottomAnchor.constraint(equalTo: tabBarRow.bottomAnchor, constant: -1),
@@ -382,6 +389,23 @@ final class CommentsSheetController: UIViewController {
             ]
         ))
         sortButton.setAttributedTitle(attr, for: .normal)
+        autoTranslateButton.show(on: store.settings.autoTranslate, accent: accentColor)
+    }
+
+    @objc private func didToggleAutoTranslate() {
+        store.settings.autoTranslate.toggle()
+        refreshSortButtonTitle()
+        translations.showAll(store.settings.autoTranslate)
+        tableView.reloadData()
+    }
+
+    /// 自动翻译 asks for the comment and those of its replies in view as they are drawn.
+    private func autoTranslate(_ item: CommentItem, showsReplies: Bool) {
+        guard store.settings.autoTranslates(card.source) else { return }
+        if item.translatable { translations.want(item.id, text: item.text, source: card.source, repository: store.coreRepository) }
+        for reply in item.replies where showsReplies && reply.translatable {
+            translations.want(reply.id, text: reply.text, source: card.source, repository: store.coreRepository)
+        }
     }
 
     private func setupTableView() {
@@ -1116,6 +1140,7 @@ final class CommentsSheetController: UIViewController {
         dismissComposerKeyboard()
         mixController.view.isHidden = !shows
         for commentView in [tableView, footerBackdrop, footerContainer, sortButton] { commentView.isHidden = shows }
+        autoTranslateButton.isHidden = shows || !offersAutoTranslate
         refreshHeaderTabs(animated: true)
     }
 
@@ -1159,6 +1184,7 @@ extension CommentsSheetController: UITableViewDataSource, UITableViewDelegate {
         let state = currentState
         let item = displayedComments[indexPath.row]
         let isCollapsed = state.collapsedParents.contains(item.id)
+        autoTranslate(item, showsReplies: !isCollapsed)
         let isLoadingReplies = state.loadingRepliesForParent.contains(item.id)
         let serverMore = state.replyHasMoreByParent[item.id] ?? (item.replyCount > item.replies.count)
         let canExpandMore = isCollapsed || serverMore

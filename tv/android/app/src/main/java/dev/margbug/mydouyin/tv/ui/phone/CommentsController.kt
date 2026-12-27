@@ -177,6 +177,9 @@ internal fun deleteEmoteBackward(value: TextFieldValue): TextFieldValue {
     return TextFieldValue(value.text.removeRange(start, caret), TextRange(start))
 }
 
+/** Texts asked for in one request; the core's providers take about as many at once. */
+private const val TRANSLATE_BATCH = 24
+
 /** Sites the core can post comments to; the compose bar shows for them before the first page says. */
 internal val PostableCommentModes = setOf(Mode.DOUYIN, Mode.BILI, Mode.TIKTOK)
 
@@ -210,6 +213,8 @@ internal class CommentsController(
     private val scope: CoroutineScope,
     val target: CommentTarget,
     initialScope: CommentScope = if (target.hasEpisodeTab) CommentScope.EPISODE else CommentScope.SERIES,
+    /** 自动翻译, for the sites it covers. */
+    val autoTranslate: AutoTranslateSwitch? = null,
     private val onMessage: (String) -> Unit = {},
 ) {
     var activeScope by mutableStateOf(if (target.hasEpisodeTab) initialScope else CommentScope.SERIES)
@@ -388,16 +393,41 @@ internal class CommentsController(
             translations += key to now.copy(shown = !now.shown)
             return
         }
-        translations += key to CommentTranslation.Loading
+        translate(mapOf(key to text))
+    }
+
+    /** Translates every foreign comment and reply on screen that has not been asked for yet. */
+    fun translateShown() {
+        val wanted = rows.mapNotNull { row ->
+            when (row) {
+                is CommentRow.Root -> if (row.comment.translatable) row.key to row.comment.text else null
+                is CommentRow.Reply -> if (row.reply.translatable) row.key to row.reply.text else null
+                is CommentRow.Controls -> null
+            }
+        }.filter { it.first !in translations }
+        wanted.chunked(TRANSLATE_BATCH).forEach { translate(it.toMap()) }
+    }
+
+    /** Shows or hides at once what [translateShown] brought, as 自动翻译 is turned on or off. */
+    fun toggleAutoTranslate() {
+        val auto = autoTranslate ?: return
+        auto.on = !auto.on
+        translations = translations.mapValues { (_, t) -> if (t is CommentTranslation.Ready) t.copy(shown = auto.on) else t }
+    }
+
+    private fun translate(texts: Map<String, String>) {
+        translations += texts.mapValues { CommentTranslation.Loading }
         scope.launch {
-            val done = try {
-                CommentTranslation.Ready(core.translateComment(target.mode, text), shown = true)
+            val chinese = try {
+                core.translateTexts(target.mode, texts.values.toList())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                CommentTranslation.Failed
+                emptyList()
             }
-            translations += key to done
+            translations += texts.keys.withIndex().associate { (i, key) ->
+                key to (chinese.getOrNull(i)?.ifEmpty { null }?.let { CommentTranslation.Ready(it, shown = true) } ?: CommentTranslation.Failed)
+            }
         }
     }
 

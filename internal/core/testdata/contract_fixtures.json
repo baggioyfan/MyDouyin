@@ -362,7 +362,9 @@
     "replyToReplyId": "r1"
   },
   "commentTranslation": {
-    "text": "讲得真透彻！"
+    "texts": [
+      "讲得真透彻！"
+    ]
   },
   "companionPeers": {
     "peers": [
@@ -848,6 +850,18 @@
     "action": "removeRecent",
     "on": true
   },
+  "fanqieSources": {
+    "sources": [
+      {
+        "id": "demo",
+        "name": "演示书源",
+        "baseUrl": "https://books.example",
+        "enabled": true,
+        "readable": true
+      }
+    ],
+    "added": 1
+  },
   "feedPage": {
     "hero": null,
     "shelves": [
@@ -917,6 +931,10 @@
       "bili",
       "douyin"
     ]
+  },
+  "hongguoUpdatesResult": {
+    "checked": 4,
+    "updated": 2
   },
   "importSourcesRequest": {
     "text": "{\"urls\":[{\"name\":\"主源\",\"url\":\"https://example.com/a.json\"}]}",
@@ -1592,10 +1610,14 @@
     "doubleTapSeek": false,
     "backgroundPlayback": true,
     "incognito": true,
+    "incognitoSources": {
+      "bili": false
+    },
     "releaseSource": "wget.la",
     "pluginMarketURLs": [
       "https://plugins.example.com/index.json"
     ],
+    "autoTranslate": true,
     "refreshOnEnter": true,
     "biliSponsor": true,
     "biliSponsorServer": "https://bsb.example.com",

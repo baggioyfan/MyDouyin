@@ -184,7 +184,11 @@ class ContractJsonTest {
         val likeReq = fixture("commentLikeRequest", CommentLikeRequest.serializer())
         assertEquals(fixtures["commentLikeRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(CommentLikeRequest.serializer(), likeReq)))
         assertTrue(fixture("commentLikeResult", CommentLikeResult.serializer()).liked)
-        assertEquals("讲得真透彻！", fixture("commentTranslation", CommentTranslationText.serializer()).text)
+        assertEquals(
+            FanqieSources(listOf(FanqieSource("demo", "演示书源", "https://books.example", enabled = true, readable = true)), added = 1),
+            fixture("fanqieSources", FanqieSources.serializer()),
+        )
+        assertEquals(listOf("讲得真透彻！"), fixture("commentTranslation", CommentTranslationTexts.serializer()).texts)
         val liveCommentReq = fixture("liveCommentRequest", LiveCommentRequest.serializer())
         assertEquals(LiveCommentRequest(Mode.LIVE, "douyin:123456", "主播好"), liveCommentReq)
         assertEquals(fixtures["liveCommentRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(LiveCommentRequest.serializer(), liveCommentReq)))
@@ -336,6 +340,7 @@ class ContractJsonTest {
         assertTrue(activateRes.ok && activateRes.appliedSnapshot && !activateRes.online)
         assertEquals("MyDouyin NAS", activateRes.peerName)
         assertEquals(CompanionSyncResult(3, 42), fixture("companionSyncResult", CompanionSyncResult.serializer()))
+        assertEquals(HongguoUpdatesResult(4, 2), fixture("hongguoUpdatesResult", HongguoUpdatesResult.serializer()))
         assertEquals(listOf("mine（脚本有错）"), fixture("companionSyncSkipped", CompanionSyncResult.serializer()).skippedPlugins)
         assertEquals(InstalledPlugin("mine", "我的插件", "1.0.0"), fixture("pluginInstallResult", PluginInstallResult.serializer()).plugin)
     }
@@ -524,6 +529,7 @@ class ContractJsonTest {
         assertFalse(s.doubleTapSeek)
         assertTrue(s.backgroundPlayback)
         assertTrue(s.incognito)
+        assertEquals(mapOf(Mode.BILI to false), s.incognitoSources)
         assertTrue(s.refreshOnEnter)
         assertTrue(s.biliSponsor)
         assertEquals("https://bsb.example.com", s.biliSponsorServer)

@@ -16,6 +16,7 @@ import (
 	"douyin/internal/bili"
 	"douyin/internal/comic"
 	"douyin/internal/dy"
+	"douyin/internal/hub"
 	"douyin/internal/plugin"
 )
 
@@ -68,9 +69,11 @@ func contractFixtures() map[string]any {
 	settings.DoubleTapSeek = false
 	settings.BackgroundPlayback = true
 	settings.Incognito = true
+	settings.IncognitoSources = map[hub.Source]bool{hub.Bili: false}
 	settings.ReleaseSource = "wget.la"
 	settings.PluginMarketURLs = []string{"https://plugins.example.com/index.json"}
 	settings.RefreshOnEnter = true
+	settings.AutoTranslate = true
 	settings.BiliSponsor = true
 	settings.BiliSponsorServer = "https://bsb.example.com"
 	return map[string]any{
@@ -375,7 +378,8 @@ func contractFixtures() map[string]any {
 		"commentPostRequest": CommentPostRequest{ID: "BV1xx411c7mD", Text: "回复一下", ReplyID: "c1", ReplyToReplyID: "r1"},
 		"commentLikeRequest": CommentLikeRequest{ID: "BV1xx411c7mD", CommentID: "c1", Like: true},
 		"commentLikeResult":  map[string]bool{"liked": true},
-		"commentTranslation": CommentTranslation{Text: "讲得真透彻！"},
+		"fanqieSources":      FanqieSources{Sources: []FanqieSource{{ID: "demo", Name: "演示书源", BaseURL: "https://books.example", Enabled: true, Readable: true}}, Added: 1},
+		"commentTranslation": CommentTranslation{Texts: []string{"讲得真透彻！"}},
 		"liveCommentRequest": LiveCommentRequest{Source: ModeLive, ID: "douyin:123456", Text: "主播好"},
 		"liveCommentResult":  LiveCommentResult{Item: DanmakuItem{Text: "主播好", User: "我", Mode: 1}},
 		"liveFollowRequest":  LiveFollowRequest{Input: "https://www.huya.com/660000"},
@@ -532,6 +536,7 @@ func contractFixtures() map[string]any {
 			},
 		},
 		"companionSyncResult": syncResult{Files: 3, History: 42},
+		"hongguoUpdatesResult": hgUpdatesResult{Checked: 4, Updated: 2},
 		"companionSyncSkipped": syncResult{Files: 3, SkippedPlugins: []string{"mine（脚本有错）"}},
 		"pluginInstallResult": map[string]any{"ok": true, "plugin": PluginInfo{ID: "mine", Name: "Mine", Label: "我的插件", Version: "1.0.0"}},
 		"castStatus": castStatus{

@@ -469,9 +469,9 @@ struct CoreCommentLikeResult: Codable, Sendable, Hashable {
     @Lenient var liked: Bool = false
 }
 
-/// POST /api/v1/modes/{mode}/comments/translate: a comment's text, answered with the Chinese one.
+/// POST /api/v1/modes/{mode}/comments/translate: texts, answered in Chinese, "" for one that is already or could not be.
 struct CoreCommentTranslation: Codable, Sendable, Hashable {
-    var text: String
+    var texts: [String]
 }
 
 /// POST /api/v1/live/follows: a room link, share text or room number to follow (#1111).
@@ -1201,6 +1201,12 @@ struct CoreSettings: Codable, Sendable, Hashable {
     /// B站空降助手 (#1140): Core asks `biliSponsorServer`, a SponsorBlock-compatible server, for segments to skip.
     @Lenient var biliSponsor: Bool = false
     @Lenient var biliSponsorServer: String = ""
+    /// TikTok's and YouTube's captions and comments show in Chinese without a tap on each (#1651).
+    @Lenient var autoTranslate: Bool = false
+    /// 无痕模式 (#1645): plays leave no record and 继续观看 hides what is there until it is off again.
+    @Lenient var incognito: Bool = false
+    /// The platforms, by mode ID, where 无痕模式 differs from `incognito`.
+    @Lenient var incognitoSources: [String: Bool] = [:]
     @Lenient var hiddenModes: [ModeID] = []
     @Lenient var newModesDisabled: Bool = false
     @Lenient var knownModes: [ModeID] = []
@@ -1375,6 +1381,21 @@ struct CoreDownloadRequest: Encodable, Sendable, Hashable {
 }
 
 /// One download job; the `download.updated` event carries the same shape.
+/// One of 番茄's 自定义书源 (#1652); one not `readable` only finds books.
+struct CoreFanqieSource: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var name: String = ""
+    @Lenient var baseUrl: String = ""
+    @Lenient var enabled: Bool = false
+    @Lenient var readable: Bool = false
+}
+
+struct CoreFanqieSources: Codable, Sendable, Hashable {
+    @Lenient var sources: [CoreFanqieSource] = []
+    /// How many an import added.
+    @Lenient var added: Int = 0
+}
+
 struct CoreDownloadItem: Codable, Sendable, Hashable {
     @Lenient var jobId: String = ""
     @Lenient var source: ModeID = ModeID()
@@ -1387,7 +1408,7 @@ struct CoreDownloadItem: Codable, Sendable, Hashable {
     @Lenient var episodeIndex: Int = 0
     @Lenient var episodeId: String = ""
     @Lenient var quality: String = ""
-    /// "video" or "audio".
+    /// "video", "audio" or "comic", a chapter the reader opens and no player.
     @Lenient var mediaType: String = ""
     /// "progressive" (one file at `filePath`) or "hls" (a local bundle the core serves at `fileUrl`).
     @Lenient var streamType: String = ""
@@ -1415,6 +1436,7 @@ struct CoreDownloadItem: Codable, Sendable, Hashable {
     }
 
     var isAudio: Bool { mediaType == "audio" }
+    var isComic: Bool { mediaType == "comic" }
 
     /// The finished single file, when it is still on disk.
     func localFile(fileExists: (String) -> Bool = FileManager.default.fileExists(atPath:)) -> URL? {

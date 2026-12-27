@@ -790,7 +790,6 @@ func (a *app) biliHomeView(c *ui.Context, b *biliApp) {
 			if b.partitionID == 0 {
 				a.biliRecSourceToggle(c, b, "home")
 			}
-			a.biliFilterManageButton(c, b, "home")
 			a.biliGridDensityBar(c, "home")
 
 			refreshLabel := onOff(l.loading && len(l.items) == 0, "刷新中", "换一换")
@@ -833,7 +832,6 @@ func (a *app) biliPopularView(c *ui.Context, b *biliApp) {
 	ui.Row(c.Key("bili-popular-bar")).Height(48).Padding(4, inset+barGutter, 4, inset).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tl("综合热门")).FontSize(17).FontWeight(boldWeight(700)).TextColor(pal.strong)
 		ui.Text(c, tl("当前全站热度飙升视频")).FontSize(12.5).TextColor(pal.faint).Grow(1).SingleLine()
-		a.biliFilterManageButton(c, b, "popular")
 		a.biliGridDensityBar(c, "popular")
 	})
 

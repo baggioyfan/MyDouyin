@@ -989,7 +989,7 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 				a.ytLoadComments(yp, true)
 			}
 			if !a.ytSubtitlesOff && len(ws.Subtitles) > 0 && yp.activeSubIdx < 0 {
-				idx := pickYTSubtitleTrack(ws.Subtitles)
+				idx := yt.PickSubtitleTrack(ws.Subtitles, ws.Formats)
 				if idx >= 0 {
 					a.ytSelectSubtitle(yp, idx)
 				}
@@ -1329,32 +1329,6 @@ func ytFormatToSABR(f yt.Format) media.SABRTrack {
 		IsHDR:         f.IsHDR,
 		IsDRC:         f.IsDRC,
 	}
-}
-
-func pickYTSubtitleTrack(tracks []yt.SubtitleTrack) int {
-	if len(tracks) == 0 {
-		return -1
-	}
-	// 1. Prefer official Chinese human captions.
-	for i, tr := range tracks {
-		if !tr.Auto && isChineseSubtitleLang(tr.Lang) {
-			return i
-		}
-	}
-	// 2. Prefer English human captions (cleanest to auto-translate).
-	for i, tr := range tracks {
-		if !tr.Auto && strings.HasPrefix(strings.ToLower(tr.Lang), "en") {
-			return i
-		}
-	}
-	// 3. Any human caption track.
-	for i, tr := range tracks {
-		if !tr.Auto {
-			return i
-		}
-	}
-	// 4. First auto-generated track.
-	return 0
 }
 
 func (a *app) ytSelectSubtitle(yp *ytPlayer, idx int) {
@@ -2021,7 +1995,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			vol := iconButton(c.Key("yt-vol-btn"), volIcon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
 			a.volumeMenu(c, "yt-vol-menu", vol, &yp.volumeOpen, a.nudgeVolume, func() {
 				if v, ok := a.volumeControl(c, "yt-volume", "音量大小", a.loudness(), &a.bar().held); ok {
-					a.setVolume(v, false)
+					a.setVolumeManually(v, false)
 				}
 				m := iconButton(c.Key("yt-mute"), onOff(a.muted, iconMuted, iconVolume), 15, vid.text, onOff(a.muted, "取消静音", "静音")).AlignSelf(ui.Center)
 				if m.Clicked() {

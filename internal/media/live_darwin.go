@@ -238,7 +238,7 @@ func urlNeedsDarwinProxy(rawURL string, vod bool) bool {
 }
 
 func streamNeedsDarwinProxy(rawURL string, opts StreamOptions, vod bool) bool {
-	return len(opts.DecryptKey) != 0 || opts.Client != nil || opts.DASH != nil || opts.SABR != nil || opts.FilterAds || opts.LiveDelay > 0 || urlNeedsDarwinProxy(rawURL, vod)
+	return len(opts.DecryptKey) != 0 || opts.ResponseTransform != nil || opts.Client != nil || opts.DASH != nil || opts.SABR != nil || opts.FilterAds || opts.LiveDelay > 0 || urlNeedsDarwinProxy(rawURL, vod)
 }
 
 func openStreamOptions(ctx context.Context, url string, opts StreamOptions, vod, pixels bool) (*Live, error) {

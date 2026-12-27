@@ -269,6 +269,14 @@ type DanmakuMsg struct {
 	At                time.Time `json:"at"`
 }
 
+// Area is a part of a platform's rooms on air, such as 网游 or, under it,
+// 英雄联盟. One without an ID only holds its Children.
+type Area struct {
+	ID       string
+	Name     string
+	Children []Area
+}
+
 type SearchRoom struct {
 	Platform   Platform  `json:"platform"`
 	RoomID     string    `json:"roomId"`

@@ -40,6 +40,21 @@ final class DouyinPosted1467Tests: XCTestCase {
         XCTAssertEqual(line, "@作者 · 2024-05-03 · 广东")
     }
 
+    /// 隐藏作者与标题 takes the author's line and the title off the video, and leaves the right rail (#1673).
+    func testHidingTheCaptionLeavesTheRail() async throws {
+        let harness = try DouyinHarness()
+        MockURLProtocol.route("/api/v1/play", 200, Data("{}".utf8))
+        let feed = ShortFeedViewController(items: [harness.card("v")], embedded: false, store: harness.store, router: harness.router)
+        window = harness.show(feed)
+        func author() -> Bool { feed.view.shown(UIButton.self).contains { $0.attributedTitle(for: .normal)?.string.hasPrefix("@") == true } }
+        func rail() -> Bool { feed.view.shown(UILabel.self).contains { $0.text == "评论" } }
+        await waitFor("the caption", in: window) { author() && feed.view.shows("作品 v") && rail() }
+        harness.store.settings.hidesShortCaption = true
+        window?.layoutIfNeeded()
+        XCTAssertFalse(author() || feed.view.shows("作品 v"))
+        XCTAssertTrue(rail())
+    }
+
     func testNothingFollowsAnUndatedVideo() async throws {
         let line = try await authorLine(cardExtra: [:], posted: "")
         XCTAssertEqual(line, "@作者")

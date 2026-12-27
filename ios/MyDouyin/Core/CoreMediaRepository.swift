@@ -172,8 +172,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
         )
     }
 
-    func translateComment(_ text: String, source: ModeID) async throws -> String {
-        try await client.translateComment(mode: source, text: text)
+    func translateTexts(_ texts: [String], source: ModeID) async throws -> [String] {
+        try await client.translateTexts(mode: source, texts: texts)
     }
 
     func emotePanel(for card: MediaCard) async throws -> [EmotePackageItem] {
@@ -671,11 +671,16 @@ final class CoreMediaRepository: AsyncMediaRepository {
             relatedCards = wire.related.map(card)
         }
 
+        let producer = wire.card.extra["producer"].flatMap { entry -> DetailProducer? in
+            guard let id = entry["id"]?.stringValue, let name = entry["name"]?.stringValue else { return nil }
+            return DetailProducer(id: id, name: name)
+        }
+
         return MediaDetailData(
             card: main,
             seriesTitle: main.title,
             seriesMeta: meta,
-            studioName: main.author,
+            studioName: producer?.name ?? (main.source == .hongguo ? "" : main.author),
             description: wire.description,
             year: wire.year,
             area: wire.area,
@@ -695,7 +700,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             followed: wire.followed,
             related: relatedCards,
             comments: [],
-            postBody: wire.postBody.map { postBody($0, source: wire.card.source.rawValue) }
+            postBody: wire.postBody.map { postBody($0, source: wire.card.source.rawValue) },
+            producer: producer
         )
     }
 
@@ -1182,6 +1188,9 @@ final class CoreMediaRepository: AsyncMediaRepository {
         app.preferredQuality = core.preferredQuality.isEmpty ? automaticQuality : core.preferredQuality
         app.biliAudioTier = biliAudioTiers.first { $0.wire == core.biliAudioQuality }?.label ?? biliAudioTiers[0].label
         app.youtubeSignedPlay = core.youtubeSignedPlay
+        app.autoTranslate = core.autoTranslate
+        app.incognito = core.incognito
+        app.incognitoSources = core.incognitoSources
         app.skipLiveInShortFeed = core.skipLive
         app.hiddenDouyinChannels = core.hiddenDouyinChannels
         app.douyinBlockedAuthors = core.douyinFilter.blockedAuthors
@@ -1226,6 +1235,9 @@ final class CoreMediaRepository: AsyncMediaRepository {
             core.biliAudioQuality = tier.wire
         }
         core.youtubeSignedPlay = app.youtubeSignedPlay
+        core.autoTranslate = app.autoTranslate
+        core.incognito = app.incognito
+        core.incognitoSources = app.incognitoSources
         core.skipLive = app.skipLiveInShortFeed
         core.hiddenDouyinChannels = app.hiddenDouyinChannels
         core.douyinFilter.blockedAuthors = app.douyinBlockedAuthors

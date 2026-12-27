@@ -64,6 +64,7 @@ import dev.margbug.mydouyin.tv.ui.RELEASE_PAGE
 import dev.margbug.mydouyin.tv.ui.UpdateUi
 import dev.margbug.mydouyin.tv.ui.releaseSourceLabel
 import dev.margbug.mydouyin.tv.ui.appVersionLine
+import dev.margbug.mydouyin.tv.ui.incognitoSourcesSummary
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinRadius
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneCard
@@ -257,6 +258,7 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
                 SettingsSubpage.OVERLAY -> PhoneOverlaySettingsPage(vm, pop, openPicker)
                 SettingsSubpage.GESTURES -> PhoneQuadrantSettingsPage(vm, pop, openPicker)
                 SettingsSubpage.LOCKS -> PhonePlatformLocksPage(vm, pop)
+                SettingsSubpage.INCOGNITO -> PhoneIncognitoSourcesPage(vm, pop)
             }
         }
     }
@@ -350,6 +352,8 @@ private fun SettingsMainList(
                     )
                 }
                 PhoneHairlineDivider()
+                SettingsValueRow(PhoneIcons.Grid, "应用图标", vm.appIcon.label) { openPicker(appIconPicker(vm)) }
+                PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Discover, "默认启动平台", vm.modeInfo(effectiveDefaultMode(s, hidden, vm.modes)).label) {
                     openPicker(defaultModePicker(vm))
                 }
@@ -417,6 +421,8 @@ private fun SettingsMainList(
                     s.incognito,
                     subtitle = if (s.incognito) "已开启 · 不再记录观看进度，继续观看与观看记录暂时隐藏" else "开启后停止记录并隐藏继续观看，关闭后旧记录恢复显示",
                 ) { on -> set { it.copy(incognito = on) } }
+                PhoneHairlineDivider()
+                SettingsValueRow(PhoneIcons.EyeOff, SettingsSubpage.INCOGNITO.title, incognitoSourcesSummary(s)) { push(SettingsSubpage.INCOGNITO) }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.SkipForward, "自动连播下一集", s.autoplayNext) { on -> set { it.copy(autoplayNext = on) } }
                 PhoneHairlineDivider()

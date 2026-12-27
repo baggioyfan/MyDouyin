@@ -643,6 +643,17 @@ func (a *app) view(c *ui.Context) {
 	if a.gesture.held {
 		c.OnShortcut(0, ui.KeyEscape, a.gesture.cancel)
 	}
+	if a.liveFullscreenCompose {
+		c.OnShortcut(0, ui.KeyEscape, a.closeLiveFullscreenCompose)
+	} else if a.videoFull() && a.liveChat != nil && !textFocused {
+		if s := a.shownVideo(); s != nil && s.v.Live != nil {
+			c.OnShortcut(0, ui.KeyEnter, func() {
+				if !c.ShortcutRepeated() {
+					a.toggleLiveFullscreenCompose(c)
+				}
+			})
+		}
+	}
 	c.OnShortcut(0, ui.KeyEscape, a.escape)
 	// Before the player's ?, which it takes while 界面快捷键提示 are on (#1004).
 	a.keyHintKeys(c, modalOpen || textFocused)
@@ -2600,7 +2611,8 @@ func (a *app) stage(c *ui.Context, p *page) {
 	if p.idx < len(p.list) && !a.listen && !a.pipOn && (nativeVideoReady(p.list[p.idx].vp) || nativeVideoReady(a.clipPlayer(p.list[p.idx]))) {
 		box.Background(ui.Color{})
 	}
-	stageW := box.LayoutBounds().W // the wheel's halves (#972), in its own units as ev.X
+	stageBounds := box.LayoutBounds()
+	stageW, stageH := stageBounds.W, stageBounds.H // wheel split halves (#972, #1647), in ev's local units
 	box.HandleInput(func(ev ui.InputEvent) bool {
 		if a.windowWheel(ev) {
 			return true
@@ -2625,7 +2637,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		// 播放画面鼠标滚轮 (#972): this half of the picture turns the sound,
 		// as the volume keys do, a trackpad's swipe smoothly.
-		if !sideways && a.stageWheel.volumeAt(ev.X, stageW, ev.Mods&ui.Alt != 0) {
+		if !sideways && a.stageWheel.volumeAtPoint(ev.X, stageW, ev.Y, stageH, ev.Mods&ui.Alt != 0) {
 			if d, ok := a.wheelVolume(ev); ok {
 				a.nudgeVolume(d)
 			}
@@ -2675,6 +2687,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 			return
 		}
 		s := p.list[p.idx]
+		if a.liveFullscreenCompose && (!a.videoFull() || s.v.Live == nil || a.liveChat == nil) {
+			a.closeLiveFullscreenCompose()
+		}
 		bounds := box.Bounds()
 		if bounds.W > 0 && bounds.H > 0 {
 			a.pictureBounds = bounds
@@ -2695,7 +2710,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		overBar := over && bounds.H > 0 && py >= bounds.H-barH-6
 		overOverlay := over && !a.clear && a.stageHUD.overlayHovered
-		pinned := (!a.clear && (a.keepOverlay || s.descOpen)) || a.paused || a.dragging || a.listen || a.pipOn ||
+		pinned := (!a.clear && (a.keepOverlay || s.descOpen)) || a.paused || a.dragging || a.listen || a.pipOn || a.liveFullscreenCompose ||
 			a.qualityOpen || a.speedOpen || a.volumeOpen || a.dmSettingsOpen || a.subtitleOpen || a.chaptersOpen || a.scaleOpen || a.barMoreOpen || a.moreOpen || a.shareOpen ||
 			a.collectFolders != nil && a.collectFolders.open || a.lv.catOpen ||
 			c.Focused(a.dmBox) || a.theater && c.Focused(a.searchBox) || overBar || overOverlay
@@ -2884,6 +2899,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 				a.controls(c, s, at, bounds.W, alpha, wantControls, controls)
 			}
 		})
+		if a.liveFullscreenCompose {
+			a.liveFullscreenCommentInput(c, bounds.W, barH)
+		}
 		a.stageHUD.overlayHovered = overlayHovered
 		if overOverlay && !overlayHovered {
 			c.After(controlsHideAfter)
@@ -3486,6 +3504,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			groups[1] = group("danmaku-group").Children(func() {
 				if live {
 					if chat := a.liveChat; chat != nil {
+						if a.videoFull() && chip(c.Key("live-comment"), "发弹幕", a.liveFullscreenCompose).Clicked() {
+							a.toggleLiveFullscreenCompose(c)
+						}
 						if chip(c.Key("live-danmaku"), "弹幕", a.dmShows(a.shortMode())).Clicked() {
 							a.toggleStageDanmaku(a.shortMode())
 							s.clearDanmaku()
@@ -5226,7 +5247,7 @@ func (a *app) speakerButton(c *ui.Context) ui.Element {
 			if a.volume == 0 {
 				a.volume = 0.5
 			}
-			a.setVolume(a.volume, false)
+			a.setVolumeManually(a.volume, false)
 		} else {
 			a.setVolume(a.volume, true)
 		}
@@ -5241,7 +5262,7 @@ func (a *app) volumeButton(c *ui.Context) {
 	a.volumeMenu(c, "volume-menu", b, &a.volumeOpen, a.nudgeVolume, func() {
 		if v, ok := a.volumeControl(c, "volume", "音量大小", a.loudness(), &a.bar().held); ok {
 			a.unmuteShownVideo() // #980
-			a.setVolume(v, false)
+			a.setVolumeManually(v, false)
 		}
 	})
 }
@@ -5713,8 +5734,13 @@ func videoURL(v dy.Video) string {
 }
 
 // lengthLabel is what a card says of v's length: 图文 · 9 for a post of
-// pictures, which has none, 实况 · 9 where one of them is 实况.
+// pictures, which has none, 实况 · 9 where one of them is 实况. A work only
+// its author sees says 私密 first.
 func lengthLabel(v dy.Video) string {
+	if v.Private {
+		v.Private = false
+		return "私密 · " + lengthLabel(v)
+	}
 	if !v.IsAlbum() {
 		return clock(v.Duration)
 	}

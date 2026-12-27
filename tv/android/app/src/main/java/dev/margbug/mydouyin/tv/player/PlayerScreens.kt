@@ -2099,6 +2099,7 @@ private fun InfoPanel(
             card?.title.orEmpty(),
             avatarUrl = avatarUrl,
             onOpenCreator = if (canOpenCreator) vm::openCurrentPlayerCreator else null,
+            captionHidden = vm.tvShortCaptionHidden,
         )
         if (hasProgress) {
             Row(
@@ -2176,9 +2177,10 @@ private fun ShortInfo(
     avatarUrl: String = "",
     onOpenCreator: (() -> Unit)? = null,
     onFollowToggle: (() -> Unit)? = null,
+    captionHidden: Boolean = false,
 ) {
     val author = s?.author?.ifEmpty { null } ?: fallbackAuthor
-    if (author.isNotEmpty()) {
+    if (author.isNotEmpty() && !captionHidden) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val authorModifier = Modifier.weight(1f, fill = false)
             if (onOpenCreator != null) {
@@ -2213,7 +2215,7 @@ private fun ShortInfo(
             }
         }
     }
-    Text(s?.title ?: fallbackTitle, style = MaterialTheme.typography.bodyLarge, color = TvColors.text,
+    if (!captionHidden) Text(s?.title ?: fallbackTitle, style = MaterialTheme.typography.bodyLarge, color = TvColors.text,
         maxLines = if (LocalIsTv.current) 5 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
     if (s != null && s.episodes.size > 1) {
         Text("第 ${s.currentEpisodeIndex + 1} / ${s.episodes.size} 集", style = MaterialTheme.typography.titleSmall, color = LocalAccent.current, modifier = Modifier.padding(top = 8.dp))

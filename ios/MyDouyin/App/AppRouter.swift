@@ -23,6 +23,7 @@ protocol AppRouting: AnyObject {
     func openNovelReader(book: MediaCard, chapterIndex: Int, from presenter: UIViewController)
     func openComicReader(comic: MediaCard, chapterId: String?, detail: MediaDetailData?, from presenter: UIViewController)
     func openComicSources(mode: ModeID, from presenter: UIViewController)
+    func openFanqieSources(from presenter: UIViewController)
     func openAudioPlayer(from presenter: UIViewController)
     /// Plays a finished download with no network: audio in the audio player, else the long player.
     func openOfflineDownload(_ item: CoreDownloadItem, from presenter: UIViewController)
@@ -227,6 +228,11 @@ final class AppRouter: AppRouting {
         }
     }
 
+    func openFanqieSources(from presenter: UIViewController) {
+        guard let client = store.coreClient else { return }
+        presentModalNavigation(root: FanqieSourcesViewController(client: client), from: presenter)
+    }
+
     func openAudioPlayer(from presenter: UIViewController) {
         let vc = AudioPlayerViewController(store: store)
         if let sheet = vc.sheetPresentationController {
@@ -239,6 +245,10 @@ final class AppRouter: AppRouting {
 
     func openOfflineDownload(_ item: CoreDownloadItem, from presenter: UIViewController) {
         guard let repository = store.coreRepository else { return }
+        if item.isComic {
+            openComicReader(comic: repository.offlineCard(item), chapterId: item.episodeId, from: presenter)
+            return
+        }
         if item.isAudio {
             let vc = AudioPlayerViewController(store: store, offlineDownload: item)
             if let sheet = vc.sheetPresentationController {

@@ -938,6 +938,9 @@ class PhoneSwipeBackRules {
     var blocked by mutableStateOf(false)
     var shouldBegin: (Offset) -> Boolean = { true }
     var allowFullWidth: (Offset) -> Boolean = { false }
+    /** Slides the page out, then goes back; null where the page just goes. */
+    var leave: (() -> Unit)? = null
+        internal set
     internal var sheets by mutableIntStateOf(0)
     val active: Boolean get() = !blocked && sheets == 0
 }
@@ -977,6 +980,8 @@ fun PhoneSwipeBackRulesEffect(
  * anywhere, but after the page's gestures: a control that takes the drag keeps it, and a scroller
  * that runs out of room to the left hands its leftover over (nested scroll), as iOS leaves
  * horizontally scrollable views alone. [shouldBegin] and the page's rules can refuse a start.
+ *
+ * With [slidesBack] the back button slides the page out over [underlay] too (#1660).
  */
 @Composable
 fun PhoneSwipeBackContainer(
@@ -987,6 +992,7 @@ fun PhoneSwipeBackContainer(
     allowFullWidth: (Offset) -> Boolean = { false },
     shouldBegin: (Offset) -> Boolean = { true },
     underlay: (@Composable () -> Unit)? = null,
+    slidesBack: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -1003,10 +1009,9 @@ fun PhoneSwipeBackContainer(
     val currentFull by rememberUpdatedState(allowFullWidth)
     val currentBegin by rememberUpdatedState(shouldBegin)
 
-    fun settle(velocityPx: Float) {
+    fun settle(velocityPx: Float, commit: Boolean = swipeBackCommits(offsetPx / widthPx, velocityPx / density.density)) {
         if (settling) return
         settling = true
-        val commit = swipeBackCommits(offsetPx / widthPx, velocityPx / density.density)
         scope.launch {
             animate(offsetPx, if (commit) widthPx else 0f, initialVelocity = velocityPx, animationSpec = SheetSpring) { v, _ -> offsetPx = v }
             if (commit) {
@@ -1017,6 +1022,10 @@ fun PhoneSwipeBackContainer(
             settling = false
         }
     }
+
+    val slides = slidesBack && enabled && underlay != null
+    BackHandler(enabled = slides) { settle(0f, commit = true) }
+    SideEffect { rules.leave = if (slides) ({ settle(0f, commit = true) }) else null }
 
     val nested = remember {
         object : NestedScrollConnection {

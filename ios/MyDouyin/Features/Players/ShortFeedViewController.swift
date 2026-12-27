@@ -498,6 +498,12 @@ final class ShortFeedViewController: UIViewController {
         applyLayoutInsetsToVisibleCells()
         if pages.indices.contains(currentIndex) {
             store.recordHistory(pages[currentIndex].card)
+            // The full player went on to another episode of this drama (#1654).
+            let entry = makePoolEntry(for: pages[currentIndex])
+            if entry.request != poolEntries[currentIndex].request {
+                closePlayback()
+                poolEntries[currentIndex] = entry
+            }
         }
         if playingIndex == currentIndex {
             if pausedByIndex[currentIndex] != true { pool.resumeActive() }
@@ -1090,8 +1096,10 @@ final class ShortFeedViewController: UIViewController {
 
     private func playbackRequest(for page: PageItem) -> PlaybackRequest {
         switch page {
-        case .shortVideo(let card), .dramaRecommend(let card):
+        case .shortVideo(let card):
             return PlaybackRequest(card: card)
+        case .dramaRecommend(let card):
+            return PlaybackRequest(card: card, episodeIndex: store.dramaEpisodeLeft[card.id] ?? 0)
         case .dramaBingeEpisode(let card, let detail, let episode, _, _):
             let activeRouteId = detail.routes.first(where: { $0.id == detail.resumeRouteId })?.id ?? detail.routes.first?.id ?? ""
             return PlaybackRequest(card: card, routeId: activeRouteId, episodeIndex: episode.index, episodeId: episode.id)
@@ -1108,6 +1116,9 @@ final class ShortFeedViewController: UIViewController {
         guard isViewLoaded, isVisible, !isAwaitingBingeDetail, pages.indices.contains(currentIndex) else { return }
         guard playingIndex != currentIndex else { return }
         playingIndex = currentIndex
+        if case .dramaBingeEpisode(let card, _, let episode, _, _) = pages[currentIndex] {
+            store.dramaEpisodeLeft[card.id] = episode.index
+        }
         subtitleTask?.cancel()
         subtitleTrack = nil
         loadedSubtitleSession = ""
@@ -1894,15 +1905,28 @@ final class ShortFeedViewController: UIViewController {
         applyLayoutInsetsToVisibleCells()
     }
 
+    /// 自动翻译 (#1651): the caption turns Chinese in place once that is here.
+    private func translateCaption(of card: MediaCard, at indexPath: IndexPath) {
+        guard !card.source.player.hidesTitle, store.settings.autoTranslates(card.source) else { return }
+        Task { [weak self] in
+            guard let self, let chinese = await self.store.autoTranslation(of: card.title, source: card.source),
+                  let cell = self.collectionView.cellForItem(at: indexPath) as? ShortFeedCell else { return }
+            cell.translateCaption(title: card.title, chinese: chinese)
+        }
+    }
+
     @objc private func handleSettingsDidChange() {
         updatePoolViewportOrientation()
         pool.applySettings()
         danmakuEngine.applySettings()
         for case let cell as ShortFeedCell in collectionView.visibleCells {
             cell.setDanmakuEnabled(store.settings.danmakuEnabled)
+            cell.hidesCaption = store.settings.hidesShortCaption
             if let index = collectionView.indexPath(for: cell)?.item { fitCover(of: cell, at: index) }
         }
     }
+
+    private var captionToggleTitle: String { store.settings.hidesShortCaption ? "显示作者与标题" : "隐藏作者与标题" }
 
     /// The share / more rail sheet: Douyin opens the in-app friend share sheet (#1340);
     /// other modes keep the action sheet (quality, playback speed, clean screen, offline download, share, dislike).
@@ -1955,6 +1979,11 @@ final class ShortFeedViewController: UIViewController {
         sheet.addAction(UIAlertAction(title: isCleanScreen ? "退出清屏" : "清屏模式", style: .default) { [weak self] _ in
             self?.toggleCleanScreen()
         })
+        if !card.isLive {
+            sheet.addAction(UIAlertAction(title: captionToggleTitle, style: .default) { [weak self] _ in
+                self?.store.settings.hidesShortCaption.toggle()
+            })
+        }
 
         if !card.isLive && !store.usesMockData {
             sheet.addAction(UIAlertAction(title: "离线下载", style: .default) { [weak self] _ in
@@ -2057,16 +2086,11 @@ final class ShortFeedViewController: UIViewController {
     }
 
     private func download(_ page: PageItem) {
-        var episodeIndex = 0
-        var episodeId = ""
-        if case .dramaBingeEpisode(_, _, let episode, _, _) = page {
-            episodeIndex = episode.index
-            episodeId = episode.id
-        }
+        let request = playbackRequest(for: page)
         let card = page.card
         Task { [weak self] in
             do {
-                try await self?.store.enqueueDownload(for: card, episodeIndex: episodeIndex, episodeId: episodeId)
+                try await self?.store.enqueueDownload(for: card, episodeIndex: request.episodeIndex, episodeId: request.episodeId)
                 guard let self else { return }
                 ToastPresenter.show("已加入离线下载", in: self)
             } catch {
@@ -2155,6 +2179,11 @@ final class ShortFeedViewController: UIViewController {
         ) { [weak self] in
             self?.toggleCleanScreen()
         })
+        if !card.isLive {
+            extraActions.append(DouyinShareUtilityAction(id: "caption", title: captionToggleTitle, systemImage: "text.badge.minus") { [weak self] in
+                self?.store.settings.hidesShortCaption.toggle()
+            })
+        }
 
         if !card.isLive && !card.isPhotoPost && !store.usesMockData {
             extraActions.append(DouyinShareUtilityAction(
@@ -2232,6 +2261,9 @@ final class ShortFeedViewController: UIViewController {
             onSeasonsLoaded: { [weak self] in self?.updateBingeSeasons($0) },
             onSelectSeasonEpisode: onPick
         )
+        if !store.usesMockData && card.source.supportsEpisodeDownloads && !card.isLive {
+            sheetVC.downloadStore = store
+        }
         if let sheet = sheetVC.sheetPresentationController {
             sheet.applyCompatCustomDetent(identifier: "dramaEpisodeSheet", fraction: 0.68)
             sheet.prefersGrabberVisible = false
@@ -2255,6 +2287,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             withReuseIdentifier: ShortFeedCell.reuseId,
             for: indexPath
         ) as! ShortFeedCell
+        cell.hidesCaption = store.settings.hidesShortCaption
 
         let index = indexPath.item
         let page = pages[index]
@@ -2320,6 +2353,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                     showDanmakuToggle: card.source == .douyin && !card.isPhotoPost,
                     danmakuEnabled: store.settings.danmakuEnabled
                 )
+                translateCaption(of: card, at: indexPath)
             }
 
             cell.onToggleLike = { [weak self, weak cell] forcedLike in
@@ -2406,7 +2440,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                 guard let self else { return }
                 self.withDetail(for: card) { [weak self] detail in
                     guard let self else { return }
-                    self.presentEpisodeSheet(for: card, detail: detail, activeEpisodeIndex: 0) { [weak self] pickedCard, pickedDetail, pickedEpisode in
+                    self.presentEpisodeSheet(for: card, detail: detail, activeEpisodeIndex: self.playbackRequest(for: page).episodeIndex) { [weak self] pickedCard, pickedDetail, pickedEpisode in
                         guard let self else { return }
                         self.router.openDramaBinge(card: pickedCard, detail: pickedDetail ?? detail, episodeIndex: pickedEpisode, from: self)
                     }
@@ -2908,6 +2942,11 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     // Bottom-left metadata
     private let metaStack = UIStackView()
+    /// The author, date and title, all of `metaStack` but the 弹 button.
+    private let captionStack = UIStackView()
+    var hidesCaption = false {
+        didSet { captionStack.isHidden = hidesCaption }
+    }
     private let danmakuToggleButton = UIButton(type: .custom)
     private let authorButton = UIButton(type: .system)
     /// What follows the author, nil before the cell shows a video.
@@ -2918,6 +2957,10 @@ private final class ShortFeedCell: UICollectionViewCell {
     private let dramaTitleLabel = UILabel()
     private let captionLabel = UILabel()
     private let captionExpandButton = UIButton(type: .custom)
+    /// 查看原文 / 查看译文 under a caption 自动翻译 put into Chinese (#1651).
+    private let captionTranslateButton = UIButton(type: .custom)
+    private var captionTexts: (original: String, chinese: String)?
+    private var captionShowsOriginal = false
     private let audioMetaLabel = UILabel()
 
     // Bottom compact quick-action drama control bar (#1304: play/pause, danmaku, settings, quality, speed, episodes)
@@ -3785,22 +3828,39 @@ private final class ShortFeedCell: UICollectionViewCell {
         audioMetaLabel.shadowOffset = CGSize(width: 0, height: 1)
 
         metaStack.addArrangedSubview(danmakuToggleButton)
-        metaStack.addArrangedSubview(authorButton)
-        metaStack.addArrangedSubview(dramaBadgePill)
-        metaStack.addArrangedSubview(dramaTitleLabel)
-        metaStack.addArrangedSubview(captionLabel)
-        metaStack.addArrangedSubview(captionExpandButton)
-        metaStack.addArrangedSubview(audioMetaLabel)
+        metaStack.addArrangedSubview(captionStack)
+        captionStack.axis = .vertical
+        captionStack.alignment = .leading
+        captionStack.spacing = 6
+        captionStack.addArrangedSubview(authorButton)
+        captionStack.addArrangedSubview(dramaBadgePill)
+        captionStack.addArrangedSubview(dramaTitleLabel)
+        captionStack.addArrangedSubview(captionLabel)
+        captionStack.addArrangedSubview(captionExpandButton)
+        captionTranslateButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
+        captionTranslateButton.setTitleColor(UIColor(white: 1.0, alpha: 0.76), for: .normal)
+        captionTranslateButton.contentHorizontalAlignment = .leading
+        captionTranslateButton.isHidden = true
+        captionTranslateButton.addAction(UIAction { [weak self] _ in
+            self?.captionShowsOriginal.toggle()
+            self?.showTranslatedCaption()
+        }, for: .touchUpInside)
+        captionStack.addArrangedSubview(captionTranslateButton)
+        captionStack.addArrangedSubview(audioMetaLabel)
         metaStack.setCustomSpacing(10, after: danmakuToggleButton)
-        metaStack.setCustomSpacing(3, after: captionLabel)
+        captionStack.setCustomSpacing(3, after: captionLabel)
 
         metaLeadingConstraint = metaStack.leadingAnchor.constraint(equalTo: overlayContainer.leadingAnchor, constant: 14)
         metaBottomToScrubber = metaStack.bottomAnchor.constraint(equalTo: scrubberContainer.topAnchor, constant: -10)
         metaBottomToDramaBar = metaStack.bottomAnchor.constraint(equalTo: dramaBar.topAnchor, constant: -12)
+        // With nothing in it the stack has no height of its own, and the subtitles sit on its top.
+        let emptyMeta = metaStack.heightAnchor.constraint(equalToConstant: 0)
+        emptyMeta.priority = UILayoutPriority(1)
 
         NSLayoutConstraint.activate([
             metaLeadingConstraint,
             metaStack.trailingAnchor.constraint(equalTo: rightRail.leadingAnchor, constant: -14),
+            emptyMeta,
             metaBottomToScrubber,
         ])
     }
@@ -4185,20 +4245,9 @@ private final class ShortFeedCell: UICollectionViewCell {
             let title = card.source.player.hidesTitle ? "" : card.title
             fullCaption = [title, card.subtitle].filter { !$0.isEmpty }.joined(separator: "  ")
         }
-        let para = NSMutableParagraphStyle()
-        para.lineSpacing = 2.5
-        captionLabel.attributedText = NSAttributedString(
-            string: fullCaption,
-            attributes: [
-                .font: UIFont.systemFont(ofSize: 14.5, weight: .regular),
-                .foregroundColor: UIColor(white: 1.0, alpha: 0.94),
-                .paragraphStyle: para,
-                .shadow: Self.textShadow,
-            ]
-        )
-        captionLabel.numberOfLines = 2
-        canExpandCaption = fullCaption.count > 34
-        refreshCaptionExpandButton()
+        captionTexts = nil
+        captionTranslateButton.isHidden = true
+        showCaption(fullCaption)
 
         var metaTags: [String] = []
         if card.source == .tiktok && showBilingualCaption {
@@ -4738,6 +4787,39 @@ private final class ShortFeedCell: UICollectionViewCell {
         } else {
             updates()
         }
+    }
+
+    private func showCaption(_ text: String) {
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 2.5
+        captionLabel.attributedText = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 14.5, weight: .regular),
+                .foregroundColor: UIColor(white: 1.0, alpha: 0.94),
+                .paragraphStyle: para,
+                .shadow: Self.textShadow,
+            ]
+        )
+        isCaptionExpanded = false
+        captionLabel.numberOfLines = 2
+        canExpandCaption = text.count > 34
+        refreshCaptionExpandButton()
+    }
+
+    /// Puts `chinese` in the place of `title` in the caption shown, with a way back.
+    func translateCaption(title: String, chinese: String) {
+        guard let original = captionLabel.attributedText?.string, original.contains(title) else { return }
+        captionTexts = (original, original.replacingOccurrences(of: title, with: chinese))
+        captionShowsOriginal = false
+        showTranslatedCaption()
+    }
+
+    private func showTranslatedCaption() {
+        guard let captionTexts else { return }
+        showCaption(captionShowsOriginal ? captionTexts.original : captionTexts.chinese)
+        captionTranslateButton.setTitle(captionShowsOriginal ? "查看译文" : "已自动翻译 · 查看原文", for: .normal)
+        captionTranslateButton.isHidden = false
     }
 
     private func refreshCaptionExpandButton() {
@@ -5501,7 +5583,11 @@ final class DramaEpisodeSheetController: UIViewController {
     private let card: MediaCard
     private let initialDetail: MediaDetailData
     private var displayedCard: MediaCard
-    private var allEpisodes: [EpisodeItem]
+    var downloadStore: AppStore?
+    private let downloadButton = UIButton(type: .system)
+    private var allEpisodes: [EpisodeItem] {
+        didSet { downloadButton.isHidden = downloadStore == nil || allEpisodes.count <= 1 }
+    }
     private let currentEpisodeIndex: Int
     private let accent: UIColor
     private let interfaceStyle: UIUserInterfaceStyle
@@ -5765,7 +5851,20 @@ final class DramaEpisodeSheetController: UIViewController {
 
         view.addSubview(titleLabel)
         view.addSubview(countLabel)
-        view.addSubview(sortButton)
+        downloadButton.setTitle("多选下载", for: .normal)
+        downloadButton.titleLabel?.font = .systemFont(ofSize: 13)
+        downloadButton.isHidden = downloadStore == nil || allEpisodes.count <= 1 || initialDetail.routes.isEmpty
+        downloadButton.addAction(UIAction { [weak self] _ in
+            guard let self, let store = self.downloadStore else { return }
+            let route = self.loadedSeasonDetails[self.displayedCard.id]?.routes.first { $0.episodes == self.allEpisodes }
+            EpisodeBatchDownloadSheetController(
+                card: self.displayedCard, store: store, routeId: route?.id ?? "", episodes: self.allEpisodes
+            ).show(from: self)
+        }, for: .touchUpInside)
+        let actions = UIStackView(arrangedSubviews: [downloadButton, sortButton])
+        actions.spacing = 6
+        actions.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(actions)
         view.addSubview(closeButton)
 
         NSLayoutConstraint.activate([
@@ -5774,15 +5873,15 @@ final class DramaEpisodeSheetController: UIViewController {
 
             countLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 8),
             countLabel.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
-            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: sortButton.leadingAnchor, constant: -8),
+            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: actions.leadingAnchor, constant: -8),
 
             closeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 28),
             closeButton.heightAnchor.constraint(equalToConstant: 28),
 
-            sortButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
-            sortButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            actions.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
+            actions.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
         ])
     }
 

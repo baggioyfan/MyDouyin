@@ -713,7 +713,7 @@ extension PlatformManagementViewController: UITableViewDataSource, UITableViewDe
         let mode = group.modes.filter(store.isInstalled)[indexPath.row]
         let isVisible = !store.settings.hiddenModes.contains(mode)
         let cell = tableView.dequeueReusableCell(withIdentifier: PlatformToggleCell.reuseId, for: indexPath) as! PlatformToggleCell
-        cell.configure(mode: mode, isVisible: isVisible) { [weak self] toggleControl in
+        cell.configure(mode: mode, isOn: isVisible, subtitle: mode.tagline) { [weak self] toggleControl in
             guard let self else { return }
             let changed = self.store.toggleModeVisibility(mode)
             if !changed {
@@ -721,6 +721,86 @@ extension PlatformManagementViewController: UITableViewDataSource, UITableViewDe
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
                 ToastPresenter.show("至少保留一个可见平台", in: self)
             }
+        }
+        return cell
+    }
+}
+
+// MARK: - 无痕模式
+
+/// 无痕模式 and the platforms set apart from it (#1645).
+@MainActor
+final class IncognitoSettingsViewController: UITableViewController {
+
+    private let store: AppStore
+    private let groups = ModeGroup.allCases
+
+    init(store: AppStore) {
+        self.store = store
+        super.init(style: .insetGrouped)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "无痕模式"
+        navigationItem.largeTitleDisplayMode = .never
+        view.backgroundColor = Theme.canvas
+        tableView.separatorColor = Theme.hairline
+        tableView.estimatedRowHeight = 60
+        tableView.cellLayoutMarginsFollowReadableWidth = true
+        tableView.register(SettingsSwitchCell.self, forCellReuseIdentifier: SettingsSwitchCell.reuseId)
+        tableView.register(PlatformToggleCell.self, forCellReuseIdentifier: PlatformToggleCell.reuseId)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleSettingsDidChange), name: .myDouyinSettingsDidChange, object: store
+        )
+    }
+
+    @objc private func handleSettingsDidChange() {
+        tableView.reloadData()
+    }
+
+    private func modes(in section: Int) -> [ModeID] {
+        groups[section - 1].modes.filter(store.isInstalled)
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int {
+        1 + groups.count
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        section == 0 || modes(in: section).isEmpty ? nil : groups[section - 1].title
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        section == 0 ? "开启后不再记录观看进度，继续观看与观看记录暂时隐藏；已有记录不会删除，关闭后恢复显示。下面可以只给某个平台开启或关闭，其余跟随总开关。" : nil
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        section == 0 ? 1 : modes(in: section).count
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let s = store.settings
+        guard indexPath.section > 0 else {
+            let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSwitchCell.reuseId, for: indexPath) as! SettingsSwitchCell
+            cell.configure(
+                symbol: "eye.slash", badgeColor: SettingsPalette.graphite, title: "无痕模式", subtitle: "停止并隐藏观看记录", isOn: s.incognito
+            ) { [weak self] isOn in
+                self?.store.settings.incognito = isOn
+            }
+            return cell
+        }
+        let mode = modes(in: indexPath.section)[indexPath.row]
+        let cell = tableView.dequeueReusableCell(withIdentifier: PlatformToggleCell.reuseId, for: indexPath) as! PlatformToggleCell
+        cell.configure(
+            mode: mode, isOn: s.isIncognito(mode),
+            subtitle: s.incognitoSources[mode.rawValue] == nil ? "跟随总开关" : "已单独设置，不随总开关变化"
+        ) { [weak self] toggle in
+            self?.store.settings.setIncognito(toggle.isOn, for: mode)
         }
         return cell
     }
@@ -787,10 +867,10 @@ private final class PlatformToggleCell: UITableViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(mode: ModeID, isVisible: Bool, onToggle: @escaping (UISwitch) -> Void) {
+    func configure(mode: ModeID, isOn: Bool, subtitle: String, onToggle: @escaping (UISwitch) -> Void) {
         iconView.configure(mode: mode)
         titleLabel.text = mode.label
-        taglineLabel.text = mode.tagline
+        taglineLabel.text = subtitle
         if mode.needsProxy {
             tagPill.isHidden = false
             tagPill.configure(text: "海外代理", fill: SettingsPalette.indigo.withAlphaComponent(0.14), ink: SettingsPalette.indigo)
@@ -801,7 +881,7 @@ private final class PlatformToggleCell: UITableViewCell {
             tagPill.isHidden = true
         }
         self.onToggle = onToggle
-        toggle.setOn(isVisible, animated: false)
+        toggle.setOn(isOn, animated: false)
     }
 
     @objc private func switchTapped() {
@@ -841,6 +921,7 @@ final class AccountAndProxyViewController: UIViewController {
         case tiktokRegion
         case preferredQuality
         case biliAudioTier
+        case autoTranslate
         case youtubeSignedPlay
     }
 
@@ -1258,6 +1339,19 @@ extension AccountAndProxyViewController: UITableViewDataSource, UITableViewDeleg
                     self?.store.settings.youtubeSignedPlay = isOn
                 }
                 return cell
+
+            case .autoTranslate:
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSwitchCell.reuseId, for: indexPath) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "character.bubble",
+                    badgeColor: Theme.accent(for: .tiktok),
+                    title: "自动翻译",
+                    subtitle: s.autoTranslate ? "TikTok 和 YouTube 的标题与评论自动显示中文，可随时看原文" : "TikTok 和 YouTube 的评论需逐条点「翻译」",
+                    isOn: s.autoTranslate
+                ) { [weak self] isOn in
+                    self?.store.settings.autoTranslate = isOn
+                }
+                return cell
             }
 
         case .douyin:
@@ -1343,7 +1437,7 @@ extension AccountAndProxyViewController: UITableViewDataSource, UITableViewDeleg
                 presentQualityPicker(from: indexPath)
             case .biliAudioTier:
                 presentBiliAudioTierPicker(from: indexPath)
-            case .tvboxProxy, .tvboxDisk, .youtubeSignedPlay:
+            case .tvboxProxy, .tvboxDisk, .youtubeSignedPlay, .autoTranslate:
                 break
             }
 
@@ -1437,6 +1531,76 @@ private final class AccountStatusCell: UITableViewCell {
                 fill: Theme.surfaceElevated,
                 ink: Theme.textSecondary
             )
+        }
+    }
+}
+
+// MARK: - 4. App Icon
+
+/// 应用图标 (#1650): the built-in modes' icons, 抖音's being the app's own. Each other one is the
+/// asset catalog's `AppIcon-<mode>`; iOS keeps the choice.
+@MainActor
+final class AppIconViewController: UITableViewController {
+    private static let reuseId = "AppIconCell"
+
+    static var current: ModeID {
+        ModeID.builtins.first { alternateName(for: $0) == UIApplication.shared.alternateIconName } ?? .douyin
+    }
+
+    /// The name iOS knows `mode`'s icon by, nil for the app's own.
+    nonisolated static func alternateName(for mode: ModeID) -> String? {
+        mode == .douyin ? nil : "AppIcon-\(mode.rawValue)"
+    }
+
+    init() {
+        super.init(style: .insetGrouped)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "应用图标"
+        navigationItem.largeTitleDisplayMode = .never
+        tableView.backgroundColor = Theme.canvas
+        tableView.separatorColor = Theme.hairline
+        tableView.rowHeight = 64
+        tableView.cellLayoutMarginsFollowReadableWidth = true
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: Self.reuseId)
+    }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        ModeID.builtins.count
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let mode = ModeID.builtins[indexPath.row]
+        let cell = tableView.dequeueReusableCell(withIdentifier: Self.reuseId, for: indexPath)
+        applyNativeSettingsCellChrome(cell)
+        var content = cell.defaultContentConfiguration()
+        content.text = mode.label
+        content.textProperties.color = Theme.textPrimary
+        content.image = UIImage(named: mode.iconAssetName)
+        content.imageProperties.maximumSize = CGSize(width: 44, height: 44)
+        cell.contentConfiguration = content
+        cell.tintColor = Theme.accent(for: mode)
+        cell.accessoryType = mode == Self.current ? .checkmark : .none
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let mode = ModeID.builtins[indexPath.row]
+        guard mode != Self.current else { return }
+        Task { [weak self] in
+            do {
+                try await UIApplication.shared.setAlternateIconName(Self.alternateName(for: mode))
+                self?.tableView.reloadData()
+            } catch {
+                ToastPresenter.show("更换图标失败：\(error.localizedDescription)", in: self)
+            }
         }
     }
 }
