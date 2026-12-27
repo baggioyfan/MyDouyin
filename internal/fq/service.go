@@ -777,8 +777,12 @@ func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refres
 			stale = cached
 		} else if ok {
 			// Pre-app-channel web snapshots mark free chapters locked behind the
-			// QR wall; refetch them once instead of waiting out the TTL.
-			if !(srcID == BuiltinSourceID && s.app != nil && cached.SourceName == SourceWeb) {
+			// QR wall, and app snapshots from before 0.3.40.1 painted a lock on
+			// every chapter of a vip_book from book_info alone; refetch either
+			// once instead of waiting out the TTL.
+			stale := cached.SourceName == SourceWeb ||
+				(cached.SourceName == SourceApp && directoryHasLockedChapter(cached))
+			if !(srcID == BuiltinSourceID && s.app != nil && stale) {
 				return cached, nil
 			}
 		}
@@ -819,6 +823,21 @@ func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refres
 		s.store.HydrateProgressFromDirectory(bookID, dir)
 	}
 	return dir, nil
+}
+
+// directoryHasLockedChapter reports whether a cached snapshot carries a lock
+// mark. App-channel directories never have one now; seeing one means the
+// snapshot predates that fix and is rebuilt from the app channel.
+func directoryHasLockedChapter(dir *Directory) bool {
+	if dir == nil {
+		return false
+	}
+	for _, ch := range dir.Chapters {
+		if ch.Locked || ch.NeedPay > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // StaleDirectory returns a disk-cached Directory regardless of TTL so callers

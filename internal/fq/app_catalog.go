@@ -15,8 +15,11 @@ import (
 // app_catalog.go reads table of contents, book metadata, and search results
 // from the anonymous Fanqie app endpoints (/reading/bookapi/directory/all_items/v
 // and /reading/bookapi/search/tab/v). The directory endpoint carries no
-// web-reader lock flags — chapters that fanqienovel.com walls behind the app QR
-// are plain entries here. Paid books are marked from book_info instead.
+// per-chapter lock flags: book_info's vip_book / need_pay describe the whole
+// book, not which chapters are walled. Marking every chapter locked from them
+// painted a lock on all 104 chapters of 三体全集 (vip_book: 1), while the app
+// channel reads every one of them whole. So the list keeps no locks; a chapter
+// that is really locked reports it when its content comes back as a preview.
 
 const (
 	appSearchTabBook        = 3
@@ -128,17 +131,6 @@ func buildAppDirectory(bookID string, raw *appDirectoryRaw, fetchedAt time.Time)
 	if raw == nil || len(raw.ItemDataList) == 0 {
 		return nil
 	}
-	// 整书层面的付费标记：vip_book 或 need_pay，出版类按 sale_type 粗判。
-	bookPaid := false
-	bookPaidStory := false
-	if b := raw.BookInfo; b != nil {
-		bookPaid = b.VipBook.Int() != 0 || b.NeedPay.Int() != 0
-		bookPaidStory = b.IsStory.Int() != 0 && bookPaid
-		if strings.EqualFold(b.SaleType.String(), "paid_publication") && b.BookType.Int() != 0 {
-			bookPaid = true
-		}
-	}
-
 	volumes := make([]Volume, 0, 4)
 	chapters := make([]ChapterMeta, 0, len(raw.ItemDataList))
 	volumeNames := []string{}
@@ -159,24 +151,15 @@ func buildAppDirectory(bookID string, raw *appDirectoryRaw, fetchedAt time.Time)
 				volumeNames = append(volumeNames, volName)
 			}
 		}
-		locked, reason := false, ""
-		if bookPaid {
-			locked, reason = true, LockReasonPaid
-		}
 		cm := ChapterMeta{
-			ItemID:          itemID,
-			BookID:          bookID,
-			SourceID:        BuiltinSourceID,
-			Title:           strings.TrimSpace(item.Title),
-			VolumeName:      vol.Name,
-			Order:           seq,
-			RealOrder:       seq,
-			NeedPay:         0,
-			Locked:          locked,
-			LockReason:      reason,
-			PaidPublication: bookPaid,
-			PaidStory:       bookPaidStory,
-			FirstPassTime:   strconv.Itoa(item.FirstPassTime.Int()),
+			ItemID:        itemID,
+			BookID:        bookID,
+			SourceID:      BuiltinSourceID,
+			Title:         strings.TrimSpace(item.Title),
+			VolumeName:    vol.Name,
+			Order:         seq,
+			RealOrder:     seq,
+			FirstPassTime: strconv.Itoa(item.FirstPassTime.Int()),
 		}
 		vol.Chapters = append(vol.Chapters, cm)
 		chapters = append(chapters, cm)
