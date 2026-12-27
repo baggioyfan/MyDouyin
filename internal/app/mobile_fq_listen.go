@@ -105,6 +105,14 @@ var mobFQL struct {
 	// The landscape console's own scroll: the left column holds every control
 	// and may run past a short screen's height.
 	ctlScroll ui.ScrollState
+	// ctlNat is the console content's own height, measured once per layout
+	// so the column can stretch to the screen and spread its groups instead
+	// of resting in the top-left with the foot of the pane left empty. ctlKey
+	// names what was measured; ctlClean says the last frame drew it with no
+	// height given.
+	ctlNat   float32
+	ctlKey   string
+	ctlClean bool
 }
 
 // fqListenTTS is the test seam the TTS reads through; prod uses the phone's
@@ -140,6 +148,7 @@ func (a *app) mobileFQListenStart() {
 	mobFQL.tones = nil
 	mobFQL.tonesFor = ""
 	mobFQL.ctlScroll = ui.ScrollState{}
+	mobFQL.ctlNat, mobFQL.ctlKey, mobFQL.ctlClean = 0, "", false
 	a.mobileFQListenPlay(mobFQL.cur)
 	a.redraw()
 }
@@ -160,6 +169,7 @@ func (a *app) mobileFQListenStop() {
 	mobFQL.textAt, mobFQL.textSnap, mobFQL.textViewH = -1, false, 0
 	mobFQL.textScroll = ui.ScrollState{}
 	mobFQL.ctlScroll = ui.ScrollState{}
+	mobFQL.ctlNat, mobFQL.ctlKey, mobFQL.ctlClean = 0, "", false
 	mobFQL.gen++
 }
 
@@ -786,16 +796,48 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 		leftW := max(mobS(250), min(mob.w*0.36, mobS(330)))
 		rightW := mob.w - leftW - 1
 		ui.Row(c.Key("mob-fq-listen")).Width(mobContentW()).Grow(1).Background(paper).Children(func() {
-			// The console scrolls vertically: every control stays reachable
-			// on a short landscape screen.
-			ui.Scroll(c.Key("mob-fq-listen-ctlcol")).Width(leftW).Height(mob.h).
-				TrackScroll(&mobFQL.ctlScroll).
-				Padding(mobS(10), mobS(14), mobS(12), mobS(14)).Gap(mobS(8)).Children(func() {
-				w := leftW - mobS(28) - mobS(6)
-				a.mobileFQListenHeader(c, ink, dim, w)
-				a.mobileFQListenInfo(c, ink, dim, w, true)
-				a.mobileFQListenControls(c, ink, dim, w)
+			// The console fills the pane's height: its groups spread from the
+			// header at the top to the controls at the foot, rather than
+			// bunching in the top-left over an empty lower half. When the
+			// controls run taller than a short landscape screen, the measured
+			// height wins and the pane scrolls as before.
+			w := leftW - mobS(28)
+			errTag := "e0"
+			if strings.TrimSpace(mobFQL.errMsg) != "" {
+				errTag = "e1"
+			}
+			ctlKey := mobFQL.bookID + "|" + strconv.Itoa(mobFQL.cur) + "|" + mobFQL.mode + "|" + errTag +
+				"|" + strconv.Itoa(int(leftW)) + "x" + strconv.Itoa(int(mob.h))
+			if mobFQL.ctlKey != ctlKey {
+				mobFQL.ctlKey, mobFQL.ctlNat, mobFQL.ctlClean = ctlKey, 0, false
+			}
+			var inner ui.Element
+			ctl := ui.Scroll(c.Key("mob-fq-listen-ctlcol")).Width(leftW).Height(mob.h).
+				TrackScroll(&mobFQL.ctlScroll)
+			ctl.Children(func() {
+				inner = ui.Column(c.Key("mob-fq-listen-ctlcol-in")).Width(leftW).
+					Padding(mobS(10), mobS(14), mobS(12), mobS(14)).Gap(mobS(8))
+				if mobFQL.ctlNat > 0 {
+					inner.Height(max(mobFQL.ctlNat, mob.h)).Justify(ui.SpaceBetween)
+				}
+				inner.Children(func() {
+					a.mobileFQListenHeader(c, ink, dim, w)
+					a.mobileFQListenInfo(c, ink, dim, w, true)
+					a.mobileFQListenControls(c, ink, dim, w)
+				})
 			})
+			if mobFQL.ctlNat <= 0 {
+				if !mobFQL.ctlClean {
+					// Let one frame draw the column at its own height before
+					// reading it: Bounds is the frame already laid out, and
+					// the frame just built was given no height to follow.
+					mobFQL.ctlClean = true
+					c.AnimationFrame()
+				} else if h := inner.Bounds().H; h > 0 {
+					mobFQL.ctlNat = h
+					c.AnimationFrame()
+				}
+			}
 			ui.Box(c.Key("mob-fq-listen-rule")).Width(1).Height(mob.h).Background(rule)
 			ui.Box(c.Key("mob-fq-listen-textslot")).Width(rightW).Height(mob.h).Children(func() {
 				a.mobileFQListenText(c, ink, dim, rightW)
@@ -852,6 +894,10 @@ func (a *app) mobileFQListenInfo(c *ui.Context, ink, dim ui.Color, w float32, la
 	side := mobS(54)
 	if !land {
 		side = mobS(70)
+	} else {
+		// Sideways the pane has height to spend: a larger jacket gives the
+		// book's block some weight between the header and the controls.
+		side = mobS(84)
 	}
 	line := ui.RGBA(0, 0, 0, 0.08)
 	ui.Row(c.Key("mob-fq-listen-info")).Width(w).Gap(mobS(12)).AlignItems(ui.Center).Children(func() {
@@ -873,60 +919,64 @@ func (a *app) mobileFQListenInfo(c *ui.Context, ink, dim ui.Color, w float32, la
 // sheets, the seek bar, the transport and the speed line.
 func (a *app) mobileFQListenControls(c *ui.Context, ink, dim ui.Color, w float32) {
 	line := ui.RGBA(0, 0, 0, 0.08)
-	// The voice's source: 智能朗读 (server-synthesized audio) or TTS 朗读 (the
-	// phone's engine or the configured cloud voice).
-	ui.Row(c.Key("mob-fq-listen-src")).Width(w).Gap(mobS(8)).Children(func() {
-		for _, m := range []struct{ id, label string }{{"smart", "智能朗读"}, {"tts", "TTS 朗读"}} {
-			src := m
-			on := mobFQL.mode == src.id
-			ui.Box(c.Key("mob-fq-listen-src-" + src.id)).Grow(1).Height(mobS(30)).Radius(mobS(mobRadChip)).
-				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
-				a.mobileFQListenUse(src.id)
-			}).Background(onOff(on, ui.Hex("#C8554A").Alpha(0.15), line)).Children(func() {
-				ui.Text(c, src.label).FontSize(mobS(12.5)).FontWeight(onOff(on, 700, 500)).
-					TextColor(onOff(on, ui.Hex("#C8554A"), ink)).SingleLine()
-			})
-		}
-	})
-	// What reads the text, and the way to change it.
-	ui.Row(c.Key("mob-fq-listen-voice")).Width(w).Height(mobS(24)).
-		AlignItems(ui.Center).Gap(mobS(8)).Children(func() {
-		ui.Text(c, a.mobileFQVoiceLabel()).FontSize(mobS(11.5)).TextColor(dim).
-			Grow(1).MaxLines(1).SingleLine()
-		if mobFQL.mode == "smart" {
-			ui.Row(c.Key("mob-fq-listen-tone-open")).Height(mobS(24)).Padding(0, mobS(10)).
+	// One group, so the landscape column can space header, book and console
+	// apart as three blocks instead of loosening every row.
+	ui.Column(c.Key("mob-fq-listen-ctlgroup")).Width(w).Gap(mobS(8)).Children(func() {
+		// The voice's source: 智能朗读 (server-synthesized audio) or TTS 朗读 (the
+		// phone's engine or the configured cloud voice).
+		ui.Row(c.Key("mob-fq-listen-src")).Width(w).Gap(mobS(8)).Children(func() {
+			for _, m := range []struct{ id, label string }{{"smart", "智能朗读"}, {"tts", "TTS 朗读"}} {
+				src := m
+				on := mobFQL.mode == src.id
+				ui.Box(c.Key("mob-fq-listen-src-" + src.id)).Grow(1).Height(mobS(30)).Radius(mobS(mobRadChip)).
+					AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+					a.mobileFQListenUse(src.id)
+				}).Background(onOff(on, ui.Hex("#C8554A").Alpha(0.15), line)).Children(func() {
+					ui.Text(c, src.label).FontSize(mobS(12.5)).FontWeight(onOff(on, 700, 500)).
+						TextColor(onOff(on, ui.Hex("#C8554A"), ink)).SingleLine()
+				})
+			}
+		})
+		// What reads the text, and the way to change it.
+		ui.Row(c.Key("mob-fq-listen-voice")).Width(w).Height(mobS(24)).
+			AlignItems(ui.Center).Gap(mobS(8)).Children(func() {
+			ui.Text(c, a.mobileFQVoiceLabel()).FontSize(mobS(11.5)).TextColor(dim).
+				Grow(1).MaxLines(1).SingleLine()
+			if mobFQL.mode == "smart" {
+				ui.Row(c.Key("mob-fq-listen-tone-open")).Height(mobS(24)).Padding(0, mobS(10)).
+					Radius(mobS(12)).AlignItems(ui.Center).Justify(ui.Center).Background(line).
+					OnClick(func() {
+						mobFQL.pickOpen = true
+						a.mobileFQListenLoadVoices()
+						a.redraw()
+					}).Children(func() {
+					ui.Text(c, "音色").FontSize(mobS(11.5)).TextColor(ink).SingleLine()
+				})
+			}
+			ui.Row(c.Key("mob-fq-listen-voice-open")).Height(mobS(24)).Padding(0, mobS(10)).
 				Radius(mobS(12)).AlignItems(ui.Center).Justify(ui.Center).Background(line).
 				OnClick(func() {
-					mobFQL.pickOpen = true
-					a.mobileFQListenLoadVoices()
+					mobFQL.settingsOpen = true
 					a.redraw()
 				}).Children(func() {
-				ui.Text(c, "音色").FontSize(mobS(11.5)).TextColor(ink).SingleLine()
+				ui.Text(c, "朗读设置").FontSize(mobS(11.5)).TextColor(ink).SingleLine()
 			})
-		}
-		ui.Row(c.Key("mob-fq-listen-voice-open")).Height(mobS(24)).Padding(0, mobS(10)).
-			Radius(mobS(12)).AlignItems(ui.Center).Justify(ui.Center).Background(line).
-			OnClick(func() {
-				mobFQL.settingsOpen = true
-				a.redraw()
-			}).Children(func() {
-			ui.Text(c, "朗读设置").FontSize(mobS(11.5)).TextColor(ink).SingleLine()
 		})
-	})
-	a.mobileFQListenSeekRow(c, ink, dim, w)
-	a.mobileFQListenTransport(c, ink, dim, w)
-	// The speed line: a linear slider, not fixed steps.
-	ui.Column(c.Key("mob-fq-listen-speed")).Width(w).Gap(mobS(4)).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "倍速").FontSize(mobS(13)).TextColor(dim).Grow(1)
-			ui.Text(c, xmFormatSpeed(mobFQL.speed)).FontSize(mobS(13)).FontWeight(700).
-				TextColor(ui.Hex("#C8554A")).SingleLine()
+		a.mobileFQListenSeekRow(c, ink, dim, w)
+		a.mobileFQListenTransport(c, ink, dim, w)
+		// The speed line: a linear slider, not fixed steps.
+		ui.Column(c.Key("mob-fq-listen-speed")).Width(w).Gap(mobS(4)).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "倍速").FontSize(mobS(13)).TextColor(dim).Grow(1)
+				ui.Text(c, xmFormatSpeed(mobFQL.speed)).FontSize(mobS(13)).FontWeight(700).
+					TextColor(ui.Hex("#C8554A")).SingleLine()
+			})
+			v := mobFQL.speed
+			if ui.Slider(c.Key("mob-fq-listen-speed-bar"), &v, fqListenSpeedMin, fqListenSpeedMax).
+				Step(0.05).FillWidth().Label("听书倍速").Changed() {
+				a.mobileFQListenSetSpeed(math.Round(v*20) / 20)
+			}
 		})
-		v := mobFQL.speed
-		if ui.Slider(c.Key("mob-fq-listen-speed-bar"), &v, fqListenSpeedMin, fqListenSpeedMax).
-			Step(0.05).FillWidth().Label("听书倍速").Changed() {
-			a.mobileFQListenSetSpeed(math.Round(v*20) / 20)
-		}
 	})
 }
 

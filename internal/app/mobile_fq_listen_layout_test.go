@@ -96,6 +96,33 @@ func TestMobileFQListenLandscapeControlsLeftTextRight(t *testing.T) {
 	}
 }
 
+// Landscape on a tall screen: the console fills the pane's height, the header
+// at the top and the controls at the foot instead of bunching in the corner.
+func TestMobileFQListenLandscapeConsoleFillsPaneHeight(t *testing.T) {
+	resetMobileFQ(t)
+	a := listenLayoutFixture(t)
+	const w, h float32 = 1280, 720
+	tt := drawListenFrames(t, a, w, h)
+
+	head, ok1 := tt.Find("正在听书")
+	speed, ok2 := tt.Find("倍速")
+	if !ok1 || !ok2 {
+		t.Fatalf("missing rects: head=%v speed=%v", ok1, ok2)
+	}
+	if head.Y > h*0.2 {
+		t.Fatalf("header is not at the top: %+v", head)
+	}
+	if speed.Y <= h*0.6 || speed.Y+speed.H > h+1 {
+		t.Fatalf("controls bunched at the top instead of filling the pane: speed=%+v h=%v", speed, h)
+	}
+	if mobFQL.ctlNat <= 0 || mobFQL.ctlNat >= h {
+		t.Fatalf("console natural height %v should fit inside the tall pane %v", mobFQL.ctlNat, h)
+	}
+	if mobFQL.ctlScroll.MaxY > 0.5 {
+		t.Fatalf("a pane that fits should not need scrolling: %+v", mobFQL.ctlScroll)
+	}
+}
+
 // The following cursor weighs paragraphs by characters and lands on the
 // paragraph at the clock's share of the chapter; the local voice is exact.
 func TestMobileFQListenTextCursor(t *testing.T) {
