@@ -938,18 +938,22 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 				}
 			}
 		}
-		// The chapter's own line, the back mark floating at its left.
-		ui.Row(c).Width(mobContentW()).Height(mobS(46)).Padding(0, mobS(44)).
-			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Column(c).AlignItems(ui.Center).Gap(mobS(1)).Children(func() {
-				ui.Text(c, fqFirstNonEmpty(r.title, "番茄小说")).FontSize(mobS(11)).TextColor(dim).MaxLines(1)
-				title := "加载中…"
-				if ch := r.content; ch != nil {
-					title = ch.Title
-				}
-				ui.Text(c, title).FontSize(mobS(13)).FontWeight(600).TextColor(ink).MaxLines(1)
+		// The chapter's own line, the back mark floating at its left. The
+		// listen player owns the whole page while it is open: its own header
+		// and console replace this line and the bar below.
+		if !(mobFQL.on && mobFQL.open) {
+			ui.Row(c).Width(mobContentW()).Height(mobS(46)).Padding(0, mobS(44)).
+				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Column(c).AlignItems(ui.Center).Gap(mobS(1)).Children(func() {
+					ui.Text(c, fqFirstNonEmpty(r.title, "番茄小说")).FontSize(mobS(11)).TextColor(dim).MaxLines(1)
+					title := "加载中…"
+					if ch := r.content; ch != nil {
+						title = ch.Title
+					}
+					ui.Text(c, title).FontSize(mobS(13)).FontWeight(600).TextColor(ink).MaxLines(1)
+				})
 			})
-		})
+		}
 		// The page's middle: the chapter's paragraphs, or the 目录 / 排版 /
 		// 听书 sheet when one is open -- the sheets take the body's slot
 		// rather than stacking under the bar, so one back-ish tap returns.
@@ -1030,56 +1034,58 @@ func (a *app) mobileFQReadView(c *ui.Context) {
 			})
 		}
 		// The bar: turn the page, open the 目录, size the words.
-		ui.Row(c).Width(mobContentW()).Height(mobS(50)).Padding(0, mobS(8)).Background(paper).
-			AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Height(mobS(44)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
-				OnClick(func() { a.mobileFQStep(-1) }).Children(func() {
-				ui.Text(c, "上一章").FontSize(mobS(13)).TextColor(onOff(r.cur > 0, ink, dim))
-			})
-			ui.Row(c).Height(mobS(44)).Width(mobS(58)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
-				OnClick(func() {
-					// Opening lands on the page the current chapter lives on,
-					// with the list wound to its top: the marked row shows
-					// before any swipe.
-					if !r.dirOpen {
-						r.dirOpen = true
-						r.typesetOpen = false
-						r.dirFrom = (r.cur / mobFQDirPage) * mobFQDirPage
-						r.dirSC.Y = 0
-					} else {
-						r.dirOpen = false
-					}
-					a.redraw()
-				}).Children(func() {
-				ui.Text(c, "目录").FontSize(mobS(13)).TextColor(ink)
-			})
-			// The 排版 mark: the desktop typography's sheet -- size, line
-			// height, paper theme, indent -- over the page.
-			ui.Row(c).Height(mobS(44)).Width(mobS(46)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
-				OnClick(func() {
-					r.typesetOpen = !r.typesetOpen
-					if r.typesetOpen {
-						r.dirOpen = false
-					}
-					a.redraw()
-				}).Children(func() {
-				ui.Text(c, "排版").FontSize(mobS(13)).TextColor(onOff(r.typesetOpen, ui.Hex("#C8554A"), ink))
-			})
-			// The 听书 mark: the chapter the reader sits on starts speaking.
-			ui.Row(c).Height(mobS(44)).Width(mobS(46)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
-				OnClick(func() { a.mobileFQListenStart() }).Children(func() {
-				ui.Row(c).Gap(mobS(3)).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, xmIconHeadphones).Size(mobS(12), mobS(12)).
-						TextColor(onOff(mobFQL.on, ui.Hex("#C8554A"), ink))
-					ui.Text(c, "听书").FontSize(mobS(13)).
-						TextColor(onOff(mobFQL.on, ui.Hex("#C8554A"), ink))
+		if !(mobFQL.on && mobFQL.open) {
+			ui.Row(c).Width(mobContentW()).Height(mobS(50)).Padding(0, mobS(8)).Background(paper).
+				AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Height(mobS(44)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+					OnClick(func() { a.mobileFQStep(-1) }).Children(func() {
+					ui.Text(c, "上一章").FontSize(mobS(13)).TextColor(onOff(r.cur > 0, ink, dim))
+				})
+				ui.Row(c).Height(mobS(44)).Width(mobS(58)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+					OnClick(func() {
+						// Opening lands on the page the current chapter lives on,
+						// with the list wound to its top: the marked row shows
+						// before any swipe.
+						if !r.dirOpen {
+							r.dirOpen = true
+							r.typesetOpen = false
+							r.dirFrom = (r.cur / mobFQDirPage) * mobFQDirPage
+							r.dirSC.Y = 0
+						} else {
+							r.dirOpen = false
+						}
+						a.redraw()
+					}).Children(func() {
+					ui.Text(c, "目录").FontSize(mobS(13)).TextColor(ink)
+				})
+				// The 排版 mark: the desktop typography's sheet -- size, line
+				// height, paper theme, indent -- over the page.
+				ui.Row(c).Height(mobS(44)).Width(mobS(46)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+					OnClick(func() {
+						r.typesetOpen = !r.typesetOpen
+						if r.typesetOpen {
+							r.dirOpen = false
+						}
+						a.redraw()
+					}).Children(func() {
+					ui.Text(c, "排版").FontSize(mobS(13)).TextColor(onOff(r.typesetOpen, ui.Hex("#C8554A"), ink))
+				})
+				// The 听书 mark: the chapter the reader sits on starts speaking.
+				ui.Row(c).Height(mobS(44)).Width(mobS(46)).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+					OnClick(func() { a.mobileFQListenStart() }).Children(func() {
+					ui.Row(c).Gap(mobS(3)).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, xmIconHeadphones).Size(mobS(12), mobS(12)).
+							TextColor(onOff(mobFQL.on, ui.Hex("#C8554A"), ink))
+						ui.Text(c, "听书").FontSize(mobS(13)).
+							TextColor(onOff(mobFQL.on, ui.Hex("#C8554A"), ink))
+					})
+				})
+				ui.Row(c).Height(mobS(44)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
+					OnClick(func() { a.mobileFQStep(1) }).Children(func() {
+					ui.Text(c, "下一章").FontSize(mobS(13)).TextColor(onOff(r.cur < len(r.chapters)-1, ink, dim))
 				})
 			})
-			ui.Row(c).Height(mobS(44)).Grow(1).Radius(mobS(10)).AlignItems(ui.Center).Justify(ui.Center).
-				OnClick(func() { a.mobileFQStep(1) }).Children(func() {
-				ui.Text(c, "下一章").FontSize(mobS(13)).TextColor(onOff(r.cur < len(r.chapters)-1, ink, dim))
-			})
-		})
+		}
 		// The voice's strip: the chapter on it, and its run mark.
 		a.mobileFQListenMiniBar(c, ink, dim)
 	})

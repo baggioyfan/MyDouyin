@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -74,6 +75,16 @@ var mobFQL struct {
 	seekV     float64 // the seek bar's seconds while a drag moves it
 	seekDirty bool
 	seekAt    float64 // where the drag rested, applied the frame it rests
+
+	// The chapter text the player page follows, for 智能朗读 as well as the
+	// local voice: what the page reads along with.
+	text       []string  // the current chapter's paragraphs
+	textItem   string    // the chapter the paragraphs belong to
+	textY      []float32 // each paragraph's content-space Y, measured as drawn
+	textAt     int       // the paragraph the page last followed
+	textSnap   bool      // the column still has to scroll onto textAt
+	textScroll ui.ScrollState
+	textViewH  float32
 }
 
 // fqListenTTS is the test seam the TTS reads through; prod uses the phone's
@@ -124,6 +135,9 @@ func (a *app) mobileFQListenStop() {
 	mobFQL.on, mobFQL.open = false, false
 	mobFQL.errMsg, mobFQL.loading = "", false
 	mobFQL.settingsOpen = false
+	mobFQL.text, mobFQL.textItem, mobFQL.textY = nil, "", nil
+	mobFQL.textAt, mobFQL.textSnap, mobFQL.textViewH = -1, false, 0
+	mobFQL.textScroll = ui.ScrollState{}
 	mobFQL.gen++
 }
 
@@ -348,8 +362,21 @@ func (a *app) mobileFQListenPlay(i int) {
 		mobFQL.audio.Close()
 		mobFQL.audio = nil
 	}
+	item := mobFQL.chapters[i]
+	if mobFQL.mode == "tts" {
+		// The local voice loads the chapter's text for its own steps; the
+		// page only drops the old chapter's paragraphs now.
+		if mobFQL.textItem != item.ItemID {
+			mobFQL.textItem, mobFQL.text, mobFQL.textY, mobFQL.textAt = item.ItemID, nil, nil, -1
+			mobFQL.textSnap = true
+			mobFQL.textScroll = ui.ScrollState{}
+			mobFQL.textViewH = 0
+		}
+	} else {
+		a.mobileFQListenLoadText(item.ItemID, gen)
+	}
 	a.redraw()
-	a.mobileFQListenResolve(svc, mobFQL.bookID, mobFQL.chapters[i].ItemID, mobFQL.mode, gen)
+	a.mobileFQListenResolve(svc, mobFQL.bookID, item.ItemID, mobFQL.mode, gen)
 }
 
 // mobileFQListenSpeakChapter reads the chapter at the session's cursor with
@@ -427,6 +454,9 @@ func (a *app) mobileFQListenSpeakParas(gen int, paras []string) {
 	mobFQL.loading = false
 	mobFQL.paused = false
 	mobFQL.errMsg = ""
+	if mobFQL.cur < len(mobFQL.chapters) {
+		mobileFQListenSetText(mobFQL.chapters[mobFQL.cur].ItemID, clean)
+	}
 	a.mobileFQListenSpeakStep(gen)
 	a.redraw()
 }
@@ -711,8 +741,10 @@ func (a *app) mobileFQListenCover(c *ui.Context, side float32, dim ui.Color) {
 }
 
 // mobileFQListenView is the player page the reader's body shows while the
-// session's player is open: cover, chapter line, progress, run controls and
-// the speed row, the xm player's light-paper edition.
+// session's player is open. A handset held upright gets the cover and the
+// chapter at the top, the chapter's text following the voice through the
+// middle, and the console at the foot; held sideways the console takes a
+// narrow column on the left and the text follows on the right.
 func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 	if mobFQL.pickOpen {
 		a.mobileFQListenToneSheet(c, ink, dim)
@@ -723,150 +755,374 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 		return
 	}
 	paper := ui.RGBA(0xF7, 0xF5, 0xF0, 1)
-	line := ui.RGBA(0, 0, 0, 0.08)
+	rule := ui.RGBA(0, 0, 0, 0.08)
+	if mob.w > mob.h {
+		// 横屏: 左侧窄控制台，右侧正文跟随朗读进度.
+		leftW := max(mobS(250), min(mob.w*0.36, mobS(330)))
+		rightW := mob.w - leftW - 1
+		ui.Row(c.Key("mob-fq-listen")).Width(mobContentW()).Grow(1).Background(paper).Children(func() {
+			ui.Column(c.Key("mob-fq-listen-ctlcol")).Width(leftW).Height(mob.h).
+				Padding(mobS(10), mobS(14), mobS(12), mobS(14)).Gap(mobS(8)).Children(func() {
+				w := leftW - mobS(28)
+				a.mobileFQListenHeader(c, ink, dim, w)
+				a.mobileFQListenInfo(c, ink, dim, w, true)
+				a.mobileFQListenControls(c, ink, dim, w)
+			})
+			ui.Box(c.Key("mob-fq-listen-rule")).Width(1).Height(mob.h).Background(rule)
+			ui.Box(c.Key("mob-fq-listen-textslot")).Width(rightW).Height(mob.h).Children(func() {
+				a.mobileFQListenText(c, ink, dim, rightW)
+			})
+		})
+		return
+	}
+	// 竖屏: 顶部封面与章节，中间正文跟随，下部控制台.
+	ui.Column(c.Key("mob-fq-listen")).Width(mobContentW()).Grow(1).Background(paper).Children(func() {
+		w := mobContentW() - mobS(32)
+		ui.Column(c.Key("mob-fq-listen-head")).Width(mobContentW()).
+			Padding(mobS(8), mobS(16), 0, mobS(16)).Gap(mobS(8)).Children(func() {
+			a.mobileFQListenHeader(c, ink, dim, w)
+			a.mobileFQListenInfo(c, ink, dim, w, false)
+		})
+		ui.Box(c.Key("mob-fq-listen-textslot")).Width(mobContentW()).Grow(1).Children(func() {
+			a.mobileFQListenText(c, ink, dim, mobContentW())
+		})
+		ui.Column(c.Key("mob-fq-listen-ctl")).Width(mobContentW()).
+			Padding(mobS(4), mobS(16), mobS(12), mobS(16)).Gap(mobS(8)).Children(func() {
+			a.mobileFQListenControls(c, ink, dim, w)
+		})
+	})
+}
+
+// mobileFQListenHeader is the page's top line: back to the reader, the word
+// standing for the session, and the stop mark.
+func (a *app) mobileFQListenHeader(c *ui.Context, ink, dim ui.Color, w float32) {
+	ui.Row(c.Key("mob-fq-listen-bar")).Width(w).Height(mobS(36)).AlignItems(ui.Center).Children(func() {
+		ui.Box(c.Key("mob-fq-listen-back")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
+			AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+			mobFQL.open = false
+			a.redraw()
+		}).Children(func() {
+			ui.Icon(c, iconChevronDown).Size(mobS(18), mobS(18)).TextColor(ink)
+		})
+		ui.Text(c, "正在听书").FontSize(mobS(13)).TextColor(dim).Grow(1).TextAlign(ui.Center).SingleLine()
+		ui.Box(c.Key("mob-fq-listen-stop")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
+			AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+			a.mobileFQListenStop()
+			a.redraw()
+		}).Children(func() {
+			ui.Text(c, "停止").FontSize(mobS(12)).TextColor(dim)
+		})
+	})
+}
+
+// mobileFQListenInfo is the cover and the chapter on the voice.
+func (a *app) mobileFQListenInfo(c *ui.Context, ink, dim ui.Color, w float32, land bool) {
 	chTitle := "暂无章节"
 	if mobFQL.cur < len(mobFQL.chapters) {
 		chTitle = mobFQL.chapters[mobFQL.cur].Title
 	}
-	ui.Column(c.Key("mob-fq-listen")).Width(mobContentW()).Grow(1).Padding(mobS(8), mobS(16), mobS(16), mobS(16)).
-		Gap(mobS(12)).Background(paper).Children(func() {
-		ui.Row(c.Key("mob-fq-listen-bar")).Width(mobContentW() - mobS(32)).Height(mobS(40)).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("mob-fq-listen-back")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
-				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
-				mobFQL.open = false
-				a.redraw()
-			}).Children(func() {
-				ui.Icon(c, iconChevronDown).Size(mobS(18), mobS(18)).TextColor(ink)
-			})
-			ui.Text(c, "正在听书").FontSize(mobS(13)).TextColor(dim).Grow(1).TextAlign(ui.Center).SingleLine()
-			ui.Box(c.Key("mob-fq-listen-stop")).Size(mobS(34), mobS(34)).Radius(mobS(mobRadControl)).
-				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
-				a.mobileFQListenStop()
-				a.redraw()
-			}).Children(func() {
-				ui.Text(c, "停止").FontSize(mobS(12)).TextColor(dim)
-			})
-		})
-		// The book's cover, square and as wide as fits -- the same give the
-		// xm player makes on a squat screen.
-		side := mobContentW() - mobS(64)
-		if byHeight := (mob.h - mobS(330)) * 0.9; byHeight < side {
-			side = byHeight
-		}
-		if side < mobS(110) {
-			side = mobS(110)
-		}
-		ui.Box(c.Key("mob-fq-listen-cv")).Size(side, side).Radius(mobS(18)).Clip().
+	side := mobS(54)
+	if !land {
+		side = mobS(70)
+	}
+	line := ui.RGBA(0, 0, 0, 0.08)
+	ui.Row(c.Key("mob-fq-listen-info")).Width(w).Gap(mobS(12)).AlignItems(ui.Center).Children(func() {
+		ui.Box(c.Key("mob-fq-listen-cv")).Size(side, side).Radius(mobS(14)).Clip().
 			AlignItems(ui.Center).Justify(ui.Center).Background(line).Children(func() {
 			a.mobileFQListenCover(c, side, dim)
 		})
-		ui.Column(c.Key("mob-fq-listen-tx")).Gap(mobS(4)).Children(func() {
-			ui.Text(c, chTitle).FontSize(mobS(16)).FontWeight(700).TextColor(ink).MaxLines(2)
-			ui.Text(c, mobFQL.title).FontSize(mobS(12.5)).TextColor(dim).MaxLines(1).SingleLine()
-		})
-		if msg := strings.TrimSpace(mobFQL.errMsg); msg != "" {
-			ui.Text(c, msg).FontSize(mobS(12)).TextColor(ui.Hex("#c0564f")).MaxLines(2)
-		}
-		// The voice's source: the chapter's own narration, or the system's
-		// reader when the book has none -- or when the ear wants it.
-		// 真人音频 / 智能朗读 both ride the server now: the 智能朗读 pill
-		// stays even on a phone without a speech engine, because the sound
-		// comes back as an audio stream.
-		ui.Row(c.Key("mob-fq-listen-src")).Width(mobContentW() - mobS(32)).Gap(mobS(8)).Children(func() {
-			for _, m := range []struct{ id, label string }{{"smart", "智能朗读"}, {"tts", "TTS 朗读"}} {
-				src := m
-				on := mobFQL.mode == src.id
-				ui.Box(c.Key("mob-fq-listen-src-" + src.id)).Grow(1).Height(mobS(30)).Radius(mobS(mobRadChip)).
-					AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
-					a.mobileFQListenUse(src.id)
-				}).Background(onOff(on, ui.Hex("#C8554A").Alpha(0.15), line)).Children(func() {
-					ui.Text(c, src.label).FontSize(mobS(12.5)).FontWeight(onOff(on, 700, 500)).
-						TextColor(onOff(on, ui.Hex("#C8554A"), ink)).SingleLine()
-				})
-			}
-		})
-		// What reads the text, and the way to change it: the listening page
-		// carries its own 朗读设置 -- the way in stays even on a phone with
-		// no engine, since that is where a cloud voice gets configured.
-		ui.Row(c.Key("mob-fq-listen-voice")).Width(mobContentW() - mobS(32)).Height(mobS(24)).
-			AlignItems(ui.Center).Gap(mobS(8)).Children(func() {
-			ui.Text(c, a.mobileFQVoiceLabel()).FontSize(mobS(11.5)).TextColor(dim).
-				Grow(1).MaxLines(1).SingleLine()
-			if mobFQL.mode == "smart" {
-				// 音色 belongs to 智能朗读: TTS 朗读 reads with the phone's
-				// engine or the cloud voice instead.
-				ui.Row(c.Key("mob-fq-listen-tone-open")).Height(mobS(24)).Padding(0, mobS(10)).
-					Radius(mobS(12)).AlignItems(ui.Center).Justify(ui.Center).Background(line).
-					OnClick(func() {
-						mobFQL.pickOpen = true
-						a.mobileFQListenLoadVoices()
-						a.redraw()
-					}).Children(func() {
-					ui.Text(c, "音色").FontSize(mobS(11.5)).TextColor(ink).SingleLine()
-				})
-			}
-			ui.Row(c.Key("mob-fq-listen-voice-open")).Height(mobS(24)).Padding(0, mobS(10)).
-				Radius(mobS(12)).AlignItems(ui.Center).Justify(ui.Center).Background(line).
-				OnClick(func() {
-					mobFQL.settingsOpen = true
-					a.redraw()
-				}).Children(func() {
-				ui.Text(c, "朗读设置").FontSize(mobS(11.5)).TextColor(ink).SingleLine()
-			})
-		})
-		a.mobileFQListenSeekRow(c, ink, dim)
-		ui.Row(c.Key("mob-fq-listen-ctl")).Width(mobContentW() - mobS(32)).Height(mobS(64)).
-			AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(36)).Children(func() {
-			prevOn := mobFQL.cur > 0
-			nextOn := mobFQL.cur < len(mobFQL.chapters)-1
-			ui.Box(c.Key("mob-fq-listen-prev")).Size(mobS(44), mobS(44)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
-				Justify(ui.Center).OnClick(func() {
-				a.mobileFQListenStep(-1)
-			}).Children(func() {
-				ui.Icon(c, xmIconPrevTrack).Size(mobS(20), mobS(20)).
-					TextColor(onOff(prevOn, ink, dim))
-			})
-			ui.Box(c.Key("mob-fq-listen-pp")).Size(mobS(64), mobS(64)).Radius(mobS(mobRadGroup)).AlignItems(ui.Center).
-				Justify(ui.Center).OnClick(func() {
-				a.mobileFQListenToggle()
-			}).Background(ui.Hex("#C8554A")).Children(func() {
-				if mobFQL.loading {
-					ui.Spinner(c).TextColor(white)
-					return
-				}
-				ui.Icon(c, onOff(mobFQL.paused, iconPlay, iconPause)).Size(mobS(26), mobS(26)).TextColor(white)
-			})
-			ui.Box(c.Key("mob-fq-listen-next")).Size(mobS(44), mobS(44)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
-				Justify(ui.Center).OnClick(func() {
-				a.mobileFQListenStep(1)
-			}).Children(func() {
-				ui.Icon(c, xmIconNextTrack).Size(mobS(20), mobS(20)).
-					TextColor(onOff(nextOn, ink, dim))
-			})
-		})
-		// The speed line: a linear slider, not fixed steps, so the rate
-		// lands wherever the ear wants it between 0.75x and 4x.
-		ui.Column(c.Key("mob-fq-listen-speed")).Width(mobContentW() - mobS(32)).Gap(mobS(4)).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "倍速").FontSize(mobS(13)).TextColor(dim).Grow(1)
-				ui.Text(c, xmFormatSpeed(mobFQL.speed)).FontSize(mobS(13)).FontWeight(700).
-					TextColor(ui.Hex("#C8554A")).SingleLine()
-			})
-			v := mobFQL.speed
-			if ui.Slider(c.Key("mob-fq-listen-speed-bar"), &v, fqListenSpeedMin, fqListenSpeedMax).
-				Step(0.05).FillWidth().Label("听书倍速").Changed() {
-				a.mobileFQListenSetSpeed(math.Round(v*20) / 20)
+		ui.Column(c.Key("mob-fq-listen-tx")).Grow(1).MinWidth(0).Gap(mobS(3)).Children(func() {
+			ui.Text(c, chTitle).FontSize(mobS(15)).FontWeight(700).TextColor(ink).MaxLines(2)
+			ui.Text(c, mobFQL.title).FontSize(mobS(12)).TextColor(dim).MaxLines(1).SingleLine()
+			if msg := strings.TrimSpace(mobFQL.errMsg); msg != "" {
+				ui.Text(c, msg).FontSize(mobS(11)).TextColor(ui.Hex("#c0564f")).MaxLines(2)
 			}
 		})
 	})
 }
 
+// mobileFQListenControls is the console: voice source, the voice and its
+// sheets, the seek bar, the transport and the speed line.
+func (a *app) mobileFQListenControls(c *ui.Context, ink, dim ui.Color, w float32) {
+	line := ui.RGBA(0, 0, 0, 0.08)
+	// The voice's source: 智能朗读 (server-synthesized audio) or TTS 朗读 (the
+	// phone's engine or the configured cloud voice).
+	ui.Row(c.Key("mob-fq-listen-src")).Width(w).Gap(mobS(8)).Children(func() {
+		for _, m := range []struct{ id, label string }{{"smart", "智能朗读"}, {"tts", "TTS 朗读"}} {
+			src := m
+			on := mobFQL.mode == src.id
+			ui.Box(c.Key("mob-fq-listen-src-" + src.id)).Grow(1).Height(mobS(30)).Radius(mobS(mobRadChip)).
+				AlignItems(ui.Center).Justify(ui.Center).OnClick(func() {
+				a.mobileFQListenUse(src.id)
+			}).Background(onOff(on, ui.Hex("#C8554A").Alpha(0.15), line)).Children(func() {
+				ui.Text(c, src.label).FontSize(mobS(12.5)).FontWeight(onOff(on, 700, 500)).
+					TextColor(onOff(on, ui.Hex("#C8554A"), ink)).SingleLine()
+			})
+		}
+	})
+	// What reads the text, and the way to change it.
+	ui.Row(c.Key("mob-fq-listen-voice")).Width(w).Height(mobS(24)).
+		AlignItems(ui.Center).Gap(mobS(8)).Children(func() {
+		ui.Text(c, a.mobileFQVoiceLabel()).FontSize(mobS(11.5)).TextColor(dim).
+			Grow(1).MaxLines(1).SingleLine()
+		if mobFQL.mode == "smart" {
+			ui.Row(c.Key("mob-fq-listen-tone-open")).Height(mobS(24)).Padding(0, mobS(10)).
+				Radius(mobS(12)).AlignItems(ui.Center).Justify(ui.Center).Background(line).
+				OnClick(func() {
+					mobFQL.pickOpen = true
+					a.mobileFQListenLoadVoices()
+					a.redraw()
+				}).Children(func() {
+				ui.Text(c, "音色").FontSize(mobS(11.5)).TextColor(ink).SingleLine()
+			})
+		}
+		ui.Row(c.Key("mob-fq-listen-voice-open")).Height(mobS(24)).Padding(0, mobS(10)).
+			Radius(mobS(12)).AlignItems(ui.Center).Justify(ui.Center).Background(line).
+			OnClick(func() {
+				mobFQL.settingsOpen = true
+				a.redraw()
+			}).Children(func() {
+			ui.Text(c, "朗读设置").FontSize(mobS(11.5)).TextColor(ink).SingleLine()
+		})
+	})
+	a.mobileFQListenSeekRow(c, ink, dim, w)
+	a.mobileFQListenTransport(c, ink, dim, w)
+	// The speed line: a linear slider, not fixed steps.
+	ui.Column(c.Key("mob-fq-listen-speed")).Width(w).Gap(mobS(4)).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "倍速").FontSize(mobS(13)).TextColor(dim).Grow(1)
+			ui.Text(c, xmFormatSpeed(mobFQL.speed)).FontSize(mobS(13)).FontWeight(700).
+				TextColor(ui.Hex("#C8554A")).SingleLine()
+		})
+		v := mobFQL.speed
+		if ui.Slider(c.Key("mob-fq-listen-speed-bar"), &v, fqListenSpeedMin, fqListenSpeedMax).
+			Step(0.05).FillWidth().Label("听书倍速").Changed() {
+			a.mobileFQListenSetSpeed(math.Round(v*20) / 20)
+		}
+	})
+}
+
+// mobileFQListenTransport is the prev / play / next row.
+func (a *app) mobileFQListenTransport(c *ui.Context, ink, dim ui.Color, w float32) {
+	ui.Row(c.Key("mob-fq-listen-ctl")).Width(w).Height(mobS(60)).
+		AlignItems(ui.Center).Justify(ui.Center).Gap(mobS(36)).Children(func() {
+		prevOn := mobFQL.cur > 0
+		nextOn := mobFQL.cur < len(mobFQL.chapters)-1
+		ui.Box(c.Key("mob-fq-listen-prev")).Size(mobS(44), mobS(44)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
+			Justify(ui.Center).OnClick(func() {
+			a.mobileFQListenStep(-1)
+		}).Children(func() {
+			ui.Icon(c, xmIconPrevTrack).Size(mobS(20), mobS(20)).
+				TextColor(onOff(prevOn, ink, dim))
+		})
+		ui.Box(c.Key("mob-fq-listen-pp")).Size(mobS(60), mobS(60)).Radius(mobS(mobRadGroup)).AlignItems(ui.Center).
+			Justify(ui.Center).OnClick(func() {
+			a.mobileFQListenToggle()
+		}).Background(ui.Hex("#C8554A")).Children(func() {
+			if mobFQL.loading {
+				ui.Spinner(c).TextColor(white)
+				return
+			}
+			ui.Icon(c, onOff(mobFQL.paused, iconPlay, iconPause)).Size(mobS(25), mobS(25)).TextColor(white)
+		})
+		ui.Box(c.Key("mob-fq-listen-next")).Size(mobS(44), mobS(44)).Radius(mobS(mobRadControl)).AlignItems(ui.Center).
+			Justify(ui.Center).OnClick(func() {
+			a.mobileFQListenStep(1)
+		}).Children(func() {
+			ui.Icon(c, xmIconNextTrack).Size(mobS(20), mobS(20)).
+				TextColor(onOff(nextOn, ink, dim))
+		})
+	})
+}
+
+// mobileFQListenSetText installs the chapter's paragraphs on the following
+// view and resets its scroll mark: a new chapter starts from its top.
+func mobileFQListenSetText(itemID string, paras []string) {
+	if mobFQL.textItem == itemID && len(paras) > 0 && len(mobFQL.text) == len(paras) {
+		return
+	}
+	mobFQL.textItem = itemID
+	mobFQL.text = paras
+	mobFQL.textY = nil
+	mobFQL.textAt = -1
+	mobFQL.textSnap = true
+	mobFQL.textScroll = ui.ScrollState{}
+	mobFQL.textViewH = 0
+}
+
+// mobileFQListenLoadText fetches the chapter's paragraphs for the following
+// view (智能朗读 plays an audio stream, so its text is not loaded by the voice).
+func (a *app) mobileFQListenLoadText(itemID string, gen int) {
+	if mobFQL.textItem == itemID && len(mobFQL.text) > 0 {
+		return
+	}
+	if mobFQL.textItem != itemID {
+		mobFQL.textItem = itemID
+		mobFQL.text, mobFQL.textY, mobFQL.textAt = nil, nil, -1
+		mobFQL.textSnap = true
+		mobFQL.textScroll = ui.ScrollState{}
+		mobFQL.textViewH = 0
+	}
+	svc, notReady := a.mobileFQSvc()
+	if svc == nil {
+		_ = notReady
+		return
+	}
+	sourceID, bookID := mobFQL.sourceID, mobFQL.bookID
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		ch, err := svc.Chapter(ctx, sourceID, bookID, itemID, false)
+		if err != nil || ch == nil {
+			return
+		}
+		clean := make([]string, 0, len(ch.Paragraphs))
+		for _, p := range ch.Paragraphs {
+			if s := strings.TrimSpace(p); s != "" {
+				clean = append(clean, s)
+			}
+		}
+		a.post(func() {
+			if !mobFQL.on || mobFQL.gen != gen || mobFQL.textItem != itemID {
+				return
+			}
+			mobileFQListenSetText(itemID, clean)
+			a.redraw()
+		})
+	}()
+}
+
+// fqListenTextCursor finds the paragraph the voice is on: the exact step for
+// the local voice, and for 智能朗读 the paragraph whose share of the chapter's
+// characters lands on the audio clock's share of its duration.
+func fqListenTextCursor() int {
+	n := len(mobFQL.text)
+	if n == 0 {
+		return 0
+	}
+	if mobFQL.audio == nil && mobFQL.mode == "tts" {
+		if mobFQL.paraIdx <= 0 {
+			return 0
+		}
+		if mobFQL.paraIdx >= n {
+			return n - 1
+		}
+		return mobFQL.paraIdx
+	}
+	dur := mobileFQListenDur().Seconds()
+	pos := mobileFQListenPos().Seconds()
+	if dur <= 0 || pos <= 0 {
+		return 0
+	}
+	return fqListenTextAt(pos/dur, mobFQL.text)
+}
+
+// fqListenTextAt picks the paragraph at frac (0..1) of the chapter's spoken
+// characters: each paragraph weighs as its rune count, not one row each.
+func fqListenTextAt(frac float64, text []string) int {
+	n := len(text)
+	if n == 0 || frac <= 0 {
+		return 0
+	}
+	if frac >= 1 {
+		return n - 1
+	}
+	total := 0
+	for _, p := range text {
+		total += utf8.RuneCountInString(p)
+	}
+	if total <= 0 {
+		return 0
+	}
+	target := int(frac * float64(total))
+	acc := 0
+	for i, p := range text {
+		acc += utf8.RuneCountInString(p)
+		if target < acc {
+			return i
+		}
+	}
+	return n - 1
+}
+
+// mobileFQListenText is the book text following the voice: the paragraph
+// being read is colored, the ones already heard fade, and the column scrolls
+// to keep the current one in view.
+func (a *app) mobileFQListenText(c *ui.Context, ink, dim ui.Color, w float32) {
+	if len(mobFQL.text) == 0 {
+		ui.Column(c.Key("mob-fq-listen-text-empty")).Width(w).Grow(1).
+			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			msg := "正在载入本章文字…"
+			if !mobFQL.loading && mobFQL.errMsg == "" {
+				msg = "这一章没有可显示的文字"
+			}
+			ui.Text(c, msg).FontSize(mobS(12.5)).TextColor(dim).TextAlign(ui.Center)
+		})
+		return
+	}
+	at := fqListenTextCursor()
+	if len(mobFQL.textY) != len(mobFQL.text) {
+		mobFQL.textY = make([]float32, len(mobFQL.text))
+		for i := range mobFQL.textY {
+			mobFQL.textY[i] = -1
+		}
+	}
+	needFollow := mobFQL.textSnap || mobFQL.textAt != at
+	if needFollow && mobFQL.textY[at] >= 0 && mobFQL.textViewH > 0 {
+		target := float32(0)
+		if at > 0 {
+			target = mobFQL.textY[at] - mobFQL.textViewH*0.30
+		}
+		if maxY := mobFQL.textScroll.MaxY; maxY > 0 {
+			target = min(max(target, 0), maxY)
+		} else {
+			target = max(target, 0)
+		}
+		mobFQL.textScroll.Y = target
+		mobFQL.textAt = at
+		mobFQL.textSnap = false
+		needFollow = false
+	}
+	yScroll := mobFQL.textScroll.Y
+	accent := ui.Hex("#C8554A")
+	fontSize := mobS(float32(a.fqFontSizeValue()))
+	lineH := a.fqLineHeightFloat()
+	sc := ui.Scroll(c.Key("mob-fq-listen-text-scroll")).Width(w).Grow(1).TrackScroll(&mobFQL.textScroll).
+		Padding(mobS(14), mobS(18), mobS(22), mobS(18)).Gap(mobS(10))
+	var scrollTop float32
+	hasTop := false
+	if sb := sc.Bounds(); sb.H > 0 {
+		scrollTop, hasTop = sb.Y, true
+		mobFQL.textViewH = sb.H
+	}
+	sc.Children(func() {
+		for i, p := range mobFQL.text {
+			col := ink
+			if i < at {
+				col = dim
+			} else if i == at {
+				col = accent
+			}
+			tx := ui.Text(c.Key("mob-fq-listen-t-"+strconv.Itoa(i)), p).FontSize(fontSize).
+				LineHeight(lineH).TextColor(col)
+			if hasTop {
+				if pb := tx.Bounds(); pb.H > 0 {
+					mobFQL.textY[i] = pb.Y - scrollTop + yScroll
+				}
+			}
+		}
+	})
+	if needFollow {
+		c.AnimationFrame()
+	}
+}
+
 // mobileFQListenSeekRow is the progress line: the audio's drag-then-land
 // bar with the session's clock, or the reader's paragraph walk.
-func (a *app) mobileFQListenSeekRow(c *ui.Context, ink, dim ui.Color) {
+func (a *app) mobileFQListenSeekRow(c *ui.Context, ink, dim ui.Color, w float32) {
 	if mobFQL.mode == "tts" && mobFQL.audio == nil {
-		ui.Column(c.Key("mob-fq-listen-tts-row")).Width(mobContentW() - mobS(32)).Gap(mobS(2)).Children(func() {
-			ui.Row(c.Key("mob-fq-listen-tts-line")).Width(mobContentW() - mobS(32)).AlignItems(ui.Center).Children(func() {
+		ui.Column(c.Key("mob-fq-listen-tts-row")).Width(w).Gap(mobS(2)).Children(func() {
+			ui.Row(c.Key("mob-fq-listen-tts-line")).Width(w).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "智能朗读").FontSize(mobS(11)).TextColor(dim).SingleLine()
 				ui.Spacer(c)
 				at := 0
@@ -887,8 +1143,8 @@ func (a *app) mobileFQListenSeekRow(c *ui.Context, ink, dim ui.Color) {
 		mobFQL.seekV = pos
 	}
 	hi := max(dur, 1)
-	ui.Column(c.Key("mob-fq-listen-seek")).Width(mobContentW() - mobS(32)).Gap(mobS(2)).Children(func() {
-		ui.Row(c.Key("mob-fq-listen-seek-times")).Width(mobContentW() - mobS(32)).Children(func() {
+	ui.Column(c.Key("mob-fq-listen-seek")).Width(w).Gap(mobS(2)).Children(func() {
+		ui.Row(c.Key("mob-fq-listen-seek-times")).Width(w).Children(func() {
 			ui.Text(c, xmDurationClock(int(pos))).FontSize(mobS(11)).TextColor(dim).SingleLine()
 			ui.Spacer(c)
 			ui.Text(c, xmDurationClock(int(dur))).FontSize(mobS(11)).TextColor(dim).SingleLine()
