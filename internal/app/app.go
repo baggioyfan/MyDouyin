@@ -1137,6 +1137,8 @@ type app struct {
 	fqSidecarAllowRemote bool
 	fqSidecarChapterPath string
 	fqTTS                fqTTSSettings
+	listenSpeed          float64 // 手机听书倍速; 0 for the default 1.0
+	listenTone           string  // 手机听书智能朗读音色 id; "" for the default voice
 	openTVStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native, vod bool) (players, error)
 	launchExternalPlayer func(p tvbox.ExternalPlayer, url, title string, headers map[string]string) error                     // defaults to tvbox.LaunchExternalPlayer
 	exposeStream         func(ctx context.Context, source string, opts media.StreamOptions, vod bool) (string, func(), error) // defaults to media.ExposeProxy

@@ -448,6 +448,8 @@ func (a *app) mobileFQListenUseTone(id string) {
 	mobFQL.tone = id
 	mobFQL.mode = "tts"
 	mobFQL.pickOpen = false
+	a.listenTone = strings.TrimSpace(id)
+	a.saveSettings()
 	a.mobileFQListenPlay(mobFQL.cur)
 }
 

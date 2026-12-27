@@ -292,6 +292,9 @@ type settings struct {
 	FQSidecarChapterPath string `json:"fqSidecarChapterPath,omitempty"`
 
 	FQTTS *fqTTSSettingsJSON `json:"fqTTS,omitempty"`
+	// 手机听书: the reader's last speed and 智能朗读 voice, kept across sessions.
+	ListenSpeed float64 `json:"listenSpeed,omitempty"` // 0 for the default 1.0
+	ListenTone  string  `json:"listenTone,omitempty"`  // 音色 id; "" for the default
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
@@ -612,6 +615,8 @@ func (s settings) equal(other settings) bool {
 		s.FQSidecarAllowRemote == other.FQSidecarAllowRemote &&
 		strings.TrimSpace(s.FQSidecarChapterPath) == strings.TrimSpace(other.FQSidecarChapterPath) &&
 		eqFQTTSSettings(s.FQTTS, other.FQTTS) &&
+		normalizeListenSpeed(s.ListenSpeed) == normalizeListenSpeed(other.ListenSpeed) &&
+		strings.TrimSpace(s.ListenTone) == strings.TrimSpace(other.ListenTone) &&
 		maps.Equal(s.KeyBindings, other.KeyBindings) &&
 		slices.Equal(s.MutedVideos, other.MutedVideos) &&
 		s.DMNotifications == other.DMNotifications &&
@@ -1272,6 +1277,8 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.fqSidecarAllowRemote = s.FQSidecarAllowRemote
 	a.fqSidecarChapterPath = strings.TrimSpace(s.FQSidecarChapterPath)
 	a.applyFQTTSSettings(s.FQTTS)
+	a.listenSpeed = normalizeListenSpeed(s.ListenSpeed)
+	a.listenTone = strings.TrimSpace(s.ListenTone)
 	a.applyTikTokRegion(s.TikTokRegion)
 	if a.host != nil {
 		a.proxyURL = s.ProxyURL // the services are the first window's, which sets theirs
@@ -1601,6 +1608,8 @@ func (a *app) current() settings {
 		FQSidecarAllowRemote:   a.fqSidecarAllowRemote,
 		FQSidecarChapterPath:   strings.TrimSpace(a.fqSidecarChapterPath),
 		FQTTS:                  a.exportFQTTSSettings(),
+		ListenSpeed:            onOff(normalizeListenSpeed(a.listenSpeed) == fqListenSpeedDefault, 0, normalizeListenSpeed(a.listenSpeed)),
+		ListenTone:             strings.TrimSpace(a.listenTone),
 		PluginMarketURLs:       slices.Clone(a.pluginMarketURLs),
 		PluginAutoUpdate:       a.pluginAutoUpdate,
 		PluginInputPrefs:       normalizePluginInputPrefs(a.pluginInputPrefs),

@@ -32,9 +32,25 @@ import (
 // fqListenSpeedMin/Max bound the player's linear speed slider; the mygo
 // engine stretches time without shifting pitch, so any step reads fine.
 const (
-	fqListenSpeedMin = 0.75
-	fqListenSpeedMax = 4.0
+	fqListenSpeedMin     = 0.75
+	fqListenSpeedMax     = 4.0
+	fqListenSpeedDefault = 1.0
 )
+
+// normalizeListenSpeed bounds a remembered speed and maps 0 (or a bad value)
+// to the default, so a settings file without one reads as 1x.
+func normalizeListenSpeed(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return fqListenSpeedDefault
+	}
+	if v < fqListenSpeedMin {
+		return fqListenSpeedMin
+	}
+	if v > fqListenSpeedMax {
+		return fqListenSpeedMax
+	}
+	return v
+}
 
 // mobFQL is the one listen session; the reader's player page covers it.
 var mobFQL struct {
@@ -85,6 +101,10 @@ var mobFQL struct {
 	textSnap   bool      // the column still has to scroll onto textAt
 	textScroll ui.ScrollState
 	textViewH  float32
+
+	// The landscape console's own scroll: the left column holds every control
+	// and may run past a short screen's height.
+	ctlScroll ui.ScrollState
 }
 
 // fqListenTTS is the test seam the TTS reads through; prod uses the phone's
@@ -114,11 +134,12 @@ func (a *app) mobileFQListenStart() {
 	mobFQL.cover = r.covr
 	mobFQL.chapters = r.chapters
 	mobFQL.cur = r.cur
-	mobFQL.speed = 1.0
+	mobFQL.speed = normalizeListenSpeed(a.listenSpeed)
 	mobFQL.mode = "smart"
-	mobFQL.tone = ""
+	mobFQL.tone = strings.TrimSpace(a.listenTone)
 	mobFQL.tones = nil
 	mobFQL.tonesFor = ""
+	mobFQL.ctlScroll = ui.ScrollState{}
 	a.mobileFQListenPlay(mobFQL.cur)
 	a.redraw()
 }
@@ -138,6 +159,7 @@ func (a *app) mobileFQListenStop() {
 	mobFQL.text, mobFQL.textItem, mobFQL.textY = nil, "", nil
 	mobFQL.textAt, mobFQL.textSnap, mobFQL.textViewH = -1, false, 0
 	mobFQL.textScroll = ui.ScrollState{}
+	mobFQL.ctlScroll = ui.ScrollState{}
 	mobFQL.gen++
 }
 
@@ -612,7 +634,10 @@ func (a *app) mobileFQListenStep(delta int) {
 // mobileFQListenSetSpeed rides the session's speed onto the live voice: the
 // audio's rate now, the reader's next paragraph.
 func (a *app) mobileFQListenSetSpeed(rate float64) {
+	rate = normalizeListenSpeed(rate)
 	mobFQL.speed = rate
+	a.listenSpeed = rate
+	a.saveSettings()
 	if m := mobFQL.audio; m != nil {
 		m.SetSpeed(rate)
 	}
@@ -761,9 +786,12 @@ func (a *app) mobileFQListenView(c *ui.Context, ink, dim ui.Color) {
 		leftW := max(mobS(250), min(mob.w*0.36, mobS(330)))
 		rightW := mob.w - leftW - 1
 		ui.Row(c.Key("mob-fq-listen")).Width(mobContentW()).Grow(1).Background(paper).Children(func() {
-			ui.Column(c.Key("mob-fq-listen-ctlcol")).Width(leftW).Height(mob.h).
+			// The console scrolls vertically: every control stays reachable
+			// on a short landscape screen.
+			ui.Scroll(c.Key("mob-fq-listen-ctlcol")).Width(leftW).Height(mob.h).
+				TrackScroll(&mobFQL.ctlScroll).
 				Padding(mobS(10), mobS(14), mobS(12), mobS(14)).Gap(mobS(8)).Children(func() {
-				w := leftW - mobS(28)
+				w := leftW - mobS(28) - mobS(6)
 				a.mobileFQListenHeader(c, ink, dim, w)
 				a.mobileFQListenInfo(c, ink, dim, w, true)
 				a.mobileFQListenControls(c, ink, dim, w)
