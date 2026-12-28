@@ -1,8 +1,11 @@
 package hub
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"maps"
 	"os"
@@ -36,10 +39,10 @@ type Query struct {
 // file for both. Writes coalesce on a timer so the UI thread never waits on
 // the disk; Flush on the way out.
 type Log struct {
-	path     string
-	baseDir  string
-	mu       sync.Mutex
-	saveMu   sync.Mutex
+	path      string
+	baseDir   string
+	mu        sync.Mutex
+	saveMu    sync.Mutex
 	watched   map[string]Item
 	bookmarks map[string]Item
 	folders   []Folder // of bookmarks, oldest first
@@ -763,7 +766,16 @@ type syncPayload struct {
 	Searches []Query `json:"searches,omitempty"`
 }
 
-// Export is this device's timeline and searches as a sync payload.
+// maxSyncPayload bounds what a compressed payload may decompress to: a file
+// in the folder far larger is not ours.
+const maxSyncPayload = 32 << 20
+
+// Export is this device's timeline and searches as a sync payload, gzipped.
+// Covers are signed URLs that expire and are the bulk of the file (about half
+// of a busy timeline), while the other device can draw the entry without one;
+// they stay here so the upload fits a free account's monthly quota. Items are
+// newest first, so the same log always exports to the same bytes and a sync
+// that changed nothing can skip its upload.
 func (l *Log) Export() ([]byte, error) {
 	if l == nil {
 		return nil, errors.New("还没有历史记录")
@@ -771,18 +783,62 @@ func (l *Log) Export() ([]byte, error) {
 	l.mu.Lock()
 	items := make([]Item, 0, len(l.watched))
 	for _, it := range l.watched {
+		it.Cover = ""
 		items = append(items, it)
 	}
+	sortNewest(items)
 	searches := make([]Query, len(l.searches))
 	copy(searches, l.searches)
 	l.mu.Unlock()
-	return json.Marshal(syncPayload{Version: 1, Watched: items, Searches: searches})
+	raw, err := json.Marshal(syncPayload{Version: 1, Watched: items, Searches: searches})
+	if err != nil {
+		return nil, err
+	}
+	return gzipSyncPayload(raw)
+}
+
+func gzipSyncPayload(raw []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := zw.Write(raw); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// gunzipIfNeeded opens a gzipped payload; a plain JSON one from a device still
+// on the older format is handed back as it is.
+func gunzipIfNeeded(data []byte) ([]byte, error) {
+	if len(data) < 2 || data[0] != 0x1f || data[1] != 0x8b {
+		return data, nil
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	defer zr.Close()
+	raw, err := io.ReadAll(io.LimitReader(zr, maxSyncPayload))
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 // ImportMerge merges another device's payload. Each watch keeps its latest
 // play -- RecordBatch is LWW by WatchedAt, so replaying a sync changes
-// nothing -- and each search its latest time.
+// nothing -- and each search its latest time. A gzipped payload is opened
+// first; a plain one from an older device is accepted too.
 func (l *Log) ImportMerge(data []byte) (int, error) {
+	data, err := gunzipIfNeeded(data)
+	if err != nil {
+		return 0, errors.New("不是 MyDouyin 的同步数据")
+	}
 	var p syncPayload
 	if err := json.Unmarshal(data, &p); err != nil || p.Version < 1 {
 		return 0, errors.New("不是 MyDouyin 的同步数据")

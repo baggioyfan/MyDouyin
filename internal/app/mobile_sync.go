@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"time"
 
@@ -53,6 +54,12 @@ func (d davClient) syncPut(ctx context.Context, name string, data []byte) error 
 		return err
 	}
 	return dav.Put(ctx, dir.JoinPath(name), data)
+}
+
+// syncNeedsPut says whether the folder's copy differs from what this device
+// would upload. A nil remote (the file is not there yet) always needs one.
+func syncNeedsPut(remote, local []byte) bool {
+	return remote == nil || !bytes.Equal(remote, local)
 }
 
 // mobileSyncAuto is the quiet round: a pull shortly after the app runs, then
@@ -109,9 +116,15 @@ func (a *app) mobileSyncNow(reason string) {
 		err := func() error {
 			// Pull first: what the others recorded merges in here before
 			// this device speaks, so the file it leaves is the merged view.
+			// What the folder holds is kept to skip a PUT that would write
+			// the same bytes back -- every upload counts against 坚果云's
+			// monthly quota, and a 15-minute round that changed nothing
+			// used to spend it.
+			var remoteSync []byte
 			if data, ok, err := d.syncGet(ctx, mobSyncFileName); err != nil {
 				return err
 			} else if ok {
+				remoteSync = data
 				if _, err := a.hub.ImportMerge(data); err != nil {
 					return err
 				}
@@ -119,9 +132,11 @@ func (a *app) mobileSyncNow(reason string) {
 			// The MyFanqie shelf rides along (0.2.96's WebDAV sync): the same
 			// file the desktop's 云备份 writes, merged on restore, so a shelf
 			// kept on any device shows up here.
+			var remoteShelf []byte
 			if data, ok, err := d.syncGet(ctx, webdavFQShelfName); err != nil {
 				return err
 			} else if ok {
+				remoteShelf = data
 				if err := a.restoreFQBackup(data, nil); err != nil {
 					return err
 				}
@@ -130,15 +145,17 @@ func (a *app) mobileSyncNow(reason string) {
 			if err != nil {
 				return err
 			}
-			if err := d.syncPut(ctx, mobSyncFileName, payload); err != nil {
-				return err
+			if syncNeedsPut(remoteSync, payload) {
+				if err := d.syncPut(ctx, mobSyncFileName, payload); err != nil {
+					return err
+				}
 			}
 			// This shelf, and any custom sources, go back for the others.
 			shelf, sources, err := a.fqBackupPayloads()
 			if err != nil {
 				return err
 			}
-			if shelf != nil {
+			if shelf != nil && syncNeedsPut(remoteShelf, shelf) {
 				if err := d.syncPut(ctx, webdavFQShelfName, shelf); err != nil {
 					return err
 				}
