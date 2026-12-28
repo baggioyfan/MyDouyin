@@ -75,6 +75,7 @@ func (l *Live) SetLoop(bool)                   {}
 func (l *Live) Sync()                          {}
 func (l *Live) Player() *ui.VideoPlayer        { return nil }
 func (l *Live) Position() time.Duration        { return 0 }
+func (l *Live) StoodStill() time.Duration      { return 0 }
 func (l *Live) Duration() time.Duration        { return 0 }
 func (l *Live) UntilEnd() time.Duration        { return 0 }
 func (l *Live) Seeking() bool                  { return false }
