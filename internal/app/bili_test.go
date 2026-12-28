@@ -79,6 +79,7 @@ type stubBiliService struct {
 	// Phase 3 hooks
 	dynamicFn       func(ctx context.Context, q bili.DynamicQuery) (bili.DynamicPage, error)
 	dynamicUpsFn    func(ctx context.Context) ([]bili.DynamicUp, error)
+	followingsFn    func(context.Context, int64, int) ([]bili.SearchUser, bool, error)
 	historyFn       func(ctx context.Context, cursor bili.HistoryCursor) (bili.HistoryPage, error)
 	favResourcesFn  func(ctx context.Context, folderID int64, page int) ([]bili.Video, bool, error)
 	watchLaterFn    func(ctx context.Context) ([]bili.Video, error)
@@ -585,6 +586,16 @@ func (s *stubBiliService) DynamicUps(ctx context.Context) ([]bili.DynamicUp, err
 		return fn(ctx)
 	}
 	return nil, nil
+}
+
+func (s *stubBiliService) Followings(ctx context.Context, mid int64, page int) ([]bili.SearchUser, bool, error) {
+	s.mu.Lock()
+	fn := s.followingsFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, mid, page)
+	}
+	return nil, false, nil
 }
 
 func (s *stubBiliService) History(ctx context.Context, cursor bili.HistoryCursor) (bili.HistoryPage, error) {

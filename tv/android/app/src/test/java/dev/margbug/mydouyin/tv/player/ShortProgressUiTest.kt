@@ -874,7 +874,7 @@ class ShortProgressUiTest {
     @Test
     fun tvInfoPanelLeavesOutTheAuthorAndTitleWhenHidden() {
         val vm = createReadyVm()
-        val dy = douyinSession(id = "dy-1673")
+        val dy = douyinSession(id = "dy-1673").copy(aiNotice = "作者声明：内容由 AI 生成")
         composeRule.setContent {
             CompositionLocalProvider(LocalIsTv provides true) {
                 Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
@@ -887,9 +887,11 @@ class ShortProgressUiTest {
         }
         composeRule.onNodeWithText("@${dy.author}").assertExists()
         composeRule.onNodeWithText(dy.title).assertExists()
+        composeRule.onNodeWithText(dy.aiNotice).assertExists()
 
         composeRule.runOnIdle { vm.toggleTvShortCaptionHidden() }
         composeRule.onNodeWithText("@${dy.author}").assertDoesNotExist()
+        composeRule.onNodeWithText(dy.aiNotice).assertDoesNotExist()
         composeRule.onNodeWithText(dy.title).assertDoesNotExist()
         composeRule.onNodeWithText("上下条", substring = true).assertExists()
         composeRule.runOnIdle { vm.toggleTvShortCaptionHidden() }

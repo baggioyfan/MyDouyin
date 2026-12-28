@@ -120,6 +120,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(session.sessionId, "sess-1")
         XCTAssertEqual(session.streamType, "hls")
         XCTAssertEqual(session.volumeGain, 0.75)
+        XCTAssertEqual(session.aiNotice, "作者声明：内容由 AI 生成")
         XCTAssertEqual(session.qualities, [CoreQuality(id: "80", label: "1080P 高清", active: true)])
         XCTAssertEqual(session.audioQualities.map(\.id), ["30251", "30280"])
         XCTAssertEqual(session.subtitles.first?.format, "vtt")
@@ -558,7 +559,7 @@ final class CoreContractTests: XCTestCase {
 
     func testSettingsRoundTrip() throws {
         let core = try decode(CoreSettings.self, "settings")
-        XCTAssertTrue(core.skipAds && core.douyinFilter.skipCommerce && core.douyinFilter.adsInPicks)
+        XCTAssertTrue(core.skipAds && core.douyinFilter.skipCommerce && core.douyinFilter.adsInPicks && core.douyinFilter.skipPhotos)
         let app = CoreMediaRepository.appSettings(from: core, local: AppSettings())
         XCTAssertEqual(app.defaultMode, .tvbox)
         XCTAssertEqual(app.hiddenModes, [.tiktok])

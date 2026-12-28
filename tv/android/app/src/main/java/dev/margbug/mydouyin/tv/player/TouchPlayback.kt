@@ -141,6 +141,23 @@ internal data class TouchStageLayout(
     val fillsParent: Boolean get() = stageSize == null
 }
 
+/** How a stage is drawn while a sheet covers its bottom: scaled about its center, then moved by [dy]. */
+internal data class StageLift(val scale: Float, val dy: Float)
+
+/**
+ * Fits a stage's picture, [pictureTop] down from its top, between [topInset] and the [covered] px a sheet takes at
+ * its bottom (#1686). The bands above and below the picture keep their proportion, so at 0 the stage is untouched.
+ */
+internal fun stageLift(covered: Float, stageHeight: Float, pictureTop: Float, pictureHeight: Float, topInset: Float): StageLift {
+    val top = minOf(topInset, covered)
+    val room = stageHeight - covered - top
+    val scale = minOf(1f, room / pictureHeight)
+    val bands = stageHeight - pictureHeight
+    val shownTop = top + if (bands > 0f) (room - pictureHeight * scale) * pictureTop / bands else 0f
+    val center = stageHeight / 2f
+    return StageLift(scale, shownTop - center - (pictureTop - center) * scale)
+}
+
 /**
  * An upright video on an upright screen fills it under the default 自适应居中, its sides cropped, where fitting it left
  * black bands above and below (iOS `FeedPlayerPool.applyVideoGravity`). 置顶自适应 still shows the whole picture.
@@ -789,7 +806,7 @@ internal fun sidewaysZone(y: Float, height: Float): SidewaysZone = when {
     else -> SidewaysZone.MIDDLE
 }
 
-/** How far a sideways swipe above the bottom quarter must travel before it counts. */
+/** How far a sideways swipe that does not seek must travel before it counts. */
 internal val SidewaysSwipe = 56.dp
 
 /** A vertical drag a stage takes for itself instead of a step (#1081): [move] gets its dy in px from the press, [end] its lift. */
@@ -856,11 +873,12 @@ internal fun TouchStageGestures(
     /** The vertical feed's stage, moved by a vertical drag (#792). */
     slide: ShortSlide? = null,
     /**
-     * The phone feed's sideways swipes (#987): a horizontal drag from the bottom quarter still seeks, one from
-     * above it gets this on release past [SidewaysSwipe] with its zone and whether it went leftward. Null seeks
-     * from anywhere.
+     * The phone feed's sideways swipes (#987): a horizontal drag [seeksFrom] does not take gets this on release past
+     * [SidewaysSwipe] with its zone and whether it went leftward. Null seeks from anywhere.
      */
     onSideways: ((zone: SidewaysZone, leftward: Boolean) -> Unit)? = null,
+    /** Where a horizontal drag still seeks with [onSideways]: the bottom quarter, and more with 左滑进入作者主页 off (#1689). */
+    seeksFrom: (SidewaysZone) -> Boolean = { it == SidewaysZone.BOTTOM },
     /**
      * The pan a vertical drag from this point of a stage this size takes instead of stepping, or null to step:
      * the landscape phone feed's brightness and volume at its sides (#1081).
@@ -874,6 +892,7 @@ internal fun TouchStageGestures(
 ) {
     val sessionId = pb.session?.sessionId
     val sideways by rememberUpdatedState(onSideways)
+    val seeksAt by rememberUpdatedState(seeksFrom)
     val panFrom by rememberUpdatedState(verticalPan)
     val panSideways by rememberUpdatedState(sidewaysPan)
     val pullsPage by rememberUpdatedState(pageFrom)
@@ -938,7 +957,7 @@ internal fun TouchStageGestures(
                 return@awaitEachGesture
             }
             val swipe = sideways
-            if (swipe != null && zone != SidewaysZone.BOTTOM) {
+            if (swipe != null && !seeksAt(zone)) {
                 var dx = delta.x
                 val released = drag(first.id) {
                     dx = it.position.x - down.position.x

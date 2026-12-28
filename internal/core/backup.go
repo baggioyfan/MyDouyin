@@ -67,7 +67,7 @@ func portableSettings(s Settings) map[string]any {
 		"hideDouyinHot": s.HideDouyinHot, "hideTvboxDisk": s.HideTVBoxDisk,
 		"skipLive": s.SkipLive, "autoNext": s.AutoNext, "skipIntroOutro": s.SkipIntroOutro,
 		"danmaku": s.Danmaku, "danmakuDensity": s.DanmakuDensity, "danmakuSize": s.DanmakuSize * desktopDanmakuSize,
-		"danmakuOpacity": s.DanmakuOpacity, "danmakuArea": s.DanmakuArea, "danmakuLines": s.DanmakuLines,
+		"danmakuOpacity": s.DanmakuOpacity, "danmakuArea": s.DanmakuArea, "danmakuLines": s.DanmakuLines, "danmakuBelowHeader": s.DanmakuBelowHeader,
 		"danmakuBlock": append([]string{}, s.DanmakuBlock...), "subtitles": s.Subtitles,
 		"subtitleBilingual": s.SubtitleBilingual, "subtitleSize": s.SubtitleSize, "oledBlack": s.OLEDBlack,
 		"shortVideoScale": s.ShortVideoScale, "loudnessNorm": s.LoudnessNorm, "tiktokRegion": s.TikTokRegion,

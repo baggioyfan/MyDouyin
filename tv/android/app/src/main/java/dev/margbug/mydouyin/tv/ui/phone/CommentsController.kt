@@ -1,5 +1,6 @@
 package dev.margbug.mydouyin.tv.ui.phone
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,15 +25,13 @@ internal enum class CommentScope { SERIES, EPISODE }
 
 /**
  * What a comments surface talks about: [itemId] is the item's comment id, and for a Hongguo drama
- * [episodeId] (with its 1-based [episodeNumber]) opens the episode tab. [searchWord] fills the
- * optional 「大家都在搜」 bar.
+ * [episodeId] (with its 1-based [episodeNumber]) opens the episode tab.
  */
 internal data class CommentTarget(
     val mode: Mode,
     val itemId: String,
     val episodeId: String = "",
     val episodeNumber: Int = 0,
-    val searchWord: String = "",
     val seedCount: Long = 0,
 ) {
     val hasEpisodeTab: Boolean get() = mode == Mode.HONGGUO && episodeId.isNotBlank()
@@ -42,7 +41,7 @@ internal data class CommentTarget(
 }
 
 /** The comment target of the playing session; Hongguo opens on the episode, like the 红果 app. */
-internal fun commentTargetFor(session: PlaySession, searchWord: String = ""): CommentTarget {
+internal fun commentTargetFor(session: PlaySession): CommentTarget {
     if (session.source == Mode.HONGGUO) {
         val ep = session.episodes.firstOrNull { it.index == session.currentEpisodeIndex }
         return CommentTarget(
@@ -50,11 +49,10 @@ internal fun commentTargetFor(session: PlaySession, searchWord: String = ""): Co
             itemId = session.id,
             episodeId = ep?.id?.trim().orEmpty(),
             episodeNumber = session.currentEpisodeIndex + 1,
-            searchWord = searchWord,
             seedCount = session.actions.commentCount,
         )
     }
-    return CommentTarget(session.source, commentTargetId(session), searchWord = searchWord, seedCount = session.actions.commentCount)
+    return CommentTarget(session.source, commentTargetId(session), seedCount = session.actions.commentCount)
 }
 
 /** One tab's loaded thread: root comments plus the per-parent reply paging and collapse state. */
@@ -226,6 +224,9 @@ internal class CommentsController(
     /** The first page's `canPost`; null until it arrives. */
     var serverCanPost by mutableStateOf<Boolean?>(null)
         private set
+    /** What the site suggests searching beside these comments, 「大家都在搜」; it comes with the first page. */
+    var searchWord by mutableStateOf("")
+        private set
     var replyTarget by mutableStateOf<ReplyTarget?>(null)
         private set
     var draft by mutableStateOf(TextFieldValue(""))
@@ -237,6 +238,9 @@ internal class CommentsController(
     /** By [CommentRow.key]. */
     var translations by mutableStateOf<Map<String, CommentTranslation>>(emptyMap())
         private set
+
+    /** Where the list is scrolled to: a sheet opened again on this controller resumes there (#1684). */
+    val listState = LazyListState()
 
     private val jobs = mutableMapOf<CommentScope, Job>()
 
@@ -307,7 +311,10 @@ internal class CommentsController(
                         collapsed = if (reset) defaultCollapsed.toSet() else t.collapsed + defaultCollapsed,
                     )
                 }
-                if (reset) serverCanPost = page.canPost
+                if (reset) {
+                    serverCanPost = page.canPost
+                    searchWord = page.searchWord
+                }
             }.onFailure { e ->
                 val message = e.message?.takeIf { it.isNotBlank() } ?: "评论加载失败"
                 update(scope) { it.copy(loading = false, loadedOnce = it.loadedOnce, error = message, verify = (e as? CoreException)?.detail?.verify) }

@@ -635,6 +635,10 @@ class PhoneSheetSlide {
     var offset by mutableFloatStateOf(0f)
     var away = 0f
         internal set
+    internal var cover by mutableStateOf<() -> Float>({ 0f })
+
+    /** How much of the window's bottom the sheet covers now, in px, as it opens, is dragged and leaves (#1686). */
+    val covered: Float get() = cover() * (1f - abs(offset) / away.coerceAtLeast(1f))
 }
 
 private val SheetSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 520f)
@@ -671,6 +675,7 @@ fun PhoneBottomSheet(
     maxWidth: Dp = 640.dp,
     containerColor: Color = MyDouyinColors.current.surfacePopover,
     slide: PhoneSheetSlide? = null,
+    scrimColor: Color = MyDouyinColors.current.scrim,
     content: @Composable PhoneSheetScope.() -> Unit,
 ) {
     val tokens = MyDouyinColors.current
@@ -712,6 +717,10 @@ fun PhoneBottomSheet(
     }
 
     LaunchedEffect(Unit) { hidden.animateTo(0f, SheetSpring) }
+    DisposableEffect(slide) {
+        slide?.cover = { (sheetHeight - offsetPx()).coerceAtLeast(0f) }
+        onDispose { slide?.cover = { 0f } }
+    }
     BackHandler { leave() }
     val swipeBack = LocalPhoneSwipeBack.current
     DisposableEffect(swipeBack) {
@@ -756,7 +765,7 @@ fun PhoneBottomSheet(
                     val across = slide?.let { abs(it.offset) / size.width.coerceAtLeast(1f) } ?: 0f
                     alpha = visible * (1f - across.coerceIn(0f, 1f))
                 }
-                .background(tokens.scrim)
+                .background(scrimColor)
                 .pointerInput(Unit) { detectTapGestures { leave() } },
         )
         val sheetShape = RoundedCornerShape(topStart = MyDouyinRadius.sheet, topEnd = MyDouyinRadius.sheet)

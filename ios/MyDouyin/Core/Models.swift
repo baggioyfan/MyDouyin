@@ -273,6 +273,9 @@ extension MediaCard {
     var postedText: String {
         [publishedText, extra["ipLabel"]?.stringValue ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
+
+    /// 抖音's words that AI made a video or may have, as "作者声明：内容由 AI 生成"; "" for none (#1685).
+    var aiNotice: String { extra["aiNotice"]?.stringValue ?? "" }
 }
 
 enum CardDestination: Equatable {
@@ -648,6 +651,7 @@ struct PagedCommentResult: Hashable, Sendable {
     let hasMore: Bool
     var canPost: Bool = false
     var totalCount: Int = 0
+    var searchWord: String = ""
 }
 
 struct LiveChannelItem: Hashable, Sendable {
@@ -683,6 +687,8 @@ struct PlayOptionItem: Hashable, Sendable {
     let id: String
     let label: String
     let active: Bool
+    /// On a 合集 route, the playing video's number in it, 0 for unknown (#1687).
+    var episode = 0
 }
 
 struct SubtitleTrackItem: Hashable, Sendable {
@@ -878,6 +884,8 @@ struct DouyinAdRules: Hashable, Sendable {
     var enhanced = false
     var inPicks = false
     var keywords: [String] = []
+    /// 过滤图文 (#1681).
+    var skipsPhotos = false
 
     /// Adds what was typed, one word or several with commas between them, as the core's CleanKeywords does.
     mutating func addKeywords(_ typed: String) {
@@ -893,6 +901,7 @@ struct DouyinAdRules: Hashable, Sendable {
         if keywords.contains(where: { card.title.range(of: $0, options: .caseInsensitive) != nil || card.author.range(of: $0, options: .caseInsensitive) != nil }) {
             return true
         }
+        if skipsPhotos, channelId != "picks", card.isPhotoPost { return true }
         guard skips, inPicks || channelId != "picks" else { return false }
         return card.extra["ad"]?.boolValue == true || enhanced && card.extra["commerce"]?.boolValue == true
     }
@@ -942,6 +951,8 @@ struct AppSettings: Hashable, Sendable {
     var shortVideoScale: VideoScaleOption = .fitCenter
     /// The swipe feed leaves out the author, date and title, its right rail staying (#1673). Kept by the app, not the core.
     var hidesShortCaption: Bool = false
+    /// 左滑进入作者主页 over 抖音's videos; off, sideways drags there scrub (#1689). Kept by the app, not the core.
+    var leftSwipeOpensAuthor: Bool = true
     var defaultMode: ModeID = .douyin
     var autoplayNext: Bool = true
     var skipIntroOutro: Bool = true
@@ -955,6 +966,8 @@ struct AppSettings: Hashable, Sendable {
     var danmakuFontScale: Float = 1.0
     var danmakuOpacity: Float = 0.85
     var danmakuArea: Float = 0.35
+    /// 弹幕位置 (#1639): 推荐's danmaku start under the top tabs rather than at the top of the screen, behind them.
+    var danmakuBelowHeader: Bool = false
 
     var subtitlesEnabled: Bool = true
     var subtitlesBilingual: Bool = true

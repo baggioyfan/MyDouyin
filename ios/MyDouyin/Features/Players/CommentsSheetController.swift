@@ -45,6 +45,9 @@ final class CommentsSheetController: UIViewController {
         }
     }
     private var showsMix = false
+    private let opensMix: Bool
+    /// Does not dim what is above the sheet, where the feed goes on showing the video (#1686).
+    var leavesAboveClear = false
 
     private var activeScope: CommentScope
     private var scopes: [CommentScope: ScopeState] = [
@@ -68,6 +71,8 @@ final class CommentsSheetController: UIViewController {
         return translations
     }()
     private var dismissKeyboardTap: UITapGestureRecognizer!
+    /// A tap on 大家都在搜: the word, and the platform to search it on.
+    var onSearch: ((String, ModeID) -> Void)?
     /// Optional hook for presenting a local verification challenge (used by tests; defaults to `DouyinVerifyViewController`).
     var presentVerification: ((_ mode: ModeID, _ challenge: CoreVerifyChallenge, _ onPassed: @escaping @MainActor () -> Void) -> Void)?
 
@@ -87,9 +92,9 @@ final class CommentsSheetController: UIViewController {
 
     // Header chrome (official Douyin sheet style)
     private let headerContainer = UIView()
-    private let searchPromptRow = UIView()
-    private let searchPromptLabel = UILabel()
-    private let searchPromptCloseButton = UIButton(type: .system)
+    /// Douyin's 大家都在搜, a line of its own above the tabs (#1683).
+    private let searchButton = UIButton(type: .custom)
+    private lazy var searchWord = card.extra["commentSearch"]?.stringValue ?? ""
     private let tabBarRow = UIView()
     private let primaryTabButton = UIButton(type: .custom)
     private let secondaryTabButton = UIButton(type: .custom)
@@ -134,12 +139,13 @@ final class CommentsSheetController: UIViewController {
 
     init(
         card: MediaCard, store: AppStore, episode: EpisodeItem? = nil, defaultToEpisode: Bool = false,
-        mix: DouyinMix? = nil, onPickEpisode: @escaping ([MediaCard], Int) -> Void = { _, _ in }
+        mix: DouyinMix? = nil, opensMix: Bool = false, onPickEpisode: @escaping ([MediaCard], Int) -> Void = { _, _ in }
     ) {
         self.card = card
         self.store = store
         self.episode = episode
         self.mix = mix
+        self.opensMix = opensMix
         self.onPickEpisode = onPickEpisode
         let hasEpisode = card.source == .hongguo && episode != nil && !(episode?.id.isEmpty ?? true)
         self.supportsEpisodeTab = hasEpisode
@@ -166,11 +172,33 @@ final class CommentsSheetController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// Whether this is the sheet for `card` at `episode`, in `mix`.
+    func isFor(_ card: MediaCard, episode: EpisodeItem?, mix: DouyinMix?) -> Bool {
+        self.card.source == card.source && self.card.id == card.id && self.episode?.id == episode?.id && self.mix == mix
+    }
+
     // MARK: - Lifecycle
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        overrideUserInterfaceStyle = store.settings.appearance.resolvedInterfaceStyle
+        if leavesAboveClear, isBeingPresented, let container = presentationController?.containerView {
+            // Undimmed, UIKit hands touches above the sheet to the feed: this takes them and closes it, as the dimming did.
+            let above = UIControl(frame: container.bounds)
+            above.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            above.addTarget(self, action: #selector(didTapClose), for: .touchUpInside)
+            container.insertSubview(above, at: 0)
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // A reply not begun is not taken up again when the sheet is.
+        if isBeingDismissed, draftText.isEmpty { setReplyTarget(nil) }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        overrideUserInterfaceStyle = store.settings.appearance.resolvedInterfaceStyle
         view.backgroundColor = Theme.canvas
 
         setupHeader()
@@ -181,6 +209,7 @@ final class CommentsSheetController: UIViewController {
         loadEmotes()
         refreshBackground()
         loadPage(for: activeScope, reset: true)
+        if opensMix { setShowsMix(true) }
 
         observeUserInterfaceStyleChange { vc in
             vc.refreshHeaderChromeColors()
@@ -202,50 +231,14 @@ final class CommentsSheetController: UIViewController {
         headerStack.translatesAutoresizingMaskIntoConstraints = false
         headerContainer.addSubview(headerStack)
 
-        // Optional top "大家都在搜：<word>" bar when video carries a search prompt
-        let searchWord = (card.extra["commentSearch"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        searchPromptRow.isHidden = searchWord.isEmpty
-        if !searchWord.isEmpty {
-            let promptAttr = NSMutableAttributedString(
-                string: "大家都在搜：",
-                attributes: [
-                    .font: UIFont.systemFont(ofSize: 13.5, weight: .regular),
-                    .foregroundColor: Theme.textSecondary,
-                ]
-            )
-            promptAttr.append(NSAttributedString(
-                string: searchWord,
-                attributes: [
-                    .font: UIFont.systemFont(ofSize: 13.5, weight: .medium),
-                    .foregroundColor: UIColor(hex: 0x2B6CB0),
-                ]
-            ))
-            if let mag = UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))?
-                .withTintColor(UIColor(hex: 0x2B6CB0), renderingMode: .alwaysOriginal) {
-                let attach = NSTextAttachment()
-                attach.image = mag
-                attach.bounds = CGRect(x: 2, y: -1.5, width: 11.5, height: 11.5)
-                promptAttr.append(NSAttributedString(attachment: attach))
-            }
-            searchPromptLabel.attributedText = promptAttr
-            searchPromptLabel.lineBreakMode = .byTruncatingTail
-            searchPromptLabel.translatesAutoresizingMaskIntoConstraints = false
-
-            configureCloseCircle(searchPromptCloseButton)
-            searchPromptRow.addSubview(searchPromptLabel)
-            searchPromptRow.addSubview(searchPromptCloseButton)
-
-            NSLayoutConstraint.activate([
-                searchPromptRow.heightAnchor.constraint(equalToConstant: 42),
-                searchPromptLabel.leadingAnchor.constraint(equalTo: searchPromptRow.leadingAnchor, constant: 16),
-                searchPromptLabel.centerYAnchor.constraint(equalTo: searchPromptRow.centerYAnchor, constant: 2),
-                searchPromptLabel.trailingAnchor.constraint(lessThanOrEqualTo: searchPromptCloseButton.leadingAnchor, constant: -12),
-                searchPromptCloseButton.trailingAnchor.constraint(equalTo: searchPromptRow.trailingAnchor, constant: -14),
-                searchPromptCloseButton.centerYAnchor.constraint(equalTo: searchPromptRow.centerYAnchor, constant: 2),
-                searchPromptCloseButton.widthAnchor.constraint(equalToConstant: 28),
-                searchPromptCloseButton.heightAnchor.constraint(equalToConstant: 28),
-            ])
-        }
+        searchButton.contentHorizontalAlignment = .leading
+        searchButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 16, bottom: 0, right: 16)
+        searchButton.titleLabel?.lineBreakMode = .byTruncatingTail
+        searchButton.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        searchButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.onSearch?(self.searchWord, self.card.source)
+        }, for: .touchUpInside)
 
         // Main compact comment tab row:
         // Single tab: "评论 2072" (Douyin / Bili / etc.)
@@ -272,7 +265,6 @@ final class CommentsSheetController: UIViewController {
         sortButton.translatesAutoresizingMaskIntoConstraints = false
 
         configureCloseCircle(closeButton)
-        closeButton.isHidden = !searchPromptRow.isHidden
 
         tabBarRow.addSubview(primaryTabButton)
         tabBarRow.addSubview(secondaryTabButton)
@@ -282,10 +274,6 @@ final class CommentsSheetController: UIViewController {
         autoTranslateButton.addTarget(self, action: #selector(didToggleAutoTranslate), for: .touchUpInside)
         tabBarRow.addSubview(autoTranslateButton)
         tabBarRow.addSubview(closeButton)
-
-        let sortTrailing = closeButton.isHidden
-            ? sortButton.trailingAnchor.constraint(equalTo: tabBarRow.trailingAnchor, constant: -12)
-            : sortButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8)
 
         underlineCenterXToPrimary = titleUnderline.centerXAnchor.constraint(equalTo: primaryTabButton.centerXAnchor)
         underlineCenterXToSecondary = titleUnderline.centerXAnchor.constraint(equalTo: secondaryTabButton.centerXAnchor)
@@ -311,14 +299,14 @@ final class CommentsSheetController: UIViewController {
             closeButton.widthAnchor.constraint(equalToConstant: 28),
             closeButton.heightAnchor.constraint(equalToConstant: 28),
 
-            sortTrailing,
+            sortButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
             sortButton.centerYAnchor.constraint(equalTo: tabBarRow.centerYAnchor),
         ])
 
         underlineCenterXToPrimary.isActive = activeScope == .series
         underlineCenterXToSecondary.isActive = activeScope == .episode
 
-        headerStack.addArrangedSubview(searchPromptRow)
+        headerStack.addArrangedSubview(searchButton)
         headerStack.addArrangedSubview(tabBarRow)
 
         headerHairline.backgroundColor = Theme.hairline
@@ -362,11 +350,28 @@ final class CommentsSheetController: UIViewController {
 
     private func refreshHeaderChromeColors() {
         closeButton.backgroundColor = Theme.surfaceElevated
-        searchPromptCloseButton.backgroundColor = Theme.surfaceElevated
         titleUnderline.backgroundColor = Theme.textPrimary
         headerHairline.backgroundColor = Theme.hairline
         footerHairline.backgroundColor = Theme.hairline
         refreshSortButtonTitle()
+        refreshSearchWord()
+    }
+
+    private func refreshSearchWord() {
+        searchButton.isHidden = searchWord.isEmpty
+        let title = NSMutableAttributedString(string: "大家都在搜：", attributes: [
+            .font: UIFont.systemFont(ofSize: 13.5, weight: .regular),
+            .foregroundColor: Theme.textSecondary.resolvedColor(with: traitCollection),
+        ])
+        title.append(NSAttributedString(string: "\(searchWord) ", attributes: [
+            .font: UIFont.systemFont(ofSize: 13.5, weight: .medium),
+            .foregroundColor: accentColor,
+        ]))
+        let glass = NSTextAttachment()
+        glass.image = UIImage(systemName: "magnifyingglass")?.withTintColor(accentColor, renderingMode: .alwaysOriginal)
+        glass.bounds = CGRect(x: 0, y: -1.5, width: 11.5, height: 11.5)
+        title.append(NSAttributedString(attachment: glass))
+        searchButton.setAttributedTitle(title, for: .normal)
     }
 
     private func refreshSortButtonTitle() {
@@ -772,6 +777,10 @@ final class CommentsSheetController: UIViewController {
                 self.scopes[scope] = next
                 if reset {
                     self.serverCanPost = page.canPost
+                    if !page.searchWord.isEmpty {
+                        self.searchWord = page.searchWord
+                        self.refreshSearchWord()
+                    }
                     self.refreshCompose()
                 }
             } catch {
@@ -1122,7 +1131,7 @@ final class CommentsSheetController: UIViewController {
         }
     }
 
-    private func setShowsMix(_ shows: Bool) {
+    func setShowsMix(_ shows: Bool) {
         guard shows != showsMix, let mixController else { return }
         showsMix = shows
         if shows, mixController.parent == nil {

@@ -93,6 +93,8 @@ final class ShortFeedViewController: UIViewController {
         case channelSwitch
         /// Right region: left swipe opens the current video's creator profile (#1269).
         case creatorProfile
+        /// With 左滑进入作者主页 off, below the quarter that switches channels: the video's position (#1689).
+        case scrub
     }
 
     /// Leading boundary (fraction of view width) for the right-side creator-profile swipe zone.
@@ -231,6 +233,14 @@ final class ShortFeedViewController: UIViewController {
     private var isAwaitingBingeDetail = false
     private var bingeDetailTask: Task<Void, Never>?
     private var requestedMoreAtCount = -1
+    /// The comments last opened, kept while their video stays so that they open again as they were left (#1684).
+    private var comments: CommentsSheetController?
+    private var liftLink: CADisplayLink?
+    private var stageLift: CGAffineTransform = .identity {
+        didSet {
+            for case let cell as ShortFeedCell in collectionView.visibleCells { cell.stageLift = stageLift }
+        }
+    }
     /// 听抖音: the cover instead of the picture, the sound on through the lock screen, the next video
     /// after each. For the feed's life, as on the desktop.
     private var isListening = false
@@ -552,6 +562,7 @@ final class ShortFeedViewController: UIViewController {
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         let savedIndex = currentIndex
+        stageLift = .identity
         coordinator.animate { _ in
             self.view.layoutIfNeeded()
             let targetSize = self.collectionView.bounds.size
@@ -678,7 +689,8 @@ final class ShortFeedViewController: UIViewController {
                 bottom: next.bottom,
                 leading: next.leading,
                 trailing: next.trailing,
-                embedded: embedded
+                embedded: embedded,
+                danmakuBelowHeader: store.settings.danmakuBelowHeader
             )
         }
     }
@@ -1009,7 +1021,7 @@ final class ShortFeedViewController: UIViewController {
                     to: self,
                     edgeWidth: 44,
                     allowFullWidth: { [weak self] gesture in
-                        guard let self, !self.embedded, !self.isCleanScreen, !self.isScrubbingActive else { return false }
+                        guard let self, !self.embedded, !self.isCleanScreen, !self.isScrubbingActive, !self.scrubsSideways else { return false }
                         return !self.isPointInBottomScrubberZone(gesture.location(in: self.view))
                     },
                     shouldBegin: { [weak self] gesture in
@@ -1220,6 +1232,8 @@ final class ShortFeedViewController: UIViewController {
                 case .shortVideo:
                     // A card from 观看历史 or a shared link carries neither date nor region.
                     activeCell?.setAuthor(card.author, posted: session.card.postedText)
+                    if !session.card.aiNotice.isEmpty { activeCell?.setAINotice(session.card.aiNotice) }
+                    activeCell?.setMix(DouyinMix(session: session)?.barTitle ?? "")
                 }
             }
             loadSubtitlesIfNeeded(session)
@@ -1557,6 +1571,72 @@ final class ShortFeedViewController: UIViewController {
         router.openCreator(of: card, at: card.source == .douyin && !card.id.contains(":") ? card.id : "", from: self)
     }
 
+    /// The comments of `card` with its 合集's episodes beside them, shown first where `atMix`; false when it is in none.
+    private func openMix(of card: MediaCard, atMix: Bool) -> Bool {
+        guard let session = pool.activeEngine?.state.session, session.card.id == card.id,
+              let mix = DouyinMix(session: session) else { return false }
+        openComments(of: card, mix: mix, atMix: atMix)
+        return true
+    }
+
+    private func openComments(of card: MediaCard, episode: EpisodeItem? = nil, defaultToEpisode: Bool = false, mix: DouyinMix? = nil, atMix: Bool = false) {
+        if comments?.isFor(card, episode: episode, mix: mix) != true {
+            comments = CommentsSheetController(
+                card: card, store: store, episode: episode, defaultToEpisode: defaultToEpisode, mix: mix, opensMix: atMix
+            ) { [weak self] episodes, index in
+                guard let mix else { return }
+                self?.playEpisode(at: index, of: episodes, in: mix)
+            }
+        } else if let comments, comments.isViewLoaded {
+            comments.setShowsMix(atMix)
+        }
+        // Still sliding out, it cannot be presented again yet.
+        guard let comments, comments.presentingViewController == nil else { return }
+        comments.leavesAboveClear = showsVideoAboveComments
+        router.presentComments(comments, from: self)
+        liftLink?.invalidate()
+        let link = CADisplayLink(target: self, selector: #selector(followComments))
+        link.add(to: .main, forMode: .common)
+        liftLink = link
+    }
+
+    // MARK: - The video above its comments (#1686)
+
+    /// Upright on a phone: in landscape the sheet leaves too little, and on an iPad it floats in the middle.
+    private var showsVideoAboveComments: Bool {
+        view.bounds.height > view.bounds.width && traitCollection.horizontalSizeClass == .compact
+    }
+
+    /// Every frame while the comments are up: UIKit does not tell where a sheet is as it opens, is dragged and closes.
+    @objc private func followComments() {
+        guard let sheet = presentedViewController as? CommentsSheetController else {
+            liftLink?.invalidate()
+            liftLink = nil
+            stageLift = .identity
+            return
+        }
+        // None before its first frame.
+        guard let shown = sheet.view.layer.presentation(), let stage = view.layer.presentation() else { return }
+        let height = view.bounds.height
+        // The keyboard may push the sheet further up; the video stays where the open sheet left it.
+        let covered = min(max(0, height - stage.convert(shown.bounds, from: shown).minY), height * 0.7)
+        let picture = pool.activeEngine?.videoView.playerLayer.videoRect.height ?? 0
+        stageLift = showsVideoAboveComments ? Self.stageLift(
+            covered: covered, stageHeight: height,
+            pictureHeight: picture > 0 && activeCell?.showsPhotos != true ? min(picture, height) : height,
+            topInset: view.safeAreaInsets.top
+        ) : .identity
+    }
+
+    /// Fits a picture centered on the stage between `topInset` and what a sheet has `covered` of its bottom. At 0 it
+    /// is where it was.
+    static func stageLift(covered: CGFloat, stageHeight: CGFloat, pictureHeight: CGFloat, topInset: CGFloat) -> CGAffineTransform {
+        let top = min(topInset, covered)
+        let room = stageHeight - covered - top
+        let scale = min(1, room / pictureHeight)
+        return CGAffineTransform(translationX: 0, y: top + room / 2 - stageHeight / 2).scaledBy(x: scale, y: scale)
+    }
+
     /// Moves within the 合集 playing here; from any other feed it opens over it, so 返回 finds that feed where it was.
     private func playEpisode(at index: Int, of episodes: [MediaCard], in mix: DouyinMix) {
         if case .mix(let playing) = kind, playing.id == mix.id,
@@ -1657,6 +1737,7 @@ final class ShortFeedViewController: UIViewController {
     private func activatePage(_ index: Int) {
         guard index != currentIndex || playingIndex != index else { return }
         endSpeedBoost()
+        comments = nil
         currentIndex = index
         pausedByIndex[index] = false
         updateTopHUDForCurrentPage()
@@ -1746,11 +1827,32 @@ final class ShortFeedViewController: UIViewController {
     private var currentCreatorCard: MediaCard? {
         guard pages.indices.contains(currentIndex),
               case .shortVideo(let card) = pages[currentIndex],
-              card.source == .douyin || card.source == .tiktok || card.source.isTimelineLayout,
+              card.source == .douyin && store.settings.leftSwipeOpensAuthor || card.source == .tiktok || card.source.isTimelineLayout,
               !card.authorId.isEmpty else {
             return nil
         }
         return card
+    }
+
+    /// Whether sideways drags over the picture scrub it: a 抖音 video, with 左滑进入作者主页 off (#1689).
+    private var scrubsSideways: Bool {
+        guard !store.settings.leftSwipeOpensAuthor, pages.indices.contains(currentIndex),
+              case .shortVideo(let card) = pages[currentIndex] else { return false }
+        return card.source == .douyin && !card.isLive && (card.extra["photoCount"]?.intValue ?? 0) == 0 && activeCell?.showsPhotos == false
+    }
+
+    private func swipeZone(from start: CGPoint, velocityX: CGFloat) -> HorizontalSwipeZone? {
+        if scrubsSideways, !canHandleChannelSwipe || start.y >= view.bounds.height * 0.25 {
+            // The swipe back from the edge goes on over a feed of its own.
+            return !embedded && start.x <= 44 && velocityX > 0 ? nil : .scrub
+        }
+        return Self.horizontalSwipeZone(
+            startX: start.x,
+            viewWidth: view.bounds.width,
+            velocityX: velocityX,
+            canSwitchChannel: canHandleChannelSwipe,
+            canOpenCreator: currentCreatorCard != nil
+        )
     }
 
     private var canHandleChannelSwipe: Bool {
@@ -1759,16 +1861,14 @@ final class ShortFeedViewController: UIViewController {
 
     @discardableResult
     func performHorizontalSwipe(startX: CGFloat, translationX: CGFloat, velocityX: CGFloat) -> HorizontalSwipeZone? {
-        guard let zone = Self.horizontalSwipeZone(
-            startX: startX,
-            viewWidth: view.bounds.width,
-            velocityX: velocityX != 0 ? velocityX : translationX,
-            canSwitchChannel: canHandleChannelSwipe,
-            canOpenCreator: currentCreatorCard != nil
-        ) else {
+        guard let zone = swipeZone(from: CGPoint(x: startX, y: view.bounds.midY), velocityX: velocityX != 0 ? velocityX : translationX) else {
             return nil
         }
         switch zone {
+        case .scrub:
+            activeCell?.beginScrub()
+            activeCell?.scrub(by: translationX / max(view.bounds.width, 1))
+            activeCell?.endScrub()
         case .creatorProfile:
             if let card = currentCreatorCard, (translationX < -72 || velocityX < -550) {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -1786,15 +1886,24 @@ final class ShortFeedViewController: UIViewController {
     @objc private func handleCreatorSwipePan(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: view)
         let velocity = gesture.velocity(in: view)
-        let zone = activeHorizontalSwipeZone ?? Self.horizontalSwipeZone(
-            startX: gesture.location(in: view).x - translation.x,
-            viewWidth: view.bounds.width,
-            velocityX: velocity.x != 0 ? velocity.x : translation.x,
-            canSwitchChannel: canHandleChannelSwipe,
-            canOpenCreator: currentCreatorCard != nil
+        let at = gesture.location(in: view)
+        let zone = activeHorizontalSwipeZone ?? swipeZone(
+            from: CGPoint(x: at.x - translation.x, y: at.y - translation.y), velocityX: velocity.x != 0 ? velocity.x : translation.x
         )
         guard let zone else {
             collectionView.transform = .identity
+            return
+        }
+        if zone == .scrub {
+            switch gesture.state {
+            case .began:
+                activeCell?.beginScrub()
+            case .changed:
+                activeCell?.scrub(by: translation.x / max(view.bounds.width, 1))
+            default:
+                activeHorizontalSwipeZone = nil
+                activeCell?.endScrub()
+            }
             return
         }
         switch gesture.state {
@@ -1809,6 +1918,8 @@ final class ShortFeedViewController: UIViewController {
             case .channelSwitch:
                 let damped = max(-24, min(24, translation.x * 0.14))
                 collectionView.transform = CGAffineTransform(translationX: damped, y: 0)
+            case .scrub:
+                break
             }
         case .ended:
             activeHorizontalSwipeZone = nil
@@ -1826,6 +1937,8 @@ final class ShortFeedViewController: UIViewController {
                     let dir = translation.x != 0 ? translation.x : velocity.x
                     onChannelSwipe?(dir < 0 ? 1 : -1)
                 }
+            case .scrub:
+                break
             }
         case .cancelled, .failed:
             activeHorizontalSwipeZone = nil
@@ -1919,6 +2032,7 @@ final class ShortFeedViewController: UIViewController {
         updatePoolViewportOrientation()
         pool.applySettings()
         danmakuEngine.applySettings()
+        applyLayoutInsetsToVisibleCells(force: true)
         for case let cell as ShortFeedCell in collectionView.visibleCells {
             cell.setDanmakuEnabled(store.settings.danmakuEnabled)
             cell.hidesCaption = store.settings.hidesShortCaption
@@ -2300,7 +2414,8 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             bottom: resolvedBottomInset,
             leading: view.safeAreaInsets.left,
             trailing: view.safeAreaInsets.right,
-            embedded: embedded
+            embedded: embedded,
+            danmakuBelowHeader: store.settings.danmakuBelowHeader
         )
 
         let actions = actionsById[card.id]
@@ -2529,7 +2644,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             guard let self else { return }
             switch page {
             case .dramaBingeEpisode(_, _, let episode, _, _):
-                self.router.openComments(for: card, episode: episode, defaultToEpisode: true, from: self)
+                self.openComments(of: card, episode: episode, defaultToEpisode: true)
             case .dramaRecommend:
                 let activeEp: EpisodeItem?
                 if let session = self.pool.activeEngine?.state.session, session.card.id == card.id,
@@ -2540,17 +2655,14 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                 } else {
                     activeEp = nil
                 }
-                self.router.openComments(for: card, episode: activeEp, defaultToEpisode: false, from: self)
+                self.openComments(of: card, episode: activeEp)
             case .shortVideo:
-                guard let session = self.pool.activeEngine?.state.session, session.card.id == card.id,
-                      let mix = DouyinMix(session: session) else {
-                    self.router.openComments(for: card, from: self)
-                    return
-                }
-                self.router.openComments(for: card, mix: mix, onPick: { [weak self] episodes, index in
-                    self?.playEpisode(at: index, of: episodes, in: mix)
-                }, from: self)
+                let session = self.pool.activeEngine?.state.session
+                self.openComments(of: card, mix: session?.card.id == card.id ? session.flatMap(DouyinMix.init(session:)) : nil)
             }
+        }
+        cell.onOpenMix = { [weak self] in
+            _ = self?.openMix(of: card, atMix: true)
         }
         cell.onShare = { [weak self] anchorView in
             self?.presentShareActions(page, from: anchorView)
@@ -2610,6 +2722,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         guard let feedCell = cell as? ShortFeedCell, pages.indices.contains(indexPath.item) else { return }
+        feedCell.stageLift = stageLift
         let index = indexPath.item
         if let slotEngine = pool.engine(for: index) {
             feedCell.mountPlayer(slotEngine.videoView)
@@ -2808,7 +2921,7 @@ extension ShortFeedViewController: UIGestureRecognizerDelegate {
             let loc = dismissPan.location(in: view)
             guard !isPointInBottomScrubberZone(loc) else { return false }
             let v = dismissPan.velocity(in: view)
-            if loc.x > 44, picturesTake(v.x) { return false }
+            if loc.x > 44, picturesTake(v.x) || scrubsSideways { return false }
             return v.x > 0 && abs(v.x) > abs(v.y) * 1.2
         }
 
@@ -2818,15 +2931,7 @@ extension ShortFeedViewController: UIGestureRecognizerDelegate {
             let v = creatorSwipePanGesture.velocity(in: view)
             guard !picturesTake(v.x) else { return false }
             guard abs(v.x) > 80 && abs(v.x) > abs(v.y) * 1.4 else { return false }
-            guard let zone = Self.horizontalSwipeZone(
-                startX: loc.x,
-                viewWidth: view.bounds.width,
-                velocityX: v.x,
-                canSwitchChannel: canHandleChannelSwipe,
-                canOpenCreator: currentCreatorCard != nil
-            ) else {
-                return false
-            }
+            guard let zone = swipeZone(from: loc, velocityX: v.x) else { return false }
             activeHorizontalSwipeZone = zone
             return true
         }
@@ -2887,6 +2992,10 @@ private final class ShortFeedCell: UICollectionViewCell {
     private let photoStage = ShortPhotoStageView()
     /// Holds the feed's `PlayerVideoView` while this cell is the page being watched.
     private let playerHost = UIView()
+    /// Where the picture and its cover are drawn, away from the comments over them (#1686).
+    var stageLift: CGAffineTransform = .identity {
+        didSet { for picture in [playerHost, stageArtwork, photoStage] { picture.transform = stageLift } }
+    }
     private let danmakuHost = UIView()
     private let bufferingSpinner = UIActivityIndicatorView(style: .large)
     private let errorStack = UIStackView()
@@ -2961,6 +3070,10 @@ private final class ShortFeedCell: UICollectionViewCell {
     private let captionTranslateButton = UIButton(type: .custom)
     private var captionTexts: (original: String, chinese: String)?
     private var captionShowsOriginal = false
+    private let aiNoticeLabel = UILabel()
+    var onOpenMix: (() -> Void)?
+    /// 合集 · 某某某 · 第3集 (#1687), which lists the episodes.
+    private let mixButton = UIButton(configuration: .filled())
     private let audioMetaLabel = UILabel()
 
     // Bottom compact quick-action drama control bar (#1304: play/pause, danmaku, settings, quality, speed, episodes)
@@ -3075,6 +3188,8 @@ private final class ShortFeedCell: UICollectionViewCell {
         currentElapsedSec = 0
         captionLabel.numberOfLines = 2
         captionExpandButton.isHidden = true
+        setAINotice("")
+        setMix("")
         ambientPulseView.layer.removeAllAnimations()
         ambientPulseView.isHidden = true
         playerHost.subviews.forEach { $0.removeFromSuperview() }
@@ -3146,6 +3261,14 @@ private final class ShortFeedCell: UICollectionViewCell {
         photoStage.isPlaying = playing
         hairlineScrubber.isHidden = !urls.isEmpty
     }
+
+    /// A drag over the picture moves the scrubber too (#1689). The stage's width is the whole video, a minute at most.
+    func beginScrub() { hairlineScrubber.beginScrub() }
+    func scrub(by widths: CGFloat) {
+        let sec = CGFloat(scrubStartSec) + widths * CGFloat(min(totalDurationSec, 60))
+        hairlineScrubber.scrub(to: sec / CGFloat(totalDurationSec))
+    }
+    func endScrub() { hairlineScrubber.endScrub() }
 
     func leavePhotos() {
         photoStage.isPlaying = false
@@ -3846,7 +3969,23 @@ private final class ShortFeedCell: UICollectionViewCell {
             self?.showTranslatedCaption()
         }, for: .touchUpInside)
         captionStack.addArrangedSubview(captionTranslateButton)
+        aiNoticeLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        aiNoticeLabel.textColor = UIColor(white: 1.0, alpha: 0.72)
+        aiNoticeLabel.shadowColor = UIColor.black.withAlphaComponent(0.48)
+        aiNoticeLabel.shadowOffset = CGSize(width: 0, height: 1)
+        aiNoticeLabel.isHidden = true
+        captionStack.addArrangedSubview(aiNoticeLabel)
         captionStack.addArrangedSubview(audioMetaLabel)
+        mixButton.configuration?.baseBackgroundColor = UIColor.black.withAlphaComponent(0.36)
+        mixButton.configuration?.baseForegroundColor = .white
+        mixButton.configuration?.background.cornerRadius = 8
+        mixButton.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10)
+        mixButton.configuration?.image = UIImage(systemName: "rectangle.stack.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        mixButton.configuration?.imagePadding = 6
+        mixButton.configuration?.titleLineBreakMode = .byTruncatingMiddle // keeps the episode after a long name
+        mixButton.isHidden = true
+        mixButton.addAction(UIAction { [weak self] _ in self?.onOpenMix?() }, for: .touchUpInside)
+        captionStack.addArrangedSubview(mixButton)
         metaStack.setCustomSpacing(10, after: danmakuToggleButton)
         captionStack.setCustomSpacing(3, after: captionLabel)
 
@@ -4045,9 +4184,10 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     // MARK: - Dynamic Insets
 
-    func updateOverlayInsets(top: CGFloat, bottom: CGFloat, leading: CGFloat, trailing: CGFloat, embedded: Bool) {
+    func updateOverlayInsets(top: CGFloat, bottom: CGFloat, leading: CGFloat, trailing: CGFloat, embedded: Bool, danmakuBelowHeader: Bool) {
         let safeTop = top > 0 ? top : 44
-        danmakuTopConstraint.constant = safeTop + 56
+        // At the top as 精选's player has them, or under the tabs over an embedded feed (#1639).
+        danmakuTopConstraint.constant = safeTop + (embedded && danmakuBelowHeader ? 56 : 6)
         scrubberBottomConstraint.constant = -max(bottom + 4, 12)
         scrubberLeadingConstraint.constant = leading + 14
         scrubberTrailingConstraint.constant = -(trailing + 14)
@@ -4174,6 +4314,21 @@ private final class ShortFeedCell: UICollectionViewCell {
         authorButton.setAttributedTitle(title, for: .normal)
     }
 
+    /// 抖音's words under the caption that AI made the video or may have (#1685), gone when there are none.
+    func setAINotice(_ notice: String) {
+        guard aiNoticeLabel.text != notice else { return }
+        aiNoticeLabel.text = notice
+        aiNoticeLabel.isHidden = notice.isEmpty
+    }
+
+    /// The bar of the 合集 the video is in, gone for "".
+    func setMix(_ title: String) {
+        guard mixButton.accessibilityLabel != title else { return }
+        mixButton.accessibilityLabel = title
+        mixButton.configuration?.attributedTitle = AttributedString("\(title) ›", attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13, weight: .semibold)]))
+        mixButton.isHidden = title.isEmpty
+    }
+
     func configureShortVideo(
         card: MediaCard,
         liked: Bool,
@@ -4237,6 +4392,7 @@ private final class ShortFeedCell: UICollectionViewCell {
 
         shownPosted = nil
         setAuthor(card.author, posted: card.postedText)
+        setAINotice(card.aiNotice)
 
         let fullCaption: String
         if card.source.isTimelineLayout {
@@ -5527,13 +5683,31 @@ private final class HairlineScrubberView: UIControl {
         thumbDot.layer.cornerRadius = dotSize / 2
     }
 
-    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+    func beginScrub() {
         isDragging = true
         onBeginScrub?()
-        updateProgress(for: touch)
         UIView.animate(withDuration: 0.14) {
             self.layoutTrack()
         }
+    }
+
+    func scrub(to value: CGFloat) {
+        progress = min(max(value, 0), 1)
+        layoutTrack()
+        onValueChanged?(progress)
+    }
+
+    func endScrub() {
+        isDragging = false
+        UIView.animate(withDuration: 0.16) {
+            self.layoutTrack()
+        }
+        onEndScrub?(progress)
+    }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        beginScrub()
+        updateProgress(for: touch)
         return true
     }
 
@@ -5546,27 +5720,15 @@ private final class HairlineScrubberView: UIControl {
         if let touch {
             updateProgress(for: touch)
         }
-        finishDragging()
+        endScrub()
     }
 
     override func cancelTracking(with event: UIEvent?) {
-        finishDragging()
+        endScrub()
     }
 
     private func updateProgress(for touch: UITouch) {
-        let w = max(bounds.width, 1)
-        let x = touch.location(in: self).x
-        progress = min(max(x / w, 0), 1)
-        layoutTrack()
-        onValueChanged?(progress)
-    }
-
-    private func finishDragging() {
-        isDragging = false
-        UIView.animate(withDuration: 0.16) {
-            self.layoutTrack()
-        }
-        onEndScrub?(progress)
+        scrub(to: touch.location(in: self).x / max(bounds.width, 1))
     }
 }
 

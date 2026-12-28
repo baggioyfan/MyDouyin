@@ -1900,7 +1900,7 @@ fun CompanionPane(vm: AppViewModel) {
                     color = TvColors.text,
                 )
                 if (c.capabilities.isNotEmpty()) Text("能力：" + c.capabilities.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
-                if (c.lastSyncAt.isNotEmpty()) Text("上次同步：${c.lastSyncAt}", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+                if (c.lastSyncAt.isNotEmpty()) Text("上次同步：${companionSyncTime(c.lastSyncAt)}", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
             }
             if (c.paired && c.saved.isEmpty()) {
                 PillButton("立即同步", vm::syncCompanion, selected = true)
@@ -2024,7 +2024,7 @@ private fun SavedCompanionRow(item: SavedCompanion, vm: AppViewModel) {
     val subtitle = buildString {
         append("${item.host}:${item.port}")
         if (item.lastSyncAt.isNotEmpty()) {
-            append(" · 上次同步：${item.lastSyncAt}")
+            append(" · 上次同步：${companionSyncTime(item.lastSyncAt)}")
         }
         if (item.hasSnapshot) {
             append("（已缓存 ${item.snapshotFiles} 项配置）")

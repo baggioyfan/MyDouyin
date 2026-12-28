@@ -70,6 +70,7 @@ type settings struct {
 	DanmakuStroke         string             `json:"danmakuStroke,omitempty"`
 	DanmakuOpacity        float32            `json:"danmakuOpacity,omitempty"`
 	DanmakuArea           float32            `json:"danmakuArea,omitempty"`
+	DanmakuOffSubs        bool               `json:"danmakuOffSubs,omitempty"`      // 防挡字幕 (#1682)
 	DanmakuMerge          *bool              `json:"danmakuMerge,omitempty"`        // nil or true folds repeats into one, as 来了×12
 	DanmakuMergeText      bool               `json:"danmakuMergeText,omitempty"`    // the count as 来了(12) in the comment's white (#349)
 	DanmakuOverBars       bool               `json:"danmakuOverBars,omitempty"`     // comments take the black bar above the picture (#349)
@@ -418,6 +419,7 @@ func (s settings) equal(other settings) bool {
 		s.DanmakuStroke == other.DanmakuStroke &&
 		s.DanmakuOpacity == other.DanmakuOpacity &&
 		s.DanmakuArea == other.DanmakuArea &&
+		s.DanmakuOffSubs == other.DanmakuOffSubs &&
 		eqBoolPtr(s.DanmakuMerge, other.DanmakuMerge, true) &&
 		s.DanmakuMergeText == other.DanmakuMergeText &&
 		s.DanmakuOverBars == other.DanmakuOverBars &&
@@ -925,6 +927,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 		Stroke:  s.DanmakuStroke,
 		Opacity: s.DanmakuOpacity,
 		Area:    s.DanmakuArea,
+		OffSubs: s.DanmakuOffSubs,
 	})
 	a.dmMergeOff = s.DanmakuMerge != nil && !*s.DanmakuMerge
 	a.dmMergeText = s.DanmakuMergeText
@@ -1398,6 +1401,7 @@ func (a *app) current() settings {
 		DanmakuStroke:        dm.Stroke,
 		DanmakuOpacity:       dm.Opacity,
 		DanmakuArea:          dm.Area,
+		DanmakuOffSubs:       dm.OffSubs,
 		DanmakuMerge:         dmMerge,
 		DanmakuMergeText:     a.dmMergeText,
 		DanmakuOverBars:      a.dmOverBars,

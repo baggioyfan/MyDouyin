@@ -448,6 +448,8 @@ struct CoreCommentPage: Codable, Sendable, Hashable {
     /// The signed-in account may post here (POST /api/v1/modes/{mode}/comments).
     @Lenient var canPost: Bool = false
     @Lenient var total: Int64 = 0
+    /// Douyin's 大家都在搜 for the video, on the first page (#1683).
+    @Lenient var searchWord: String = ""
 }
 
 /// POST /api/v1/modes/{mode}/comments: a top-level comment, or a reply under `replyId`.
@@ -570,6 +572,7 @@ struct CoreRouteRef: Codable, Sendable, Hashable {
     @Lenient var id: String = ""
     @Lenient var name: String = ""
     @Lenient var active: Bool = false
+    @Lenient var episode: Int = 0
 }
 
 struct CoreSubtitle: Codable, Sendable, Hashable {
@@ -624,6 +627,8 @@ struct CorePlaySession: Codable, Sendable, Hashable {
     /// The day a short video was posted, as "2026-12-13", and the region, as "广东" (#1467).
     @Lenient var pubTime: String = ""
     @Lenient var ipLabel: String = ""
+    /// 抖音's words that AI made it or may have (#1685).
+    @Lenient var aiNotice: String = ""
     @Lenient var cover: String = ""
     @Lenient var isLive: Bool = false
     @Lenient var isVertical: Bool = false
@@ -1150,6 +1155,8 @@ struct CoreDouyinFilter: Codable, Sendable, Hashable, WireDefaultable {
     @Lenient var adsInPicks: Bool = false
     /// 屏蔽关键词 (#1479), in 精选 as well.
     @Lenient var keywords: [String] = []
+    /// 过滤图文 (#1681).
+    @Lenient var skipPhotos: Bool = false
 }
 
 struct CoreBlockedAuthor: Codable, Sendable, Hashable {
@@ -1180,6 +1187,7 @@ struct CoreSettings: Codable, Sendable, Hashable {
     @Lenient var danmakuSize: Double = 1
     @Lenient var danmakuOpacity: Double = 0.85
     @Lenient var danmakuArea: Double = 0.35
+    @Lenient var danmakuBelowHeader: Bool = false
     @Lenient var danmakuBlock: [String] = []
     @Lenient var subtitles: Bool = true
     @Lenient var subtitleBilingual: Bool = true

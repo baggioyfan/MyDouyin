@@ -984,6 +984,9 @@ func (l *Live) WaitReady() (int, int, error) {
 	return w, h, nil
 }
 
+// StoodStill is for AVPlayer's layer; the engine here tells its own stalls.
+func (l *Live) StoodStill() time.Duration { return 0 }
+
 func (l *Live) UntilEnd() time.Duration {
 	if !l.lockOpen() {
 		return time.Hour

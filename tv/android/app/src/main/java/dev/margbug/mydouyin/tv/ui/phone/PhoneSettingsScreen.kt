@@ -64,6 +64,7 @@ import dev.margbug.mydouyin.tv.ui.RELEASE_PAGE
 import dev.margbug.mydouyin.tv.ui.UpdateUi
 import dev.margbug.mydouyin.tv.ui.releaseSourceLabel
 import dev.margbug.mydouyin.tv.ui.appVersionLine
+import dev.margbug.mydouyin.tv.ui.companionSyncTime
 import dev.margbug.mydouyin.tv.ui.incognitoSourcesSummary
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinRadius
@@ -186,7 +187,7 @@ private fun settingsDiagnosticsReport(vm: AppViewModel, coreSummary: String, hea
     val signedIn = vm.modes.filter { vm.isSignedIn(it.id) }.joinToString(", ") { it.id.id }.ifEmpty { "无" }
     val c = vm.companion
     val peer = when {
-        c.paired -> "${c.peerName} (${c.host}:${c.port}, ${if (c.online) "在线" else "离线"}, ${c.lastSyncAt.ifEmpty { "未同步" }})"
+        c.paired -> "${c.peerName} (${c.host}:${c.port}, ${if (c.online) "在线" else "离线"}, ${if (c.lastSyncAt.isEmpty()) "未同步" else companionSyncTime(c.lastSyncAt)})"
         else -> "未配对"
     }
     return """
@@ -607,7 +608,7 @@ private fun CompanionSummaryRow(vm: AppViewModel) {
         else -> "未配对 · 去连接"
     }
     val subtitle = when {
-        c.online && c.lastSyncAt.isNotEmpty() -> "上次同步：${c.lastSyncAt}"
+        c.online && c.lastSyncAt.isNotEmpty() -> "上次同步：${companionSyncTime(c.lastSyncAt)}"
         c.online -> "点击管理同步与伴侣能力"
         c.paired && c.peerName.isNotEmpty() -> "${c.peerName} · 离线缓存可用，点击查看"
         c.paired -> "点击查看离线缓存与重连"

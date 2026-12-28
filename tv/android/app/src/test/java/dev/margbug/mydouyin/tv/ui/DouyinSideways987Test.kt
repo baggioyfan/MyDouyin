@@ -103,6 +103,19 @@ class DouyinSideways987Test {
         assertEquals("recommend", vm.channelId)
     }
 
+    /** #1689: without 左滑进入作者主页 the top quarter still steps the tabs, and the middle leaves both alone. */
+    @Test fun withTheAuthorSwipeOffOnlyTheTopQuarterStepsTabs() {
+        val vm = openRecommend()
+        compose.runMain { vm.updateLeftSwipeOpensAuthor(false) }
+        swipeLeftAt(0.5f)
+        compose.waitForIdle()
+        assertNull(vm.creator)
+        assertEquals("recommend", vm.channelId)
+        swipeLeftAt(0.2f)
+        core.await { vm.channelId == "hot" }
+        compose.runMain { vm.updateLeftSwipeOpensAuthor(true) }
+    }
+
     /** #1660: the author's page follows the finger over the video, which plays on until the page covers it. */
     @Test fun theAuthorsPageFollowsTheFingerAndSpringsBackWhenLetGoEarly() {
         val vm = openRecommend()

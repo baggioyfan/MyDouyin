@@ -963,6 +963,7 @@ type Service interface {
 	// Phase 3: Dynamic, Library, UP Space, Multi-Search, Live, and PGC
 	DynamicVideos(ctx context.Context, q DynamicQuery) (DynamicPage, error)
 	DynamicUps(ctx context.Context) ([]DynamicUp, error)
+	Followings(ctx context.Context, mid int64, page int) (ups []SearchUser, hasMore bool, err error)
 	History(ctx context.Context, cursor HistoryCursor) (HistoryPage, error)
 	FavResources(ctx context.Context, folderID int64, page int) ([]Video, bool, error)
 	WatchLater(ctx context.Context) ([]Video, error)

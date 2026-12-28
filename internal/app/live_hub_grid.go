@@ -2111,21 +2111,22 @@ func (a *app) liveTopBar(c *ui.Context, l *liveApp) {
 			}
 		}
 
-		ui.Row(c.Key("live-dm-controls")).Height(30).Radius(8).AlignItems(ui.Center).Background(vid.bg).Children(func() {
+		ui.Row(c.Key("live-dm-controls")).Height(30).Radius(8).AlignItems(ui.Center).
+			Background(pal.pillBg).Border(1, pal.pillBorder).Children(func() {
 			var toggle ui.Element
 			if labels {
-				toggle = toggleChip(c.Key("live-dm-all"), "全部弹幕", l.danmakuOn)
+				toggle = toggleChipIn(c.Key("live-dm-all"), "全部弹幕", l.danmakuOn, pal.accent, pal.text)
 			} else {
 				toggle = ui.ButtonBase(c.Key("live-dm-all")).Size(28, 28).Center().Radius(7).FocusRing(false).
 					Role(ui.RoleSwitch).Checked(l.danmakuOn).Label(tl("全部弹幕")).Tooltip(tl("全部弹幕"))
-				toggle.Background(onOff(l.danmakuOn, pal.accent, vid.bg)).Children(func() {
-					ui.Text(c, tl(onOff(uiEnglish.Load(), "DM", "弹"))).FontSize(12).FontWeight(boldWeight(600)).TextColor(white)
+				toggle.Background(onOff(l.danmakuOn, pal.accent, ui.Transparent)).Children(func() {
+					ui.Text(c, tl(onOff(uiEnglish.Load(), "DM", "弹"))).FontSize(12).FontWeight(boldWeight(600)).TextColor(onOff(l.danmakuOn, white, pal.text))
 				})
 			}
 			if toggle.Clicked() {
 				a.liveSetAllDanmaku(!l.danmakuOn)
 			}
-			a.danmakuSettingsButton(c, "live-top-dm-set", &l.dmSettingsOpen, nil)
+			a.danmakuSettingsButtonIn(c, "live-top-dm-set", &l.dmSettingsOpen, nil, pal.accent, pal.text)
 		})
 
 		gmLbl := onOff(l.globalMuted, "取消全局静音", "全局静音")

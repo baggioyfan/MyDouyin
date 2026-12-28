@@ -2868,6 +2868,11 @@ func (a *app) stage(c *ui.Context, p *page) {
 				a.liveLotteryBadge(c, a.liveChat.lottery)
 			}
 		}
+		if !a.clear && !s.v.IsReplay() && alpha > 0.01 {
+			// The whole height, so that no edge shows where the bar's own begins.
+			ui.Box(c.Key("rail-shade")).Absolute().Top(0).Bottom(0).Right(0).Width(railShadeW).PassThrough().
+				Opacity(alpha).Gradient(railShade.Alpha(0), railShade, 90)
+		}
 		// Lay the overlays out in the space left by the controls in this frame,
 		// including while the comments panel animates the stage width.
 		ui.Column(c.Key("stage-hud")).Absolute().Top(0).Bottom(0).Left(0).Right(0).PassThrough().Children(func() {
@@ -3094,6 +3099,12 @@ func (a *app) briefCaption(s *slot, alpha float32, active bool) bool {
 }
 
 var captionShade = ui.RGBA(0, 0, 0, 0.55)
+
+// railShade darkens the video toward its right edge, under the rail, whose
+// white icons and counts a white picture otherwise swallows (#1672).
+var railShade = ui.RGBA(0, 0, 0, 0.62)
+
+const railShadeW = 180
 
 func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, active bool) bool {
 	if isLocalVideo(s.v) {
@@ -5132,12 +5143,18 @@ func (a *app) progress(c *ui.Context, s *slot, at, of time.Duration) {
 
 // toggleChip is a switch of the bar with its name, as Douyin's 连播 and 清屏.
 func toggleChip(c *ui.Context, label string, on bool) ui.Element {
+	return toggleChipIn(c, label, on, vid.accent, white)
+}
+
+// toggleChipIn is toggleChip in the colors of what it is on: over a picture
+// those are vid's and white, on a page the theme's.
+func toggleChipIn(c *ui.Context, label string, on bool, accent, ink ui.Color) ui.Element {
 	b := ui.ButtonBase(c).Height(28).PaddingX(6).Gap(6).Radius(8).AlignItems(ui.Center).FocusRing(false).Label(tl(label)).Role(ui.RoleSwitch).Checked(on)
 	if b.Hovered() {
-		b.Background(ui.RGBA(255, 255, 255, 0.1))
+		b.Background(ink.Alpha(0.1))
 	}
 	return b.Children(func() {
-		track := onOff(on, vid.accent, ui.RGBA(255, 255, 255, 0.3))
+		track := onOff(on, accent, ink.Alpha(0.3))
 		ui.Box(c).Width(26).Height(15).Draw(func(p *ui.Painter, r ui.Rect) {
 			// Laid out as two boxes, the track's and the knob's edges each
 			// round to a device pixel of their own: at 2x with 界面大小 110%
@@ -5151,7 +5168,7 @@ func toggleChip(c *ui.Context, label string, on bool) ui.Element {
 			d := y1 - y0 - 2*inset
 			p.Fill(ui.Rect{X: onOff(on, x1-inset-d, x0+inset), Y: y0 + inset, W: d, H: d}, white, d/2)
 		})
-		ui.Text(c, tl(label)).FontSize(12.5).FontWeight(500).TextColor(onOff(on, white, ui.RGBA(255, 255, 255, 0.75)))
+		ui.Text(c, tl(label)).FontSize(12.5).FontWeight(500).TextColor(onOff(on, ink, ink.Alpha(0.75)))
 	})
 }
 

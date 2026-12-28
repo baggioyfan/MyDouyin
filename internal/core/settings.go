@@ -139,6 +139,9 @@ type Settings struct {
 	// seek 10 s. Off, the sides tap like the middle, so a pause tap is never
 	// taken for a seek (#1231).
 	DoubleTapSeek bool `json:"doubleTapSeek"`
+	// DanmakuBelowHeader starts the danmaku of a phone's 推荐 under its top tabs
+	// rather than at the top of the screen, behind them (#1639).
+	DanmakuBelowHeader bool `json:"danmakuBelowHeader"`
 	// BackgroundPlayback keeps a phone video's sound playing after the app
 	// leaves the screen, with a media notification.
 	BackgroundPlayback bool `json:"backgroundPlayback"`
@@ -179,11 +182,12 @@ type DouyinFilter struct {
 	Commerce       bool               `json:"skipCommerce"` // 增强过滤: SkipAds leaves out 挂车带货 and 商单 too
 	AdsInPicks     bool               `json:"adsInPicks"`   // SkipAds applies to 精选 as well
 	BlockedAuthors []dy.BlockedAuthor `json:"blockedAuthors"`
-	Keywords       []string           `json:"keywords"` // 屏蔽关键词 (#1479), in 精选 as well
+	Keywords       []string           `json:"keywords"`   // 屏蔽关键词 (#1479), in 精选 as well
+	SkipPhotos     bool               `json:"skipPhotos"` // 过滤图文 (#1681)
 }
 
 func (f DouyinFilter) rejects(v dy.Video) bool {
-	return v.HasKeyword(f.Keywords) || slices.ContainsFunc(f.BlockedAuthors, func(b dy.BlockedAuthor) bool { return b.Matches(v) })
+	return f.SkipPhotos && v.IsAlbum() || v.HasKeyword(f.Keywords) || slices.ContainsFunc(f.BlockedAuthors, func(b dy.BlockedAuthor) bool { return b.Matches(v) })
 }
 
 var defaultSettings = Settings{

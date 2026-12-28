@@ -154,6 +154,7 @@ type Video struct {
 	WatchedAt        time.Time `json:"-"` // when the user last watched it, in History's list; zero in others
 	Place            string    // the region Douyin shows it was posted from (IP属地), as 广东; "" where the list names none
 	Pinned           bool      // the author pinned it atop their posts
+	AINotice         string    // Douyin's own words that AI made it or may have, as 作者声明：内容由 AI 生成; "" for none
 
 	Liked, Saved bool // whether the user logged in has liked it and saved it (收藏)
 	Recommended  bool // whether the user logged in has recommended it to friends
@@ -1411,7 +1412,14 @@ type aweme struct {
 	Saved       int    `json:"collect_stat"`
 	Recommended int    `json:"user_recommend_status"` // 2: recommended by the signed-in user
 	Top         int    `json:"is_top"`
-	Author      struct {
+	// Risk is the notice Douyin shows under the caption (read 2026-12-27, 56
+	// of 128 in 精选 and 推荐): type 44 作者声明：内容由 AI 生成, 47 疑似使用了
+	// AI 生成技术，请谨慎甄别, and others that say nothing of AI, as 45
+	// 作者声明：虚构演绎，仅供娱乐 and 336 作者声明：个人观点，仅供参考.
+	Risk struct {
+		Content string `json:"content"`
+	} `json:"risk_infos"`
+	Author struct {
 		Nickname     string
 		UID          string `json:"uid"`
 		SecUID       string `json:"sec_uid"`
@@ -1509,6 +1517,14 @@ func (a aweme) coCreators() (out []CoCreator, authorRole string) {
 		})
 	}
 	return out, authorRole
+}
+
+// aiNotice is a's notice where it is about AI.
+func (a aweme) aiNotice() string {
+	if !strings.Contains(a.Risk.Content, "AI") {
+		return ""
+	}
+	return a.Risk.Content
 }
 
 // chapters is a's chapter_list in order of time, the untitled left out.
@@ -1630,7 +1646,7 @@ func videos(list []aweme) []Video {
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0), Place: strings.TrimPrefix(a.Place, "IP属地："),
 			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt(), SearchWords: a.searchWords(),
 			Mentions: a.mentions(), Chapters: a.chapters(), Thumbs: media.BigThumbFrames(a.Video.Thumbs),
-			Commerce: a.commerce(), Music: a.Music.music()}
+			Commerce: a.commerce(), Music: a.Music.music(), AINotice: a.aiNotice()}
 		v.CoCreators, v.AuthorRole = a.coCreators()
 		if album := a.album(); album != nil {
 			first := album.Photos[0]

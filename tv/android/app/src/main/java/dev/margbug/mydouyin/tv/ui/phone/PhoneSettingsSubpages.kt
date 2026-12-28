@@ -344,6 +344,17 @@ internal fun douyinRecommendOrientPicker(vm: AppViewModel): SettingsPicker = Set
     onSelect = { key -> vm.updateDouyinRecommendOrient(DouyinRecommendOrient.of(key)) },
 )
 
+internal fun danmakuPositionLabel(belowHeader: Boolean) = if (belowHeader) "顶栏下方" else "顶部"
+
+/** 弹幕位置 (#1639). */
+internal fun danmakuPositionPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
+    title = "弹幕位置",
+    message = "推荐等带顶栏的滑动页，弹幕从屏幕顶部还是顶栏下方开始；全屏播放始终从顶部开始",
+    options = listOf(false, true).map { PickerOption(it.toString(), danmakuPositionLabel(it)) },
+    selected = vm.settings.danmakuBelowHeader.toString(),
+    onSelect = { key -> vm.updateSettings { it.copy(danmakuBelowHeader = key.toBoolean()) } },
+)
+
 internal fun danmakuLinesPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
     title = "最多行数",
     message = "限制画面上同时显示的最大弹幕行数",
@@ -678,6 +689,8 @@ internal fun PhoneDanmakuSettingsPage(vm: AppViewModel, onBack: () -> Unit, open
                 SettingsSliderRow("不透明度", formatPct(s.danmakuOpacity), s.danmakuOpacity, 0.5f, 1f, s.danmakuEnabled) { v -> set { it.copy(danmakuOpacity = v) } }
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Maximize, "显示区域", danmakuAreaLabel(s.danmakuArea)) { openPicker(danmakuAreaPicker(vm)) }
+                PhoneHairlineDivider()
+                SettingsValueRow(PhoneIcons.ChevronUp, "弹幕位置", danmakuPositionLabel(s.danmakuBelowHeader)) { openPicker(danmakuPositionPicker(vm)) }
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.ListIcon, "最多行数", danmakuLinesLabel(s.danmakuLines)) { openPicker(danmakuLinesPicker(vm)) }
             }
@@ -1104,6 +1117,22 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                             vm.commentSwipeGestures,
                             subtitle = "右滑退出评论区，左滑进入作者主页",
                         ) { on -> vm.updateCommentSwipeGestures(on) }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.User,
+                            "左滑进入作者主页",
+                            vm.leftSwipeOpensAuthor,
+                            subtitle = "关闭后在画面中间左右滑动调节播放进度，点头像仍可进入主页",
+                        ) { on -> vm.updateLeftSwipeOpensAuthor(on) }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.SkipForward,
+                            stringResource(R.string.dy_skip_photos),
+                            s.douyinFilter.skipPhotos,
+                            subtitle = stringResource(R.string.dy_skip_photos_hint),
+                        ) { on -> set { it.copy(douyinFilter = it.douyinFilter.copy(skipPhotos = on)) } }
                     }
                     add {
                         SettingsSwitchRow(

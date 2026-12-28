@@ -23,6 +23,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 /** One JSON configuration for every boundary with the Go core (verified by ContractJsonTest). */
@@ -467,6 +468,8 @@ data class RouteOption(
     val id: String,
     val name: String = id,
     val active: Boolean = false,
+    /** The playing video's number in a 抖音 合集, 0 for unknown (#1687). */
+    val episode: Int = 0,
     /** An inactive route's list when the core sends it along, as Bili's 合集 beside 选集 (#699). */
     val episodes: List<Episode> = emptyList(),
 )
@@ -546,6 +549,8 @@ data class PlaySession(
     val pubTime: String = "",
     /** The region it was posted from, as "广东"; empty where the site names none. */
     val ipLabel: String = "",
+    /** 抖音's words that AI made it or may have, as "作者声明：内容由 AI 生成"; empty for none (#1685). */
+    val aiNotice: String = "",
     val isLive: Boolean = false,
     val isVertical: Boolean = false,
     val aspectRatio: Float = 16f / 9f,
@@ -623,6 +628,15 @@ data class ProgressReport(
     val card: MediaCard,
     val episodeId: String = "",
 )
+
+/** The 抖音 合集 a video belongs to; its id is also the feed channel of its episodes. */
+internal val PlaySession.douyinMix: RouteOption?
+    get() = routes.firstOrNull { source == Mode.DOUYIN && it.id.startsWith("mix:") }
+        ?.let { if (it.active) it.copy(episode = currentEpisodeIndex + 1) else it }
+
+/** "合集 · 某某某 · 第3集", as iOS has it. */
+internal val RouteOption.mixLabel: String
+    get() = listOfNotNull("合集", name.takeIf { it != "合集" }, episode.takeIf { it > 0 }?.let { "第${it}集" }).joinToString(" · ")
 
 internal val PlaySession.isDouyinShortVideo: Boolean
     get() = source == Mode.DOUYIN && !isLive && episodes.size <= 1 && !id.startsWith("mix:")
@@ -726,6 +740,8 @@ data class CommentPage(
     /** Whether `POST /modes/{mode}/comments` takes a comment here. */
     val canPost: Boolean = false,
     val total: Long = 0,
+    /** Douyin's 大家都在搜 for the video, on the first page (#1683). */
+    val searchWord: String = "",
 )
 
 /** `POST /api/v1/modes/{mode}/comments`: a comment on [id], or with [replyId] a reply in that thread. */
@@ -1377,6 +1393,9 @@ enum class TapToPause(val label: String) {
     @SerialName("single") SINGLE("单击暂停"),
 }
 
+/** How many pictures a 图文 post has, 0 for anything else: known before its session comes. */
+val MediaCard.photoCount: Int get() = (extra["photoCount"] as? JsonPrimitive)?.intOrNull ?: 0
+
 /**
  * What Douyin 推荐 and App 推荐 leave out, as the desktop's rules of the same names do (#1373): 已屏蔽作者's videos,
  * those with one of [keywords], and how far [TvSettings.skipAds] goes.
@@ -1390,8 +1409,10 @@ data class DouyinFilter(
     val adsInPicks: Boolean = false,
     /** 屏蔽关键词 (#1479), in 精选 as well. The core splits what was typed at its commas. */
     val keywords: List<String> = emptyList(),
+    /** 过滤图文 (#1681). */
+    val skipPhotos: Boolean = false,
 ) {
-    fun rejects(card: MediaCard) = hasKeyword(card) ||
+    fun rejects(card: MediaCard) = hasKeyword(card) || skipPhotos && card.source == Mode.DOUYIN && card.photoCount > 0 ||
         card.source == Mode.DOUYIN && card.authorId.isNotEmpty() && blockedAuthors.any { it.secUid == card.authorId }
 
     /** One of [keywords] is in the caption, its #话题 included, or in the author's name. */
@@ -1436,6 +1457,8 @@ data class TvSettings(
     val danmakuArea: Float = 0.35f,
     /** Most rows danmaku use inside [danmakuArea]; 0 fills the area (#748). */
     val danmakuLines: Int = 0,
+    /** The danmaku of a phone's 推荐 start under its top tabs rather than at the top of the screen, behind them (#1639). */
+    val danmakuBelowHeader: Boolean = false,
     val danmakuBlock: List<String> = emptyList(),
     @SerialName("subtitles") val subtitlesEnabled: Boolean = true,
     @SerialName("subtitleBilingual") val subtitlesBilingual: Boolean = true,

@@ -29,6 +29,7 @@ final class DanmakuSubtitleSettingsViewController: UIViewController {
         case fontScale
         case opacity
         case area
+        case position
     }
 
     private enum SubtitleRow: Int, CaseIterable {
@@ -144,6 +145,29 @@ final class DanmakuSubtitleSettingsViewController: UIViewController {
                 self?.store.settings.danmakuArea = option.value
             })
         }
+        present(sheet, from: indexPath)
+    }
+
+    private static func positionLabel(belowHeader: Bool) -> String { belowHeader ? "顶栏下方" : "顶部" }
+
+    /// 弹幕位置 (#1639).
+    private func presentPositionPicker(from indexPath: IndexPath) {
+        let sheet = UIAlertController(
+            title: "弹幕位置",
+            message: "推荐等带顶栏的滑动页，弹幕从屏幕顶部还是顶栏下方开始；全屏播放始终从顶部开始",
+            preferredStyle: .actionSheet
+        )
+        for below in [false, true] {
+            let label = Self.positionLabel(belowHeader: below)
+            let title = store.settings.danmakuBelowHeader == below ? "\(label) ✓" : label
+            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                self?.store.settings.danmakuBelowHeader = below
+            })
+        }
+        present(sheet, from: indexPath)
+    }
+
+    private func present(_ sheet: UIAlertController, from indexPath: IndexPath) {
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let popover = sheet.popoverPresentationController {
             if let cell = tableView.cellForRow(at: indexPath) {
@@ -203,6 +227,7 @@ extension DanmakuSubtitleSettingsViewController: UITableViewDataSource, UITableV
                         IndexPath(row: DanmakuRow.fontScale.rawValue, section: Section.danmaku.rawValue),
                         IndexPath(row: DanmakuRow.opacity.rawValue, section: Section.danmaku.rawValue),
                         IndexPath(row: DanmakuRow.area.rawValue, section: Section.danmaku.rawValue),
+                        IndexPath(row: DanmakuRow.position.rawValue, section: Section.danmaku.rawValue),
                     ]
                     self.tableView.reloadRows(at: dependent, with: .none)
                 }
@@ -277,6 +302,18 @@ extension DanmakuSubtitleSettingsViewController: UITableViewDataSource, UITableV
                     isDimmed: !s.danmakuEnabled
                 )
                 return cell
+
+            case .position:
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsValueCell.reuseId, for: indexPath) as! SettingsValueCell
+                cell.configure(
+                    symbol: "arrow.up.to.line",
+                    badgeColor: SettingsPalette.cobalt,
+                    title: "弹幕位置",
+                    value: Self.positionLabel(belowHeader: s.danmakuBelowHeader),
+                    showsDisclosure: true,
+                    isDimmed: !s.danmakuEnabled
+                )
+                return cell
             }
 
         case .subtitle:
@@ -344,10 +381,11 @@ extension DanmakuSubtitleSettingsViewController: UITableViewDataSource, UITableV
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if indexPath.section == Section.danmaku.rawValue,
-           indexPath.row == DanmakuRow.area.rawValue,
-           store.settings.danmakuEnabled {
-            presentAreaPicker(from: indexPath)
+        guard indexPath.section == Section.danmaku.rawValue, store.settings.danmakuEnabled else { return }
+        switch DanmakuRow(rawValue: indexPath.row) {
+        case .area: presentAreaPicker(from: indexPath)
+        case .position: presentPositionPicker(from: indexPath)
+        default: break
         }
     }
 }
@@ -1125,18 +1163,19 @@ final class AccountAndProxyViewController: UIViewController {
         present(sheet, animated: true)
     }
 
-    /// 跳过广告带货's switches: how far it goes shows while it is on.
+    /// 过滤图文, then 跳过广告带货's switches: how far it goes shows while it is on.
     private var adRows: [(title: String, rule: WritableKeyPath<DouyinAdRules, Bool>)] {
         let on = [
+            (bilingual("过滤图文", en: "Skip photo posts"), \DouyinAdRules.skipsPhotos),
             (bilingual("跳过广告带货", en: "Skip ads and shopping"), \DouyinAdRules.skips),
             (bilingual("增强过滤", en: "Enhanced ad filter"), \DouyinAdRules.enhanced),
             (bilingual("精选页也跳过广告带货", en: "Skip ads in 精选 too"), \DouyinAdRules.inPicks),
         ]
-        return store.settings.douyinAds.skips ? on : Array(on.prefix(1))
+        return store.settings.douyinAds.skips ? on : Array(on.prefix(2))
     }
 
     private func adRow(at indexPath: IndexPath) -> (title: String, rule: WritableKeyPath<DouyinAdRules, Bool>)? {
-        let i = indexPath.row - store.douyinChannelCatalog.count - 3
+        let i = indexPath.row - store.douyinChannelCatalog.count - 4
         return adRows.indices.contains(i) ? adRows[i] : nil
     }
 
@@ -1238,7 +1277,7 @@ extension AccountAndProxyViewController: UITableViewDataSource, UITableViewDeleg
         guard let sec = Section(rawValue: section) else { return 0 }
         switch sec {
         case .network: return NetworkRow.allCases.count
-        case .douyin: return store.douyinChannelCatalog.count + 3 + adRows.count // 已屏蔽作者, 屏蔽关键词 and 推荐画幅 between them
+        case .douyin: return store.douyinChannelCatalog.count + 4 + adRows.count // 已屏蔽作者, 屏蔽关键词, 推荐画幅 and 左滑进入作者主页 between them
         case .accounts: return accountModes.count
         }
     }
@@ -1377,6 +1416,19 @@ extension AccountAndProxyViewController: UITableViewDataSource, UITableViewDeleg
                     value: store.settings.douyinOrient.title,
                     showsDisclosure: true
                 )
+                return cell
+            }
+            if indexPath.row == store.douyinChannelCatalog.count + 3 {
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSwitchCell.reuseId, for: indexPath) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "hand.draw",
+                    badgeColor: Theme.accent(for: .douyin),
+                    title: "左滑进入作者主页",
+                    subtitle: "关闭后在画面中间左右滑动调节播放进度，点头像仍可进入主页",
+                    isOn: store.settings.leftSwipeOpensAuthor
+                ) { [weak self] isOn in
+                    self?.store.settings.leftSwipeOpensAuthor = isOn
+                }
                 return cell
             }
             guard store.douyinChannelCatalog.indices.contains(indexPath.row) else {

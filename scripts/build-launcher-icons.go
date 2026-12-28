@@ -7,6 +7,8 @@
 //     rounds the corners itself;
 //   - tv/android/…/drawable-nodpi/launcher_<mode>.webp: the same, for the
 //     adaptive icons;
+//   - tv/android/…/mipmap-xxxhdpi/ic_launcher_<mode>.png: 192 pixels, rounded,
+//     for pre-API 26 launchers;
 //   - tv/android/…/drawable-xhdpi/tv_banner_<mode>.webp: tv_banner.png with
 //     the mode's tile over the app's.
 //
@@ -35,7 +37,8 @@ const (
 	tileClip = `<rect x="64" y="64" width="896" height="896" rx="206" />`
 	tileRim  = `<rect x="66.5" y="66.5" width="891" height="891" rx="203.5" fill="none" stroke="url(#sqRim)" stroke-width="5" />`
 
-	launcherSize = 320
+	launcherSize    = 320
+	legacyIconSize  = 192
 )
 
 // bannerTile is where tv_banner.png shows the app's tile.
@@ -88,6 +91,10 @@ func main() {
 		rounded := render(work, tile)
 		draw.CatmullRom.Scale(b, bannerTile, rounded, rounded.Bounds(), draw.Over, nil)
 		webp(work, filepath.Join(android, "drawable-xhdpi/tv_banner_"+m.id+".webp"), b)
+
+		legacy := image.NewNRGBA(image.Rect(0, 0, legacyIconSize, legacyIconSize))
+		draw.CatmullRom.Scale(legacy, legacy.Bounds(), rounded, rounded.Bounds(), draw.Src, nil)
+		encode(filepath.Join(android, "mipmap-xxxhdpi/ic_launcher_"+m.id+".png"), legacy)
 		fmt.Println(m.id)
 	}
 }

@@ -1014,9 +1014,9 @@ func (m *ytMode) sabrSource(ws *yt.WatchSession, vf, af *yt.Format, solved strin
 		OnSolveN: func(ctx context.Context, origN string) (string, error) {
 			return m.sign.solveN(ctx, current().PlayerJSURL, origN)
 		},
-		OnReload: func(ctx context.Context, _ string) (media.SABRReloadResult, error) {
+		OnReload: func(ctx context.Context, rejected bool) (media.SABRReloadResult, error) {
 			old := current()
-			nws, err := yt.Renew(ctx, m.svc, old)
+			nws, err := yt.Renew(ctx, m.svc, old, rejected)
 			if err != nil {
 				return media.SABRReloadResult{}, err
 			}

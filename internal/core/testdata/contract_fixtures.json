@@ -353,7 +353,8 @@
     ],
     "nextCursor": "p2",
     "hasMore": true,
-    "total": 26000
+    "total": 26000,
+    "searchWord": "行者书单"
   },
   "commentPostRequest": {
     "id": "BV1xx411c7mD",
@@ -1116,6 +1117,7 @@
     "cover": "http://127.0.0.1:43210/api/v1/image?url=https%3A%2F%2Fexample.com%2Fc.jpg\u0026source=bili",
     "pubTime": "2026-12-13",
     "ipLabel": "广东",
+    "aiNotice": "作者声明：内容由 AI 生成",
     "isLive": false,
     "isVertical": false,
     "aspectRatio": 1.7777,
@@ -1601,13 +1603,15 @@
       ],
       "keywords": [
         "广告"
-      ]
+      ],
+      "skipPhotos": true
     },
     "hideDouyinHot": true,
     "hideTvboxDisk": true,
     "tapToPause": "single",
     "doubleTapLike": false,
     "doubleTapSeek": false,
+    "danmakuBelowHeader": true,
     "backgroundPlayback": true,
     "incognito": true,
     "incognitoSources": {

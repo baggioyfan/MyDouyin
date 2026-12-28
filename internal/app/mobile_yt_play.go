@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"douyin/internal/hub"
@@ -78,6 +79,8 @@ func (a *app) mobileYTPlayable(v yt.Video) mobilePlayableFrom {
 		if videoID == "" {
 			videoID = v.ID
 		}
+		var curMu sync.Mutex
+		cur := ws
 		src := &media.SABRSource{
 			VideoID:         videoID,
 			StreamingURL:    solved,
@@ -101,8 +104,11 @@ func (a *app) mobileYTPlayable(v yt.Video) mobilePlayableFrom {
 			},
 			// A stream that expires mid-film is renewed the way the desktop
 			// renews it: a fresh watch session and a fresh solve.
-			OnReload: func(rctx context.Context, _ string) (media.SABRReloadResult, error) {
-				nws, rerr := svc.Watch(rctx, videoID)
+			OnReload: func(rctx context.Context, rejected bool) (media.SABRReloadResult, error) {
+				curMu.Lock()
+				old := cur
+				curMu.Unlock()
+				nws, rerr := yt.Renew(rctx, svc, old, rejected)
 				if rerr != nil {
 					return media.SABRReloadResult{}, rerr
 				}
@@ -110,10 +116,18 @@ func (a *app) mobileYTPlayable(v yt.Video) mobilePlayableFrom {
 				if perr != nil {
 					return media.SABRReloadResult{}, perr
 				}
+				if nws.PlayerJSURL == "" {
+					nws.PlayerJSURL = old.PlayerJSURL
+				}
+				curMu.Lock()
+				cur = nws
+				curMu.Unlock()
 				return media.SABRReloadResult{
 					StreamingURL:    nsolved,
 					UstreamerConfig: nws.UstreamerConfig,
 					PoToken:         npo,
+					ClientNameID:    nws.SABRClient(),
+					ClientVersion:   nws.ClientVersion,
 				}, nil
 			},
 		}

@@ -191,7 +191,7 @@ class PhoneRedesignUiTest {
                             host = "192.168.1.18",
                             port = 43220,
                             capabilities = listOf("t3", "cookies"),
-                            lastSyncAt = "刚刚",
+                            lastSyncAt = "2026-12-03T18:00:00Z",
                             saved = listOf(
                                 SavedCompanion(
                                     peerId = "peer-mac",
@@ -200,7 +200,7 @@ class PhoneRedesignUiTest {
                                     port = 43220,
                                     active = true,
                                     online = true,
-                                    lastSyncAt = "刚刚",
+                                    lastSyncAt = "2026-12-03T18:00:00Z",
                                 ),
                             ),
                         ),
