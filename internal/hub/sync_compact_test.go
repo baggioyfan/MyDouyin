@@ -107,6 +107,44 @@ func TestImportMergeWithoutCoverKeepsLocalCover(t *testing.T) {
 	}
 }
 
+// 红果的记录只同步最近 5 天：更早的红果条目不上传到别的设备，但也还在本机
+// 历史里；其它来源的旧记录照常同步。
+func TestSyncExportKeepsOnlyFiveDaysOfHongguo(t *testing.T) {
+	l, _ := OpenLog("")
+	now := at(0).Add(10 * 24 * time.Hour)
+	l.now = func() time.Time { return now }
+	l.Record(Item{Source: Hongguo, ID: "old", Title: "很早看的红果", WatchedAt: now.Add(-6 * 24 * time.Hour)})
+	l.Record(Item{Source: Hongguo, ID: "recent", Title: "最近看的红果", WatchedAt: now.Add(-4 * 24 * time.Hour)})
+	l.Record(Item{Source: Douyin, ID: "dy", Title: "很久前的抖音", WatchedAt: now.Add(-30 * 24 * time.Hour)})
+
+	data, err := l.Export()
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p syncPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Watched) != 2 {
+		t.Fatalf("want recent hongguo + old douyin, got %+v", p.Watched)
+	}
+	if p.Watched[0].ID != "recent" || p.Watched[1].ID != "dy" {
+		t.Fatalf("wrong items travelled: %+v", p.Watched)
+	}
+	// 本机历史一点没少。
+	if got := l.Recent(0); len(got) != 3 {
+		t.Fatalf("local history shrank: %d items", len(got))
+	}
+}
+
 // 旧版设备上传的未压缩 JSON 仍要能合并进来。
 func TestImportMergeAcceptsLegacyPlainJSON(t *testing.T) {
 	l, _ := OpenLog("")

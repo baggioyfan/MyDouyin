@@ -770,6 +770,11 @@ type syncPayload struct {
 // in the folder far larger is not ours.
 const maxSyncPayload = 32 << 20
 
+// hongguoSyncDays is how much of 红果's timeline travels to other devices.
+// 红果 records every drama watched and was the bulk of a busy timeline; older
+// ones stay in this device's own history, just out of the upload.
+const hongguoSyncDays = 5
+
 // Export is this device's timeline and searches as a sync payload, gzipped.
 // Covers are signed URLs that expire and are the bulk of the file (about half
 // of a busy timeline), while the other device can draw the entry without one;
@@ -781,8 +786,12 @@ func (l *Log) Export() ([]byte, error) {
 		return nil, errors.New("还没有历史记录")
 	}
 	l.mu.Lock()
+	cutoff := l.now().Add(-hongguoSyncDays * 24 * time.Hour)
 	items := make([]Item, 0, len(l.watched))
 	for _, it := range l.watched {
+		if it.Source == Hongguo && !it.WatchedAt.IsZero() && it.WatchedAt.Before(cutoff) {
+			continue
+		}
 		it.Cover = ""
 		items = append(items, it)
 	}
