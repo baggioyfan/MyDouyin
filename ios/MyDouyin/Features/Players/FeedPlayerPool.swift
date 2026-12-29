@@ -6,6 +6,8 @@ struct FeedPageKey: Hashable, Sendable {
     let source: ModeID
     let id: String
     let episodeId: String
+
+    func isSameTitle(as other: FeedPageKey) -> Bool { source == other.source && id == other.id }
 }
 
 /// Snapshot of everything `FeedPlayerPool` needs to play, pre-warm, and prefetch images for a page.
@@ -47,15 +49,15 @@ final class FeedPlayerPool {
     private var continuesInBackground = false
     private var prefetchedURLs: Set<URL> = []
 
-    /// Current playback rate applied across all short-feed slots (separate from temporary 2x hold boost).
-    private(set) var playbackRate: Float
+    /// The rate picked for the title on screen, all its episodes included, until another title is (#1735).
+    private var picked: (title: FeedPageKey, rate: Float)?
 
-    /// Updated by the owning feed controller on layout/rotation for aspect-fill vs aspect-fit gravity.
-    var viewportIsPortrait: Bool = true {
-        didSet {
-            guard viewportIsPortrait != oldValue else { return }
-            applyVideoGravityToAllSlots()
-        }
+    /// What the page on screen plays at (separate from the temporary 2x hold boost).
+    var playbackRate: Float { rate(for: activeSlot?.key) }
+
+    func rate(for page: FeedPageKey?) -> Float {
+        if let picked, let page, page.isSameTitle(as: picked.title) { return picked.rate }
+        return PlaybackMath.clampedRate(store.settings.defaultSpeed)
     }
 
     var activeEngine: PlaybackEngine? { activeSlot?.engine }
@@ -70,7 +72,6 @@ final class FeedPlayerPool {
 
     init(store: AppStore) {
         self.store = store
-        self.playbackRate = PlaybackMath.clampedRate(store.settings.defaultSpeed)
         self.slots = (0..<3).map { _ in Slot(store: store) }
         bindSlotCallbacks()
     }
@@ -128,6 +129,8 @@ final class FeedPlayerPool {
                 slot.engine.pauseForPool()
             }
         }
+
+        if let picked, !entry.key.isSameTitle(as: picked.title) { self.picked = nil }
 
         // 1. Activate target index (warm hit or cold open on recycled slot).
         let targetSlot: Slot
@@ -220,7 +223,7 @@ final class FeedPlayerPool {
         warmSlot.source = nextEntry.request.card.source
         warmSlot.engine.continuesInBackground = false
         warmSlot.engine.setTemporaryBoostRate(nil)
-        warmSlot.engine.setRate(playbackRate)
+        warmSlot.engine.setRate(rate(for: nextEntry.key))
         applyVideoGravity(to: warmSlot)
         warmSlot.engine.prepareWarm(nextEntry.request, startAt: nextEntry.startAt)
         onWarmSlotAssigned?(nextIndex, warmSlot.engine)
@@ -264,18 +267,18 @@ final class FeedPlayerPool {
     }
 
     func applySettings() {
-        playbackRate = PlaybackMath.clampedRate(store.settings.defaultSpeed)
         for slot in slots {
             slot.engine.applyVolume()
-            slot.engine.setRate(playbackRate)
+            slot.engine.setRate(rate(for: slot.key))
             applyVideoGravity(to: slot)
         }
     }
 
     func setPlaybackRate(_ newRate: Float) {
-        playbackRate = PlaybackMath.clampedRate(newRate)
+        guard let title = activeSlot?.key else { return }
+        picked = (title, PlaybackMath.clampedRate(newRate))
         for slot in slots {
-            slot.engine.setRate(playbackRate)
+            slot.engine.setRate(rate(for: slot.key))
         }
     }
 
@@ -350,12 +353,6 @@ final class FeedPlayerPool {
         slot.key = nil
     }
 
-    private func applyVideoGravityToAllSlots() {
-        for slot in slots {
-            applyVideoGravity(to: slot)
-        }
-    }
-
     private func applyVideoGravity(to slot: Slot, state: PlaybackState? = nil) {
         let state = state ?? slot.engine.state
         let landscape = Self.isLandscape(videoSize: state.videoSize, session: state.session, cardIsVertical: slot.isVertical)
@@ -365,14 +362,7 @@ final class FeedPlayerPool {
         case .stretchFill:
             slot.engine.setVideoGravity(.resize)
         case .fitCenter, .fitTop:
-            let size = state.videoSize
-            let isVerticalVideo: Bool
-            if size.width > 0 && size.height > 0 {
-                isVerticalVideo = size.height > size.width
-            } else {
-                isVerticalVideo = slot.isVertical
-            }
-            slot.engine.setVideoGravity(viewportIsPortrait && isVerticalVideo ? .resizeAspectFill : .resizeAspect)
+            slot.engine.setVideoGravity(.resizeAspect)
         }
     }
 

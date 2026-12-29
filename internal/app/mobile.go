@@ -618,13 +618,13 @@ func (a *app) mobileSourceMenu(c *ui.Context) {
 			if len(modes) == 0 {
 				continue
 			}
-			ui.Row(c.Key("mob-src-group-" + group.id.String())).Gap(mobS(6)).
+			ui.Row(c.Key("mob-src-group-" + group.key)).Gap(mobS(6)).
 				AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Width(mobS(52)).Children(func() {
 					ui.Text(c, group.name).FontSize(mobS(11)).
 						TextColor(mobDim).MaxLines(1)
 				})
-				ui.ScrollHorizontal(c.Key("mob-src-group-row-" + group.id.String())).
+				ui.ScrollHorizontal(c.Key("mob-src-group-row-" + group.key)).
 					Grow(1).Height(mobS(38)).Gap(mobS(6)).Children(func() {
 					for _, m := range modes {
 						mode, idx := m, mobileSourceIndexOf(m)

@@ -48,8 +48,9 @@ import dev.margbug.mydouyin.tv.core.ProgressReport
 import dev.margbug.mydouyin.tv.core.QualityOption
 import dev.margbug.mydouyin.tv.core.StreamType
 import dev.margbug.mydouyin.tv.core.SubtitleTrack
+import dev.margbug.mydouyin.tv.core.SkipSegment
 import dev.margbug.mydouyin.tv.core.TvSettings
-import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
+import dev.margbug.mydouyin.tv.core.turnsForOneVideo
 import dev.margbug.mydouyin.tv.core.legacyAmlogic
 import dev.margbug.mydouyin.tv.core.legacyHevcDecoder
 import java.io.EOFException
@@ -134,8 +135,11 @@ class PlaybackController(
      * names none.
      */
     private val onVodDecodeFailure: (failedLines: Int?) -> Boolean = { false },
-    /** Re-resolves a TVBox stream after its pinned direct URL expires or returns malformed media. */
-    private val onVodStreamError: (PlaybackException, Long) -> Boolean = { _, _ -> false },
+    /**
+     * An on-demand stream broke or stands still at a position: the owner resolves it again there, or opens the
+     * plugin line after it (nextLine), and returns false when there is none (#1127, #1752).
+     */
+    private val onVodStreamError: (positionMs: Long, nextLine: Boolean) -> Boolean = { _, _ -> false },
     /** Nothing decodes the title, live or not: the owner may move a feed on to its next card (#1451). */
     private val onUndecodable: () -> Unit = {},
     /** YouTube 空降助手 (#758): whether playing into a sponsor, intro or outro SponsorBlock marked skips it. */
@@ -325,6 +329,8 @@ class PlaybackController(
             buffering = state == Player.STATE_BUFFERING
             if (state == Player.STATE_READY) {
                 vodStreamReady = true
+                vodRecovering = false
+                vodRetryAtMs = null
                 player?.let { p ->
                     if (p.playbackParameters.speed != rate) p.setPlaybackSpeed(rate)
                     applyPendingTailSeek(p.duration)
@@ -384,6 +390,8 @@ class PlaybackController(
         pausedForSleep = false
         renderedFirstFrame = false
         vodStreamReady = false
+        vodRecovering = false
+        vodRetryAtMs = null
         preserveSeriesFrame = false
         buffering = true
         error = null
@@ -392,7 +400,7 @@ class PlaybackController(
         resetLiveRecovery()
         placeholderAspect = targetCard?.let { expectedAspectFor(it) } ?: videoAspect
         // A queued card can repeat the same video ID. Restore orientation before it resolves.
-        if (targetCard != null && session?.isDouyinShortVideo == true && !landscapeLocked) manualLandscape = null
+        if (targetCard != null && session?.turnsForOneVideo == true && !landscapeLocked) manualLandscape = null
         measuredAspect = null
         player?.let { p ->
             p.playWhenReady = false
@@ -443,6 +451,8 @@ class PlaybackController(
         pausedForSleep = false
         renderedFirstFrame = false
         vodStreamReady = false
+        vodRecovering = false
+        vodRetryAtMs = null
         buffering = true
         error = null
         endedFired = false
@@ -527,6 +537,7 @@ class PlaybackController(
         if (!sameItem) {
             sponsorDone.clear()
             sponsorSkip = null
+            sponsorOffer = null
         }
         // A series keeps the way it was turned from episode to episode (#673, #1542). MyTV may open the next one
         // on another site, under that site's id. B 站's parts are videos of their own.
@@ -546,6 +557,7 @@ class PlaybackController(
         pausedForSleep = false
         renderedFirstFrame = keepRendered
         vodStreamReady = keepRendered
+        vodRetryAtMs = null
         preserveSeriesFrame = keepSeriesFrame
         error = null
         endedFired = false
@@ -617,6 +629,8 @@ class PlaybackController(
         boosted = false
         resetLiveRecovery()
         vodStreamReady = false
+        vodRecovering = false
+        vodRetryAtMs = null
         vodStreamRecoveryKey = null
         vodStreamRecoveries.clear()
     }
@@ -640,6 +654,10 @@ class PlaybackController(
      * before it can break at the same spot again, so the budget is by time, not reset by readiness (#1198).
      */
     private val vodStreamRecoveries = ArrayList<Long>()
+    /** True from resolving a stream again until it plays: should it fail before that, its line has failed (#1752). */
+    private var vodRecovering = false
+    /** Where to resolve the title again from when 播放 is pressed after the core could not do so, or null (#1752). */
+    private var vodRetryAtMs: Long? = null
 
     private fun onVodCodecOrFreezeError(
         s: PlaySession,
@@ -834,8 +852,12 @@ class PlaybackController(
             e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
             interruptedStream(e)
 
-    private fun tryVodStreamRecovery(s: PlaySession, e: PlaybackException): Boolean {
-        if (s.isLive || s.source != Mode.TVBOX || !vodStreamReady || !recoverableVodStreamError(e)) return false
+    /**
+     * Resolves an on-demand stream that broke or stands still again where it got to, as leaving the video and coming
+     * back does (#1127, #1752). When that did not help, a plugin's next line opens. False when nothing is left to try.
+     */
+    private fun recoverVodStream(s: PlaySession, reason: String, budget: Int = 1): Boolean {
+        if (s.isLive || s.source == Mode.XIMALAYA || s.sessionId.isEmpty() || !vodStreamReady && !vodRecovering) return false
         val r = request ?: return false
         val key = listOf(r.source.id, r.id, r.routeId, r.episodeIndex, r.episodeId, r.quality, r.audioQuality).joinToString("|")
         if (key != vodStreamRecoveryKey) {
@@ -844,11 +866,19 @@ class PlaybackController(
         }
         val now = clockMs()
         vodStreamRecoveries.removeAll { now - it >= VOD_STREAM_RECOVERY_WINDOW_MS }
-        if (vodStreamRecoveries.size >= MAX_VOD_STREAM_RECOVERIES) return false
-        vodStreamRecoveries += now
+        val nextLine = !vodStreamReady || vodStreamRecoveries.size >= budget
         val positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
-        diagnostics.record("stream_recovery ${e.errorCodeName} @${positionMs}ms")
-        return onVodStreamError(e, positionMs)
+        if (!resolveVodAgain(positionMs, nextLine)) return false
+        if (!nextLine) vodStreamRecoveries += now
+        diagnostics.record("${if (nextLine) "line_switch" else "stream_recovery"} $reason @${positionMs}ms")
+        return true
+    }
+
+    private fun resolveVodAgain(positionMs: Long, nextLine: Boolean = false): Boolean {
+        if (!onVodStreamError(positionMs, nextLine)) return false
+        vodRecovering = true
+        vodRetryAtMs = positionMs
+        return true
     }
 
     internal fun handlePlayerError(e: PlaybackException) {
@@ -856,7 +886,9 @@ class PlaybackController(
         player?.let(diagnostics::sample)
         diagnostics.record(e)
         val s = session
-        if (s != null && tryVodStreamRecovery(s, e)) return
+        // A cloud drive cuts MyTV's streams off now and then, and each goes on once resolved again (#1198).
+        val budget = if (s?.source == Mode.TVBOX) MAX_VOD_STREAM_RECOVERIES else 1
+        if (s != null && recoverableVodStreamError(e) && recoverVodStream(s, e.errorCodeName, budget)) return
         // A codec that took too long to let go of a surface stopped the player (#1054): a fresh one
         // starts the stream again once, and a second timeout leaves a retryable error.
         if (s != null && e.errorCode == PlaybackException.ERROR_CODE_TIMEOUT && timeoutRecoveredSessionId != s.sessionId) {
@@ -1126,15 +1158,13 @@ class PlaybackController(
         // Play on a failed or stalled on-demand stream starts it again instead of toggling a dead
         // player (#735). A switch that failed to resolve leaves the old player stopped: not that one.
         val playerFailed = p.playerError != null || p.playbackState != Player.STATE_IDLE
+        val retryAtMs = vodRetryAtMs
+        if (error != null && retryAtMs != null && resolveVodAgain(retryAtMs)) return
         if (error != null && playerFailed && s != null && !s.isLive) {
-            if (s.source == Mode.TVBOX) {
+            if (s.source == Mode.TVBOX || p.playerError?.let(::recoverableVodStreamError) == true) {
                 val positionMs = p.currentPosition.coerceAtLeast(0L)
                 diagnostics.record("manual_retry @${positionMs}ms")
-                if (onVodStreamError(
-                        p.playerError ?: PlaybackException("manual retry", null, PlaybackException.ERROR_CODE_UNSPECIFIED),
-                        positionMs,
-                    )
-                ) return
+                if (resolveVodAgain(positionMs)) return
             }
             if (rebuildPlayer(s, "manual_retry", play = true)) return
         }
@@ -1612,6 +1642,7 @@ class PlaybackController(
             var ticks = 0
             val freeze = VodFreezeTracker()
             val stall = VodStallTracker()
+            val noData = VodNoDataTracker()
             while (isActive) {
                 delay(1_000)
                 val p = player ?: continue
@@ -1647,6 +1678,8 @@ class PlaybackController(
                         }
                         continue
                     }
+                    val waiting = !s.isLive && p.playWhenReady && p.playbackState == Player.STATE_BUFFERING
+                    if (noData.observe(now, waiting, p.bufferedPosition) && recoverVodStream(s, "no_data")) continue
                     val lag = if (builtSoftwareVideo && s.decodesInSoftware && p.isPlaying) {
                         p.videoDecoderCounters?.run {
                             ensureUpdated()
@@ -1678,18 +1711,37 @@ class PlaybackController(
     var sponsorSkip: SponsorSkip? by mutableStateOf(null)
         private set
 
-    /** The segments of this video skipped already, or gone back into by 撤销: each skips once. */
+    /** The segment playing that 空降助手 offers to skip (#1716); null when none is. */
+    var sponsorOffer: SponsorOffer? by mutableStateOf(null)
+        private set
+
+    /** The segments of this video skipped already, gone back into by 撤销, or offered and left: each comes up once. */
     private val sponsorDone = mutableSetOf<String>()
 
     /**
-     * Skips the SponsorBlock segment [positionMs] has played into, when 空降助手 is on, and lets the
-     * 撤销 offer lapse; the position it seeks to, or null.
+     * Skips the SponsorBlock segment [positionMs] has played into, or offers to, as 空降助手 is set for its type,
+     * and lets the 撤销 and 跳过 offers lapse; the position it seeks to, or null.
      */
     internal fun sponsorTick(positionMs: Long): Long? {
         sponsorSkip?.let { if (clockMs() - it.atMs > SPONSOR_UNDO_MS) sponsorSkip = null }
-        val s = session ?: return null
-        if (s.isLive || switching || !skipsSponsors(s, youtubeSponsorBlock(), settings())) return null
-        val seg = s.skipSegments.skipAt(positionMs, sponsorDone) ?: return null
+        sponsorOffer?.let { if (clockMs() - it.atMs > SPONSOR_OFFER_MS) sponsorDone += it.segment.id }
+        val s = session?.takeIf { !it.isLive && !switching && skipsSponsors(it, youtubeSponsorBlock(), settings()) }
+        val auto = s?.skipSegments?.skipAt(positionMs, sponsorDone, settings(), SponsorPolicy.AUTO)
+        if (auto != null) return skipSegment(auto, positionMs)
+        val offered = s?.skipSegments?.skipAt(positionMs, sponsorDone, settings(), SponsorPolicy.MANUAL)
+        if (offered != sponsorOffer?.segment) {
+            sponsorOffer = offered?.let { SponsorOffer(it, SponsorCategory.of(it.category)?.label ?: it.category, clockMs()) }
+        }
+        return null
+    }
+
+    /** 跳过 on the segment offered. */
+    fun takeSponsorOffer() {
+        sponsorOffer?.let { skipSegment(it.segment, positionMs()) }
+    }
+
+    private fun skipSegment(seg: SkipSegment, positionMs: Long): Long {
+        sponsorOffer = null
         sponsorDone += seg.id
         val to = (seg.endSec * 1000).toLong()
         sponsorSkip = SponsorSkip(SponsorCategory.of(seg.category)?.label ?: seg.category, positionMs, clockMs())
@@ -1784,7 +1836,7 @@ class PlaybackController(
         const val DEFAULT_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
         const val MAX_BEHIND_LIVE_WINDOW_RECOVERIES = 3
         const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
-        /** How many times a TVBox stream that broke mid-play is resolved again within [VOD_STREAM_RECOVERY_WINDOW_MS] (#1198). */
+        /** How many times a MyTV stream that broke mid-play is resolved again within [VOD_STREAM_RECOVERY_WINDOW_MS] (#1198). */
         const val MAX_VOD_STREAM_RECOVERIES = 3
         const val VOD_STREAM_RECOVERY_WINDOW_MS = 120_000L
         const val MAX_LIVE_CHAT = 80

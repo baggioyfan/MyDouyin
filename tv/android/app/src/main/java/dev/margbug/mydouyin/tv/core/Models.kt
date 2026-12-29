@@ -408,6 +408,8 @@ data class PostBody(val title: String = "", val blocks: List<PostBlock>, val ima
 data class HongguoUpdatesResult(
     val checked: Int = 0,
     val updated: Int = 0,
+    /** The 出品方 followed that put out dramas not seen yet (#1707). */
+    val producers: Int = 0,
 )
 
 @Serializable
@@ -564,6 +566,8 @@ data class PlaySession(
     val resumePositionSec: Int = 0,
     val skipIntroSec: Int = 0,
     val skipOutroSec: Int = 0,
+    /** The user sets the two for the title, as its site does not say them ([SkipRule]). */
+    val canSetSkip: Boolean = false,
     val qualities: List<QualityOption> = emptyList(),
     val audioQualities: List<QualityOption> = emptyList(),
     /** A dubbed video's languages (YouTube), shown as 音轨 when there is more than one. */
@@ -602,9 +606,14 @@ data class PlaySession(
         }
 }
 
-/** One picture of a 图文 post, its size 0 where unknown (internal/core SessionPhoto). */
+/**
+ * One picture of a 图文 post, its size 0 where unknown (internal/core SessionPhoto). [liveUrl] is a 实况 picture's
+ * clip, a silent MP4 of [liveMs] while the session lives; "" for a still one (#1761).
+ */
 @Serializable
-data class SessionPhoto(val url: String, val width: Int = 0, val height: Int = 0)
+data class SessionPhoto(val url: String, val width: Int = 0, val height: Int = 0, val liveUrl: String = "", val liveMs: Long = 0) {
+    val isLive: Boolean get() = liveUrl.isNotEmpty()
+}
 
 /** A drama's place among its seasons, [seasonCount] 0 for a single season, and its score (internal/core DramaInfo). */
 @Serializable
@@ -640,6 +649,15 @@ internal val RouteOption.mixLabel: String
 
 internal val PlaySession.isDouyinShortVideo: Boolean
     get() = source == Mode.DOUYIN && !isLive && episodes.size <= 1 && !id.startsWith("mix:")
+
+/**
+ * Swiped through with the phone held one way (#633, 小红书 #1723): 横屏 turns it for one video, and a wide video does
+ * so by itself only under 横屏视频自动横屏播放.
+ */
+internal val PlaySession.turnsForOneVideo: Boolean
+    get() = isDouyinShortVideo || source.isXhs && !isLive
+
+internal val Mode.isXhs: Boolean get() = id == "xhs"
 
 @Serializable
 enum class InteractAction {
@@ -885,6 +903,7 @@ data class DownloadItem(
     val watched: Boolean = false,
     val skipIntroSec: Int = 0,
     val skipOutroSec: Int = 0,
+    val canSetSkip: Boolean = false,
     val error: String = "",
     val createdAt: String = "",
     val updatedAt: String = "",
@@ -910,9 +929,9 @@ val DownloadItem.isComic: Boolean get() = mediaType == "comic"
 /** What one download of a title is counted in. */
 val DownloadItem.unit: String get() = if (isComic) "话" else "集"
 
-/** The seconds left out at either end of each episode of the MyTV title [id] (#1542). */
+/** The seconds left out at either end of each episode of the title [id] (#1542); both 0 for none. */
 @Serializable
-data class TvSkipRule(val id: String, val introSec: Int = 0, val outroSec: Int = 0)
+data class SkipRule(val id: String, val introSec: Int = 0, val outroSec: Int = 0)
 
 @Serializable
 data class DownloadsResponse(val items: List<DownloadItem> = emptyList())
@@ -925,7 +944,11 @@ data class SearchSection(
     val items: List<MediaCard> = emptyList(),
     val error: String = "",
     val nextCursor: String = "",
+    /** Fetches the search's other sections, which come after these to a staged search (#1690). */
+    val restCursor: String = "",
     val errorCode: String = "",
+    /** The verification [error] asks for, which this device can show itself (#1748). */
+    val verify: VerifyChallenge? = null,
     val localType3: List<String> = emptyList(),
     val skippedType3: List<String> = emptyList(),
     /**
@@ -1001,7 +1024,7 @@ val MediaCard.isPhotoNote: Boolean
 val MediaCard.creatorAuthorId: String
     get() = authorId.ifEmpty { if (id.startsWith("user:")) id.removePrefix("user:") else "" }
 
-/** Leads the author id of a 红果 出品方, `producer:<name>`, whose page is a creator feed (#1651). */
+/** Leads the author id of a 红果 出品方, whose page is a creator feed (#1651). */
 const val PRODUCER_AUTHOR_PREFIX = "producer:"
 
 /** The 出品方 a 红果 drama's detail names: a card its page opens from. */
@@ -1024,7 +1047,7 @@ val MediaCard.relatedSearches: List<String>
 val MediaCard.authorAvatarUrl: String
     get() = if (isUserCard) cover else extra["authorAvatar"]?.jsonPrimitive?.contentOrNull.orEmpty()
 
-/** The update marker attached to a Hongguo followed-drama card after 检查更新. */
+/** The update marker attached to a followed Hongguo drama or 出品方 after 检查更新. */
 val MediaCard.hongguoUpdateBadge: String
     get() = if (source == Mode.HONGGUO) extra["update"]?.jsonPrimitive?.contentOrNull.orEmpty() else ""
 
@@ -1450,6 +1473,8 @@ data class TvSettings(
     /** MyTV's tabs leave out 网盘; its drives stay in 片源 (#1152). */
     val hideTvboxDisk: Boolean = false,
     @SerialName("autoNext") val autoplayNext: Boolean = true,
+    /** 随机连播: [autoplayNext] picks the next B 站 or YouTube video of a list at random, not in order (#1742). */
+    val autoNextShuffle: Boolean = false,
     @SerialName("danmaku") val danmakuEnabled: Boolean = true,
     val danmakuDensity: Float = 0.6f,
     @SerialName("danmakuSize") val danmakuFontScale: Float = 1.0f,
@@ -1457,8 +1482,10 @@ data class TvSettings(
     val danmakuArea: Float = 0.35f,
     /** Most rows danmaku use inside [danmakuArea]; 0 fills the area (#748). */
     val danmakuLines: Int = 0,
-    /** The danmaku of a phone's 推荐 start under its top tabs rather than at the top of the screen, behind them (#1639). */
-    val danmakuBelowHeader: Boolean = false,
+    /** The danmaku of a phone's 推荐 start at the top of the screen, behind its top tabs, rather than under them (#1639, #1700). */
+    val danmakuBehindHeader: Boolean = false,
+    /** 抖音's notice that AI made a video shows under its caption (#1698). */
+    val showAINotice: Boolean = false,
     val danmakuBlock: List<String> = emptyList(),
     @SerialName("subtitles") val subtitlesEnabled: Boolean = true,
     @SerialName("subtitleBilingual") val subtitlesBilingual: Boolean = true,
@@ -1509,6 +1536,8 @@ data class TvSettings(
     val biliSponsor: Boolean = false,
     /** Empty until the user sets one: bsbsb.top stopped in 2026-12 (#1108). */
     val biliSponsorServer: String = "",
+    /** What 空降助手 does with each type of segment the user picked for, `auto`, `manual`, `mark` or `off` by SponsorBlock category (#1716). */
+    val biliSponsorPolicy: Map<String, String> = emptyMap(),
 ) {
     fun incognitoFor(mode: Mode): Boolean = incognitoSources[mode] ?: incognito
 
@@ -1680,14 +1709,18 @@ data class ErrorDetail(
 /**
  * A read the platform held back for its verification (internal/core/errors.go VerifyChallenge): show [pageUrl],
  * fetch [probeUrl] from it until the answer is no longer held back, then `POST /auth/{mode}/verified` and retry.
- * [probeHeaders] go with the fetch from a page that has no signing keys of its own (#1520).
+ * [probeHeaders] go with the fetch from a page that has no signing keys of its own (#1520). [unsigned] is one the
+ * page would show no captcha for, the login being another device's: only signing in here helps (#1704).
  */
 @Serializable
 data class VerifyChallenge(
     val pageUrl: String = "",
     val probeUrl: String = "",
     val probeHeaders: Map<String, String> = emptyMap(),
-)
+    val unsigned: Boolean = false,
+) {
+    val actionLabel: String get() = if (unsigned) "本机重新登录" else "去验证"
+}
 
 @Serializable
 data class ErrorBody(val error: ErrorDetail = ErrorDetail())
@@ -1715,6 +1748,8 @@ data class CoreStartConfig(
     val noHevc: Boolean = false,
     /** Seconds east of UTC: Go cannot read the device's time zone, and would date everything in UTC (#1467). */
     val utcOffsetSec: Int = 0,
+    /** What the core seals its login files with ([CoreSecretKey]), in base64. */
+    val secretKey: String = "",
 )
 
 /** `startCore` output (contract §3). */

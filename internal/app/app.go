@@ -481,9 +481,12 @@ type app struct {
 	dyPreview    dyCoverPreview // the cover a right click opens large (#917)
 	feedGridPref bool           // 推荐页视图: whether 推荐 shows videos as covers (#907, #1256)
 	feedRatio    string         // 推荐网格卡片比例, a value of feedCardRatios (#964)
+	dyCity       dy.City        // 同城's city, the zero one for the IP address's (#1710)
+	cityMenu     dyCityMenu     // and its menu
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	appFeed      *page                    // App 推荐: opendy App-端 personalized feed (图文 mixed in)
+	nearby       *page                    // 同城: the App's videos of dyCity (#1710)
 	home         *page                    // 引力场: centered search with orbiting covers
 	launchPage   string                   // the root 抖音 opens on at launch, a value of launchPages (#257)
 	orbitPicks   *page                    // 引力场's own deduplicated, infinitely refreshable 精选 stream
@@ -707,7 +710,8 @@ type app struct {
 	stealth        stealth    // 隐身模式 (#370)
 	pipThrough     pipThrough // 小窗鼠标穿透 (#1523)
 	alwaysOnTop    bool       // 窗口置顶: session-only, resets to false on restart
-	seeThrough     float64    // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
+	seeThrough     float64    // how see-through the main window is, 0 (opaque) to maxSeeThrough (#15)
+	pipSeeThrough  float64    // and 小窗, apart from it (#1725)
 	// minimizeToTray hides the window in the tray as it is minimized, and
 	// trayKeepsPlaying keeps what plays playing there (#362).
 	// alwaysShowTray keeps the system tray icon resident from launch (#503).
@@ -971,17 +975,22 @@ type app struct {
 	reopeningPaused       bool
 	brandMenuOpen         bool
 	brandMenuDown         bool
-	brandMenuHover        [modeGroupCount]bool
+	brandMenuHover        map[string]bool // by modeGroup.key
 	quitConfirmOpen       bool
 	brandHoverAt          time.Time               // last pointer hover over brand-cluster for quick sibling tab linger
-	groupLast             [modeGroupCount]appMode // last active mode remembered per mode group
-	groupLastSet          [modeGroupCount]bool
-	modes                 modeLayout // their order and the ones hidden from the lists (#197)
+	groupLast             map[string]appMode      // the mode last used of each group, by modeGroup.key
+	modes                 modeLayout              // their order, their groups and the ones hidden from the lists (#197, #1737)
+	groupNaming           string                  // what 频道顺序与显示 takes a group name for: a modeGroup.key
+	groupDraft            string
+	groupBox              ui.Handle
 	dyDock                dockLayout
 	biliSidebar           dockLayout
 	edge                  modeDock            // the mode switcher out of the window's left edge
 	edgeModesOpen         bool                // the other modes listed beside a dock at the edge over a video (#890)
 	dockOff               bool                // 边缘浮窗 off: the left edge brings no dock out
+	watchBarHex           string              // the watch bars' color as #rrggbb, "" for each mode's accent (#1724)
+	watchBarDraft         string
+	watchBarBox           ui.Handle
 	localFavDockOff       bool                // 本地收藏 is left out of the sidebars modeDock draws
 	hiddenDocks           map[string][]string // what modeDock's sidebars hide, by appMode.String (#1540)
 	railFlipped           map[string]bool     // the railButtons not as they are at first (#1570)
@@ -1096,6 +1105,7 @@ type app struct {
 	biliGridDensity        string // "" (large), "medium", or "compact"
 	biliDynamicGridDensity string // "large", "medium" (default), or "compact"
 	biliWatchLayout        string // "" (classic wide) or "immersive" (full-height player + integrated sidebar)
+	biliImmersivePanel     string // the immersive sidebar as the user last left it: "open", "closed", "" never touched (#1732)
 
 	// ytAnonymous has MyYouTube play without its logins until YouTube wants
 	// one: 播放时携带 YouTube 登录态 off (#1349). Watch reads it off the UI thread.
@@ -2651,7 +2661,7 @@ func (a *app) setPip(on bool) {
 	if mw, ok := w.(*mygo.Window); ok {
 		a.pip = mw
 		mw.SetAlwaysOnTop(!a.pipUnpinned)
-		mw.SetOpacity(1 - a.seeThrough)
+		mw.SetOpacity(1 - a.pipSeeThrough)
 	}
 	if gen == a.pipGen && a.win != nil {
 		a.win.Minimize()
@@ -2677,25 +2687,30 @@ func (a *app) closePips() {
 	}
 }
 
-func (a *app) openPipWindow() pipWindow {
+func (a *app) openPipWindow() pipWindow { return a.newWindow(a.pipWindowOptions()) }
+
+func (a *app) pipWindowOptions() mygo.WindowOptions {
 	opts := mygo.WindowOptions{
-		Title:           rawStr(a.osWindowTitle(tl("MyDouyin 小窗"))),
-		Width:           480,
-		Height:          270,
-		MinWidth:        240,
-		MinHeight:       135,
-		StateKey:        "pip",
-		Panel:           runtime.GOOS == "windows", // only the main window belongs in Alt+Tab
-		Frameless:       true,
-		BackgroundColor: "#000000",
-		Content:         ui.View(a.pipView),
+		Title:     rawStr(a.osWindowTitle(tl("MyDouyin 小窗"))),
+		Width:     480,
+		Height:    270,
+		MinWidth:  240,
+		MinHeight: 135,
+		StateKey:  "pip",
+		Panel:     runtime.GOOS == "windows", // only the main window belongs in Alt+Tab
+		Frameless: true,
+		// macOS opens a window that can go full screen in full screen while
+		// the main one is, and StateKey then has it so ever after (#1738).
+		DisableFullScreen: true,
+		BackgroundColor:   "#000000",
+		Content:           ui.View(a.pipView),
 	}
 	if a.fqReaderPip() {
 		opts.StateKey = "fq-pip"
 		opts.MinWidth, opts.MinHeight = 340, 220
 		opts.Height = 420
 	}
-	return a.newWindow(opts)
+	return opts
 }
 
 // pipMinSide is the least 小窗's shorter side can be.
@@ -2777,8 +2792,18 @@ func (a *app) leavePip() {
 	a.showMain()
 }
 
-// showMain brings the main window back up, minimized or not.
+// showMainFromTray is showFromTray, wired in init() to break the package-var
+// init cycle from keyActions through showMain.
+var showMainFromTray func(*app)
+
+func init() { showMainFromTray = (*app).showFromTray }
+
+// showMain brings the main window back up, minimized or in the tray or not.
 func (a *app) showMain() {
+	if a.inTray && !a.bossHidden {
+		showMainFromTray(a)
+		return
+	}
 	if a.win != nil {
 		a.win.Restore()
 		a.win.Focus()
@@ -2804,7 +2829,7 @@ func (a *app) syncAlwaysOnTop() {
 	if a.pip != nil {
 		a.pip.SetAlwaysOnTop(!a.pipUnpinned)
 		if !a.stealth.hides(a.pip) {
-			a.pip.SetOpacity(1 - a.seeThrough)
+			a.pip.SetOpacity(1 - a.pipSeeThrough)
 		}
 	}
 }
@@ -2821,11 +2846,22 @@ func seeThroughLabel(v float64) string {
 	return fmt.Sprintf("透明度 %d%%", int(math.Round(v*100)))
 }
 
-// setSeeThrough makes the windows v see-through, in tenths, for watching over
-// other work (#15, #485), as the keys, the pin button's menu and the settings'
-// slider do.
+// clampSeeThrough is v in tenths, opaque to maxSeeThrough.
+func clampSeeThrough(v float64) float64 {
+	return min(maxSeeThrough, max(0, math.Round(v*10)/10))
+}
+
+// setSeeThrough makes the main window v see-through, in tenths, for watching
+// over other work (#15, #485), as the keys, the pin button's menu and the
+// settings' slider do.
 func (a *app) setSeeThrough(v float64) {
-	a.seeThrough = min(maxSeeThrough, max(0, math.Round(v*10)/10))
+	a.seeThrough = clampSeeThrough(v)
+	a.syncAlwaysOnTop()
+}
+
+// setPipSeeThrough is setSeeThrough for 小窗, open or not (#1725).
+func (a *app) setPipSeeThrough(v float64) {
+	a.pipSeeThrough = clampSeeThrough(v)
 	a.syncAlwaysOnTop()
 }
 
@@ -2834,6 +2870,25 @@ func (a *app) setSeeThrough(v float64) {
 func (a *app) pickSeeThrough(v float64) {
 	a.setSeeThrough(v)
 	a.toast = seeThroughLabel(a.seeThrough)
+}
+
+// pickPipSeeThrough is setPipSeeThrough from 小窗 itself, which says so.
+func (a *app) pickPipSeeThrough(v float64) {
+	a.setPipSeeThrough(v)
+	*a.pipIndicator() = indicator{label: seeThroughLabel(a.pipSeeThrough), fresh: true}
+	a.redraw()
+}
+
+// seeThroughMenu gives b, a window's pin button, the 透明度 now to pick from
+// at a right click, the keys' steps (#15).
+func seeThroughMenu(b ui.Element, now float64, pick func(float64)) {
+	b.ContextMenu(func(m *ui.Menu) {
+		for _, v := range seeThroughSteps {
+			if m.Item(seeThroughLabel(v)).Radio(now == v).Chosen() {
+				pick(v)
+			}
+		}
+	})
 }
 
 // toggleAlwaysOnTop pins the main window over the others, or not, for this
@@ -4346,7 +4401,7 @@ func (a *app) skips(p *page, v dy.Video) bool {
 // 推荐 always leaves out what it showed before (feed_seen.go).
 func (a *app) filters(p *page) bool {
 	return a.skipsLive(p) || a.skipsAds(p) || a.orientIn(p) != dyOrientAny ||
-		len(a.dyf.rules.Keywords) > 0 && a.inPicks(p) ||
+		(len(a.dyf.rules.Keywords) > 0 || a.dyf.rules.AI != dy.AIFilterOff) && a.inPicks(p) ||
 		p != nil && (a.isFeed(p) || p.related != nil && a.dyf.rules.Related != dyRelatedFilter{})
 }
 
@@ -4533,7 +4588,7 @@ func (a *app) pruneSkipped() {
 			prune(p)
 		}
 	}
-	for _, p := range []*page{a.feed, a.appFeed, a.picks, a.orbitPicks, a.follow, a.friends, a.drama, a.ttFeed, a.ttFollow} {
+	for _, p := range []*page{a.feed, a.appFeed, a.nearby, a.picks, a.orbitPicks, a.follow, a.friends, a.drama, a.ttFeed, a.ttFollow} {
 		prune(p)
 	}
 	for _, p := range a.tabPages {
@@ -4659,13 +4714,16 @@ func (a *app) more(p *page) {
 					existing[id] = true
 				}
 			}
-			added, skipped, ruled := 0, 0, false
+			added, skipped, ruled, ai := 0, 0, false, 0
 			var shown []string
 			for _, v := range vs {
 				if skip, why := a.shouldFilterDouyinVideo(p, v); skip {
 					skipped++
 					p.skipRun++
 					ruled = ruled || (why != dySkipLive && why != dySkipAd)
+					if why == dySkipAI {
+						ai++
+					}
 					continue
 				}
 				if v.ID != "" && existing[v.ID] {
@@ -4732,6 +4790,9 @@ func (a *app) more(p *page) {
 					p.msg = "接连几批都是" + what + "，已先停下。再点一次左侧栏可刷新"
 					if ruled {
 						p.msg = "连续过滤条数过多，已暂停自动跳过，请检查推荐流过滤规则"
+						if ai == skipped {
+							p.msg = "接连刷到的都是 AI 作品，已先停下。再点一次左侧栏可刷新，或在设置里调低「不看 AI」"
+						}
 						a.toast = p.msg
 					}
 				}
@@ -6729,9 +6790,17 @@ func (a *app) openAuthorHandle(p *page, name, id, handle string) {
 }
 
 // openAuthorAt is openAuthorHandle from v, a video playing that id made: on
-// Douyin their works show around it (#1390).
+// Douyin their works show around it (#1390). A video playing over the author's
+// page goes back to it; TA的作品 playing is a page of theirs with no profile,
+// so theirs opens (#1706).
 func (a *app) openAuthorAt(p *page, name, id, handle string, v dy.Video) {
-	if id == "" || p.authorID == id {
+	if id == "" {
+		return
+	}
+	if p.authorID == id && p.grid {
+		if p.playing {
+			a.back()
+		}
 		return
 	}
 	if a.openAuthorFn != nil {
@@ -7108,9 +7177,9 @@ func (a *app) onMainClose(e *mygo.CloseEvent) {
 		a.closeFirstWindow(w)
 		return
 	}
-	if a.keepInTray() {
+	// 小窗 alone keeps the app only where a tray can bring the window back.
+	if a.keepInTray() && (a.hideToTray() || a.closeToTray) {
 		e.PreventDefault()
-		a.hideToTray()
 		return
 	}
 	a.shutdownBeforeDestroy()
@@ -7351,6 +7420,7 @@ func Run() error {
 	a.picks = picksPage(c, "精选", 0)
 	a.tabPages[0] = a.picks
 	a.appFeed = appFeedPage(c)
+	a.nearby = a.nearbyPage(c)
 	a.home = &page{title: "引力场", grid: true}
 	a.orbitPicks = a.orbitPicksPage(c)
 	a.orbit = orbitState{source: orbitPicks}

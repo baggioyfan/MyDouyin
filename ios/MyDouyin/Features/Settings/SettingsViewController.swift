@@ -40,6 +40,7 @@ final class SettingsViewController: UIViewController {
         case ambientGlow
         case shortVideoScale
         case shortCaption
+        case hongguoProgress
     }
 
     /// A Mac has no alternate icons.
@@ -49,6 +50,7 @@ final class SettingsViewController: UIViewController {
         case defaultSpeed
         case defaultQuality
         case autoplayNext
+        case autoNextShuffle
         case skipIntroOutro
         case loudnessNorm
         case sleepTimer
@@ -707,6 +709,24 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 }
                 return cell
 
+            case .hongguoProgress:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: SettingsSwitchCell.reuseId,
+                    for: indexPath
+                ) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "eye.slash",
+                    badgeColor: SettingsPalette.slate,
+                    title: "红果隐藏进度条",
+                    subtitle: "播放时不显示底部进度条，暂停时显示",
+                    isOn: store.settings.hidesHongguoProgress
+                ) { [weak self] isOn in
+                    self?.mutateSettingsWithoutReload {
+                        self?.store.settings.hidesHongguoProgress = isOn
+                    }
+                }
+                return cell
+
             case .shortVideoScale:
                 let cell = tableView.dequeueReusableCell(
                     withIdentifier: SettingsValueCell.reuseId,
@@ -763,11 +783,29 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     symbol: "forward.end",
                     badgeColor: SettingsPalette.emerald,
                     title: "自动连播下一集",
-                    subtitle: nil,
+                    subtitle: "B 站和 YouTube 接着播列表里的下一个视频",
                     isOn: store.settings.autoplayNext
                 ) { [weak self] isOn in
                     self?.mutateSettingsWithoutReload {
                         self?.store.settings.autoplayNext = isOn
+                    }
+                }
+                return cell
+
+            case .autoNextShuffle:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: SettingsSwitchCell.reuseId,
+                    for: indexPath
+                ) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "shuffle",
+                    badgeColor: SettingsPalette.emerald,
+                    title: "随机连播",
+                    subtitle: "B 站和 YouTube 从列表里随机挑下一个，关闭则按顺序",
+                    isOn: store.settings.autoNextShuffle
+                ) { [weak self] isOn in
+                    self?.mutateSettingsWithoutReload {
+                        self?.store.settings.autoNextShuffle = isOn
                     }
                 }
                 return cell
@@ -991,7 +1029,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 presentLaunchPageModePicker(from: indexPath)
             case .shortVideoScale:
                 presentVideoScalePicker(from: indexPath)
-            case .ambientGlow, .shortCaption:
+            case .ambientGlow, .shortCaption, .hongguoProgress:
                 break
             }
 
@@ -1009,7 +1047,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             case .danmakuAndSubtitles:
                 let vc = DanmakuSubtitleSettingsViewController(store: store)
                 navigationController?.pushViewController(vc, animated: true)
-            case .autoplayNext, .skipIntroOutro, .loudnessNorm:
+            case .autoplayNext, .autoNextShuffle, .skipIntroOutro, .loudnessNorm:
                 break
             }
 

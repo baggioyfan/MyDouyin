@@ -53,6 +53,7 @@ type Config struct {
 	Bili                  bili.Service
 	Douyin                *dy.Client
 	DouyinWSSign          DouyinWSSigner
+	DouyinGuest           func() bool // 无痕模式: read the chat as a guest though signed in (#1622)
 	DouyinChat            DouyinChatSender
 }
 
@@ -68,6 +69,7 @@ type Hub struct {
 	bili         bili.Service
 	dy           *dy.Client
 	douyinWSSign DouyinWSSigner
+	douyinGuest  func() bool
 	douyinChat   DouyinChatSender
 
 	providers map[live.Platform]live.Provider
@@ -113,6 +115,7 @@ func New(cfg Config) (*Hub, error) {
 		bili:         cfg.Bili,
 		dy:           cfg.Douyin,
 		douyinWSSign: cfg.DouyinWSSign,
+		douyinGuest:  cfg.DouyinGuest,
 		douyinChat:   cfg.DouyinChat,
 		biliFaces:    map[int64]string{},
 		downUntil:    map[live.Platform]time.Time{},
@@ -1106,9 +1109,8 @@ func (p *douyinProvider) ConnectDanmaku(ctx context.Context, roomID string, onMs
 		}
 	}
 
-	// Signed-in Douyin sessions use pure-Go HTTP protobuf polling directly with
-	// zero WebView overhead (same path as MyDouyin's native live room).
-	if p.h.dy.SignedIn() {
+	// A signed-in session polls over plain HTTP, with no WebView for the signature.
+	if p.h.dy.SignedIn() && (p.h.douyinGuest == nil || !p.h.douyinGuest()) {
 		return runSignedInPoll()
 	}
 
@@ -1121,9 +1123,7 @@ func (p *douyinProvider) ConnectDanmaku(ctx context.Context, roomID string, onMs
 		if err == nil {
 			live.NotifyDanmakuStatus(ctx, true, nil)
 			<-ctx.Done()
-			if stop != nil {
-				stop()
-			}
+			stop()
 			return ctx.Err()
 		}
 		live.NotifyDanmakuStatus(ctx, false, err)

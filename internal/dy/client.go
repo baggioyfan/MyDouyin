@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"douyin/internal/media"
+	"douyin/internal/securestore"
 	"douyin/internal/sign"
 )
 
@@ -903,7 +904,7 @@ func (c *Client) SavedCookies() ([]Cookie, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := securestore.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -1236,7 +1237,15 @@ type VerifyError struct {
 	URL string
 	// Headers sign the read for a page without keys of its own (pageGuard).
 	Headers map[string]string
+	// Unsigned is a read no verification passes (errUnsigned).
+	Unsigned bool
 }
+
+// errUnsigned is an ErrVerify that brings up no captcha: the login came from
+// another device as cookies alone, whose signing keys stay in that device's
+// page, so this one's asks unsigned and is answered empty (#1520). Only a
+// login made in this device's page passes (#1704).
+var errUnsigned = fmt.Errorf("%w：登录没有本机的签名", ErrVerify)
 
 func (e *VerifyError) Error() string { return ErrVerify.Error() }
 func (e *VerifyError) Unwrap() error { return ErrVerify }
@@ -1246,7 +1255,7 @@ func (c *Client) heldBack(err error, path, query string) error {
 	if _, ok := errors.AsType[*VerifyError](err); ok || !errors.Is(err, ErrVerify) {
 		return err
 	}
-	return &VerifyError{URL: "https://www.douyin.com" + pagePath(path, query), Headers: c.pageGuard(path)}
+	return &VerifyError{URL: "https://www.douyin.com" + pagePath(path, query), Headers: c.pageGuard(path), Unsigned: errors.Is(err, errUnsigned)}
 }
 
 type addr struct {
