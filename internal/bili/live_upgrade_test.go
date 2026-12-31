@@ -42,7 +42,10 @@ func TestWindowsLiveQualityBeforeFormat(t *testing.T) {
 	}
 }
 
-func TestAndroidLivePrefersFMP4AtEqualQuality(t *testing.T) {
+// Android's MediaPlayer cannot play fMP4 HLS (no #EXT-X-MAP): its first
+// choice is MPEG-TS HLS, then FLV (the proxy re-muxes it into TS), and fMP4
+// last.
+func TestAndroidLivePrefersTSOverFMP4(t *testing.T) {
 	var payload biliPlayInfoPayload
 	if err := json.Unmarshal([]byte(`{"live_status":1,"playurl_info":{"playurl":{"stream":[
 		{"protocol_name":"http_hls","format":[
@@ -53,7 +56,7 @@ func TestAndroidLivePrefersFMP4AtEqualQuality(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := parseBiliLivePlay(1, "android", payload, 0, false)
-	if err != nil || strings.Join(p.urls, " ") != "https://b/fmp4.m3u8 https://a/ts.m3u8 https://c/live.flv" {
+	if err != nil || strings.Join(p.urls, " ") != "https://a/ts.m3u8 https://c/live.flv https://b/fmp4.m3u8" {
 		t.Fatalf("Android live alternatives = %v, %v", p.urls, err)
 	}
 }
