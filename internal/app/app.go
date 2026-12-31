@@ -7453,12 +7453,15 @@ func (a *app) watchWindow() {
 
 // Run opens the window and blocks until it closes.
 func Run() error {
+	log.Print("boot: app.Run enter")
 	initRuntimePaths()
+	log.Print("boot: app.Run paths")
 	if relaunched, err := maybeLaunchTaskMgrAlias(); err != nil {
 		log.Printf("douyin: taskmgr alias: %v", err)
 	} else if relaunched {
 		return nil
 	}
+	log.Print("boot: app.Run lock")
 	// One runs: two would share the login, and Douyin's scripts in each page
 	// renew the device's signing keys, which Douyin then holds the other's
 	// writes against, answering 用户未登录 and ending the session (2026-11-17,
@@ -7467,9 +7470,11 @@ func Run() error {
 		log.Println("douyin: already running")
 		return nil
 	}
+	log.Print("boot: app.Run locked")
 	var cliQueue cliInbox
 	mygo.App.OnSecondInstance(func(args []string, _ string) { cliQueue.push(args) })
 	previous := startLog(logDir()) // after the lock: a second instance would rotate the first's log
+	log.Print("boot: app.Run log started")
 	media.SyncLoopbackProxy()
 	var (
 		c   *dy.Client
@@ -7484,6 +7489,7 @@ func Run() error {
 	} else {
 		c, err = dy.New()
 	}
+	log.Printf("boot: app.Run client err=%v", err)
 	if err != nil {
 		return err
 	}
@@ -7491,6 +7497,7 @@ func Run() error {
 	if err != nil {
 		return err
 	}
+	log.Print("boot: app.Run cache")
 	a := &app{hgOpenAhead: runtime.GOOS == "windows", hgOneEngine: runtime.GOOS == "windows" && (hgOldIntelDriver(gpuNames()) || hgOldVega(gpuIDs())), c: c, previousExit: previous, dir: filepath.Join(cache, "Douyin", "videos"), cacheDir: filepath.Join(cache, "Douyin"),
 		taskMgrRunningName: activeTaskMgrRunningName, taskMgrRunningIcon: activeTaskMgrRunningIcon,
 		feed: &page{title: "推荐", next: c.Feed}, tabPages: map[int]*page{}}
@@ -7510,6 +7517,7 @@ func Run() error {
 	a.photos = newImages(a.fetchImage, a.post)
 	a.photos.keep, a.photos.budget, a.photos.releasePixels = photoKeep, photoBudget, true
 	a.bindDouyin(c)
+	log.Print("boot: app.Run douyin bound")
 	a.web.a = a
 	a.accounts = c.Accounts()
 	a.web.session.Store(douyinSession(a.accounts.Current))
@@ -7521,7 +7529,9 @@ func Run() error {
 	} else {
 		a.pluginDevDirs = envPluginDevDirs()
 	}
+	log.Print("boot: app.Run loadSettings")
 	a.loadSettings(settingsFile())
+	log.Print("boot: app.Run settings loaded")
 	a.startWebCache()
 	a.loadTaskMgrIcon()
 	log.Printf("settings: mode=%s path=%s", runtimeProfileMode(), a.settingsFile)
@@ -7539,7 +7549,9 @@ func Run() error {
 	a.setCompanionMode(a.comp.effectiveMode(), false)
 	a.mobileSyncAuto()
 	a.startWebDAVSync()
+	log.Print("boot: app.Run sync started")
 	os.RemoveAll(a.dir) // leftovers of a crashed run
+	log.Print("boot: app.Run dir cleaned")
 	if os.Getenv("DY_LIVE_WRITE") != "" {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)
 	}
@@ -7557,6 +7569,7 @@ func Run() error {
 		}
 	})
 	mygo.App.WhenReady(func() {
+		log.Print("boot: App ready callback enter")
 		// mygo.App.Run points SetCrashOutput at PathLogs/crash.log (MyDouyin/logs);
 		// restore Douyin/logs/crash.log so crashes and diagnostics stay together.
 		setCrashLog(logDir())
@@ -7574,6 +7587,7 @@ func Run() error {
 			windowOptions.Width, windowOptions.Height = r.Width, r.Height
 		}
 		a.win = a.newWindow(windowOptions)
+		log.Print("boot: App window created")
 		if a.taskMgrIcon != nil {
 			a.syncDockIcon()
 		}
@@ -7666,6 +7680,7 @@ func Run() error {
 			}
 		}
 		a.syncDMWatch()
+		log.Print("boot: App ready callback end")
 		if launchNotice != "" {
 			if !a.openDMNotice(launchNotice) {
 				a.hgOpenReleaseNotice(launchNotice)
@@ -7691,7 +7706,9 @@ func Run() error {
 		}
 	})
 	log.Println("douyin: running")
+	log.Print("boot: App.Run enter")
 	err = mygo.App.Run()
+	log.Printf("boot: App.Run returned err=%v", err)
 	log.Print("douyin: exit loop-returned")
 	return err
 }

@@ -10,16 +10,20 @@ import (
 )
 
 func main() {
+	log.Print("boot: main enter")
 	// SetMemoryLimit bounds peak footprint and nudges the scavenger after bursty
 	// cover or JSON decodes, while GOGC=75 avoids parallel GC mark storms on
 	// 100+ MB multi-tab/moejs live heaps (which GOGC=25 triggers frequently).
 	debug.SetGCPercent(75)
 	debug.SetMemoryLimit(256 << 20)
 	app.InitRuntimePaths()
+	log.Print("boot: main paths")
 	app.ProtectLogins()
+	log.Print("boot: main logins")
 	if code, handled := app.RunCLI(os.Args[1:], os.Stdout, os.Stderr); handled {
 		os.Exit(code)
 	}
+	log.Print("boot: main cli")
 	if err := app.Run(); err != nil {
 		log.Printf("douyin: fatal: %v", err)
 		showStartupError(formatStartupError(err, app.LogFile()))
