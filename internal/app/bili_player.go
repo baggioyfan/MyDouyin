@@ -69,6 +69,25 @@ func setBiliPreferredQN(b *biliApp, qn int) {
 	biliPreferredQNMu.Unlock()
 }
 
+// biliQualityTiers are 默认画质's choices (#1769); 0 is 自动, the highest SDR
+// tier up to 4K.
+var biliQualityTiers = []int{0, 127, 126, 125, 120, 116, 112, 80, 64, 32, 16}
+
+// biliStartQN is the qn a video starts at: the one picked in the player since
+// the app started, or else 默认画质.
+func (a *app) biliStartQN(b *biliApp) int {
+	return cmp.Or(biliPreferredQN(b), a.biliQuality)
+}
+
+// setBiliQuality takes qn as 默认画质, over what was picked in the player.
+func (a *app) setBiliQuality(qn int) {
+	a.biliQuality = qn
+	setBiliPreferredQN(a.bili, 0)
+	for _, t := range a.browser.tabs {
+		setBiliPreferredQN(t.bili, 0)
+	}
+}
+
 // biliNextLowerQN returns the highest accessible quality strictly below
 // belowQN advertised in accept, or 0 if none is available (#408).
 func biliNextLowerQN(accept []bili.QualityOption, belowQN int) int {
@@ -279,7 +298,8 @@ type biliPlayer struct {
 	pgcWantEPID int64
 	pgcEpIdx    int
 	partsList   ui.ListState
-	located     string // what 选集 or 播放列表 last scrolled to; "" while neither shows
+	pagesList   ui.ListState // the 分P above a 合集 (biliPagesAbove)
+	located     string       // what 选集 or 播放列表 last scrolled to; "" while neither shows
 	// A season opened by itself, from a card or a search (#302), picks up
 	// where it was left, once its detail and B站's word on it (pgcStatus,
 	// when signed in) are both in.
@@ -317,6 +337,9 @@ type biliPlayer struct {
 	finished    bool
 	dragging    bool
 	dragAt      float32
+
+	endStallAt    time.Duration
+	endStallSince time.Time
 
 	hud            hgStageHUD
 	immTopAt       time.Time
@@ -617,6 +640,10 @@ func (bp *biliPlayer) duration() time.Duration {
 }
 
 func (bp *biliPlayer) ended(at, dur time.Duration) bool {
+	return bp.endedAt(at, dur, time.Now())
+}
+
+func (bp *biliPlayer) endedAt(at, dur time.Duration, now time.Time) bool {
 	if bp == nil || bp.pl.vp == nil || bp.paused || bp.finished {
 		return false
 	}
@@ -629,16 +656,26 @@ func (bp *biliPlayer) ended(at, dur time.Duration) bool {
 	if p, ok := bp.pl.vp.(hgEndReporter); ok && p.Ended() {
 		return true
 	}
-	if sp, ok := bp.pl.vp.(*streamPlayer); ok && sp.engine != nil && sp.engine.Ended() {
-		return true
-	}
-	if dur > 2*time.Second && at >= dur-300*time.Millisecond {
+	if p, ok := any(bp.pl.live).(hgEndReporter); ok && bp.pl.live != nil { // waits for the split sound's tail (#398)
+		if p.Ended() {
+			return true
+		}
+	} else if sp, ok := bp.pl.vp.(*streamPlayer); ok && sp.engine != nil && sp.engine.Ended() {
 		return true
 	}
 	if dur > 5*time.Second && at+time.Second < bp.lastAt && bp.lastAt > dur-5*time.Second {
 		return true
 	}
-	return false
+	// Only a picture standing still near the end counts as over: one still
+	// moving has its last frames to show (#1763).
+	if dur <= 2*time.Second || at < dur-hgEndStallWindow {
+		return false
+	}
+	if bp.endStallSince.IsZero() || at != bp.endStallAt {
+		bp.endStallAt, bp.endStallSince = at, now
+		return false
+	}
+	return now.Sub(bp.endStallSince) >= hgEndStallTimeout
 }
 
 func (bp *biliPlayer) applyVolume(gain float64, muted bool) {
@@ -673,6 +710,7 @@ func (bp *biliPlayer) playMedia(gain float64, muted bool) {
 	if bp == nil || bp.pl.vp == nil {
 		return
 	}
+	bp.endStallSince = time.Time{}
 	bp.pl.vp.Play()
 	bp.applyVolume(gain, muted)
 	if bp.pl.live != nil {
@@ -828,7 +866,7 @@ func (a *app) biliNewVideoPlayer(b *biliApp, owner *biliWindow, v bili.Video, re
 		video:        v,
 		detail:       bili.VideoDetail{Video: v},
 		playlist:     pl,
-		wantQN:       biliPreferredQN(b),
+		wantQN:       a.biliStartQN(b),
 		drawerTab:    biliDrawerTabComments,
 		autoTab:      keepDrawerFrom == nil,
 		activeSubIdx: -1,
@@ -1197,7 +1235,7 @@ func (a *app) biliLoadStreamMode(bp *biliPlayer, cid int64, resume time.Duration
 	fastRates := bp.fastRates
 	bvid := bp.video.BVID
 	if bp.wantQN == 0 {
-		bp.wantQN = biliPreferredQN(b)
+		bp.wantQN = a.biliStartQN(b)
 	}
 	qn := bp.wantQN
 	wantAudioQN, audioTier := bp.wantAudioQN, a.biliAudioQuality
@@ -1452,7 +1490,7 @@ func (a *app) biliLoadStreamMode(bp *biliPlayer, cid int64, resume time.Duration
 			}
 			if err != nil {
 				pl.close()
-				bp.errMsg = err.Error()
+				bp.errMsg = onOff(errors.Is(err, context.DeadlineExceeded), "播放流打开超时，换过线路和清晰度仍没有画面，请重试", err.Error())
 				return
 			}
 			bp.pb = pb
@@ -2171,7 +2209,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 		bp = &biliPlayer{
 			video:        p.video,
 			detail:       bili.VideoDetail{Video: p.video},
-			wantQN:       biliPreferredQN(b),
+			wantQN:       a.biliStartQN(b),
 			drawerTab:    biliDrawerTabComments,
 			activeSubIdx: -1,
 			comments:     newBiliCommentFeed(p.video.AID),
@@ -3604,7 +3642,11 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 				if bp.pgc != nil && len(bp.pgc.Episodes) > 0 {
 					partsLbl = fmt.Sprintf("选集 %d", len(bp.pgc.Episodes))
 				} else if len(bp.detail.Pages) > 1 {
-					partsLbl = fmt.Sprintf("选集 %d", len(bp.detail.Pages))
+					n := len(bp.detail.Pages)
+					if sn := bp.detail.Season; sn != nil && len(sn.Episodes) > 1 {
+						n = len(sn.Episodes) // what the tab mostly lists
+					}
+					partsLbl = fmt.Sprintf("选集 %d", n)
 				}
 				tabs = append(tabs, tabSpec{idx: biliDrawerTabParts, key: "parts", label: partsLbl})
 			} else if bp.drawerTab == biliDrawerTabParts {
@@ -3859,7 +3901,8 @@ func (a *app) biliPartsDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 		return
 	}
 
-	// Build unified virtualized rows for multi-P pages and/or UGC season episodes.
+	// Rows of a multi-P video's pages, or of the UGC season it is in: its
+	// pages then stay in view above them.
 	type partRow struct {
 		isHeader  bool
 		header    string
@@ -3870,28 +3913,32 @@ func (a *app) biliPartsDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 	}
 	var rows []partRow
 	activeSeasonIdx := bp.seasonEpIndex()
-	playing := -1 // the row to open at: of 分P and 合集, the longer list's
-	if len(bp.detail.Pages) > 1 {
+	playing := -1 // the row to open at
+	if sn := bp.detail.Season; sn != nil && len(sn.Episodes) > 1 {
+		if len(bp.detail.Pages) > 1 {
+			a.biliPagesAbove(c, b, bp)
+		}
+		playing = 1 + activeSeasonIdx
+		rows = append(rows, partRow{isHeader: true, header: "合集 · " + biliFirstNonEmpty(sn.Title, "视频合集"), dlSource: biliDLSourceSeason})
+		for i := range sn.Episodes {
+			ep := sn.Episodes[i]
+			rows = append(rows, partRow{pageIdx: -1, seasonIdx: i, seasonEp: &ep})
+		}
+	} else if len(bp.detail.Pages) > 1 {
 		playing = 1 + bp.partIdx
 		rows = append(rows, partRow{isHeader: true, header: fmt.Sprintf("视频选集（%d/%d）", bp.partIdx+1, len(bp.detail.Pages)), dlSource: biliDLSourcePages})
 		for i := range bp.detail.Pages {
 			rows = append(rows, partRow{pageIdx: i})
 		}
 	}
-	if sn := bp.detail.Season; sn != nil && len(sn.Episodes) > 1 {
-		rows = append(rows, partRow{isHeader: true, header: "合集 · " + biliFirstNonEmpty(sn.Title, "视频合集"), dlSource: biliDLSourceSeason})
-		if activeSeasonIdx >= 0 && len(sn.Episodes) > len(bp.detail.Pages) {
-			playing = len(rows) + activeSeasonIdx
-		}
-		for i := range sn.Episodes {
-			ep := sn.Episodes[i]
-			rows = append(rows, partRow{pageIdx: -1, seasonIdx: i, seasonEp: &ep})
-		}
-	}
 	if len(rows) == 0 {
 		return
 	}
-	bp.locate(&bp.partsList, fmt.Sprintf("parts:%s:%d", bp.video.BVID, playing), playing)
+	at := fmt.Sprintf("parts:%s:%d:%d", bp.video.BVID, bp.partIdx, playing)
+	if bp.located != at {
+		bp.pagesList.ScrollTo(bp.partIdx, ui.Center)
+	}
+	bp.locate(&bp.partsList, at, playing)
 	bp.partsList.KeepOffset = true
 	bp.partsList.Key = func(row int) any {
 		r := rows[row]
@@ -3928,6 +3975,53 @@ func (a *app) biliPartsDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 			a.biliPlayPartFor(bp, r.pageIdx)
 		}
 	}).Grow(1).Padding(4, 8, 12, 8)
+}
+
+// biliPagesAbove is the 分P of a video in a 合集, over the 合集's list, which
+// opens at the video playing and would leave them out of sight (#1840): a few
+// at a time, or folded away.
+func (a *app) biliPagesAbove(c *ui.Context, b *biliApp, bp *biliPlayer) {
+	const rowH, shown = 34, 5
+	pages := bp.detail.Pages
+	ui.Row(c.Key("bili-pages-head")).Padding(8, 18, 4, 10).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
+		title := fmt.Sprintf("视频选集（%d/%d）", bp.partIdx+1, len(pages))
+		fold := ui.ButtonBase(c.Key("bili-pages-fold")).Row().Height(24).PaddingX(6).Gap(5).Radius(6).Grow(1).Shrink(1).MinWidth(0).
+			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(tl(onOff(b.pagesFolded, "展开分 P", "收起分 P")))
+		if fold.Hovered() {
+			fold.Background(pal.hover)
+		}
+		fold.Children(func() {
+			ui.Icon(c, onOff(b.pagesFolded, iconNext, iconChevronDown)).Size(11, 11).TextColor(pal.muted)
+			ui.Text(c, tl(title)).FontSize(12).FontWeight(boldWeight(600)).TextColor(pal.faint).SingleLine()
+		})
+		if fold.Clicked() {
+			b.pagesFolded = !b.pagesFolded
+		}
+		a.biliDrawerDownloadPills(c, bp, biliDLSourcePages)
+	})
+	if !b.pagesFolded {
+		ui.List(c.Key("bili-pages-list:"+bp.video.BVID), &bp.pagesList, len(pages), func(i int) {
+			pg, active := pages[i], i == bp.partIdx
+			title := fmt.Sprintf("P%d  %s", pg.Index, biliFirstNonEmpty(pg.Part, fmt.Sprintf("第%d部分", pg.Index)))
+			row := ui.ButtonBase(c.Key(fmt.Sprintf("bpage:%d", pg.CID))).Row().FillWidth().Height(rowH).PaddingX(10).Gap(10).Radius(8).
+				AlignItems(ui.Center).FocusRing(false).AccessSelected(active).Label(tl(title))
+			tc := pal.text
+			if active {
+				row.Background(pal.accent.Alpha(0.10))
+				tc = pal.accent
+			} else if row.Hovered() {
+				row.Background(pal.hover)
+			}
+			row.Children(func() {
+				ui.Text(c, tl(title)).FontSize(13).FontWeight(boldWeight(onOff(active, 600, 400))).TextColor(tc).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+				ui.Text(c, tl(biliClock(pg.Duration))).FontSize(11.5).TextColor(onOff(active, pal.accent, pal.faint)).SingleLine()
+			})
+			if row.Clicked() && !active {
+				a.biliPlayPartFor(bp, i)
+			}
+		}).Height(float32(min(len(pages), shown)*rowH)).Shrink(0).Margin(0, 8, 6, 8)
+	}
+	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(pal.hairline)
 }
 
 func (a *app) biliCommentsDrawerBody(c *ui.Context, b *biliApp, bp biliCommentPanel) {

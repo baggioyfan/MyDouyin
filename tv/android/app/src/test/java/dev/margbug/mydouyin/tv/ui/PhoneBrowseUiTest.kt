@@ -19,6 +19,8 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -44,6 +46,9 @@ import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.SHELF_HERO
+import dev.margbug.mydouyin.tv.core.SHELF_TOP10
+import dev.margbug.mydouyin.tv.core.Shelf
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.phone.DramaPosterCard
 import dev.margbug.mydouyin.tv.ui.phone.HongguoCompactRow
@@ -220,6 +225,24 @@ class PhoneBrowseUiTest {
 
         val short = FeedPage(items = cards(Mode.RENREN, 8, Aspect.POSTER))
         assertTrue(phoneBrowseSections(Mode.RENREN, tab, listOf(tab), short, 8, false).none { it is PhoneBrowseSection.Top10 })
+    }
+
+    /** #1828: any plugin's home names its banner and a ranked rail by the sections' type; elsewhere they are plain rails. */
+    @Test
+    fun aPluginsHomeNamesItsBannerAndRanking() {
+        val box = Mode.of("thirdparty")
+        val home = ChannelTab("home", "首页", ChannelKind.SHELVES)
+        val all = cards(box, 9, Aspect.POSTER)
+        val page = FeedPage(shelves = listOf(
+            Shelf("h", "大屏", items = all.take(3), type = SHELF_HERO), Shelf("t", "本周榜", items = all.drop(3).take(3), type = SHELF_TOP10), Shelf("r", "最近更新", items = all.drop(6)),
+        ))
+        val sections = phoneBrowseSections(box, home, listOf(home), page, 0, false)
+        assertEquals(all.take(3), (sections.first() as PhoneBrowseSection.Hero).items)
+        assertEquals("本周榜", sections.filterIsInstance<PhoneBrowseSection.Top10>().single().title)
+        assertEquals(listOf("r"), sections.filterIsInstance<PhoneBrowseSection.Rail>().map { it.shelf.id })
+
+        val second = phoneBrowseSections(box, home, listOf(ChannelTab("first", "先"), home), page, 0, false)
+        assertEquals(listOf("h", "r"), second.filterIsInstance<PhoneBrowseSection.Rail>().map { it.shelf.id })
     }
 
     @Test
@@ -463,5 +486,57 @@ class PhoneBrowseUiTest {
         compose.idleMain()
         assertFalse(vm.immersiveBrowseChrome)
         compose.onNodeWithText("抖音短片3").assertIsDisplayed()
+    }
+
+    /** #1860: 同城's city is searched for in a sheet, and the next launch opens on it. */
+    @Test
+    fun nearbyCityIsSearchedPickedAndKept() {
+        core.route = { req, _ ->
+            when (req.requestUrl!!.encodedPath) {
+                "/api/v1/modes/douyin/channels" -> PhoneTestCore.json("""{"channels":[{"id":"nearby","title":"同城","kind":"grid"}]}""")
+                "/api/v1/modes/douyin/feed" -> PhoneTestCore.json(
+                    """{"items":[{"source":"douyin","id":"n1","title":"本地作品","aspect":"9:16"}],"filters":[{"key":"city","label":"城市","options":[
+                        {"value":"","label":"自动定位（安庆市）"},{"value":"310000","label":"上海市"},{"value":"340800","label":"安庆市"}]}]}""",
+                )
+                else -> null
+            }
+        }
+        fun cities() = core.requests.map { it.first.requestUrl!! }.filter { it.encodedPath == "/api/v1/modes/douyin/feed" }.map { it.toString() }
+        val vm = core.readyVm(Mode.DOUYIN)
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        core.await { vm.feeds[vm.feedKey(Mode.DOUYIN, "nearby")]?.load is Load.Ready }
+        compose.onNodeWithContentDescription("切换同城城市").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("上海")
+        compose.onNodeWithText("安庆市").assertDoesNotExist()
+        compose.onNodeWithText("上海市").performClick()
+        core.await { cities().lastOrNull()?.contains("310000") == true }
+
+        val asked = cities().size
+        core.readyVm(Mode.DOUYIN)
+        core.await { cities().size > asked }
+        assertTrue(cities().last(), "310000" in cities().last())
+    }
+
+    /** #1777: a swipe channel that failed to load read as one without videos, with nothing to press. */
+    @Test
+    fun swipeChannelThatFailsToLoadSaysWhyAndOffersTheLogin() {
+        core.route = { req, _ ->
+            when (req.requestUrl!!.encodedPath) {
+                "/api/v1/modes/douyin/channels" -> PhoneTestCore.json("""{"channels":[{"id":"app","title":"App 推荐","kind":"short_feed"}]}""")
+                "/api/v1/modes/douyin/feed" -> PhoneTestCore.json("""{"error":{"code":"need_login","message":"抖音说没登录","action":"login"}}""", 401)
+                else -> null
+            }
+        }
+        val vm = core.readyVm(Mode.DOUYIN)
+        vm.listWebLogins()
+        compose.setContent {
+            CompositionLocalProvider(LocalIsTv provides false) {
+                PhoneBrowseScreen(vm, embeddedShortFeed = { _, items -> androidx.tv.material3.Text("嵌入刷视频 ${items.size}") })
+            }
+        }
+        core.await { vm.feeds[vm.feedKey(Mode.DOUYIN, "app")]?.load is Load.Failed }
+        compose.onNodeWithText("抖音说没登录").assertIsDisplayed()
+        compose.onNodeWithText("网页登录").assertIsDisplayed()
+        compose.onNodeWithText("嵌入刷视频 0").assertDoesNotExist()
     }
 }

@@ -358,6 +358,7 @@ type ytPlayer struct {
 	// Comments & related
 	details     ytDetailLoad
 	comments    *ytCommentFeed
+	chat        liveChatFeed // a broadcast's, in place of comments (yt_live_chat.go)
 	relatedList ui.ListState
 	playlist    yt.Playlist
 	queueList   ui.ListState
@@ -366,6 +367,10 @@ type ytPlayer struct {
 
 	// Local hub timeline reporting (throttled on per-frame ticks)
 	lastHubWall time.Time
+
+	// rewoundTo is the moment of a broadcast, by the clock, to go on from in
+	// a stream opened again; zero for its live point.
+	rewoundTo time.Time
 
 	sponsor biliSponsor // YouTube's 空降助手, by video ID (yt_sponsor.go)
 	reload  midplayReload
@@ -423,6 +428,42 @@ func (yp *ytPlayer) duration() time.Duration {
 	}
 	if yp.video.DurationSec > 0 {
 		return time.Duration(yp.video.DurationSec) * time.Second
+	}
+	return 0
+}
+
+// ytLiveSlack is how far behind a broadcast's live point still counts as
+// live: its playlist grows a segment at a time, up to 5 s, and is read late.
+const ytLiveSlack = 15 * time.Second
+
+// span is what the bar runs over: a video, or what of a broadcast can be
+// played, on the clock at keeps; 0 to 0 for one that cannot be rewound.
+func (yp *ytPlayer) span() (start, end time.Duration) {
+	if !yp.isLive() {
+		return 0, yp.duration()
+	}
+	if w, ok := yp.pl.vp.(interface {
+		Window() (start, end time.Duration)
+	}); ok {
+		return w.Window()
+	}
+	return 0, 0
+}
+
+// rewinds tells whether yp is a broadcast whose past can be played.
+func (yp *ytPlayer) rewinds() bool {
+	_, end := yp.span()
+	return yp.isLive() && end > 0
+}
+
+// behindLive is how far in a broadcast's past yp plays, 0 at its live point.
+func (yp *ytPlayer) behindLive() time.Duration {
+	if !yp.rewinds() {
+		return 0
+	}
+	_, end := yp.span()
+	if b := end - yp.at(); b > ytLiveSlack {
+		return b
 	}
 	return 0
 }
@@ -571,6 +612,7 @@ func (a *app) ytStopPlayer() {
 	a.ytCheckpoint()
 	if a.yt != nil && a.yt.player != nil {
 		a.yt.player.releasePlayer()
+		a.yt.player.chat.stopDanmaku()
 		a.yt.player.details.cancel()
 		a.yt.player = nil
 	}
@@ -710,6 +752,11 @@ func (a *app) ytTick(yp *ytPlayer, at, dur time.Duration) {
 			yp.releasePlayer()
 		}
 	}
+	if start, end := yp.span(); !yp.rewoundTo.IsZero() && yp.pictured && end > 0 {
+		at = max(start, end-time.Since(yp.rewoundTo))
+		yp.rewoundTo = time.Time{}
+		yp.seekMedia(at)
+	}
 	a.ytUpdatePlayback(yp, at, dur)
 }
 
@@ -761,13 +808,22 @@ func (a *app) ytSeekRelative(delta time.Duration) {
 		return
 	}
 	yp := a.yt.player
-	dur := yp.duration()
-	target := max(0, yp.at()+delta)
-	if dur > 0 && target > dur {
-		target = dur
+	start, end := yp.span()
+	target := max(start, yp.at()+delta)
+	if end > 0 && target > end {
+		target = end
 	}
 	yp.jump(target)
 	a.ytCheckpoint()
+}
+
+// ytBackToLive goes on at the broadcast's live point, playing.
+func (a *app) ytBackToLive(yp *ytPlayer) {
+	_, end := yp.span()
+	yp.jump(end)
+	if yp.paused {
+		a.ytTogglePlay()
+	}
 }
 
 func (a *app) ytOpenVideo(v yt.Video) {
@@ -803,6 +859,9 @@ func (a *app) ytStartVideo(v yt.Video, resume time.Duration, from *ytPlayer) {
 	if from != nil {
 		yp.drawerInit, yp.drawerOpen, yp.drawerFull = from.drawerInit, from.drawerOpen, from.drawerFull
 		yp.played = from.played
+		if a.theater && a.ytTheaterPanel {
+			yp.drawerTab = from.drawerTab // the comments stay open from video to video
+		}
 		if v.PlaylistID != "" {
 			yp.playlist = from.playlist
 			yp.drawerTab = ytDrawerTabPlaylist
@@ -876,6 +935,12 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 	}
 	keepPaused := yp.paused && (yp.pl.vp != nil || yp.loading || rejectedItag != 0)
 	pauseOnOpen := a.pauseOnStreamOpen()
+	if yp.isLive() {
+		resume = 0 // the next stream's clock starts elsewhere
+		if b := yp.behindLive(); b > 0 {
+			yp.rewoundTo = time.Now().Add(-b)
+		}
+	}
 	yp.releasePlayer()
 	ctx, cancel := context.WithCancel(context.Background())
 	yp.cancel = cancel
@@ -984,6 +1049,7 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 			yp.subtitles = ws.Subtitles
 			yp.status = "正在准备原生播放流…"
 			a.ytStartComments(yp)
+			a.ytStartChat(yp)
 			if ws.DetailPending || ws.AccountPending || playlistID != "" {
 				a.ytLoadDetail(yp, ws.DetailPending || playlistID != "", ws.AccountPending)
 			}
@@ -1072,8 +1138,12 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 								yp.adWait, yp.adWaitFrom = wait, time.Time{}
 							})
 						})
+						mediaHeaders := svc.MediaHeaders()
+						if ws.StreamUA != "" {
+							mediaHeaders = yt.MediaHeadersFor(ws)
+						}
 						opts := media.StreamOptions{
-							Headers:  svc.MediaHeaders(),
+							Headers:  mediaHeaders,
 							Client:   svc.MediaClient(),
 							SABR:     sabrSrc,
 							Loudness: ws.Loudness,
@@ -1198,6 +1268,11 @@ func (a *app) ytSABRSource(svc yt.Service, ws *yt.WatchSession, vFmt, aFmt *yt.F
 				ClientVersion:   nws.ClientVersion,
 			}, nil
 		},
+	}
+	// AVPlayer and Media Foundation were seen to play the past of a broadcast;
+	// GStreamer, untried, keeps the short playlist it plays today (#1863).
+	if runtime.GOOS != "linux" {
+		src.DVR = ws.DVRSegment
 	}
 	if aFmt != nil {
 		at := ytFormatToSABR(*aFmt)
@@ -1608,9 +1683,13 @@ func (a *app) ytPlayerView(c *ui.Context, y *ytApp, p *ytPage) {
 		return
 	}
 	winW, winH := a.roomSize(c)
-	// 剧场 gives the video the whole width: the side panel waits for 展开栏 (#130).
+	// 剧场 gives the video the whole width: the side panel waits for 展开栏 (#130),
+	// or opens at once with 剧场模式同时展开评论区 (#1843).
 	if !yp.drawerInit {
 		yp.drawerOpen = yp.drawerFull.start(a.theater, winW >= biliDrawerDefaultMinW)
+		if a.theater && a.ytTheaterPanel && !a.clear {
+			yp.drawerOpen, yp.drawerTab = true, ytDrawerTabComments
+		}
 		yp.drawerInit = true
 	}
 	yp.drawerFull.follow(a.theater, &yp.drawerOpen)
@@ -1699,6 +1778,15 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 				})
 			}
 		})
+
+		if yp.isLive() && !yp.paused && !a.dmHidden(modeYouTube) {
+			a.danmakuLayer(c, "yt-live-dm", true, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+				if overBar {
+					pt = dmPointer{}
+				}
+				return a.liveChatFly(&yp.chat, w, h, late, pt)
+			})
+		}
 
 		at := yp.at()
 		dur := yp.duration()
@@ -1808,8 +1896,11 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 					top.DragWindow()
 				}
 				top.Children(func() {
-					if iconButton(c.Key("yt-theater-back"), iconBack, 18, white, "退出剧场模式").Clicked() {
-						a.toggleTheater()
+					if iconButton(c.Key("yt-theater-back"), iconBack, 18, white, "返回").Clicked() {
+						a.ytExitPlayer()
+					}
+					if iconButton(c.Key("yt-theater-exit"), iconClose, 16, white, "退出播放").Clicked() {
+						a.ytExitPlayer()
 					}
 					ui.Text(c, tl(ytFirstNonEmpty(yp.detail.Title, yp.video.Title))).FontSize(14).FontWeight(boldWeight(600)).TextColor(white).SingleLine().MaxWidth(480).Shrink(1).MinWidth(0)
 				})
@@ -1831,6 +1922,16 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, alpha float32) {
 	ui.Column(c.Key("yt-hud")).Absolute().Left(0).Right(0).Bottom(0).Padding(22, 14, 10, 14).Gap(6).
 		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.82), 180).Opacity(alpha).ZIndex(16).Children(func() {
+		rewinds, behind := yp.rewinds(), yp.behindLive()
+		var start time.Duration // where the bar begins on at's clock
+		if rewinds {
+			var end time.Duration
+			start, end = yp.span()
+			at, dur = end-start-behind, end-start
+		}
+		if behind > 0 { // over the bar's end: the controls row is full in a narrow window
+			rawText(c, "-"+formatClock(behind)).Absolute().Right(14).Top(5).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.9)).SingleLine()
+		}
 		// Scrubber bar with chapter markers.
 		frac := float32(0)
 		if yp.dragging {
@@ -1861,7 +1962,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				if yp.dragging {
 					yp.dragging = false
 					if !ev.Canceled {
-						yp.jump(time.Duration(float64(dur) * float64(f)))
+						yp.jump(start + time.Duration(float64(dur)*float64(f)))
 						a.ytCheckpoint()
 					}
 					return true
@@ -1896,6 +1997,9 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				}
 				hoverAt := time.Duration(float64(dur) * float64(pointer))
 				text := formatClock(hoverAt)
+				if rewinds {
+					text = "-" + formatClock(dur-hoverAt)
+				}
 				if name := sponsorMarkAt(marks, pointer, w); name != "" {
 					text += " · " + tl(name)
 				}
@@ -1916,7 +2020,16 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			if iconButton(c.Key("yt-play-btn"), playIcon, 18, white, "播放/暂停").Clicked() {
 				a.ytTogglePlay()
 			}
-			ui.Text(c, fmt.Sprintf("%s / %s", formatClock(at), formatClock(dur))).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.9)).SingleLine()
+			if rewinds {
+				if ytHudPill(c, "yt-live-btn", onOff(behind > 0, "回到直播", "LIVE"), behind == 0).Clicked() {
+					a.ytBackToLive(yp)
+				}
+				if ytHudPill(c, "yt-dvr-start", "从头播放", false).Clicked() {
+					yp.jump(start)
+				}
+			} else {
+				ui.Text(c, fmt.Sprintf("%s / %s", formatClock(at), formatClock(dur))).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.9)).SingleLine()
+			}
 			if len(yp.detail.Chapters) > 0 {
 				if curCh := ytCurrentChapter(yp.detail.Chapters, int(at.Seconds())); curCh != "" {
 					ui.Text(c, tl("· "+curCh)).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine().MaxWidth(240)
@@ -1927,6 +2040,14 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			// own width then, with the least room bars keep between.
 			room := ui.Box(c.Key("yt-bar-room")).Grow(1).Bounds().W
 			yp.extShown = room+onOff(yp.extShown, float32(ytExtWidth), 0) >= ytExtWidth+8
+
+			if yp.isLive() {
+				off := a.dmHidden(modeYouTube)
+				if ytHudPill(c, "yt-dm-btn", "弹", !off).Label(tl(onOff(off, "开启弹幕", "关闭弹幕"))).Clicked() {
+					a.toggleDanmaku(modeYouTube)
+					yp.chat.clearBullets()
+				}
+			}
 
 			// Subtitles button (always shown so AI real-time subtitles are reachable even without CC tracks).
 			subLbl := "字幕"
@@ -2200,6 +2321,9 @@ func (a *app) ytDrawer(c *ui.Context, y *ytApp, yp *ytPlayer, width float32) {
 		if !compact && yp.comments != nil && yp.comments.total != "" {
 			cmLbl = "评论 " + yp.comments.total
 		}
+		if yp.isLive() {
+			cmLbl = "实时聊天"
+		}
 		tabs = append(tabs, tabSpec{ytDrawerTabComments, "cm", cmLbl}, tabSpec{ytDrawerTabRelated, "rel", "相关推荐"})
 		if a.subPanel.sidebar {
 			tabs = append(tabs, tabSpec{subPanelTab, "subs", "字幕"})
@@ -2249,7 +2373,11 @@ func (a *app) ytDrawer(c *ui.Context, y *ytApp, yp *ytPlayer, width float32) {
 		}
 		switch yp.drawerTab {
 		case ytDrawerTabComments:
-			a.ytDrawerComments(c, y, yp)
+			if yp.isLive() {
+				a.ytDrawerChat(c, yp)
+			} else {
+				a.ytDrawerComments(c, y, yp)
+			}
 		case ytDrawerTabChapters:
 			a.ytDrawerChapters(c, yp, width)
 		case subPanelTab:
@@ -2590,16 +2718,30 @@ func (a *app) ytQualityItems(c *ui.Context, yp *ytPlayer) {
 	for _, h := range yp.heights {
 		pick(h, yt.QualityLabel(h, 0))
 	}
-	if len(yp.av1Heights) == 0 {
-		return
+	if len(yp.av1Heights) > 0 {
+		ui.Text(c, tl(yt.QualityLabel(yp.av1Heights[0], 0)+" 需要 AV1 硬解："+ytAV1Requirement())).
+			FontSize(11).TextColor(vid.muted).Padding(4, 10, 4, 10)
+		if runtime.GOOS == "windows" {
+			store := choice(c, "安装 AV1 扩展", false)
+			if store.Clicked() {
+				yp.qualityOpen = false
+				_ = openExternalBrowser(av1StoreURL)
+			}
+		}
 	}
-	ui.Text(c, tl(yt.QualityLabel(yp.av1Heights[0], 0)+" 需要 AV1 硬解："+ytAV1Requirement())).
-		FontSize(11).TextColor(vid.muted).Padding(4, 10, 4, 10)
-	if runtime.GOOS == "windows" {
-		store := choice(c, "安装 AV1 扩展", false)
-		if store.Clicked() {
+	// Higher tiers that exist only as VP9 / VP9.2 (WebM / raw VP9) cannot be
+	// bridged to MP4 for AVPlayer; say so and offer the browser for 原画.
+	var fmts []yt.Format
+	if yp.session != nil {
+		fmts = yp.session.Formats
+	}
+	if vp := yt.VP9OnlyLabels(fmts); len(vp) > 0 {
+		ui.Text(c, tl(strings.Join(vp, " / ")+tl("：VP9 编码，原生硬解暂不支持"))).
+			FontSize(11).TextColor(vid.muted).Padding(4, 10, 4, 10)
+		if choice(c, tl("在浏览器打开看原画"), false).Clicked() {
 			yp.qualityOpen = false
-			_ = openExternalBrowser(av1StoreURL)
+			u := "https://www.youtube.com/watch?v=" + yp.video.ID
+			go func() { _ = openExternalBrowser(u) }()
 		}
 	}
 }

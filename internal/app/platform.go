@@ -477,7 +477,7 @@ func (a *app) refreshMe() {
 	case !a.isTikTok() && a.c != nil:
 		fetch = a.c.Self
 	}
-	g := &a.accountSync().me
+	g, post := &a.accountSync().me, a.accountPost()
 	// signedIn with no account read yet (the login was restored, its profile
 	// read failed once -- a phone's first moments offline) is exactly the case
 	// to retry here; the page showing 已登录 with nothing under it otherwise
@@ -488,7 +488,7 @@ func (a *app) refreshMe() {
 	tiktok := a.isTikTok()
 	go func() {
 		me, err := fetch()
-		a.post(func() {
+		post(func() {
 			g.busy = false
 			if err != nil {
 				return
@@ -528,10 +528,10 @@ func (a *app) refreshFollows() {
 	if next == nil || !a.signedIn || !g.start() {
 		return
 	}
-	tiktok, gen := a.isTikTok(), a.acctGen
+	tiktok, gen, post := a.isTikTok(), a.acctGen, a.accountPost()
 	go func() {
 		us, err := allUsers(next)
-		a.post(func() {
+		post(func() {
 			g.busy = false
 			if !tiktok && a.acctGen != gen { // another Douyin account's now
 				return
@@ -610,6 +610,29 @@ func douyinSave(c *dy.Client) func(dy.Video, bool) error {
 	return func(v dy.Video, on bool) error { return c.SetSaved(v.ID, v.AwemeType, on) }
 }
 
+func douyinDanmaku(c *dy.Client) func(id, uid string, at time.Duration, text string) error {
+	return func(id, uid string, at time.Duration, text string) error {
+		if uid == "" {
+			return errors.New("账号还没载入")
+		}
+		return c.SendDanmaku(id, uid, at, text)
+	}
+}
+
+// bindTikTok has the short-video surface write to TikTok.
+func (a *app) bindTikTok() {
+	tt := a.tt
+	a.setLiked = tt.SetLiked
+	a.setSaved = func(v dy.Video, on bool) error { return tt.SetSaved(v.ID, v.AuthorID, on) }
+	a.setFollowed = tt.SetFollowed
+	a.likeComment = tt.SetCommentLiked
+	a.publishComment = tt.PublishComment
+	a.uploadCommentImage = nil
+	a.replies = tt.Replies
+	a.fetchLiveRoom = tt.LiveRoom
+	a.sendDanmaku = nil
+}
+
 // swapVideoState trades the short-video surface's state (pages, account, and
 // where writes go) between Douyin's and TikTok's, as switchMode enters or
 // leaves MyTikTok, whose media it has released already. Leaving MyTikTok for
@@ -626,16 +649,7 @@ func (a *app) swapVideoState(toTikTok bool) {
 	}
 	if toTikTok {
 		a.dySnap = snap
-		tt := a.tt
-		a.setLiked = tt.SetLiked
-		a.setSaved = func(v dy.Video, on bool) error { return tt.SetSaved(v.ID, v.AuthorID, on) }
-		a.setFollowed = tt.SetFollowed
-		a.likeComment = tt.SetCommentLiked
-		a.publishComment = tt.PublishComment
-		a.uploadCommentImage = nil
-		a.replies = tt.Replies
-		a.fetchLiveRoom = tt.LiveRoom
-		a.sendDanmaku = nil
+		a.bindTikTok()
 
 		if a.ttSnap != nil && len(a.ttSnap.pages) > 0 {
 			a.pages = a.ttSnap.pages
@@ -663,12 +677,7 @@ func (a *app) swapVideoState(toTikTok bool) {
 			a.uploadCommentImage = a.c.UploadCommentImage
 			a.replies = a.c.Replies
 			a.fetchLiveRoom = nil
-			a.sendDanmaku = func(id string, at time.Duration, text string) error {
-				if a.me.UID == "" {
-					return errors.New("账号还没载入")
-				}
-				return a.c.SendDanmaku(id, a.me.UID, at, text)
-			}
+			a.sendDanmaku = douyinDanmaku(a.c)
 		}
 		if a.dySnap != nil && len(a.dySnap.pages) > 0 {
 			a.pages = a.dySnap.pages

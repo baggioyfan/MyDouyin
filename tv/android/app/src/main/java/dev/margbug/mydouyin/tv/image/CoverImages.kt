@@ -55,8 +55,23 @@ internal fun buildAcceptHeader(sdkInt: Int, heifEnabled: Boolean): String = buil
     append("image/webp,image/jpeg,image/png;q=0.9")
 }
 
+/**
+ * What the disk cache keeps the cover at [url] under: the picture and the format asked for, without what changes
+ * while the picture does not. Each start of the core has another token and port, and the CDN signs a cover anew in
+ * every answer, so by its whole URL no cover outlived the app and all were downloaded again (#1819).
+ */
+internal fun coverCacheKey(url: String): String {
+    val proxied = url.toHttpUrlOrNull()?.takeIf { it.encodedPath == "/api/v1/image" } ?: return url
+    val picture = proxied.queryParameter("url")?.toHttpUrlOrNull() ?: return url
+    val unsigned = if (picture.queryParameter("x-signature") == null) picture
+    else picture.newBuilder().removeAllQueryParameters("x-signature").removeAllQueryParameters("x-expires").build()
+    return listOf(proxied.queryParameter("source"), proxied.queryParameter("format"), unsigned).joinToString("|")
+}
+
 object CoverImages {
-    internal val heifSupported by lazy { AtomicBoolean(probePlatformHeif()) }
+    /** False until the platform has decoded the probe; the core sends JPEG till then. */
+    internal val heifSupported = AtomicBoolean(false)
+    @Volatile private var heifProbing = false
 
     private const val DISK_CACHE_DIR = "covers-v2"
 
@@ -104,6 +119,7 @@ object CoverImages {
     private const val COVER_MAX_REQUESTS = 8
 
     @Volatile private var diskUnavailable = false
+    private var started = 0
     private var successes = 0
     private var failures = 0
     private var firstError = ""
@@ -112,10 +128,16 @@ object CoverImages {
     @Synchronized
     internal fun diagnostics(): String = buildString {
         append("封面请求（本次运行）  成功 $successes  失败 $failures")
+        val open = started - successes - failures
+        if (open > 0) append("  未完成（含滑走取消） $open")
+        if (heifProbing) append("  HEIF 探测未返回")
         if (diskUnavailable) append("  磁盘缓存不可用，仅用内存")
         if (failures > 0) append("\n首次失败  $firstError")
         if (lastError != firstError) append("\n最近失败  $lastError")
     }
+
+    @Synchronized
+    private fun coverStarted() { started++ }
 
     @Synchronized
     private fun recordCover(url: String, error: Throwable?) {
@@ -148,7 +170,13 @@ object CoverImages {
      * Coil loader for posters and covers. Requests go through [CoreClient.http], so `/api/v1/image`
      * calls carry the Bearer token. Each request advertises the current HEIF capability.
      */
-    fun loader(context: Context, client: CoreClient): ImageLoader {
+    fun loader(context: Context, client: CoreClient, probeHeif: () -> Boolean = ::probePlatformHeif): ImageLoader {
+        // On a thread of its own: some TVs' HEVC decoders may never answer, and every cover waited for this (#1873).
+        heifProbing = true
+        thread(name = "heif-probe", isDaemon = true) {
+            if (probeHeif()) heifSupported.set(true)
+            heifProbing = false
+        }
         val oldDir = context.cacheDir.resolve("covers")
         thread(name = "cover-cache-cleanup", priority = Thread.MIN_PRIORITY) {
             runCatching { oldDir.deleteRecursively() }
@@ -168,14 +196,16 @@ object CoverImages {
         return ImageLoader.Builder(context)
             .components {
                 add(Interceptor { chain ->
-                    val result = chain.proceed()
                     val url = chain.request.data as? String
-                    if (url != null && url.contains("/api/v1/image?")) {
+                    val key = chain.request.diskCacheKey ?: url?.let(::coverCacheKey)
+                    val counted = url != null && url.contains("/api/v1/image?")
+                    if (counted) coverStarted()
+                    val result = chain.withRequest(chain.request.newBuilder().diskCacheKey(key).build()).proceed()
+                    if (url != null && counted) {
                         recordCover(url, (result as? ErrorResult)?.throwable)
                     }
                     // Coil commits the response before decoding. A bad body must not survive a refresh.
-                    if (result is ErrorResult && url != null) {
-                        val key = chain.request.diskCacheKey ?: url
+                    if (result is ErrorResult && key != null) {
                         withContext(Dispatchers.IO) { disk?.remove(key) }
                     }
                     result

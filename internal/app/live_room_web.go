@@ -346,6 +346,10 @@ func (a *app) readGuestLiveRoomWebView(ctx context.Context, chat *liveRoomView) 
 	})
 }
 
+// liveDouyinChat keys, in a send's context, the livehub.DouyinChatSender of the
+// tab it is from: the tabs share one livehub, but each holds its own room page.
+type liveDouyinChat struct{}
+
 // liveSendDouyinChat posts text to the Douyin room webRID from MyLive through
 // the signed-in room page, as the Douyin mode's live room does. MyLive keeps
 // one such page: a send to another room replaces it once it is idle.
@@ -536,7 +540,7 @@ func (a *app) liveWritePage(ctx context.Context, wp *liveWebPage, gifts bool) (f
 		if wp.view == nil {
 			wp.view, err = newWebView(a.win, mygo.WebViewOptions{URL: liveRoomURL(wp.webRID), Page: mygo.PageOptions{
 				Untrusted: true, UserAgentSuffix: safariUA, ContentRules: []*mygo.ContentRules{rules},
-				Session:       a.hostApp().web.session.Load(), // the account in use's login
+				Session:       a.clientWeb().session.Load(), // the account in use's login
 				PreloadScript: liveBridge,
 			}})
 			if err != nil {

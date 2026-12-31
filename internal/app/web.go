@@ -689,26 +689,22 @@ func resolveStartupLogin(
 // the first time and after a logout.
 func (a *app) startLogin() {
 	a.acctBusy = true // a switch waits for the login read here
+	c, w, gen := a.c, a.dyWeb(), a.acctGen
 	go func() {
-		cs, err := a.web.Cookies()
-		action := resolveStartupLogin(cs, err, a.c.CheckLogin, func() loginCheck {
+		cs, err := w.Cookies()
+		action := resolveStartupLogin(cs, err, c.CheckLogin, func() loginCheck {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			return a.web.checkSignedIn(ctx)
+			return w.checkSignedIn(ctx)
 		})
 		log.Printf("douyin: 启动登录：%d 个 cookie，读出错 %v，动作 %d", len(cs), err, action)
 		switch action {
 		case startupLoginSignedIn:
-			err = a.c.SaveCookies(cs)
+			err = c.SaveCookies(cs)
 		case startupLoginLoggedOut:
-			err = a.c.Logout() // cookies.json from elsewhere: no login of this device
+			err = c.Logout() // cookies.json from elsewhere: no login of this device
 		}
-		a.post(func() {
-			// A source in use keeps its account in the app's own state:
-			// dySnap holds Douyin's while TikTok is the one in use, so
-			// writing it here left the live TikTok login in a snapshot
-			// (2026-12-04).
-			a.acctBusy = false
+		a.postLogin(gen, func() {
 			defer dmLoginChanged(a)
 			if a.isTikTok() {
 				switch action {
@@ -916,9 +912,12 @@ func (w *web) checkSignedIn(ctx context.Context) loginCheck {
 // under the app, to scan with the Douyin app. The login is in once Douyin,
 // asked from the page, says so; a cookie alone is not enough.
 func (a *app) openLogin() {
-	if a.host != nil {
-		a.host.showMain()
-		a.host.openLogin()
+	if h := a.host; h != nil && a.dyUse == nil {
+		h.showMain()
+		if h.dyUse != nil {
+			showDefaultAccount(h)
+		}
+		h.openLogin()
 		return
 	}
 	if !a.signedIn && !a.isTikTok() {
@@ -927,17 +926,28 @@ func (a *app) openLogin() {
 	if a.loginOpen {
 		return
 	}
-	a.web.keepUA()
-	if err := a.web.openAs(douyinHome, a.loginUA()); err != nil {
+	if err := a.openDyLoginPage(); err != nil {
 		if !a.handleMissingWebView2(err, "登录抖音", a.openLogin) {
 			a.toast = "登录页打不开：" + err.Error()
 		}
 		return
 	}
-	a.loginOpen, a.web.layout = true, true
+	a.loginOpen, a.dyWeb().layout = true, true
 	a.login = login{status: "二维码载入中…"}
 	a.loginGen++
 	a.pollLogin(a.loginGen)
+}
+
+// openDyLoginPage opens Douyin's login page on the phone with a desktop's
+// user agent; on the desktop it is openDyPage's own page.
+func (a *app) openDyLoginPage() error {
+	w := a.dyWeb()
+	w.keepUA()
+	if a.dyUse != nil && w.a != a {
+		w.destroy()
+		w.a = a
+	}
+	return w.openAs(douyinHome, a.loginUA())
 }
 
 // loginUA is what the login page is asked for: on a phone, a desktop's user
@@ -954,32 +964,32 @@ func (a *app) reloadLogin() {
 	if !a.loginOpen {
 		return
 	}
-	a.web.keepUA()
-	if err := a.web.openAs(douyinHome, a.loginUA()); err != nil {
+	if err := a.openDyLoginPage(); err != nil {
 		if a.handleMissingWebView2(err, "登录抖音", a.openLogin) {
-			a.loginOpen, a.web.layout, a.login = false, false, login{}
+			a.loginOpen, a.dyWeb().layout, a.login = false, false, login{}
 			return
 		}
 		a.toast = "登录页打不开：" + err.Error()
 		return
 	}
-	a.web.layout = true
+	a.dyWeb().layout = true
 	a.login = login{status: "二维码载入中…"}
 	a.loginGen++
 	a.pollLogin(a.loginGen)
 }
 
 func (a *app) pollLogin(gen int) {
+	w := a.dyWeb()
 	go func() {
-		was, _ := a.web.Cookies() // a session Douyin let go may linger: the login is a new one
+		was, _ := w.Cookies() // a session Douyin let go may linger: the login is a new one
 		old := sessionID(was)
 		started := time.Now()
 		var checkedSession time.Time
 		var captcha hiddenCaptcha
 		defer a.post(func() {
 			if a.loginGen == gen {
-				a.web.layout = false
-				a.web.restoreUA()
+				w.layout = false
+				w.restoreUA()
 			}
 		})
 		for {
@@ -989,7 +999,7 @@ func (a *app) pollLogin(gen int) {
 				open = a.loginOpen && a.loginGen == gen
 				hasQR = a.login.qr != nil
 				inVerify = a.login.verify
-				onPage = a.mobileLoginPage(a.web.v != nil)
+				onPage = a.mobileLoginPage(w.v != nil)
 			})
 			if !open {
 				return
@@ -1000,9 +1010,9 @@ func (a *app) pollLogin(gen int) {
 				// to ask. The code is read below as on the desktop: the page
 				// here is laid out for a desktop browser, which is the one
 				// Douyin shows a code to.
-				if cs, err := a.web.Cookies(); err == nil && dy.LoggedIn(cs) &&
+				if cs, err := w.Cookies(); err == nil && dy.LoggedIn(cs) &&
 					(sessionID(cs) != old || old == "") {
-					a.finishLogin(gen, true)
+					a.finishLogin(w, gen, true)
 					return
 				}
 			}
@@ -1022,19 +1032,19 @@ func (a *app) pollLogin(gen int) {
 				// page's scale gives the layout that width back.
 				js = loginWebFitJS + "\n" + js
 			}
-			if b, err := a.web.evalFullPageNow(ctx, js); err == nil {
+			if b, err := w.evalFullPageNow(ctx, js); err == nil {
 				json.Unmarshal(b, &st)
 			}
 			cancel()
 			if !st.Verify {
-				cs, err := a.web.Cookies()
+				cs, err := w.Cookies()
 				if err == nil && dy.LoggedIn(cs) && (sessionID(cs) != old || st.SignedIn && !inVerify) {
 					a.post(func() {
 						if a.loginGen == gen {
 							a.login.status = "正在确认登录…"
 						}
 					})
-					a.finishLogin(gen, false)
+					a.finishLogin(w, gen, false)
 					return
 				}
 				// Verification can authorize the same session cookie. Probe again
@@ -1045,10 +1055,10 @@ func (a *app) pollLogin(gen int) {
 					(checkedSession.IsZero() || inVerify && now.Sub(checkedSession) >= 4*time.Second) {
 					checkedSession = now
 					cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
-					valid := a.web.checkSignedIn(cctx) == loginCheckValid
+					valid := w.checkSignedIn(cctx) == loginCheckValid
 					ccancel()
 					if valid {
-						a.finishLogin(gen, true)
+						a.finishLogin(w, gen, true)
 						return
 					}
 				}
@@ -1089,30 +1099,30 @@ func (a *app) pollLogin(gen int) {
 
 // finishLogin waits for Douyin to accept the session, then saves its cookies.
 // A pending challenge hands the page back to the login poller.
-func (a *app) finishLogin(gen int, confirmed bool) {
+func (a *app) finishLogin(w *web, gen int, confirmed bool) {
 	var cs []dy.Cookie
 	ctx, stop := context.WithTimeout(context.Background(), 25*time.Second)
 	defer stop()
 	for ctx.Err() == nil {
 		active := false
-		a.call(func() { active = a.loginOpen && a.loginGen == gen && !a.web.closed })
+		a.call(func() { active = a.loginOpen && a.loginGen == gen && !w.closed })
 		if !active {
 			return
 		}
 		if !confirmed {
 			checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			confirmed = a.web.checkSignedIn(checkCtx) == loginCheckValid
+			confirmed = w.checkSignedIn(checkCtx) == loginCheckValid
 			cancel()
 		}
 		if confirmed {
 			var err error
-			if cs, err = a.web.Cookies(); err == nil && dy.LoggedIn(cs) {
+			if cs, err = w.Cookies(); err == nil && dy.LoggedIn(cs) {
 				break
 			}
 			confirmed = false
 		}
 		stateCtx, cancel := context.WithTimeout(ctx, time.Second)
-		state, _ := a.web.evalFullPageNow(stateCtx, dy.CaptchaStateJS)
+		state, _ := w.evalFullPageNow(stateCtx, dy.CaptchaStateJS)
 		cancel()
 		if string(state) == `"shown"` || string(state) == `"hidden"` {
 			break
@@ -1120,18 +1130,18 @@ func (a *app) finishLogin(gen int, confirmed bool) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	a.post(func() {
-		if !a.loginOpen || a.loginGen != gen || a.web.closed {
+		if !a.loginOpen || a.loginGen != gen || w.closed {
 			return
 		}
 		if !confirmed {
 			a.toast = "抖音没认这次登录，请按页面提示再试一次"
-			a.web.layout = true
+			w.layout = true
 			a.login.verify = true
 			a.loginGen++
 			a.pollLogin(a.loginGen)
 			return
 		}
-		a.loginOpen, a.web.layout, a.login = false, false, login{}
+		a.loginOpen, w.layout, a.login = false, false, login{}
 		if err := a.c.SaveCookies(cs); err != nil {
 			a.toast = "登录没保存：" + err.Error()
 			return
@@ -1154,8 +1164,15 @@ func (a *app) logout() {
 	if a.accountBusy() {
 		return
 	}
-	session := a.accounts.Current
-	next, ok := a.accounts.Remove(session)
+	if l := a.dyUse; l != nil {
+		a.accts().Remove(l.session)
+		a.saveAccounts()
+		a.hostApp().dropLogin(l, nil)
+		a.toast = "已退出登录"
+		return
+	}
+	session := a.accts().Current
+	next, ok := a.accts().Remove(session)
 	a.saveAccounts()
 	a.acctBusy = true
 	go func() {
@@ -1163,6 +1180,11 @@ func (a *app) logout() {
 		a.post(func() {
 			a.acctBusy = false
 			a.resetAccount()
+			a.eachDyTab(func(w *app, t *browserTab, open bool) {
+				if t.login == nil && !(open && t.id == w.browser.activeID) {
+					w.reloadDyTab(t)
+				}
+			})
 			go clearDouyinSession(session) // the page went with resetAccount
 			if err != nil {
 				a.toast = "退出登录时出错：" + err.Error()
@@ -1183,7 +1205,7 @@ func (a *app) loginPanel(c *ui.Context) {
 	wasOpen := a.loginOpen
 	l := &a.login
 	paste := a.dyPasteInLoginActive()
-	verify := !paste && l.verify && a.web.v != nil
+	verify := !paste && l.verify && a.dyWeb().v != nil
 	ui.DialogBase(c.Key("login"), &a.loginOpen, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.55))
 		panel.Radius(16).Clip().Background(pal.popover).Border(1, pal.popoverBd).
@@ -1208,7 +1230,7 @@ func (a *app) loginPanel(c *ui.Context) {
 					}
 				}
 				if ui.Button(c.Key("reload"), tl("重新载入")).Clicked() {
-					if err := a.web.open(douyinHome); err != nil {
+					if err := a.openDyPage(); err != nil {
 						if a.handleMissingWebView2(err, "登录抖音", a.openLogin) {
 							a.loginOpen = false
 						} else {
@@ -1220,12 +1242,12 @@ func (a *app) loginPanel(c *ui.Context) {
 					a.loginOpen = false
 				}
 			})
-			ui.WebView(c, a.web.v).Grow(1)
+			ui.WebView(c, a.dyWeb().v).Grow(1)
 			return
 		}
 		panel.Width(340).Height(430)
-		if a.web.v != nil { // Douyin's page, laid out for its code to show, under what covers it
-			ui.WebView(c, a.web.v).Absolute().Top(0).Left(0).Right(0).Bottom(0)
+		if a.dyWeb().v != nil { // Douyin's page, laid out for its code to show, under what covers it
+			ui.WebView(c, a.dyWeb().v).Absolute().Top(0).Left(0).Right(0).Bottom(0)
 		}
 		ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(pal.popover).
 			Padding(22, 24, 20, 24).Gap(14).AlignItems(ui.Center).Children(func() {
@@ -1245,7 +1267,7 @@ func (a *app) loginPanel(c *ui.Context) {
 						a.reloadLogin()
 					}
 				}
-				if a.web.v != nil && (l.qr != nil || l.qrSlow) {
+				if a.dyWeb().v != nil && (l.qr != nil || l.qrSlow) {
 					if ui.Button(c.Key("weblogin"), tl("网页登录")).Clicked() {
 						l.verify = true
 					}
@@ -1267,17 +1289,17 @@ func (a *app) loginPanel(c *ui.Context) {
 			a.login.stop()
 		}
 		a.loginGen++
-		a.web.layout = false
+		a.dyWeb().layout = false
 		a.login = login{}
 		if verifying { // a verification let go unpassed: its challenge goes with the page
-			a.web.destroy()
+			a.dyWeb().destroy()
 			for _, r := range retries {
 				if r.cancel != nil {
 					r.cancel()
 				}
 			}
 		} else {
-			a.web.touch()
+			a.dyWeb().touch()
 		}
 	}
 	a.settleAccountLogin()
@@ -1333,7 +1355,7 @@ func (a *app) verifyPanelMode(key any, userInitiated bool, retry, onCancel func(
 		}
 		return false
 	}
-	if err := a.web.open(douyinHome); err != nil {
+	if err := a.openDyPage(); err != nil {
 		if userInitiated {
 			if !a.handleMissingWebView2(err, "抖音验证", onMissingRetry) {
 				a.toast = "验证页打不开：" + err.Error()
@@ -1344,36 +1366,36 @@ func (a *app) verifyPanelMode(key any, userInitiated bool, retry, onCancel func(
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	a.loginOpen, a.web.layout = true, true
+	a.loginOpen, a.dyWeb().layout = true, true
 	a.login = login{verify: true, stop: cancel, retry: []verifyRetry{{key: key, run: retry, cancel: onCancel}}}
 	a.loginGen++
-	gen := a.loginGen
+	gen, c := a.loginGen, a.c
 	go func() {
 		defer cancel()
 		passed := verify(ctx, gen)
-		if passed && a.c != nil {
-			a.c.SyncCookies()
-			_ = a.c.RefreshGuard()
+		if passed && c != nil {
+			c.SyncCookies()
+			_ = c.RefreshGuard()
 			// Keep replies routed through the just-verified page during cooldown:
 			// Douyin continues holding back direct Go requests right after page verification.
-			a.c.KeepReplyPage()
+			c.KeepReplyPage()
 		}
 		a.post(func() {
 			if a.loginGen != gen { // closed already
 				return
 			}
 			retries := a.login.retry
-			a.loginOpen, a.web.layout, a.login = false, false, login{}
+			a.loginOpen, a.dyWeb().layout, a.login = false, false, login{}
 			a.loginGen++
 			if passed {
-				a.web.touch()
+				a.dyWeb().touch()
 				for _, r := range retries {
 					if r.run != nil {
 						r.run()
 					}
 				}
 			} else {
-				a.web.destroy() // not its failed challenge for the next try
+				a.dyWeb().destroy() // not its failed challenge for the next try
 				a.toast = "验证没有完成"
 				for _, r := range retries {
 					if r.cancel != nil {
@@ -1515,6 +1537,7 @@ func runVerificationLoop(ctx context.Context, pollInterval, retryBackoff, stall 
 // it (#34). A captcha hidden past captchaLoadTimeout, whose frame did not
 // load, is told over the page (login.hint).
 func (a *app) passVerification(ctx context.Context, gen int, path string) bool {
+	w := a.dyWeb()
 	q, _ := json.Marshal(path)
 	probeJS := `while (!(innerWidth > 0 && innerHeight > 0)) await new Promise(r => setTimeout(r, 100));
 const r = await fetch(` + string(q) + `, { credentials: "include" });
@@ -1523,10 +1546,10 @@ return { status: r.status, verifyHeader: r.headers.get("x-vc-bdturing-parameters
 		state: func(ctx context.Context) captchaState {
 			ctx, cancel := context.WithTimeout(ctx, verifyLookTimeout)
 			defer cancel()
-			return a.web.captchaState(ctx)
+			return w.captchaState(ctx)
 		},
 		probe: func(pctx context.Context) bool {
-			b, err := a.web.Eval(pctx, probeJS)
+			b, err := w.Eval(pctx, probeJS)
 			if err != nil {
 				return false
 			}
@@ -1543,7 +1566,7 @@ return { status: r.status, verifyHeader: r.headers.get("x-vc-bdturing-parameters
 		reload: func() {
 			a.post(func() {
 				if a.loginGen == gen {
-					_ = a.web.open(douyinHome)
+					_ = a.openDyPage()
 				}
 			})
 		},
@@ -1606,9 +1629,9 @@ func (a *app) liveWriteCheck(id string) {
 			var signOnly bool
 			var pid int
 			a.call(func() {
-				signOnly = a.web.signOnly
-				if a.web.v != nil {
-					pid = a.web.v.Page().ProcessID()
+				signOnly = a.dyWeb().signOnly
+				if a.dyWeb().v != nil {
+					pid = a.dyWeb().v.Page().ProcessID()
 				}
 			})
 			log.Printf("live write: web signOnly=%v pid=%d", signOnly, pid)

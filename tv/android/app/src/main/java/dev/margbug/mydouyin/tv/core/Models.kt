@@ -159,6 +159,10 @@ data class ModeInfo(
     val isPlugin: Boolean = false,
     val layout: String = "",
     val player: PluginPlayer = PluginPlayer(),
+    /** Its own login pages to show in a WebView: MyLive has one per platform. */
+    val webLogins: List<WebLogin> = emptyList(),
+    /** Its QR logins when it has one per site: MyLive. */
+    val qrLogins: List<QrLogin> = emptyList(),
 ) {
     val isFeedLayout: Boolean get() = layout.equals(LAYOUT_FEED, ignoreCase = true)
 
@@ -344,7 +348,12 @@ data class Shelf(
     val items: List<MediaCard> = emptyList(),
     val hasMore: Boolean = false,
     val cursor: String = "",
+    /** How a plugin's home asks for it to show: [SHELF_HERO], [SHELF_TOP10] or, "", a plain rail (#1828). */
+    val type: String = "",
 )
+
+const val SHELF_HERO = "hero"
+const val SHELF_TOP10 = "top10"
 
 @Serializable
 data class FeedPage(
@@ -421,6 +430,8 @@ data class Detail(
     val year: String = "",
     val area: String = "",
     val actors: List<String> = emptyList(),
+    /** 红果's whole cast, where [actors] has two of them (#1817). */
+    val cast: List<CastPerson> = emptyList(),
     val routes: List<Route> = emptyList(),
     val resumeRouteId: String = "",
     val resumeEpisodeIndex: Int = 0,
@@ -435,6 +446,10 @@ data class Detail(
     val sources: List<MediaSource> = emptyList(),
     val notice: String = "",
 )
+
+/** Someone who made a drama, whose works are the creator feed of [id] (internal/core CastPerson). */
+@Serializable
+data class CastPerson(val id: String, val name: String, val avatar: String = "", val role: String = "")
 
 /** A title on one of MyTV's sites; [id] is a card id. */
 @Serializable
@@ -549,11 +564,15 @@ data class PlaySession(
     val description: String = "",
     /** The day a short video was posted, as "2026-12-13" (#1467). */
     val pubTime: String = "",
+    /** When it was posted, in Unix seconds; 0 where the site gave no time (#1865). */
+    val publishedAt: Long = 0,
     /** The region it was posted from, as "广东"; empty where the site names none. */
     val ipLabel: String = "",
     /** 抖音's words that AI made it or may have, as "作者声明：内容由 AI 生成"; empty for none (#1685). */
     val aiNotice: String = "",
     val isLive: Boolean = false,
+    /** The live stream's playlist holds its past, to seek in (YouTube's DVR, #1863). */
+    val liveDvr: Boolean = false,
     val isVertical: Boolean = false,
     val aspectRatio: Float = 16f / 9f,
     val streamUrl: String,
@@ -617,7 +636,13 @@ data class SessionPhoto(val url: String, val width: Int = 0, val height: Int = 0
 
 /** A drama's place among its seasons, [seasonCount] 0 for a single season, and its score (internal/core DramaInfo). */
 @Serializable
-data class DramaInfo(val seasonNumber: Int = 0, val seasonCount: Int = 0, val score: String = "")
+data class DramaInfo(
+    val seasonNumber: Int = 0,
+    val seasonCount: Int = 0,
+    val score: String = "",
+    /** The drama's 出品方 when it has an account (#1826). */
+    val producer: CastPerson? = null,
+)
 
 /**
  * Body of `POST /api/v1/play/progress` (internal/core ProgressReport). [card] is what the hub
@@ -654,6 +679,13 @@ internal val PlaySession.isDouyinShortVideo: Boolean
  * Swiped through with the phone held one way (#633, 小红书 #1723): 横屏 turns it for one video, and a wide video does
  * so by itself only under 横屏视频自动横屏播放.
  */
+/** A 红果 drama, or a plugin's short drama, which plays the same way (#1825). */
+internal val PlaySession.isShortDrama: Boolean
+    get() = source == Mode.HONGGUO || drama != null
+
+internal val MediaCard.isShortDrama: Boolean
+    get() = source == Mode.HONGGUO || (extra["contentKind"] as? JsonPrimitive)?.contentOrNull == "short_drama"
+
 internal val PlaySession.turnsForOneVideo: Boolean
     get() = isDouyinShortVideo || source.isXhs && !isLive
 
@@ -718,6 +750,8 @@ data class Comment(
     val images: List<String> = emptyList(),
     val location: String = "",
     val replyTo: String = "",
+    /** The comment or reply this comment answers, when the site reports it. */
+    val replyToReplyId: String = "",
     val score: String = "",
     val liked: Boolean = false,
     val pinned: Boolean = false,
@@ -742,6 +776,7 @@ data class CommentReply(
     val id: String = "",
     val avatar: String = "",
     val replyTo: String = "",
+    val replyToReplyId: String = "",
     val timeText: String = "",
     val location: String = "",
     val likeCount: Long = 0,
@@ -822,10 +857,18 @@ data class PluginMarketItem(
     val tags: List<String> = emptyList(),
     val official: Boolean = false,
     val iconUrl: String = "",
+    /** The subscription ([TvSettings.pluginMarketURLs]) that carries it, "" for the official market. */
+    val source: String = "",
+    /** Installing it puts the subscription's plugin in the place of an official one. */
+    val replacesOfficial: Boolean = false,
 )
 
 @Serializable
-data class PluginMarketResponse(val plugins: List<PluginMarketItem> = emptyList())
+data class PluginMarketResponse(
+    val plugins: List<PluginMarketItem> = emptyList(),
+    /** Why a source could not be read. */
+    val warning: String = "",
+)
 
 @Serializable
 data class InstalledPlugin(val id: String, val label: String = "", val version: String = "")
@@ -1187,6 +1230,8 @@ data class TvboxSources(
     val subscriptions: List<SourceEntry> = emptyList(),
     val disks: List<SourceEntry> = emptyList(),
     val lives: List<SourceEntry> = emptyList(),
+    /** The 仓 (and their 线路) of an active subscription that lists several (#1849). */
+    val depots: List<SourceEntry> = emptyList(),
     val activeSubId: String = "",
     val tmdbKey: String = "",
     val skippedType3: List<String> = emptyList(),
@@ -1370,6 +1415,41 @@ data class SavedAccount(
 @Serializable
 data class AccountsResponse(val accounts: List<SavedAccount> = emptyList())
 
+/** The signed-in user's own page (`GET /modes/{mode}/me`); its lists are the feeds `me:posts`, `me:likes`, `me:collect`. */
+@Serializable
+data class MyProfile(
+    val id: String = "",
+    val name: String = "",
+    val handle: String = "",
+    val signature: String = "",
+    val avatar: String = "",
+    val place: String = "",
+    val followers: Long = 0,
+    val following: Long = 0,
+    val likes: Long = 0,
+    /** How long a name and a bio the platform takes. */
+    val maxName: Int = 20,
+    val maxSignature: Int = 80,
+)
+
+/** `POST /modes/{mode}/me`: null leaves a part as it is; [avatar] is a square JPEG in Base64. */
+@Serializable
+data class ProfileEdit(val name: String? = null, val signature: String? = null, val avatar: String? = null)
+
+/** What the platform says of an edit it took, such as that it shows once reviewed. */
+@Serializable
+data class ProfileEdited(val note: String = "")
+
+/** A privacy setting the platform lets this account change here, its values as the platform numbers them. */
+@Serializable
+data class PrivacySetting(val key: String, val value: Int = 0, val options: List<Int> = emptyList())
+
+@Serializable
+data class PrivacySettings(val settings: List<PrivacySetting> = emptyList())
+
+@Serializable
+data class PrivacyChange(val key: String, val value: Int)
+
 @Serializable
 data class AuthStatus(val modes: Map<String, AuthModeStatus> = emptyMap())
 
@@ -1475,6 +1555,10 @@ data class TvSettings(
     @SerialName("autoNext") val autoplayNext: Boolean = true,
     /** 随机连播: [autoplayNext] picks the next B 站 or YouTube video of a list at random, not in order (#1742). */
     val autoNextShuffle: Boolean = false,
+    /** 播完暂停: a phone stops at the end of each 抖音 video, whatever [autoplayNext] is (#1820). */
+    val douyinPauseAtEnd: Boolean = false,
+    /** 精简右侧栏: a phone's 抖音 rail keeps 点赞, 收藏 and 听抖音 behind one key (#1845). */
+    val douyinCompactRail: Boolean = false,
     @SerialName("danmaku") val danmakuEnabled: Boolean = true,
     val danmakuDensity: Float = 0.6f,
     @SerialName("danmakuSize") val danmakuFontScale: Float = 1.0f,
@@ -1482,7 +1566,7 @@ data class TvSettings(
     val danmakuArea: Float = 0.35f,
     /** Most rows danmaku use inside [danmakuArea]; 0 fills the area (#748). */
     val danmakuLines: Int = 0,
-    /** The danmaku of a phone's 推荐 start at the top of the screen, behind its top tabs, rather than under them (#1639, #1700). */
+    /** Short videos' danmaku start at the top of the screen, behind the tabs or 返回 there, rather than under them (#1639, #1700, #1864). */
     val danmakuBehindHeader: Boolean = false,
     /** 抖音's notice that AI made a video shows under its caption (#1698). */
     val showAINotice: Boolean = false,
@@ -1526,7 +1610,7 @@ data class TvSettings(
     val releaseSource: String = "",
     /** The hosts [releaseSource] may be, from the core. */
     val releaseSources: List<String> = emptyList(),
-    /** Plugin-market indexes besides the official one, brought by the companion sync (#1552); kept here so a save sends them back. */
+    /** Plugin-market indexes besides the official one, brought by the companion sync (#1552) or added in 插件市场 (#1828). */
     val pluginMarketURLs: List<String> = emptyList(),
     /** 抖音, 红果短剧 and TikTok load anew each time one is switched to, not where they were left (#1154). */
     val refreshOnEnter: Boolean = false,
@@ -1740,6 +1824,8 @@ data class CoreStartConfig(
     val deviceId: String,
     val deviceName: String,
     val appVersion: String,
+    val platform: String = "",
+    val hostVersion: String = "",
     val systemProxy: String = "",
     val enableRemoteWeb: Boolean = true,
     val apiPort: Int = 0,
@@ -1776,6 +1862,8 @@ data class DiagnosticsSnapshot(
 // ------------------------------------------------------------------ comic (Plan C / Venera)
 
 /** Mode capability flags declared by comic & configurable plugins (`internal/plugin/types.go`). */
+const val CAP_READER = "reader"
+const val CAP_COMMENTS = "comments"
 const val CAP_COMIC = "comic"
 const val CAP_COMIC_SOURCES = "comic_sources"
 const val CAP_SETTINGS = "settings"

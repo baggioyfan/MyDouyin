@@ -63,50 +63,9 @@ func pluginCoreDirectClient() *http.Client {
 	return pluginCoreDirectInst
 }
 
-func isDomesticPluginMediaHost(rawURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	if host == "" || host == "localhost" {
-		return false
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return false
-	}
-	if host == "cn" || strings.HasSuffix(host, ".cn") {
-		return true
-	}
-	for _, suf := range []string{
-		"qingting.fm",
-		"myalicdn.com",
-		"hndt.com",
-		"xmcdn.com",
-		"ximalaya.com",
-		"fm891.net",
-		"alicdn.com",
-	} {
-		if host == suf || strings.HasSuffix(host, "."+suf) {
-			return true
-		}
-	}
-	return false
-}
-
 func isLoopbackPluginMediaURL(rawURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	if host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return true
-	}
-	return false
+	return err == nil && plugin.IsLoopbackHost(strings.ToLower(strings.TrimSpace(u.Hostname())))
 }
 
 func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, headers map[string]string, transform *media.ResponseTransform, base *http.Client, seekable bool) (string, error) {
@@ -116,7 +75,7 @@ func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, 
 	}
 	direct := pluginCoreDirectClient()
 	var clients []*http.Client
-	if isDomesticPluginMediaHost(rawURL) {
+	if plugin.IsDomesticMediaURL(rawURL) {
 		clients = []*http.Client{direct}
 		if base != nil && base != direct {
 			clients = append(clients, base)
@@ -441,6 +400,25 @@ func (p *pluginMode) cardAspect(contentKind string) string {
 	if kind == "tv_live" {
 		return Aspect16x9
 	}
+	// A manifest-declared cover ratio overrides the layout's default shape.
+	if raw := strings.TrimSpace(p.manifest().CardAspect); raw != "" {
+		switch strings.ToLower(raw) {
+		case "16:9", "landscape", "horizontal", "横屏", "横版":
+			return Aspect16x9
+		case "3:4", "portrait", "vertical", "竖屏", "竖版":
+			return Aspect3x4
+		case "9:16":
+			return Aspect9x16
+		case "2:3":
+			return Aspect2x3
+		case "1:1", "square":
+			return "1:1"
+		default:
+			if _, ok := plugin.ParseAspectRatio(raw); ok && strings.Contains(raw, ":") {
+				return raw
+			}
+		}
+	}
 	// A note community's covers are portrait; each card's own shape rides in posterAspect.
 	if p.manifest().Layout == plugin.LayoutWaterfall {
 		return Aspect3x4
@@ -464,12 +442,16 @@ func (p *pluginMode) homeFeed(ctx context.Context, cursor string) (FeedPage, err
 			continue
 		}
 		shelfAspect := p.cardAspect(sec.Cards[0].ContentKind)
-		out.Shelves = append(out.Shelves, Shelf{
+		shelf := Shelf{
 			ID:     adaptFirst(sec.ID, sec.Title),
 			Title:  adaptFirst(sec.Title, sec.ID),
 			Aspect: shelfAspect,
 			Items:  p.catalogCards(sec.Cards),
-		})
+		}
+		if sec.Type == ShelfHero || sec.Type == ShelfTop10 {
+			shelf.Type = sec.Type
+		}
+		out.Shelves = append(out.Shelves, shelf)
 	}
 	// A cursor that leads to itself is the end: the same page would come again.
 	if hf.HasMore && hf.NextCursor != "" && hf.NextCursor != cursor {
@@ -1139,10 +1121,7 @@ func pluginCardEpisode(eps []plugin.EpisodeItem, id string) int {
 func pluginEpisodes(items []plugin.EpisodeItem, watched map[string]bool) []Episode {
 	out := make([]Episode, 0, len(items))
 	for i, ep := range items {
-		title := strings.TrimSpace(ep.Title)
-		if title == "" {
-			title = plugin.EpisodeRef{Number: max(ep.Number, i+1)}.Short()
-		}
+		title := plugin.EpisodeLabel(ep, max(ep.Number, i+1))
 		extra := map[string]any{
 			"token":     ep.Token,
 			"episodeId": ep.ID,
@@ -1163,6 +1142,8 @@ func pluginEpisodes(items []plugin.EpisodeItem, watched map[string]bool) []Episo
 			Title:       title,
 			DurationSec: int(ep.DurationSec),
 			Watched:     ep.Watched || watched[ep.HistoryKey()],
+			Locked:      ep.Locked,
+			Note:        ep.Note,
 			Extra:       extra,
 		})
 	}
@@ -1344,7 +1325,10 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 		resumeRoute = routes[0].ID
 	}
 	cardEp := pluginCardEpisode(bundle.Episodes, det.Card.ID)
-	resumeEpIdx := max(cardEp, 0)
+	resumeEpIdx := cardEp
+	if cardEp < 0 {
+		resumeEpIdx = plugin.FirstPlayable(bundle.Episodes)
+	}
 	resumePos := 0
 	if hStore := p.hist(); hStore != nil {
 		if h, ok := hStore.Get(det.Card.ID); ok {
@@ -2136,14 +2120,12 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 		if ctx.Err() != nil || attempts >= maxAttempts {
 			break
 		}
-		if triedProvider != "" && strings.EqualFold(strings.TrimSpace(ln.ProviderID), triedProvider) && ln.ResolveRequired {
-			if triedLabel == "" || strings.TrimSpace(ln.Label) == "" || strings.EqualFold(strings.TrimSpace(ln.Label), triedLabel) {
-				continue
-			}
+		if triedProvider != "" && ln.ResolveRequired && plugin.MatchesLine(ln, triedProvider, triedLabel) {
+			continue
 		}
 		cand := ln
 		if ln.ResolveRequired {
-			ticket := strings.TrimPrefix(strings.TrimSpace(ln.URL), "resolve://")
+			ticket := plugin.LineTicket(ln)
 			if ticket == "" {
 				continue
 			}
@@ -2152,14 +2134,7 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 			if rerr != nil || strings.TrimSpace(resolved.URL) == "" {
 				continue
 			}
-			if resolved.ProviderID == "" {
-				resolved.ProviderID = ln.ProviderID
-			}
-			if resolved.Label == "" {
-				resolved.Label = ln.Label
-			}
-			resolved.MediaTransform = cmp.Or(resolved.MediaTransform, ln.MediaTransform)
-			cand = resolved
+			cand = plugin.FillResolvedLine(resolved, ln)
 		} else {
 			if strings.TrimSpace(cand.URL) == "" || strings.TrimSpace(cand.URL) == triedURL {
 				continue
@@ -2401,6 +2376,9 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 			Episodes:          []Episode{},
 			Subtitles:         p.pluginSubtitles(scope, res),
 		}
+		if !isLive {
+			sess.Drama = &DramaInfo{}
+		}
 		if realEpID != "" && p.supportsDanmaku() {
 			sess.Danmaku = DanmakuInfo{
 				Supported: true,
@@ -2514,6 +2492,9 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		CurrentEpisodeIndex: idx,
 		Subtitles:           p.pluginSubtitles(scope, res),
 	}
+	if card.ContentKind == "short_drama" && !isLive {
+		sess.Drama, sess.Description = &DramaInfo{Score: card.Score}, pluginDetailDescription(bundle.Detail)
+	}
 	if p.keepsSkips() && !isLive && !res.IsAudioOnly() {
 		rule := tvbox.LoadDramaSkip(p.e.profileDir, p.skipSource(), variantID)
 		sess.CanSetSkip, sess.SkipIntroSec, sess.SkipOutroSec = true, rule.IntroSec, rule.OutroSec
@@ -2543,10 +2524,10 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 			Endpoint:  p.danmakuEndpoint(variantID, realEpID, idx),
 		}
 	}
-	if idx+1 < len(eps) {
+	if i := plugin.StepPlayableEpisodeIndex(bundle.Episodes, idx, 1); i >= 0 {
 		next := p.catalogCard(card)
-		next.Episode = idx + 2
-		next.Subtitle = eps[idx+1].Title
+		next.Episode = i + 1
+		next.Subtitle = eps[i].Title
 		sess.NextCard = &next
 	}
 	p.startPlayProgressSession(scope, variantID, realEpID, token, res, resumePos, sess.DurationSec, isLive)

@@ -34,9 +34,7 @@ import (
 )
 
 const (
-	liveFollowsFile      = "live-follows.json"
-	liveHuyaCookiesFile  = "huya-cookies.json"
-	liveDouyuCookiesFile = "douyu-cookies.json"
+	liveFollowsFile = "live-follows.json"
 
 	liveAutoGroupValue    = "__auto__"
 	liveStatusPollEvery   = 90 * time.Second
@@ -54,14 +52,39 @@ const (
 	liveLayout2x1    liveGridLayout = "2x1"
 	liveLayout1Plus2 liveGridLayout = "1+2"
 	liveLayout2x2    liveGridLayout = "2x2"
+	liveLayout2x3    liveGridLayout = "2x3"
+	liveLayout3x3    liveGridLayout = "3x3"
 )
 
+const liveMaxCells = 9
+
+// allLiveLayouts go by how many panes they show.
 var allLiveLayouts = []liveGridLayout{
 	liveLayout1x1,
 	liveLayout1x2,
 	liveLayout2x1,
 	liveLayout1Plus2,
 	liveLayout2x2,
+	liveLayout2x3,
+	liveLayout3x3,
+}
+
+// liveLayoutFor is the smallest grid that shows n rooms.
+func liveLayoutFor(n int) liveGridLayout {
+	i := slices.IndexFunc(allLiveLayouts, func(ly liveGridLayout) bool { return ly.visibleCount() >= n })
+	return allLiveLayouts[i]
+}
+
+// cols is how many panes the top row has.
+func (ly liveGridLayout) cols() int {
+	switch ly {
+	case liveLayout1x2, liveLayout1Plus2, liveLayout2x2:
+		return 2
+	case liveLayout2x3, liveLayout3x3:
+		return 3
+	default:
+		return 1
+	}
 }
 
 func (ly liveGridLayout) visibleCount() int {
@@ -72,6 +95,10 @@ func (ly liveGridLayout) visibleCount() int {
 		return 3
 	case liveLayout2x2:
 		return 4
+	case liveLayout2x3:
+		return 6
+	case liveLayout3x3:
+		return 9
 	default:
 		return 1
 	}
@@ -87,6 +114,10 @@ func (ly liveGridLayout) description() string {
 		return "主副三屏 (1+2)"
 	case liveLayout2x2:
 		return "四宫格同看 (2x2)"
+	case liveLayout2x3:
+		return "六宫格同看 (2x3)"
+	case liveLayout3x3:
+		return "九宫格同看 (3x3)"
 	default:
 		return "单屏专注 (1x1)"
 	}
@@ -101,11 +132,10 @@ var livePlatforms = []livepkg.Platform{
 	livepkg.PlatformTwitch,
 	livepkg.PlatformKick,
 	livepkg.PlatformSOOP,
+	livepkg.PlatformPandaTV,
 }
 
-// Twitch, Kick and SOOP play and show chat without an account. YouTube shares its
-// sign-in session with the YouTube mode.
-var liveAccountPlatforms = append(slices.Clone(livePlatforms[:4]), livepkg.PlatformYouTube)
+var liveAccountPlatforms = append(slices.Clone(livePlatforms[:4]), livepkg.PlatformYouTube, livepkg.PlatformTwitch, livepkg.PlatformSOOP)
 
 func liveHasAccount(p livepkg.Platform) bool {
 	return slices.Contains(liveAccountPlatforms, p)
@@ -131,6 +161,8 @@ func livePlatformLabel(p livepkg.Platform) string {
 		return "Kick"
 	case livepkg.PlatformSOOP:
 		return "SOOP"
+	case livepkg.PlatformPandaTV:
+		return "PandaTV"
 	default:
 		return "网页"
 	}
@@ -158,6 +190,8 @@ func livePlatformLogo(p livepkg.Platform) *ui.Bitmap {
 		return platKickLogo
 	case livepkg.PlatformSOOP:
 		return platSOOPLogo
+	case livepkg.PlatformPandaTV:
+		return platPandaTVLogo
 	case livepkg.PlatformYouTube:
 		return youtubeLogo
 	default:
@@ -231,6 +265,8 @@ func livePlatformColor(p livepkg.Platform) ui.Color {
 		return ui.Hex("#53FC18")
 	case livepkg.PlatformSOOP:
 		return ui.Hex("#1666FF")
+	case livepkg.PlatformPandaTV:
+		return ui.Hex("#2FBF9B")
 	default:
 		return liveAccent
 	}
@@ -278,6 +314,18 @@ type liveService interface {
 	AreaRooms(ctx context.Context, platform livepkg.Platform, area string) dy.Pager[livepkg.SearchRoom]
 }
 
+// Tabs using the same hub must update the same credentials its clients read.
+type liveCookies struct {
+	cookieMu             sync.RWMutex
+	douyuPersistMu       sync.Mutex
+	huyaCookieStr        string
+	douyuCookieStr       string
+	huyaLoggedIn         bool
+	douyuLoggedIn        bool
+	douyuCookieUpdatedAt time.Time
+	overseas             map[livepkg.Platform][]dy.Cookie
+}
+
 // liveApp holds all runtime state for MyLive (modeLive).
 type liveApp struct {
 	hub           *livehub.Hub
@@ -296,33 +344,28 @@ type liveApp struct {
 	overseasClient *http.Client
 	overseasMedia  *http.Client
 
-	cookieMu             sync.RWMutex
-	douyuPersistMu       sync.Mutex
-	huyaCookieStr        string
-	douyuCookieStr       string
-	huyaLoggedIn         bool
-	douyuLoggedIn        bool
-	douyuCookieUpdatedAt time.Time
+	*liveCookies
 
 	windows   []*liveWindow
 	nextWinID uint64
 
 	// Multi-pane stage state
 	layout                 liveGridLayout
+	layoutFixed            bool    // picked in the toolbar: closing a room leaves its pane empty (#1871)
 	colPct                 float32 // 20..80 (percent for SplitPercent; 50 = 0.5 ratio)
 	rowPct                 float32 // 20..80 (percent for SplitVerticalPercent; 50 = 0.5 ratio)
-	focusedSlot            int     // 0..3
-	maximizedSlot          int     // -1 = none, 0..3 = temporarily maximized cell
+	focusedSlot            int     // 0..8
+	maximizedSlot          int     // -1 = none, 0..8 = temporarily maximized cell
 	fullscreenRestoresGrid bool    // entering fullscreen from multi-cell grid temporarily set maximizedSlot
-	soloSlot               int     // -1 = off, 0..3 = solo audio slot
+	soloSlot               int     // -1 = off, 0..8 = solo audio slot
 	globalMuted            bool
 	autoHighest            bool
 	danmakuOn              bool
 	dmSettingsOpen         bool
 	chatOpen               bool
-	dyChat                 *liveWebPage // the signed-in Douyin room page: the focused room's, or the last send's
-	pipSlot                int          // the cell 小窗 plays, -1 for none
-	cells                  [4]*liveCell // Moving a room keeps its player and in-flight callbacks together.
+	dyChat                 *liveWebPage            // the signed-in Douyin room page: the focused room's, or the last send's
+	pipSlot                int                     // the cell 小窗 plays, -1 for none
+	cells                  [liveMaxCells]*liveCell // Moving a room keeps its player and in-flight callbacks together.
 
 	// A delete asked once: its button's key and when (liveConfirmBtn).
 	confirmKey string
@@ -410,7 +453,8 @@ func (a *app) newLiveGrid() *liveApp {
 func newLiveApp(danmakuOn bool) *liveApp {
 	session, cancel := context.WithCancel(context.Background())
 	l := &liveApp{
-		session: session, cancelSession: cancel,
+		liveCookies: &liveCookies{overseas: make(map[livepkg.Platform][]dy.Cookie)},
+		session:     session, cancelSession: cancel,
 		layout:        liveLayout1x1,
 		colPct:        50,
 		rowPct:        50,
@@ -449,14 +493,10 @@ func (a *app) liveCookiePath(p livepkg.Platform) string {
 	if dir == "" {
 		return ""
 	}
-	switch p {
-	case livepkg.PlatformHuya:
-		return filepath.Join(dir, liveHuyaCookiesFile)
-	case livepkg.PlatformDouyu:
-		return filepath.Join(dir, liveDouyuCookiesFile)
-	default:
+	if _, site := liveAuthURLAndSite(p); site == "" {
 		return ""
 	}
+	return filepath.Join(dir, string(p)+"-cookies.json")
 }
 
 func parseCookieHeaderFromBytes(raw []byte) (header string, loggedIn bool) {
@@ -542,11 +582,25 @@ func (l *liveApp) reloadDiskCookies(a *app) {
 			}
 		}
 	}
+	overseas := make(map[livepkg.Platform][]dy.Cookie)
+	for _, p := range []livepkg.Platform{livepkg.PlatformTwitch, livepkg.PlatformSOOP} {
+		if b, err := securestore.ReadFile(a.liveCookiePath(p)); err == nil {
+			overseas[p] = parseLiveCookieListBytes(b, "")
+		}
+	}
 	l.cookieMu.Lock()
+	l.overseas = overseas
 	l.huyaCookieStr, l.huyaLoggedIn = hyStr, hyIn
 	l.douyuCookieStr, l.douyuLoggedIn = dyuStr, dyuIn
 	l.douyuCookieUpdatedAt = dyuAt
 	l.cookieMu.Unlock()
+}
+
+func (l *liveApp) overseasCredential(p livepkg.Platform) string {
+	l.cookieMu.RLock()
+	defer l.cookieMu.RUnlock()
+	_, credential := livehub.OverseasLogin(p, l.overseas[p])
+	return credential
 }
 
 func (l *liveApp) huyaCookies() string {
@@ -568,7 +622,19 @@ func (l *liveApp) douyuCookiesUpdatedAt() time.Time {
 }
 
 func (a *app) livePlatformLoggedIn(l *liveApp, p livepkg.Platform) bool {
-	if l == nil || a.liveAnonymous {
+	if a.liveAnonymous {
+		return false
+	}
+	switch p {
+	case livepkg.PlatformBili:
+		return a.bili != nil && (a.bili.signedIn || a.bili.svc != nil && a.bili.svc.LoggedIn())
+	case livepkg.PlatformDouyin:
+		signedIn, _ := a.douyinAccountState()
+		return signedIn || a.c != nil && a.c.SignedIn()
+	case livepkg.PlatformYouTube:
+		return a.yt != nil && a.yt.svc != nil && a.yt.svc.HasSession()
+	}
+	if l == nil {
 		return false
 	}
 	switch p {
@@ -580,12 +646,8 @@ func (a *app) livePlatformLoggedIn(l *liveApp, p livepkg.Platform) bool {
 		l.cookieMu.RLock()
 		defer l.cookieMu.RUnlock()
 		return l.douyuLoggedIn
-	case livepkg.PlatformBili:
-		return a.bili != nil && a.bili.svc != nil && a.bili.svc.LoggedIn()
-	case livepkg.PlatformDouyin:
-		return a.signedIn || (a.c != nil && a.c.SignedIn())
-	case livepkg.PlatformYouTube:
-		return a.yt != nil && a.yt.svc != nil && a.yt.svc.HasSession()
+	case livepkg.PlatformTwitch, livepkg.PlatformSOOP:
+		return l.overseasCredential(p) != ""
 	default:
 		return false
 	}
@@ -630,6 +692,7 @@ func (a *app) ensureLive() *liveApp {
 	cfg := livehub.Config{
 		HTTPClient:         hc,
 		OverseasHTTPClient: l.overseasClient,
+		PandaTVAutoProxy:   l.overseasProxy.UsesAutoProxy,
 		FollowsPath:        a.liveFollowsPath(),
 		DouyinWSSign: func(ctx context.Context, _, _, stub string) (string, error) {
 			return a.signGuestLiveStub(ctx, stub)
@@ -643,13 +706,15 @@ func (a *app) ensureLive() *liveApp {
 		l.reloadDiskCookies(a)
 		cfg.HuyaCookies = l.huyaCookies
 		cfg.DouyuCookies = l.douyuCookies
+		cfg.TwitchToken = func() string { return l.overseasCredential(livepkg.PlatformTwitch) }
+		cfg.SOOPCookies = func() string { return l.overseasCredential(livepkg.PlatformSOOP) }
 		cfg.DouyuCookiesUpdated = a.liveMergeDouyuCookies
 		cfg.DouyuCookiesUpdatedAt = l.douyuCookiesUpdatedAt
 		cfg.Bili = a.ensureBili().svc
-		cfg.Douyin = a.c
+		cfg.Douyin = a.defaultClient()
 		cfg.DouyinGuest = func() bool { return a.hub.Pause().For(hub.Live) }
 		cfg.DouyinChat = func(ctx context.Context, webRID, text string) (dy.LiveMessage, error) {
-			return a.liveSendDouyinChat(ctx, l, webRID, text)
+			return ctx.Value(liveDouyinChat{}).(livehub.DouyinChatSender)(ctx, webRID, text)
 		}
 		l.ytSvc = a.ensureYT().svc
 	}
@@ -779,6 +844,7 @@ func (a *app) liveDetachCellSurfaces() {
 func (a *app) liveSuspend() {
 	if a.yt != nil {
 		a.ytCloseLogin()
+		a.ytCloseWebLoginView()
 		a.yt.accountOpen = false
 	}
 	if a.ml != nil {
@@ -872,7 +938,7 @@ func (a *app) liveClose() {
 }
 
 func (a *app) liveModalOpen() bool {
-	return a.mode == modeLive && (a.ml != nil && a.ml.auth.open || a.yt != nil && (a.yt.loginOpen || a.yt.accountOpen))
+	return a.mode == modeLive && (a.ml != nil && a.ml.auth.open || a.yt != nil && (a.yt.loginOpen || a.yt.accountOpen || a.yt.webLoginView != nil))
 }
 
 func (l *liveApp) inputFocused(c *ui.Context) bool {
@@ -950,7 +1016,7 @@ func (a *app) liveKeys(c *ui.Context) {
 	if l == nil || l.inputFocused(c) || c.FocusTakesText() {
 		return
 	}
-	soloKeys := [4]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4}
+	soloKeys := [liveMaxCells]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
 	for idx, k := range soloKeys {
 		slotIdx := idx
 		c.OnShortcut(0, k, func() {
@@ -1073,10 +1139,16 @@ func (l *liveApp) service() liveService {
 	return nil
 }
 
+func (a *app) liveHasFollowAccount(l *liveApp) bool {
+	return slices.ContainsFunc(liveAccountPlatforms, func(p livepkg.Platform) bool {
+		return !livepkg.Overseas(p) && a.livePlatformLoggedIn(l, p)
+	})
+}
+
 // liveWantsStatusPoll: there are subscriptions to check, or a signed-in
 // account whose followed rooms on air the list shows.
 func (a *app) liveWantsStatusPoll(l *liveApp) bool {
-	return l.follows != nil && len(l.follows.List()) > 0 || a.liveLoggedInCount(l) > 0
+	return l.follows != nil && len(l.follows.List()) > 0 || a.liveHasFollowAccount(l)
 }
 
 // liveRefreshStatuses checks the subscriptions' rooms and asks each

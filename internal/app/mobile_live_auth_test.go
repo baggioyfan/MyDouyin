@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/dy"
 	livepkg "douyin/internal/live"
 )
 
@@ -36,7 +37,7 @@ func TestMobileLiveAccountCountsThePlatforms(t *testing.T) {
 		mobLive.authOpen, mobLive.authPlat = false, ""
 	})
 	a := &app{mode: modeLive, posted: make(chan func(), 8)}
-	a.ml = &liveApp{}
+	a.ml = &liveApp{liveCookies: &liveCookies{overseas: map[livepkg.Platform][]dy.Cookie{}}}
 	a.ml.huyaLoggedIn = true
 	a.ml.douyuLoggedIn = true
 
@@ -77,7 +78,7 @@ func TestMobileLiveAccountOpensTheLogin(t *testing.T) {
 		mobLive.authOpen, mobLive.authPlat = false, ""
 	})
 	a := &app{mode: modeLive, posted: make(chan func(), 8)}
-	a.ml = &liveApp{}
+	a.ml = &liveApp{liveCookies: &liveCookies{overseas: map[livepkg.Platform][]dy.Cookie{}}}
 	t.Cleanup(func() { a.ml.auth.huya.loading = false })
 	// The code is fetched off a network this test has none of; asking for it
 	// is the poll's business, not the page's.
@@ -137,7 +138,7 @@ func TestMobileLiveLoggedCardFitsTheFrame(t *testing.T) {
 	} {
 		mob.w, mob.h = size.w, size.h
 		a := &app{mode: modeLive, posted: make(chan func(), 8), signedIn: true}
-		a.ml = &liveApp{}
+		a.ml = &liveApp{liveCookies: &liveCookies{overseas: map[livepkg.Platform][]dy.Cookie{}}}
 		mobLive.authOpen, mobLive.authPlat = true, livepkg.PlatformDouyin
 		a.ml.auth.open = true
 
@@ -172,7 +173,7 @@ func TestMobileLiveLoggedPlatformShowsItself(t *testing.T) {
 		mobLive.authOpen, mobLive.authPlat = false, ""
 	})
 	a := &app{mode: modeLive, posted: make(chan func(), 8)}
-	a.ml = &liveApp{}
+	a.ml = &liveApp{liveCookies: &liveCookies{overseas: map[livepkg.Platform][]dy.Cookie{}}}
 	a.ml.huyaLoggedIn = true
 	// Opening a platform that is already signed in starts no flow at all.
 	mobLive.authOpen, mobLive.authPlat = true, livepkg.PlatformHuya

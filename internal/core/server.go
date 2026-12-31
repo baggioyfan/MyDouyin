@@ -111,6 +111,7 @@ func (c *Core) routes() http.Handler {
 	h("DELETE /api/v1/downloads/{jobId}", c.deleteDownload)
 	h("GET /api/v1/downloads/{jobId}/danmaku", c.downloadDanmaku)
 	mux.HandleFunc("GET /api/v1/downloads/{jobId}/file", c.downloadFile)
+	mux.HandleFunc("GET /api/v1/downloads/{jobId}/export", c.exportDownload)
 	mux.HandleFunc("GET /api/v1/downloads/{jobId}/hls/{path...}", c.downloadHLS)
 	mode("GET /api/v1/hub/bookmarks", c.bookmarks)
 	mode("PUT /api/v1/hub/bookmarks", c.bookmarks)
@@ -122,6 +123,7 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/tvbox/sources/import", c.tvImportSources)
 	mode("DELETE /api/v1/tvbox/sources/{id}", c.tvRemoveSource)
 	mode("POST /api/v1/tvbox/sources/{id}/activate", c.tvActivate)
+	mode("POST /api/v1/tvbox/depots/activate", c.tvActivateDepot)
 	mode("GET /api/v1/tvbox/disk/list", c.tvDiskList)
 	mode("GET /api/v1/tvbox/live/groups", c.tvLiveGroups)
 	mode("GET /api/v1/fanqie/chapter", c.fqChapter)
@@ -159,10 +161,14 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/fanqie/audio/play", c.fqAudioPlay)
 	mode("POST /api/v1/fanqie/audio/stream", c.fqAudioStream)
 	mode("DELETE /api/v1/hongguo/reservations", c.hgDeleteReservation)
+	mode("POST /api/v1/hongguo/reservations", c.hgCreateReservation)
 	mode("POST /api/v1/hongguo/sync", c.hgSync)
 	mode("POST /api/v1/hongguo/check-updates", c.hgCheckUpdates)
 	mode("GET /api/v1/hongguo/backup", c.hgExportBackup)
 	mode("POST /api/v1/hongguo/backup", c.hgImportBackup)
+	mode("POST /api/v1/hongguo/danmaku", c.hgPostDanmaku)
+	mode("POST /api/v1/hongguo/reviews", c.hgPostReview)
+	mode("POST /api/v1/hongguo/reviews/like", c.hgLikeReview)
 	mode("GET /api/v1/douyin/dms", c.dyDMInbox)
 	mode("GET /api/v1/douyin/dms/{id}", c.dyDMThread)
 	mode("POST /api/v1/douyin/dms/{id}", c.dyDMSend)
@@ -170,6 +176,10 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/douyin/share", c.dyShareToFriend)
 	mux.HandleFunc("GET /api/v1/douyin/dms/video/{id}", c.dyDMVideo)
 	mux.HandleFunc("GET /api/v1/douyin/dms/picture/{id}", c.dyDMPicture)
+	mode("GET /api/v1/modes/{mode}/me", c.getMe)
+	mode("POST /api/v1/modes/{mode}/me", c.editMe)
+	mode("GET /api/v1/modes/{mode}/privacy", c.getPrivacy)
+	mode("POST /api/v1/modes/{mode}/privacy", c.setPrivacy)
 	mode("GET /api/v1/auth/status", c.authStatus)
 	mode("POST /api/v1/auth/{mode}/qr/start", c.qrStart)
 	mode("GET /api/v1/auth/{mode}/qr/poll", c.qrPoll)
@@ -649,7 +659,8 @@ func (c *Core) search(r *http.Request) (any, error) {
 		return nil, errBadRequest("缺少搜索词")
 	}
 	mode := q.Get("mode")
-	targets := c.allModes()
+	hidden := c.env.settings.Get().HiddenModes
+	targets := slices.DeleteFunc(c.allModes(), func(m Mode) bool { return slices.Contains(hidden, m) })
 	singleMode := false
 	if mode != "" && mode != "all" {
 		m, ok := c.parseMode(mode)
@@ -1306,6 +1317,9 @@ func (c *Core) itemCard(it hub.Item) MediaCard {
 			} else {
 				card.Aspect = Aspect2x3
 			}
+			if it.ContentKind == "short_drama" { // plays in the vertical player again (#1825)
+				card.Extra["contentKind"] = it.ContentKind
+			}
 			if e, ok := plugin.ParseEpisodeRef(it.EpisodeTitle); ok && e.Season != plugin.NoSeason {
 				card.Subtitle = "看到" + e.String()
 				card.Extra["episodeLabel"] = e.Unnamed()
@@ -1370,6 +1384,8 @@ func (c *Core) authStatus(r *http.Request) (any, error) {
 			defer wg.Done()
 			if a := c.signInMode(m); a != nil {
 				states[i] = a.Auth(ctx)
+			} else {
+				states[i] = c.signedOutState(m)
 			}
 		}(i, m)
 	}
@@ -1385,6 +1401,13 @@ func (c *Core) qrStart(r *http.Request) (any, error) {
 	_, a, err := c.pathMode(r)
 	if err != nil {
 		return nil, err
+	}
+	var body struct {
+		Site string `json:"site"` // one of the mode's QRLogins
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body)
+	if s, ok := a.(siteQRStarter); ok && body.Site != "" {
+		return s.QRStartSite(r.Context(), body.Site)
 	}
 	return a.QRStart(r.Context())
 }

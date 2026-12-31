@@ -537,7 +537,7 @@ func (a *app) pluginNoteWheel(p *pluginApp, workID string, g *pluginGallery) fun
 }
 
 func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, detail *plugin.WorkDetail, cm *pluginComments, w float32) {
-	if isInsPlugin(p) {
+	if p.socialStyle() {
 		a.pluginInsNotePanel(c, p, key, card, detail, cm, w)
 		return
 	}
@@ -627,8 +627,10 @@ func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plug
 // pluginNoteTopicRe matches the site's inline topic markup, "#旅行[话题]#".
 var pluginNoteTopicRe = regexp.MustCompile(`#([^#\[\]\n]+)\[话题\]#`)
 
-// pluginNoteEmojiRe matches a name the site may draw as an emoji, "[微笑R]".
-var pluginNoteEmojiRe = regexp.MustCompile(`\[[^\[\]\n]{1,16}\]`)
+// pluginNoteEmojiRe matches a token the site may draw as an emoji, "[微笑R]"
+// or "[emot=blizzard,07/]" (17 inner chars). Only keys present in the
+// plugin's emoji map become pictures; other bracketed text stays text.
+var pluginNoteEmojiRe = regexp.MustCompile(`\[[^\[\]\n]{1,32}\]`)
 
 // pluginEnsureEmojis asks the plugin once for its emojis' pictures.
 func (a *app) pluginEnsureEmojis(p *pluginApp) {

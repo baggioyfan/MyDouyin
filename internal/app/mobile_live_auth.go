@@ -21,6 +21,23 @@ import (
 // It matters more here than on a desk: 虎牙 and 斗鱼 answer a stranger with a
 // capped definition, so an anonymous phone never sees 原画.
 
+// mobileLiveAuthPlatforms are the platforms the phone's 直播 account page and
+// login sheet handle: the four whose QR or web logins this sheet draws.
+// MyLive also lists overseas platforms on the desktop, which have no login
+// flow here yet.
+var mobileLiveAuthPlatforms = mobileLivePlatforms[1:]
+
+// mobileLiveLoggedInCount counts the phone's four platforms that are signed in.
+func (a *app) mobileLiveLoggedInCount(l *liveApp) int {
+	n := 0
+	for _, p := range mobileLiveAuthPlatforms {
+		if a.livePlatformLoggedIn(l, p) {
+			n++
+		}
+	}
+	return n
+}
+
 // mobileLiveAuthLogin is what the 我的 page says a platform is for.
 func mobileLiveAuthNote(p livepkg.Platform) string {
 	switch p {
@@ -42,7 +59,7 @@ func (a *app) mobileLIVEMe(c *ui.Context) {
 			ui.Text(c, "直播平台账号").FontSize(mobS(17)).FontWeight(700).TextColor(mobRail).SingleLine()
 			loggedCnt := 0
 			if l != nil {
-				loggedCnt = a.liveLoggedInCount(l)
+				loggedCnt = a.mobileLiveLoggedInCount(l)
 			}
 			ui.Text(c, onOff(loggedCnt > 0,
 				fmt.Sprintf("已登录 %d/4 平台 · 扫码解锁原画码率与弹幕互动", loggedCnt),
@@ -52,7 +69,7 @@ func (a *app) mobileLIVEMe(c *ui.Context) {
 		if l == nil {
 			a.mobileXmErrorRow(c, "mob-live-me-err", "直播还没就绪，稍后再试", func() { a.redraw() })
 		} else {
-			for _, p := range livePlatforms {
+			for _, p := range mobileLiveAuthPlatforms {
 				a.mobileLIVEPlatRow(c, l, "mob-live-plat:"+string(p), p)
 			}
 		}
@@ -168,22 +185,22 @@ func (a *app) mobileLIVEAuthSheet(c *ui.Context) {
 				ui.Column(c).Grow(1).Gap(mobS(1)).Children(func() {
 					ui.Text(c, "登录 "+livePlatformLabel(plat)).FontSize(mobS(15)).FontWeight(600).
 						TextColor(white).SingleLine()
-					ui.Text(c, fmt.Sprintf("已登录 %d/4 平台", a.liveLoggedInCount(l))).
+					ui.Text(c, fmt.Sprintf("已登录 %d/4 平台", a.mobileLiveLoggedInCount(l))).
 						FontSize(mobS(11)).TextColor(mobDim).SingleLine()
 				})
 			})
 			ui.Box(c).Width(colW).Padding(0, mobS(16)).Children(func() {
-				labels := make([]string, 0, len(livePlatforms))
+				labels := make([]string, 0, len(mobileLiveAuthPlatforms))
 				idx := 0
-				for i, p := range livePlatforms {
+				for i, p := range mobileLiveAuthPlatforms {
 					labels = append(labels, livePlatformLabel(p))
 					if p == plat {
 						idx = i
 					}
 				}
 				a.mobilePillRow(c, "mob-live-auth-pills", labels, idx, func(i int) {
-					if i < len(livePlatforms) && livePlatforms[i] != plat {
-						a.mobileLIVEAuthStart(livePlatforms[i])
+					if i < len(mobileLiveAuthPlatforms) && mobileLiveAuthPlatforms[i] != plat {
+						a.mobileLIVEAuthStart(mobileLiveAuthPlatforms[i])
 						a.redraw()
 					}
 				})

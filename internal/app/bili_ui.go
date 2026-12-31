@@ -793,15 +793,7 @@ func (a *app) biliHomeView(c *ui.Context, b *biliApp) {
 			}
 			a.biliGridDensityBar(c, "home")
 
-			refreshLabel := onOff(l.loading && len(l.items) == 0, "刷新中", "换一换")
-			rb := ui.ButtonBase(c.Key("bili-home-refresh")).Row().Height(32).PaddingX(12).Gap(5).Radius(16).
-				AlignItems(ui.Center).FocusRing(false).Label(tl("换一换")).Shrink(0)
-			rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
-			rb.Children(func() {
-				spinningRefresh(c, rb, iconRefresh, 14).TextColor(onOff(rb.Hovered(), pal.accent, pal.text))
-				ui.Text(c, tl(refreshLabel)).FontSize(12.5).FontWeight(500).TextColor(onOff(rb.Hovered(), pal.accent, pal.text)).SingleLine()
-			})
-			if rb.Clicked() {
+			if homeRefreshPill(c, "bili-home-refresh", "换一换", l.loading && len(l.items) == 0).Clicked() {
 				a.biliRefreshHome(b.partitionID)
 			}
 		})
@@ -824,6 +816,18 @@ func (a *app) biliHomeView(c *ui.Context, b *biliApp) {
 		a.biliLoadHome(b.partitionID, false)
 	}, func() {
 		a.biliLoadHome(b.partitionID, len(l.items) == 0)
+	})
+}
+
+// homeRefreshPill is the button at the right of a home page's bar that loads
+// its list anew.
+func homeRefreshPill(c *ui.Context, key, label string, loading bool) ui.Element {
+	rb := ui.ButtonBase(c.Key(key)).Row().Height(32).PaddingX(12).Gap(5).Radius(16).
+		AlignItems(ui.Center).FocusRing(false).Label(tl(label)).Shrink(0)
+	rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
+	return rb.Children(func() {
+		spinningRefresh(c, rb, iconRefresh, 14).TextColor(onOff(rb.Hovered(), pal.accent, pal.text))
+		ui.Text(c, tl(onOff(loading, "刷新中", label))).FontSize(12.5).FontWeight(500).TextColor(onOff(rb.Hovered(), pal.accent, pal.text)).SingleLine()
 	})
 }
 
@@ -979,7 +983,7 @@ func (a *app) biliWideCardView(c *ui.Context, b *biliApp, wc biliWideCard) bool 
 				a.watchBar(c, cmp.Or(wc.watched, a.watchedOn(hub.Bili, wc.video.BVID, 0)), pal.accent)
 			})
 			if coverBtn.Clicked() {
-				if !a.browserHandleCardClick(coverBtn, openInTab) {
+				if !a.browserHandleVideoClick(coverBtn, openInTab) {
 					open = true
 				}
 			} else {
@@ -1001,7 +1005,7 @@ func (a *app) biliWideCardView(c *ui.Context, b *biliApp, wc biliWideCard) bool 
 					TextColor(onOff(hov || titleBtn.Hovered(), pal.accent, pal.strong)).MaxLines(2)
 			})
 		})
-		if titleBtn.Clicked() && !a.browserHandleCardClick(titleBtn, openInTab) {
+		if titleBtn.Clicked() && !a.browserHandleVideoClick(titleBtn, openInTab) {
 			open = true
 		}
 
@@ -1536,7 +1540,7 @@ func (a *app) biliVideoCardWithOpen(c *ui.Context, b *biliApp, v bili.Video, spe
 				})
 			})
 			if coverBtn.Clicked() {
-				if !a.browserHandleCardClick(coverBtn, openInTab) {
+				if !a.browserHandleVideoClick(coverBtn, openInTab) {
 					open()
 				}
 			} else if !spec.batchMode {
@@ -1595,7 +1599,7 @@ func (a *app) biliVideoCardWithOpen(c *ui.Context, b *biliApp, v bili.Video, spe
 				}
 			})
 		})
-		if titleBtn.Clicked() && !a.browserHandleCardClick(titleBtn, openInTab) {
+		if titleBtn.Clicked() && !a.browserHandleVideoClick(titleBtn, openInTab) {
 			open()
 		}
 

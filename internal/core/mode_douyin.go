@@ -39,6 +39,8 @@ var (
 type dyAPI interface {
 	Feed() ([]dy.Video, error)
 	AppRecommend() dy.Pager[dy.Video]
+	Nearby(city string) dy.Pager[dy.Video]
+	Cities() (dy.Cities, error)
 	Picks(tab int) dy.Pager[dy.Video]
 	FollowFeed() dy.Pager[dy.Video]
 	FollowLive() ([]dy.Video, error)
@@ -145,7 +147,10 @@ type dyMode struct {
 	dm             dyDMState
 
 	seenMu   sync.Mutex
-	feedSeen []string // what 推荐 and App 推荐 showed, oldest first
+	feedSeen []string // what 推荐, App 推荐 and 同城 showed, oldest first
+
+	cityMu     sync.Mutex
+	cityFilter []FilterGroup // 同城's, once Douyin listed its cities
 
 	emojiMu        sync.Mutex
 	emojiList      []dy.Emoji
@@ -273,6 +278,7 @@ func dyErr(err error) error {
 var dyChannels = []ChannelTab{
 	{ID: "recommend", Title: "推荐", Kind: "short_feed"},
 	{ID: "app", Title: "App 推荐", Kind: "short_feed"},
+	{ID: "nearby", Title: "同城", Kind: "grid"},
 	{ID: "picks", Title: "精选", Kind: "grid"},
 	{ID: "follow", Title: "关注", Kind: "grid"},
 	{ID: "follow_live", Title: "关注直播", Kind: "live"},
@@ -318,6 +324,35 @@ func (m *dyMode) Channels(context.Context) ([]ChannelTab, error) {
 	return slices.DeleteFunc(slices.Clone(dyChannels), func(ch ChannelTab) bool { return slices.Contains(hidden, ch.ID) }), nil
 }
 
+// nearbyFilter is 同城's cities (#1860): the one of the IP address, the popular
+// ones, then the rest by pinyin. Without a list 同城 still shows the city asked for.
+func (m *dyMode) nearbyFilter() []FilterGroup {
+	m.cityMu.Lock()
+	defer m.cityMu.Unlock()
+	if m.cityFilter != nil {
+		return m.cityFilter
+	}
+	cities, err := m.api().Cities()
+	if err != nil {
+		log.Printf("dy: 同城's cities: %v", err)
+		return nil
+	}
+	auto := "自动定位"
+	if cities.Here.Name != "" {
+		auto = "自动定位（" + cities.Here.Name + "）"
+	}
+	opts := []FilterOption{{Label: auto}}
+	listed := map[string]bool{}
+	for _, city := range slices.Concat(cities.Hot, cities.All) {
+		if !listed[city.Code] {
+			listed[city.Code] = true
+			opts = append(opts, FilterOption{Value: city.Code, Label: city.Name})
+		}
+	}
+	m.cityFilter = []FilterGroup{{Key: "city", Label: "城市", Options: opts}}
+	return m.cityFilter
+}
+
 func dyPicksFilter(tabs []dy.Tab) FilterGroup {
 	opts := make([]FilterOption, 0, len(tabs))
 	for _, t := range tabs {
@@ -348,6 +383,11 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if q.Channel == "mine" {
 		return m.mineFeed(ctx, q)
 	}
+	if tab, ok := strings.CutPrefix(q.Channel, "me:"); ok { // the phone's own page (#1702)
+		page, err := m.mineFeed(ctx, FeedQuery{Cursor: q.Cursor, Filter: url.Values{"tab": {tab}}})
+		page.Filters = nil
+		return page, err
+	}
 	if q.Channel == "follow_live" {
 		if !m.signedIn() {
 			return FeedPage{}, ErrNeedLogin("登录抖音后查看关注直播")
@@ -372,6 +412,11 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		}
 	case "app":
 		start = m.api().AppRecommend
+	case "nearby":
+		city := q.Filter.Get("city")
+		pageKey = "nearby:" + city
+		filters = m.nearbyFilter()
+		start = func() dy.Pager[dy.Video] { return m.api().Nearby(city) }
 	case "picks":
 		tabs := dy.VisibleTabs(m.settings().HiddenDouyinPickTabs)
 		tabID := dyPicksTab(tabs, q.Filter.Get("tab"))
@@ -481,9 +526,9 @@ func dyPortraitFeed(app, web dy.Pager[dy.Video]) dy.Pager[dy.Video] {
 	}
 }
 
-// dyRecommends reports whether channel is 推荐 or App 推荐, which follow the same rules.
+// dyRecommends reports whether channel is 推荐, App 推荐 or 同城, which follow the same rules.
 func dyRecommends(channel string) bool {
-	return channel == "" || channel == "recommend" || channel == "app"
+	return channel == "" || channel == "recommend" || channel == "app" || channel == "nearby"
 }
 
 // takeUnseen parts cards into those 推荐 has not shown before, in this run or
@@ -526,11 +571,11 @@ func (m *dyMode) takeUnseen(cards []MediaCard) (fresh, shown []MediaCard) {
 	return fresh, shown
 }
 
-// feedCards is vs as channel's cards. 推荐, App 推荐 and 精选 leave out 不感兴趣's
+// feedCards is vs as channel's cards. 推荐, App 推荐, 同城 and 精选 leave out 不感兴趣's
 // videos, one by one, and live rooms where 跳过直播 is on. As on the desktop
-// (#908, #909), the first two also leave out 已屏蔽作者's and, where 跳过广告带货
+// (#908, #909), the first three also leave out 已屏蔽作者's and, where 跳过广告带货
 // is on, ads, which 精选 does only when asked to (#1373). 屏蔽关键词 work in all
-// three (#1479); what the viewer asked for (搜索, 作者主页, 历史...) keeps them.
+// four (#1479); what the viewer asked for (搜索, 作者主页, 历史...) keeps them.
 func (m *dyMode) feedCards(ctx context.Context, channel string, vs []dy.Video) []MediaCard {
 	feed := dyRecommends(channel)
 	if !feed && channel != "picks" {
@@ -1483,6 +1528,24 @@ func (m *dyMode) readErr(err error) error {
 	return dyErr(err)
 }
 
+// writeErr is dyErr, except that a write Douyin holds back for a verification
+// says where to pass it.
+func (m *dyMode) writeErr(err error) error {
+	if errors.Is(err, dy.ErrVerifyPassport) {
+		return &Error{Status: http.StatusForbidden, Code: "need_verify", Message: err.Error(), Action: ActionNone}
+	}
+	if errors.Is(err, dy.ErrVerify) && m.e != nil && m.e.dyPageHere() {
+		return &Error{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "need_verify",
+			Message: "抖音要求先完成验证：请在本机打开抖音页面完成验证后重试",
+			Action:  ActionCompanion,
+			Verify:  &VerifyChallenge{PageURL: dy.LoginURL},
+		}
+	}
+	return dyErr(err)
+}
+
 // Verified is told the user passed Douyin's verification in the app's
 // page: its cookies are kept, and reads go through the page for a while,
 // as Douyin keeps holding back the client's own right after (#761).
@@ -1556,19 +1619,10 @@ func (m *dyMode) PostComment(_ context.Context, req CommentPostRequest) (Comment
 	}
 	c, err := m.api().PublishComment(dy.PublishCommentReq{VideoID: req.ID, Text: req.Text, ReplyID: req.ReplyID, ReplyToReplyID: req.ReplyToReplyID})
 	if err != nil {
-		if errors.Is(err, dy.ErrVerifyPassport) {
-			return Comment{}, &Error{Status: http.StatusForbidden, Code: "need_verify", Message: err.Error(), Action: ActionNone}
-		}
-		if errors.Is(err, dy.ErrVerify) && m.e != nil && m.e.dyPageHere() {
-			return Comment{}, &Error{
-				Status:  http.StatusServiceUnavailable,
-				Code:    "need_verify",
-				Message: "抖音要求先完成验证：请在本机打开抖音页面完成验证后重试",
-				Action:  ActionCompanion,
-				Verify:  &VerifyChallenge{PageURL: dy.LoginURL},
-			}
-		}
-		return Comment{}, dyErr(err)
+		return Comment{}, m.writeErr(err)
+	}
+	if c.ReplyToReplyID == "" {
+		c.ReplyToReplyID = req.ReplyToReplyID
 	}
 	cm := shortComment(m.e, ModeDouyin, c)
 	_, emojiMap := m.loadEmojis()
@@ -2897,7 +2951,8 @@ func shortComment(e *env, mode Mode, c dy.Comment) Comment {
 	}
 	return Comment{
 		ID: c.ID, Author: c.Author, Avatar: e.ImageURL(mode, c.Avatar), Text: c.Text, Images: images,
-		TimeText: when, Location: c.Place, ReplyTo: c.ReplyTo, LikeCount: int64(c.Likes), Liked: c.Liked, ReplyCount: int64(c.Replies),
+		TimeText: when, Location: c.Place, ReplyTo: c.ReplyTo, ReplyToReplyID: c.ReplyToReplyID,
+		LikeCount: int64(c.Likes), Liked: c.Liked, ReplyCount: int64(c.Replies),
 		Translatable: mode == ModeTikTok && needsTranslation(c.Text),
 	}
 }
@@ -2976,6 +3031,9 @@ func shortSession(e *env, mode Mode, v dy.Video, signed bool) PlaySession {
 		IsLive: v.Live != nil, IsVertical: v.W == 0 || v.H >= v.W, DurationSec: int(v.Duration.Seconds()),
 		Actions: shortActions(v, signed), Qualities: []Quality{}, Routes: []RouteRef{}, Episodes: []Episode{},
 		Subtitles: []Subtitle{}, PubTime: pubDay(v), IPLabel: v.Place, AINotice: v.AINotice,
+	}
+	if s.PubTime != "" {
+		s.PublishedAt = v.Created.Unix()
 	}
 	if v.W > 0 && v.H > 0 {
 		s.AspectRatio = float64(v.W) / float64(v.H)

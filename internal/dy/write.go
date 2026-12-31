@@ -410,7 +410,7 @@ return { http: r.status, code, text: code === 0 ? t : t.slice(0, 300), passport:
 	if endpoint == followEndpoint && r.HTTP == 403 && r.Text == "" {
 		return nil, errors.New("抖音拒绝了关注操作（HTTP 403），请在抖音网页确认登录和验证状态后重试")
 	}
-	return nil, fmt.Errorf("抖音没接受（HTTP %d）：%.200s", r.HTTP, r.Text)
+	return nil, &refusedError{r.HTTP, r.Text}
 }
 
 // waitForPageJS waits for a page that can read. Android and iOS run a script as
