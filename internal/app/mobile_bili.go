@@ -307,19 +307,20 @@ func (a *app) mobileBiliLiveItems(rooms []bili.LiveRoom) []mobileItem {
 // when the wall was fetched: B站's live URLs are signed and short-lived.
 func (a *app) mobileBiliLivePlay(r bili.LiveRoom) func() {
 	return func() {
-		a.mobilePlayStart(func(ctx context.Context) (*mobilePlayable, error) {
+		var at func(ctx context.Context, qn int) (*mobilePlayable, error)
+		at = func(ctx context.Context, qn int) (*mobilePlayable, error) {
 			b := a.ensureBili()
 			if b == nil || b.svc == nil {
 				return nil, errors.New("B站客户端未就绪")
 			}
-			pb, err := b.svc.LivePlayURL(ctx, r.RoomID, 0)
+			pb, err := b.svc.LivePlayURL(ctx, r.RoomID, qn)
 			if err != nil {
 				return nil, err
 			}
 			if len(pb.URLs) == 0 {
 				return nil, errors.New("这个直播间暂时没有可用的流")
 			}
-			return &mobilePlayable{
+			pl := &mobilePlayable{
 				source: pb.URLs[0],
 				opts:   media.StreamOptions{Headers: pb.MediaHeaders, Client: b.svc.MediaClient()},
 				vod:    false,
@@ -330,9 +331,45 @@ func (a *app) mobileBiliLivePlay(r bili.LiveRoom) func() {
 					Source: hub.Bili, ID: strconv.FormatInt(r.RoomID, 10),
 					Title: mobileFirst(pb.Title, r.Title), Cover: mobileFirst(pb.Face, r.Cover), Live: true,
 				},
-			}, nil
-		}, r.Title, "直播")
+			}
+			labels, cur, qnOf := mobileBiliLiveQualityMenu(pb)
+			pl.qualities, pl.quality = labels, cur
+			if len(labels) > 1 {
+				pl.requal = func(ctx context.Context, label string) (*mobilePlayable, error) {
+					want, ok := qnOf[label]
+					if !ok {
+						return nil, errors.New("没有这一清晰度")
+					}
+					return at(ctx, want)
+				}
+			}
+			return pl, nil
+		}
+		a.mobilePlayStart(func(ctx context.Context) (*mobilePlayable, error) { return at(ctx, 0) }, r.Title, "直播")
 	}
+}
+
+// mobileBiliLiveQualityMenu is the 清晰度 menu of a live room: the definitions
+// playurl offers, titled as B站 titles them, and the one playing now. A room
+// that offers only one is left without a switch.
+func mobileBiliLiveQualityMenu(pb bili.LivePlayback) (labels []string, cur string, qnOf map[string]int) {
+	cur = strings.TrimSpace(pb.QualityLabel)
+	qnOf = map[string]int{}
+	add := func(qn int, label string) {
+		label = strings.TrimSpace(label)
+		if qn <= 0 || label == "" {
+			return
+		}
+		if _, dup := qnOf[label]; dup {
+			return
+		}
+		qnOf[label] = qn
+		labels = append(labels, label)
+	}
+	for _, opt := range pb.AcceptQualities {
+		add(opt.QN, opt.Label)
+	}
+	return labels, cur, qnOf
 }
 
 // mobilePagedGrid is the shape every paged root shares: fetch, then a grid.
@@ -493,30 +530,97 @@ func (a *app) mobileBiliPlayable(v bili.Video) mobilePlayableFrom {
 		if cid <= 0 {
 			return nil, errors.New("这条视频没有可播放的分P")
 		}
-		pb, err := b.svc.PlayURL(ctx, v.BVID, cid, a.mobileStartQN())
+		return a.mobileBiliPlayer(b.svc, v.BVID, cid, v.Title, mobileBiliDesc(v), v.Cover, hub.Item{
+			Source: hub.Bili, ID: v.BVID, Title: v.Title, Cover: v.Cover,
+			Ref: cid, // the part, which picks up where it was left (#360)
+		}, func(pl *mobilePlayable) {
+			// A multi-part video carries its parts as the player's 选集, so the
+			// swipe and the arrows walk them the way B站's own player does.
+			if len(pages) > 1 {
+				pl.eps = a.mobileBiliParts(v, pages)
+				for i := range pages {
+					if pages[i].CID == cid {
+						pl.index = i
+						break
+					}
+				}
+			}
+		})(ctx)
+	}
+}
+
+// mobileBiliPlayer resolves one part at a definition and attaches the
+// definitions playurl offers beside it: the player's 清晰度 menu, switching
+// gear in place through requal. decorate adds what belongs to the video
+// rather than the stream (分P as 选集), on the first resolve and on every
+// switch alike.
+func (a *app) mobileBiliPlayer(svc bili.Service, bvid string, cid int64, title, sub, cover string, hist hub.Item, decorate func(*mobilePlayable)) mobilePlayableFrom {
+	var at func(ctx context.Context, qn int) (*mobilePlayable, error)
+	at = func(ctx context.Context, qn int) (*mobilePlayable, error) {
+		pb, err := svc.PlayURL(ctx, bvid, cid, qn)
 		if err != nil {
 			return nil, err
 		}
-		pl, err := a.mobileBiliStream(b.svc, pb, v.Title, mobileBiliDesc(v), v.Cover, hub.Item{
-			Source: hub.Bili, ID: v.BVID, Title: v.Title, Cover: v.Cover,
-			Ref: cid, // the part, which picks up where it was left (#360)
-		})
+		pl, err := a.mobileBiliStream(svc, pb, title, sub, cover, hist)
 		if err != nil || pl == nil {
 			return pl, err
 		}
-		// A multi-part video carries its parts as the player's 选集, so the
-		// swipe and the arrows walk them the way B站's own player does.
-		if len(pages) > 1 {
-			pl.eps = a.mobileBiliParts(v, pages)
-			for i := range pages {
-				if pages[i].CID == cid {
-					pl.index = i
-					break
+		labels, cur, qnOf := mobileBiliQualityMenu(pb)
+		pl.qualities, pl.quality = labels, cur
+		if len(labels) > 1 {
+			pl.requal = func(ctx context.Context, label string) (*mobilePlayable, error) {
+				want, ok := qnOf[label]
+				if !ok {
+					return nil, errors.New("没有这一清晰度")
 				}
+				return at(ctx, want)
 			}
+		}
+		if decorate != nil {
+			decorate(pl)
 		}
 		return pl, nil
 	}
+	return func(ctx context.Context) (*mobilePlayable, error) { return at(ctx, a.mobileStartQN()) }
+}
+
+// mobileBiliQualityMenu is the 清晰度 menu of a video: playurl's definitions
+// that a phone can play as it is -- the ones asking for a login or 大会员 are
+// left out, a phone has nowhere to answer that -- best first, named as B站
+// names them, with the playing one among them.
+func mobileBiliQualityMenu(pb bili.Playback) (labels []string, cur string, qnOf map[string]int) {
+	cur = strings.TrimSpace(pb.QualityLabel)
+	if cur == "" && pb.Quality > 0 {
+		cur = bili.QualityLabel(pb.Quality)
+	}
+	qnOf = map[string]int{}
+	add := func(qn int, label string) {
+		label = strings.TrimSpace(label)
+		if label == "" && qn > 0 {
+			label = bili.QualityLabel(qn)
+		}
+		if label == "" {
+			return
+		}
+		if _, dup := qnOf[label]; dup {
+			return
+		}
+		qnOf[label] = qn
+		labels = append(labels, label)
+	}
+	for _, opt := range pb.AcceptQualities {
+		if opt.NeedLogin || opt.NeedVIP {
+			continue
+		}
+		add(opt.QN, opt.Label)
+	}
+	if cur != "" {
+		if _, ok := qnOf[cur]; !ok {
+			qnOf[cur] = pb.Quality
+			labels = append([]string{cur}, labels...)
+		}
+	}
+	return labels, cur, qnOf
 }
 
 // mobileBiliParts wires a video's 分P as the player's 选集: a swipe up or down
@@ -554,19 +658,15 @@ func (a *app) mobileBiliPartPlayable(v bili.Video, pages []bili.Page, idx int) m
 			return nil, errors.New("B站客户端未就绪")
 		}
 		p := pages[idx]
-		pb, err := b.svc.PlayURL(ctx, v.BVID, p.CID, a.mobileStartQN())
-		if err != nil {
-			return nil, err
-		}
-		pl, err := a.mobileBiliStream(b.svc, pb, v.Title,
+		return a.mobileBiliPlayer(b.svc, v.BVID, p.CID, v.Title,
 			mobileFirst(mobileBiliPartLabel(p, idx), mobileBiliDesc(v)), v.Cover, hub.Item{
 				Source: hub.Bili, ID: v.BVID, Ref: p.CID, Episode: idx + 1,
 				Title: v.Title, Cover: v.Cover, Duration: p.Duration,
-			})
-		if err == nil && pl != nil && len(pages) > 1 {
-			pl.eps, pl.index = a.mobileBiliParts(v, pages), idx
-		}
-		return pl, err
+			}, func(pl *mobilePlayable) {
+				if len(pages) > 1 {
+					pl.eps, pl.index = a.mobileBiliParts(v, pages), idx
+				}
+			})(ctx)
 	}
 }
 
