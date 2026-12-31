@@ -10,6 +10,7 @@ import (
 )
 
 func main() {
+	app.InitPluginHostVersion()
 	// SetMemoryLimit bounds peak footprint and nudges the scavenger after bursty
 	// cover or JSON decodes, while GOGC=75 avoids parallel GC mark storms on
 	// 100+ MB multi-tab/moejs live heaps (which GOGC=25 triggers frequently).
