@@ -119,6 +119,10 @@ func (l *Live) Ended() bool { return false }
 // live edge.
 func (l *Live) DelayBuffering() bool { return false }
 
+// Window answers 0, 0: DVR rewinding lives in the desktop loopback engine
+// (live_delay_desktop.go), and the stub player has no seekable window.
+func (l *Live) Window() (start, end time.Duration) { return 0, 0 }
+
 // Loudness levelling (issue #21) is driven by the desktop engine that plays the
 // sound. On a phone the URL goes to MediaPlayer, which mixes its own audio, so
 // there is nothing here to level -- the calls are taken and ignored.
