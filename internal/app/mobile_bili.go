@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -307,6 +309,28 @@ func (a *app) mobileBiliLiveItems(rooms []bili.LiveRoom) []mobileItem {
 // when the wall was fetched: B站's live URLs are signed and short-lived.
 func (a *app) mobileBiliLivePlay(r bili.LiveRoom) func() {
 	return func() {
+		var reachOnce sync.Once
+		var reachQN int
+		// reachOf is the highest definition this room and account really get.
+		// playurl lists every tier the room owns in accept_qn, whoever asks, and
+		// quietly hands a lower one instead (an account that is not signed in
+		// stops at 超清, one without 大会员 at 原画). Asking once for the top tier
+		// answers with the ceiling, so the menu offers only what a pick lands on.
+		reachOf := func(ctx context.Context, b *biliApp, pb bili.LivePlayback) int {
+			reachOnce.Do(func() {
+				reachQN = pb.Quality
+				top := mobileBiliLiveTopQN(pb)
+				if top <= reachQN {
+					return
+				}
+				probe, err := b.svc.LivePlayURL(ctx, r.RoomID, top)
+				if err == nil && probe.Quality > 0 {
+					reachQN = probe.Quality
+				}
+				log.Printf("live quality reach: top=%d auto=%d probe=%d err=%v", top, pb.Quality, probe.Quality, err)
+			})
+			return reachQN
+		}
 		var at func(ctx context.Context, qn int) (*mobilePlayable, error)
 		at = func(ctx context.Context, qn int) (*mobilePlayable, error) {
 			b := a.ensureBili()
@@ -320,6 +344,7 @@ func (a *app) mobileBiliLivePlay(r bili.LiveRoom) func() {
 			if len(pb.URLs) == 0 {
 				return nil, errors.New("这个直播间暂时没有可用的流")
 			}
+			reach := reachOf(ctx, b, pb)
 			pl := &mobilePlayable{
 				source: pb.URLs[0],
 				opts:   media.StreamOptions{Headers: pb.MediaHeaders, Client: b.svc.MediaClient()},
@@ -332,9 +357,10 @@ func (a *app) mobileBiliLivePlay(r bili.LiveRoom) func() {
 					Title: mobileFirst(pb.Title, r.Title), Cover: mobileFirst(pb.Face, r.Cover), Live: true,
 				},
 			}
-			labels, cur, qnOf := mobileBiliLiveQualityMenu(pb)
-			pl.qualities, pl.quality = labels, cur
+			labels, cur, qnOf := mobileBiliLiveQualityMenu(pb, reach)
+			pl.quality = cur
 			if len(labels) > 1 {
+				pl.qualities = labels
 				pl.requal = func(ctx context.Context, label string) (*mobilePlayable, error) {
 					want, ok := qnOf[label]
 					if !ok {
@@ -350,14 +376,18 @@ func (a *app) mobileBiliLivePlay(r bili.LiveRoom) func() {
 }
 
 // mobileBiliLiveQualityMenu is the 清晰度 menu of a live room: the definitions
-// playurl offers, titled as B站 titles them, and the one playing now. A room
-// that offers only one is left without a switch.
-func mobileBiliLiveQualityMenu(pb bili.LivePlayback) (labels []string, cur string, qnOf map[string]int) {
+// playurl offers that this account can actually be given (qn no higher than
+// reach, see mobileBiliLivePlay), titled as B站 titles them, and the one
+// playing now. A room that offers only one is left without a switch.
+func mobileBiliLiveQualityMenu(pb bili.LivePlayback, reach int) (labels []string, cur string, qnOf map[string]int) {
 	cur = strings.TrimSpace(pb.QualityLabel)
 	qnOf = map[string]int{}
 	add := func(qn int, label string) {
 		label = strings.TrimSpace(label)
 		if qn <= 0 || label == "" {
+			return
+		}
+		if reach > 0 && qn > reach {
 			return
 		}
 		if _, dup := qnOf[label]; dup {
@@ -369,7 +399,24 @@ func mobileBiliLiveQualityMenu(pb bili.LivePlayback) (labels []string, cur strin
 	for _, opt := range pb.AcceptQualities {
 		add(opt.QN, opt.Label)
 	}
+	if cur != "" {
+		if _, ok := qnOf[cur]; !ok && (reach <= 0 || pb.Quality <= reach) {
+			qnOf[cur] = pb.Quality
+			labels = append([]string{cur}, labels...)
+		}
+	}
 	return labels, cur, qnOf
+}
+
+// mobileBiliLiveTopQN is the highest tier playurl advertises for a room.
+func mobileBiliLiveTopQN(pb bili.LivePlayback) int {
+	top := pb.Quality
+	for _, opt := range pb.AcceptQualities {
+		if opt.QN > top {
+			top = opt.QN
+		}
+	}
+	return top
 }
 
 // mobilePagedGrid is the shape every paged root shares: fetch, then a grid.
