@@ -31,7 +31,10 @@ func mobileMakeSurface(a *app, url string, opts media.StreamOptions, gen int) {
 		a.mobilePlayAdopt(gen, nil, err)
 		return
 	}
-	surf := &mobilePhoneSurface{p: p}
+	mobPlay.mu.Lock()
+	live := mobPlay.hist.Live
+	mobPlay.mu.Unlock()
+	surf := &mobilePhoneSurface{p: p, live: live}
 	// The page is built from the player's state, and the player is the only one
 	// that knows when that state changes: it prepared, it started, it hit the
 	// end. A device draws nothing on its own, so each report asks for a frame --
@@ -51,9 +54,16 @@ func mobileMakeSurface(a *app, url string, opts media.StreamOptions, gen int) {
 		// view gone, its resource reclaimed) answers every call with error
 		// (-38, 0) and never plays again. Reopening the stream is the way
 		// back, and the count that caps it lives in the page.
+		// The error rides on every state report while it lasts, a few times
+		// a second: only the first report of it is news, or the page would
+		// keep hearing it and reopen the stream over and over.
 		if st.Error != "" {
-			a.mobilePlayBroke(gen, st.Error)
+			if st.Error != surf.lastErr {
+				surf.lastErr = st.Error
+				a.mobilePlayBroke(gen, st.Error)
+			}
 		} else if st.Playing {
+			surf.lastErr = ""
 			a.mobilePlayHealed()
 		}
 		a.redraw()
@@ -63,6 +73,13 @@ func mobileMakeSurface(a *app, url string, opts media.StreamOptions, gen int) {
 
 type mobilePhoneSurface struct {
 	p *videoplayer.Player
+	// live is a room's stream: it has no timeline to jump in (its duration
+	// is unknown and seeking it errors the platform player), so it never
+	// seeks -- not on resume, not on a changed definition, not on a retry.
+	live bool
+	// lastErr is the error last reported to the page, so one that stays
+	// reported is acted on once.
+	lastErr string
 	// rate is what it should play at, and applied the rate it now plays at.
 	// A rate asked for while loading is kept, not dropped: the platform takes
 	// one only once ready, so it waits here until then.
@@ -91,7 +108,7 @@ func (s *mobilePhoneSurface) toggle() {
 	// alone does not make the platform fetch that place again: it waits, looks
 	// playing, and the picture never moves -- what a pause looked like it had
 	// broken for good. Asking for the second it stopped at makes it fetch.
-	if st.Ready && st.Position > 0 {
+	if st.Ready && st.Position > 0 && !s.live {
 		s.p.Seek(st.Position)
 	}
 	s.p.Play()
@@ -121,7 +138,7 @@ func (s *mobilePhoneSurface) position() (time.Duration, time.Duration) {
 // player can jump anywhere in it. Before it is ready the ask is kept, not
 // dropped -- see want.
 func (s *mobilePhoneSurface) seek(to time.Duration) {
-	if to <= 0 {
+	if to <= 0 || s.live {
 		return
 	}
 	if !s.p.State().Ready {

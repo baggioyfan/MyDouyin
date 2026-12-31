@@ -800,6 +800,9 @@ func (a *app) mobilePlayQuality(label string) {
 	}
 	requal, title, sub := mobPlay.requal, mobPlay.title, mobPlay.sub
 	at := time.Duration(mobPlay.scrub * float64(time.Second))
+	if mobPlay.hist.Live {
+		at = 0 // a live room has no second to land on
+	}
 	mobPlay.mu.Unlock()
 	log.Printf("mobPlay quality: %s at %.0fs", label, at.Seconds())
 	a.mobilePlayResolve(func(ctx context.Context) (*mobilePlayable, error) {
@@ -2432,6 +2435,11 @@ func (a *app) mobilePlayRecover(gen int, why string) {
 	at := mobPlay.lastAt
 	if at <= 0 {
 		at = mobPlay.hist.Progress
+	}
+	if mobPlay.hist.Live {
+		// A live room has no second to land on: reopening the stream is
+		// enough, seeking a live playlist only breaks the player again.
+		at = 0
 	}
 	resolve, title, sub := mobPlay.resolve, mobPlay.title, mobPlay.sub
 	mobPlay.mu.Unlock()
