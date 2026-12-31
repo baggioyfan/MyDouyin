@@ -50,6 +50,25 @@ func TestMobileBiliQualityMenu(t *testing.T) {
 	if cur != "高清 1080P" || qnOf["高清 1080P"] != 80 || qnOf["高清 720P"] != 64 {
 		t.Fatalf("tried cur = %q, qnOf = %v", cur, qnOf)
 	}
+
+	// playurl's short name for the playing definition ("1080P") must not sit
+	// next to the menu's own name for the same qn ("高清 1080P").
+	short := bili.Playback{
+		Quality:      80,
+		QualityLabel: "1080P",
+		AcceptQualities: []bili.QualityOption{
+			{QN: 80, Label: "高清 1080P"},
+			{QN: 64, Label: "高清 720P"},
+			{QN: 16, Label: "流畅 360P"},
+		},
+	}
+	labels, cur, qnOf = mobileBiliQualityMenu(short)
+	if want := []string{"高清 1080P", "高清 720P", "流畅 360P"}; !reflect.DeepEqual(labels, want) {
+		t.Fatalf("short labels = %v, want %v", labels, want)
+	}
+	if cur != "高清 1080P" || qnOf["高清 1080P"] != 80 {
+		t.Fatalf("short cur = %q, qnOf = %v", cur, qnOf)
+	}
 }
 
 // A live room's menu keeps playurl's own order and names, and maps each back

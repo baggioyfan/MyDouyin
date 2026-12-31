@@ -616,6 +616,20 @@ func mobileBiliQualityMenu(pb bili.Playback) (labels []string, cur string, qnOf 
 	}
 	if cur != "" {
 		if _, ok := qnOf[cur]; !ok {
+			// B站 names the playing definition twice: playurl's short name
+			// ("1080P") and the option's own ("高清 1080P"). When the option
+			// for that qn is on the menu, keep its name instead of listing the
+			// same definition twice.
+			for _, opt := range pb.AcceptQualities {
+				if opt.QN == pb.Quality && !opt.NeedLogin && !opt.NeedVIP && strings.TrimSpace(opt.Label) != "" {
+					if _, dup := qnOf[strings.TrimSpace(opt.Label)]; dup {
+						cur = strings.TrimSpace(opt.Label)
+						break
+					}
+				}
+			}
+		}
+		if _, ok := qnOf[cur]; !ok {
 			qnOf[cur] = pb.Quality
 			labels = append([]string{cur}, labels...)
 		}
