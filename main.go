@@ -23,6 +23,8 @@ func bootLog(msg string) {
 
 func main() {
 	bootLog("boot: main enter")
+	app.InitPluginHostVersion()
+	bootLog("boot: main host version set")
 	// SetMemoryLimit bounds peak footprint and nudges the scavenger after bursty
 	// cover or JSON decodes, while GOGC=75 avoids parallel GC mark storms on
 	// 100+ MB multi-tab/moejs live heaps (which GOGC=25 triggers frequently).

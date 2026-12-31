@@ -188,14 +188,18 @@ macOS 终端快捷方式（任选其一）:
 // Plugins of the window and of the terminal commands alike learn the app's
 // version from here (host.env().hostVersion).
 func init() {
-	bootLog("boot: cli init enter")
-	plugin.SetHostVersion(mygo.App.Version())
-	bootLog("boot: cli init done")
-
 	enText["未知 plugin 子命令: %s（支持 market、list、install、remove、verify、init）"] = "Unknown plugin subcommand: %s (expected market, list, install, remove, verify, or init)"
 	enText["%s 后面要写一个值"] = "%s needs a value"
 	enText["plugin init 只接受一个插件 ID: %s"] = "plugin init accepts only one plugin ID: %s"
 	enText["plugin init 需要指定插件 ID"] = "plugin init requires a plugin ID"
+}
+
+// InitPluginHostVersion tells plugins which version the app is. It runs from
+// main, not from an init function: on a phone go's package initialisation
+// runs before mygo's host is there, and mygo.App.Version() would make the
+// backend with no transport for good (the UI then hangs in its first ask).
+func InitPluginHostVersion() {
+	plugin.SetHostVersion(mygo.App.Version())
 }
 
 func defaultCLIRegistry() *plugin.Registry {
