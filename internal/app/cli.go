@@ -188,9 +188,9 @@ macOS 终端快捷方式（任选其一）:
 // Plugins of the window and of the terminal commands alike learn the app's
 // version from here (host.env().hostVersion).
 func init() {
-	log.Print("boot: cli init enter")
+	bootLog("boot: cli init enter")
 	plugin.SetHostVersion(mygo.App.Version())
-	log.Print("boot: cli init done")
+	bootLog("boot: cli init done")
 
 	enText["未知 plugin 子命令: %s（支持 market、list、install、remove、verify、init）"] = "Unknown plugin subcommand: %s (expected market, list, install, remove, verify, or init)"
 	enText["%s 后面要写一个值"] = "%s needs a value"
