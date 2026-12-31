@@ -629,6 +629,68 @@ func TestDASHProxyHLSv7AndMPEGTSFailover(t *testing.T) {
 		}
 	})
 
+	// 3. MPEG-TS HLS mode: what a phone's player gets. One muxed seg_N.ts per
+	// video subsegment, each carrying only the audio frames of its window.
+	t.Run("MPEGTS_HLS", func(t *testing.T) {
+		proxy := &streamProxy{routes: map[string]*proxyRoute{}, client: cdn.Client()}
+		src := makeSrc(false)
+		src.ForceMPEGTS = true
+		m3u8URL, release, err := proxy.registerOptions(context.Background(), "", StreamOptions{
+			Headers: hdrs,
+			Client:  cdn.Client(),
+			DASH:    src,
+		}, true)
+		if err != nil {
+			t.Fatalf("registerOptions(TS): %v", err)
+		}
+		defer release()
+
+		resp, err := http.Get(m3u8URL)
+		if err != nil {
+			t.Fatalf("GET stream.m3u8: %v", err)
+		}
+		m3u8Bytes, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		m3u8 := string(m3u8Bytes)
+		if !strings.Contains(m3u8, "seg_0.ts") || !strings.Contains(m3u8, "seg_1.ts") ||
+			strings.Contains(m3u8, "#EXT-X-MAP") || strings.Contains(m3u8, "#EXT-X-BYTERANGE") {
+			t.Fatalf("unexpected TS playlist:\n%s", m3u8)
+		}
+
+		base := strings.TrimSuffix(m3u8URL, "stream.m3u8")
+		getSeg := func(name string) []byte {
+			r, err := http.Get(base + name)
+			if err != nil {
+				t.Fatalf("GET %s: %v", name, err)
+			}
+			defer r.Body.Close()
+			if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "video/mp2t" {
+				t.Fatalf("GET %s: status=%d ct=%q", name, r.StatusCode, r.Header.Get("Content-Type"))
+			}
+			b, _ := io.ReadAll(r.Body)
+			if len(b) == 0 || len(b)%tsPacketSize != 0 {
+				t.Fatalf("%s invalid TS size %d", name, len(b))
+			}
+			return b
+		}
+		seg0 := getSeg("seg_0.ts")
+		seg1 := getSeg("seg_1.ts")
+
+		// Audio frames 0xDE01 & 0xDE02 belong strictly in seg_0.ts; 0xDE03 & 0xDE04 strictly in seg_1.ts.
+		if !bytes.Contains(seg0, []byte{0xDE, 0x01, 0xAA, 0xBB}) || !bytes.Contains(seg0, []byte{0xDE, 0x02, 0xAA, 0xBB}) {
+			t.Fatalf("seg_0.ts missing expected audio frames 1 & 2")
+		}
+		if bytes.Contains(seg0, []byte{0xDE, 0x03, 0xAA, 0xBB}) {
+			t.Fatalf("seg_0.ts leaked audio frame 3 across boundary")
+		}
+		if !bytes.Contains(seg1, []byte{0xDE, 0x03, 0xAA, 0xBB}) || !bytes.Contains(seg1, []byte{0xDE, 0x04, 0xAA, 0xBB}) {
+			t.Fatalf("seg_1.ts missing expected audio frames 3 & 4")
+		}
+		if bytes.Contains(seg1, []byte{0xDE, 0x02, 0xAA, 0xBB}) {
+			t.Fatalf("seg_1.ts duplicated audio frame 2 across boundary")
+		}
+	})
+
 }
 
 func TestStreamProxyMPDBridge(t *testing.T) {
@@ -1068,6 +1130,61 @@ func TestDASHDecryptsCENCTracks(t *testing.T) {
 		}
 	})
 
+	t.Run("MPEGTS_HLS", func(t *testing.T) {
+		src := &DASHSource{
+			Video:       DASHTrack{URLs: []string{cdn.URL + "/v.m4s"}, Codecs: "bytevc1", DecryptKey: key, Width: 1920, Height: 1080},
+			Audio:       &DASHTrack{URLs: []string{cdn.URL + "/a.m4s"}, DecryptKey: key},
+			ForceMPEGTS: true,
+		}
+		base := registerTestDASH(t, cdn, src)
+		_, m3u8 := httpGetRange(t, base+"stream.m3u8", "")
+		if !strings.Contains(string(m3u8), "seg_1.ts") || strings.Contains(string(m3u8), "#EXT-X-MAP") {
+			t.Fatalf("TS playlist:\n%s", m3u8)
+		}
+		var vES, aES []byte
+		for _, seg := range []string{"seg_0.ts", "seg_1.ts"} {
+			code, ts := httpGetRange(t, base+seg, "")
+			if code != http.StatusOK || len(ts) == 0 || len(ts)%tsPacketSize != 0 {
+				t.Fatalf("%s: status %d, %d bytes", seg, code, len(ts))
+			}
+			vES = append(vES, tsPIDPayload(t, ts, tsPIDVideo)...)
+			aES = append(aES, tsPIDPayload(t, ts, tsPIDAudio)...)
+		}
+		for i, sg := range video.samples {
+			if !bytes.Contains(vES, sg[4:]) { // TS carries the NAL without its length prefix
+				t.Fatalf("video sample %d not found decrypted in the TS video stream", i)
+			}
+		}
+		for i, sg := range audio.samples {
+			if !bytes.Contains(aES, sg) {
+				t.Fatalf("audio sample %d not found decrypted in the TS audio stream", i)
+			}
+		}
+	})
+
+}
+
+// tsPIDPayload concatenates the payloads of every TS packet on pid.
+func tsPIDPayload(t *testing.T, ts []byte, pid uint16) []byte {
+	t.Helper()
+	var out []byte
+	for off := 0; off+tsPacketSize <= len(ts); off += tsPacketSize {
+		pkt := ts[off : off+tsPacketSize]
+		if pkt[0] != 0x47 {
+			t.Fatalf("missing TS sync byte at %d", off)
+		}
+		if uint16(pkt[1]&0x1F)<<8|uint16(pkt[2]) != pid || pkt[3]&0x10 == 0 {
+			continue
+		}
+		start := 4
+		if pkt[3]&0x20 != 0 {
+			start += 1 + int(pkt[4])
+		}
+		if start < tsPacketSize {
+			out = append(out, pkt[start:]...)
+		}
+	}
+	return out
 }
 
 // Beside the muxed stream, a 红果 DASH plan serves its picture without sound

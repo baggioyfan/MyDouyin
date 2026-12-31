@@ -1,5 +1,9 @@
 # 更新说明
 
+## 0.3.45.3
+
+- **修复手机（Android）B 站视频点播放键无法播放** Android 系统 MediaPlayer 不解析 fMP4 HLS 所需的 `#EXT-X-MAP` 与分离音轨，B 站 DASH 经代理桥出的分轨 fMP4 流在创建播放器后即报 `MediaPlayer error (1, -1007)`，重试三次仍失败，页面停在封面/中央播放键。现对 Android 下的 B 站 DASH 恢复单流合封的 MPEG-TS HLS 桥（`seg_N.ts` 音视频复用，HLS v3），与桌面/红果走的路径一致；桌面端 fMP4 行为不变。
+
 ## 0.3.45.2
 
 - **修复手机端打开后停在启动页白屏（0.3.45.1 回归）** 0.3.45 合并上游后，插件宿主版本改为在 Go 包 `init()` 里通过 `mygo.App.Version()` 获取；手机上 Go 的包初始化早于 mygo 注入宿主，`mobile.New()` 因此以空 transport 建好并被 `sync.Once` 锁死，此后 UI 线程第一次 `ask` 永远等不到应答，启动 Splash 无法撤下。改为在 `main()` 第一步调用 `app.InitPluginHostVersion()` 后再设置，桌面端与手机端均正常启动。

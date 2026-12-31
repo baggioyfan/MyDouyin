@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -577,6 +578,11 @@ func (a *app) mobileBiliStream(svc bili.Service, pb bili.Playback, title, sub, c
 	if cand := mobileBiliDASH(pb); cand != nil {
 		ds := toMediaDASH(cand)
 		ds.Duration = pb.Duration
+		if runtime.GOOS == "android" {
+			// Android's MediaPlayer has no #EXT-X-MAP (fMP4 HLS) and no split
+			// audio renditions: its bridge has to be a single MPEG-TS stream.
+			ds.ForceMPEGTS = true
+		}
 		pl.source = cand.Video.URLs[0]
 		pl.opts = media.StreamOptions{
 			Headers: pb.MediaHeaders,

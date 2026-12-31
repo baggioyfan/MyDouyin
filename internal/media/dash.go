@@ -53,6 +53,10 @@ type DASHSource struct {
 	Video          DASHTrack
 	Audio          *DASHTrack
 	Duration       time.Duration
+	// ForceMPEGTS bridges the tracks as one MPEG-TS HLS stream instead of
+	// fMP4. Android's MediaPlayer parses neither #EXT-X-MAP nor split audio
+	// renditions, so a phone needs TS: muxed, legacy, HLS v3.
+	ForceMPEGTS    bool
 	ForceMuxedFMP4 bool // forces single-stream muxed fMP4 HLS (used by cross-platform tests)
 	// Accel, when set, fetches the tracks' bytes over parallel connections
 	// and CDN hosts and the next video subsegments ahead (dash_ripper.go).
@@ -68,6 +72,7 @@ type dashMuxMode int
 const (
 	dashModeSplitFMP4 dashMuxMode = iota
 	dashModeMuxedFMP4
+	dashModeMPEGTS
 )
 
 type dashTrackState struct {
@@ -189,8 +194,13 @@ func newDASHPlan(ctx context.Context, client *http.Client, src *DASHSource, head
 	}
 
 	var mode dashMuxMode
-	if src.ForceMuxedFMP4 || runtime.GOOS == "windows" {
+	switch {
+	case src.ForceMPEGTS:
+		mode = dashModeMPEGTS
+	case src.ForceMuxedFMP4 || runtime.GOOS == "windows":
 		mode = dashModeMuxedFMP4
+	default:
+		mode = dashModeSplitFMP4
 	}
 	p := &dashPlan{
 		client:  client,
@@ -237,6 +247,16 @@ func newDASHPlan(ctx context.Context, client *http.Client, src *DASHSource, head
 	}
 
 	switch mode {
+	case dashModeMPEGTS:
+		if vState.meta == nil || (vState.meta.Codec != "avc" && vState.meta.Codec != "hevc") {
+			return nil, fmt.Errorf("media: MPEG-TS DASH bridge requires H.264/HEVC video (got %q): %w", vState.track.Codecs, errNotMuxable)
+		}
+		if aState != nil {
+			if err := tsAudioSupported(aState.meta); err != nil {
+				return nil, err
+			}
+		}
+		p.masterM3U8 = buildTSPlaylist(vState)
 	case dashModeMuxedFMP4:
 		if vState.meta == nil || (vState.meta.Codec != "avc" && vState.meta.Codec != "hevc") {
 			return nil, fmt.Errorf("media: muxed fMP4 DASH bridge requires H.264/HEVC video (got %q): %w", vState.track.Codecs, errNotMuxable)
@@ -680,9 +700,43 @@ func (p *dashPlan) serve(ctx context.Context, w http.ResponseWriter, r *http.Req
 		default:
 			http.NotFound(w, r)
 		}
+	case dashModeMPEGTS:
+		if strings.HasPrefix(leaf, "seg_") && strings.HasSuffix(leaf, ".ts") {
+			idx, ok := p.parseSegIndex(strings.TrimPrefix(leaf, "seg_"), ".ts")
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			p.serveTSSegment(ctx, w, r, idx)
+			return
+		}
+		http.NotFound(w, r)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// serveTSSegment serves seg_N.ts: the video subsegment and its overlapping
+// audio samples muxed into one MPEG-TS stream, for players that cannot read
+// fMP4 HLS.
+func (p *dashPlan) serveTSSegment(ctx context.Context, w http.ResponseWriter, r *http.Request, segIdx int) {
+	vSamples, aSamples, err := p.loadSegmentSamples(ctx, segIdx, true)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	var aMeta *InitTrackMeta
+	if p.audio != nil {
+		aMeta = p.audio.meta
+	}
+	tsBytes, err := muxDASHSegmentToTS(p.video.meta, vSamples, aMeta, aSamples)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp2t")
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, fmt.Sprintf("seg_%d.ts", segIdx), time.Time{}, bytes.NewReader(tsBytes))
 }
 
 // serveTrackFile serves ts whole, as a file (dashVideoFile, dashAudioFile).
@@ -1391,6 +1445,26 @@ func buildFMP4MediaPlaylist(ts *dashTrackState, mediaURI string) string {
 		fmt.Fprintf(&b, "#EXT-X-BYTERANGE:%d@%d\n", ref.Size, ref.Offset)
 		b.WriteString(mediaURI)
 		b.WriteByte('\n')
+	}
+	b.WriteString("#EXT-X-ENDLIST\n")
+	return b.String()
+}
+
+// buildTSPlaylist is the single-variant HLS playlist of the MPEG-TS bridge:
+// one muxed seg_N.ts per video subsegment.
+func buildTSPlaylist(v *dashTrackState) string {
+	targetDur := maxSegmentDurationCeil(v.sidx)
+	var b strings.Builder
+	b.Grow(192 + len(v.sidx.Refs)*32)
+	b.WriteString("#EXTM3U\n")
+	b.WriteString("#EXT-X-VERSION:3\n")
+	fmt.Fprintf(&b, "#EXT-X-TARGETDURATION:%d\n", targetDur)
+	b.WriteString("#EXT-X-MEDIA-SEQUENCE:0\n")
+	b.WriteString("#EXT-X-PLAYLIST-TYPE:VOD\n")
+	scale := float64(v.sidx.Timescale)
+	for i, ref := range v.sidx.Refs {
+		fmt.Fprintf(&b, "#EXTINF:%.6f,\n", float64(ref.Duration)/scale)
+		fmt.Fprintf(&b, "seg_%d.ts\n", i)
 	}
 	b.WriteString("#EXT-X-ENDLIST\n")
 	return b.String()
