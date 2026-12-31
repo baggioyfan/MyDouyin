@@ -1,5 +1,9 @@
 # 更新说明
 
+## 0.3.45.4
+
+- **修复手机（Android）B 站直播间点播放无法播放** Android 端在选择直播流时把 HLS-fMP4 排在首位，而系统 MediaPlayer 不解析 fMP4 HLS（`#EXT-X-MAP`），创建播放器后即报 `MediaPlayer error (1, -1007)`。现 Android 端优先选原生 MPEG-TS HLS（其次 FLV 由本地代理转封装 TS），与视频 DASH 的修复同一原因。
+
 ## 0.3.45.3
 
 - **修复手机（Android）B 站视频点播放键无法播放** Android 系统 MediaPlayer 不解析 fMP4 HLS 所需的 `#EXT-X-MAP` 与分离音轨，B 站 DASH 经代理桥出的分轨 fMP4 流在创建播放器后即报 `MediaPlayer error (1, -1007)`，重试三次仍失败，页面停在封面/中央播放键。现对 Android 下的 B 站 DASH 恢复单流合封的 MPEG-TS HLS 桥（`seg_N.ts` 音视频复用，HLS v3），与桌面/红果走的路径一致；桌面端 fMP4 行为不变。

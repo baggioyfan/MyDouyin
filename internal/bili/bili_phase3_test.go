@@ -715,4 +715,13 @@ func TestScoreLiveStream(t *testing.T) {
 	if !(macAVCFMP4 > macAVCTS) {
 		t.Fatalf("darwin ordering wrong: fmp4/avc=%d ts/avc=%d", macAVCFMP4, macAVCTS)
 	}
+
+	// Android: its MediaPlayer cannot play fMP4 HLS, so ts (native) beats
+	// flv (proxy-remuxed) beats fmp4.
+	andTS := scoreLiveStream("android", "http_hls", "ts", "avc")
+	andFLV := scoreLiveStream("android", "http_stream", "flv", "avc")
+	andFMP4 := scoreLiveStream("android", "http_hls", "fmp4", "avc")
+	if !(andTS > andFLV && andFLV > andFMP4) {
+		t.Fatalf("android ordering wrong: ts/avc=%d flv/avc=%d fmp4/avc=%d", andTS, andFLV, andFMP4)
+	}
 }

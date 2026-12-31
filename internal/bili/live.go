@@ -793,9 +793,14 @@ func scoreLiveStream(goos, protocol, format, codec string) int {
 	}
 	switch format {
 	case "fmp4":
-		if goos == "darwin" || goos == "windows" || goos == "android" {
+		switch goos {
+		case "android":
+			// Android's MediaPlayer has no #EXT-X-MAP: fMP4 HLS never plays.
+			// Rank it below FLV, which the phone's proxy re-muxes into TS.
+			score -= 1000
+		case "darwin", "windows":
 			score += 600
-		} else {
+		default:
 			score += 300
 		}
 	case "ts":
