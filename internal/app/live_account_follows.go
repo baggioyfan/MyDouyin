@@ -103,6 +103,9 @@ func (l *liveApp) accountChannels() []livepkg.Channel {
 func (l *liveApp) accountNotes() []liveAccountNote {
 	var notes []liveAccountNote
 	for _, f := range l.account.results {
+		if l.platformOff(f.Platform) {
+			continue
+		}
 		switch f.Sync {
 		case livepkg.FollowSynced:
 			if f.Platform == livepkg.PlatformYouTube && f.Partial {

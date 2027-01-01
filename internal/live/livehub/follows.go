@@ -2,6 +2,8 @@ package livehub
 
 import (
 	"context"
+	"log"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -17,19 +19,22 @@ const biliFollowPages = 10
 // AccountFollows asks each platform's signed-in account which rooms it
 // follows are on air now (#767). Platforms answer on their own: one failing
 // (a proxy refusing the connection, an expired login) keeps the others'.
-// The answers come in the order of the platforms asked.
-func (h *Hub) AccountFollows(ctx context.Context) []live.AccountFollows {
-	asks := []struct {
+// The answers come in the order of the platforms asked, skip not among them.
+func (h *Hub) AccountFollows(ctx context.Context, skip ...live.Platform) []live.AccountFollows {
+	type source struct {
 		platform live.Platform
 		ask      func(context.Context) live.AccountFollows
-	}{
+	}
+	asks := []source{
 		{live.PlatformHuya, h.huyaFollows},
 		{live.PlatformDouyu, h.douyuFollows},
 		{live.PlatformBili, h.biliFollows},
 		{live.PlatformDouyin, h.douyinFollows},
 	}
-	// Only explicitly registered desktop platforms can extend account sync.
-	// The default TV/IPTV hub keeps its original four platform answers.
+	if h.pandatv != nil && h.pandatv.Cookies != nil && h.pandatv.Cookies() != "" {
+		asks = append(asks, source{live.PlatformPandaTV, h.pandatv.AccountFollows})
+	}
+	// Desktop-only providers opt into account sync when registered.
 	var desktop []live.Platform
 	for platform := range h.providers {
 		if live.IsDesktopOnly(platform) {
@@ -41,12 +46,10 @@ func (h *Hub) AccountFollows(ctx context.Context) []live.AccountFollows {
 		if provider, ok := h.providers[platform].(interface {
 			AccountFollows(context.Context) live.AccountFollows
 		}); ok {
-			asks = append(asks, struct {
-				platform live.Platform
-				ask      func(context.Context) live.AccountFollows
-			}{platform, provider.AccountFollows})
+			asks = append(asks, source{platform, provider.AccountFollows})
 		}
 	}
+	asks = slices.DeleteFunc(asks, func(s source) bool { return slices.Contains(skip, s.platform) })
 	out := make([]live.AccountFollows, len(asks))
 	var wg sync.WaitGroup
 	for i, a := range asks {
@@ -109,7 +112,29 @@ func (h *Hub) biliFollows(ctx context.Context) live.AccountFollows {
 			break
 		}
 	}
+	h.biliStarts(ctx, rooms)
 	return live.AccountFollows{Sync: live.FollowSynced, Rooms: rooms}
+}
+
+// biliStarts fills in when each room went on air, which the follow list leaves
+// out: one request for every 30 rooms. Failing, it leaves them unknown.
+func (h *Hub) biliStarts(ctx context.Context, rooms []live.RoomStatus) {
+	b, ok := h.bili.(BiliBatchChecker)
+	if !ok || len(rooms) == 0 {
+		return
+	}
+	ids := make([]int64, len(rooms))
+	for i, r := range rooms {
+		ids[i], _ = strconv.ParseInt(r.RoomID, 10, 64)
+	}
+	info, err := b.LiveRoomStatusesBatch(ctx, ids)
+	if err != nil {
+		log.Printf("livehub: Bilibili start times: %v", err)
+		return
+	}
+	for i, id := range ids {
+		rooms[i].StartedAt = live.StartClock(info[id].LiveTime, 8)
+	}
 }
 
 func (h *Hub) douyinFollows(ctx context.Context) live.AccountFollows {
@@ -132,6 +157,7 @@ func (h *Hub) douyinFollows(ctx context.Context) live.AccountFollows {
 			Cover:      v.Cover,
 			Avatar:     v.Avatar,
 			State:      live.StateLive,
+			StartedAt:  douyinStartedAt(v.Live.RoomID),
 			CheckedAt:  now,
 		})
 	}

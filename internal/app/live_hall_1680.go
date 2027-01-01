@@ -33,10 +33,8 @@ const liveHallCard = 200 // a card is at least this wide
 // liveHallPlatforms are the hall's tabs: 全部 last, as it waits on every
 // platform and has no areas.
 func (a *app) liveHallPlatforms() []livepkg.Platform {
-	hidden := a.modeDockLayout(modeLive, modeDockCatalogs[modeLive])
-	shown := slices.DeleteFunc(slices.Clone(liveFilterPlatforms), func(p livepkg.Platform) bool {
-		return hidden.isHidden(livePlatformDockID(p), nil)
-	})
+	off := a.livePlatformsOff()
+	shown := slices.DeleteFunc(slices.Clone(liveFilterPlatforms), func(p livepkg.Platform) bool { return slices.Contains(off, p) })
 	return append(shown, "")
 }
 
@@ -65,12 +63,12 @@ func (a *app) liveReloadHall(l *liveApp) {
 	if svc == nil {
 		return
 	}
-	p := h.rooms.platform
+	p, off := h.rooms.platform, a.livePlatformsOff()
 	a.liveLoadAreas(l, svc, p)
-	next := svc.Hot(l.session, p)
+	next := svc.Hot(l.session, p, off...)
 	switch {
 	case h.found != "":
-		next = liveSearchPager(l.session, svc, h.found, p)
+		next = liveSearchPager(l.session, svc, h.found, p, off)
 	case len(h.path) > 0:
 		next = svc.AreaRooms(l.session, p, h.path[len(h.path)-1].ID)
 	}
@@ -78,7 +76,7 @@ func (a *app) liveReloadHall(l *liveApp) {
 }
 
 // liveSearchPager is a search as a list of one page.
-func liveSearchPager(ctx context.Context, svc liveService, keyword string, p livepkg.Platform) dy.Pager[livepkg.SearchRoom] {
+func liveSearchPager(ctx context.Context, svc liveService, keyword string, p livepkg.Platform, off []livepkg.Platform) dy.Pager[livepkg.SearchRoom] {
 	done := false
 	return func() ([]livepkg.SearchRoom, error) {
 		if done {
@@ -86,7 +84,7 @@ func liveSearchPager(ctx context.Context, svc liveService, keyword string, p liv
 		}
 		ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
 		defer cancel()
-		rooms, err := svc.Search(ctx, keyword, p)
+		rooms, err := svc.Search(ctx, keyword, p, off...)
 		if len(rooms) > 0 {
 			err = nil // from the platforms that answered
 		}
@@ -286,6 +284,10 @@ func (a *app) liveHallAreas(c *ui.Context, l *liveApp) {
 
 func (a *app) liveHallGrid(c *ui.Context, l *liveApp) {
 	h := &l.hall.rooms
+	if l.allPlatformsOff() {
+		a.liveAllPlatformsOff(c, "live-hall")
+		return
+	}
 	if len(h.rooms) == 0 {
 		a.liveHotState(c, h, "live-hall", onOff(l.hall.found != "", "未找到相关直播间", "这里暂时没有直播"), func() { a.liveReloadHall(l) })
 		return

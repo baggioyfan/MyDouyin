@@ -1012,7 +1012,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             commentCountText: MediaFormat.compactCount(Int(clamping: wire.actions.commentCount)), publishedText: wire.pubTime,
             artworkMood: Self.mood(seed: source + "/" + wire.id), artworkMonogram: Self.monogram(wire.title),
             coverURL: client.imageURL(for: wire.cover, source: source),
-            extra: ["ipLabel": wire.ipLabel, "aiNotice": wire.aiNotice].filter { !$0.value.isEmpty }.mapValues { .string($0) },
+            extra: ["ipLabel": wire.ipLabel, "aiNotice": wire.aiNotice].filter { !$0.value.isEmpty }.mapValues { .string($0) }
+                .merging(wire.publishedAt > 0 ? ["publishedAt": .int(wire.publishedAt)] : [:]) { $1 },
             authorAvatarURL: client.imageURL(for: wire.authorAvatar, source: source)
         )
         let options = { (list: [CoreQuality]) in list.map { PlayOptionItem(id: $0.id, label: $0.label, active: $0.active) } }
@@ -1067,7 +1068,9 @@ final class CoreMediaRepository: AsyncMediaRepository {
             ),
             nextCard: wire.nextCard.map(card),
             photoURLs: wire.photos.compactMap { client.tokenizedURL($0.url) },
-            skipSegments: wire.skipSegments
+            skipSegments: wire.skipSegments,
+            webURL: wire.webUrl, streamHost: wire.streamHost, streamProtocol: wire.streamProtocol,
+            liveGuestsEndpoint: wire.liveGuestsEndpoint
         )
     }
 
@@ -1182,6 +1185,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         app.defaultMode = core.defaultMode.rawValue.isEmpty ? local.defaultMode : core.defaultMode
         app.autoplayNext = core.autoNext
         app.autoNextShuffle = core.autoNextShuffle
+        app.douyinLoopSingle = core.douyinLoopSingle
         app.skipIntroOutro = core.skipIntroOutro
         app.loudnessNorm = core.loudnessNorm
         app.defaultSpeed = Float(core.defaultSpeed)
@@ -1233,6 +1237,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
         core.defaultMode = app.defaultMode
         core.autoNext = app.autoplayNext
         core.autoNextShuffle = app.autoNextShuffle
+        core.douyinLoopSingle = app.douyinLoopSingle
+        if app.douyinLoopSingle, !base.douyinLoopSingle { core.douyinPauseAtEnd = false }
         core.skipIntroOutro = app.skipIntroOutro
         core.loudnessNorm = app.loudnessNorm
         core.defaultSpeed = keep(base.defaultSpeed, app.defaultSpeed)

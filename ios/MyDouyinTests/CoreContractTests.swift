@@ -155,6 +155,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(session.chapters.first?.startSec, 15)
         XCTAssertNil(session.nextCard)
         XCTAssertTrue(session.canSetSkip)
+        XCTAssertEqual([session.webUrl, session.streamHost, session.streamProtocol], ["https://live.bilibili.com/21678026", "cn-jsyz-ct-03-90.bilivideo.com", "flv"])
         let rule = try decode(CoreSkipRule.self, "skipRule")
         XCTAssertEqual(rule, CoreSkipRule(id: "site::42", introSec: 90, outroSec: 60))
     }
@@ -186,7 +187,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(settings.biliSponsorPolicy, ["intro": "manual", "filler": "off"])
         XCTAssertEqual(settings.hiddenModes, ["tiktok"])
         XCTAssertEqual(settings.danmakuBlock, ["剧透"])
-        XCTAssertTrue(settings.danmakuBehindHeader && settings.showAINotice && settings.autoNextShuffle)
+        XCTAssertTrue(settings.danmakuBehindHeader && settings.showAINotice && settings.autoNextShuffle && settings.douyinLoopSingle)
         XCTAssertEqual(settings.knownModes.count, 12)
         XCTAssertTrue(settings.knownModes.contains(ModeID(rawValue: "weread")), "微信读书 is a known mode since it merged")
 
@@ -544,6 +545,19 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(chapter.nextItemId, "7200000000000000103")
         XCTAssertEqual(chapter.resumeParagraph, 1)
         XCTAssertFalse(chapter.notice.isEmpty)
+    }
+
+    /// #1973: who is on mic in a live room, seated where the picture shows them or not.
+    func testLiveGuests() throws {
+        let guests = try decode(CoreLiveGuestsResponse.self, "liveGuests").guests
+        XCTAssertEqual(guests.map(\.name), ["叶清清", "观众"])
+        XCTAssertEqual(guests[0].id, "live:7725798344823474959")
+        XCTAssertEqual(guests[0].seat, CoreLiveSeat(x: 0.5, y: 0.19, w: 0.5, h: 0.25))
+        XCTAssertEqual(guests[1], CoreLiveGuest(name: "观众", authorId: "sec-c"))
+        XCTAssertEqual(
+            CoreMediaRepository(client: try makeClient()).playSession(try decode(CorePlaySession.self, "playSession")).liveGuestsEndpoint,
+            "/api/v1/live/guests?id=live%3A1&session=sess-1&source=douyin"
+        )
     }
 
     func testPlayCommentsAndCompanionMapping() throws {

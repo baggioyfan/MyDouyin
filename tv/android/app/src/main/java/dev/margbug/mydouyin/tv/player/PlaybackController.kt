@@ -371,6 +371,7 @@ class PlaybackController(
 
     /** Stops the current stream at once while the next video or episode is being resolved (#265). */
     fun prepareSwitch(targetCard: MediaCard? = null) {
+        dropParked()
         val keepAudioService = audioServiceRunning && (suspendedInBackground ||
             session?.source == Mode.XIMALAYA && (targetCard == null || targetCard.source == Mode.XIMALAYA))
         if (!switching && !endedFired) reportProgress(flush = true)
@@ -477,6 +478,77 @@ class PlaybackController(
         stopAudioService()
     }
 
+    /** A video left under an author's page, paused with what it had loaded, for [unpark] to play on (#1975). */
+    private class Parked(
+        val player: ExoPlayer,
+        val session: PlaySession,
+        val request: PlayRequest,
+        val origin: MediaCard?,
+        val playing: Boolean,
+        val rendered: Boolean,
+        val aspect: Float?,
+        val speed: Float?,
+    )
+
+    private var parked: Parked? = null
+    private var parkedExpiry: Job? = null
+
+    /** [close] for an on-demand video that [unpark] may be asked for again; false where it cannot be kept and is still open. */
+    fun park(): Boolean {
+        val p = player ?: return false
+        val s = session ?: return false
+        val r = request ?: return false
+        if (!shouldHoldOnSuspend() || endedFired) return false
+        if (boosted) boost(false)
+        reportProgress(flush = true)
+        dropQueued()
+        val left = Parked(p, s, r, origin, p.playWhenReady, renderedFirstFrame, measuredAspect, speedOverride)
+        p.removeListener(listener)
+        p.addListener(releaseWatch)
+        p.playWhenReady = false
+        // The player and the core session go with it; the rest closes as ever.
+        player = null
+        activeCoreSessionId = null
+        close(report = false)
+        parked = left
+        return true
+    }
+
+    /** Plays the video [park] left on where it was; null when it is not [card]'s, or its player broke meanwhile. */
+    fun unpark(card: MediaCard): PlaySession? {
+        val left = parked?.takeIf { it.request.source == card.source && it.request.id == card.id && it.player.playerError == null } ?: return null
+        parked = null
+        parkedExpiry?.cancel()
+        val p = left.player
+        applyOpenedState(left.session, left.request, (p.currentPosition / 1000).toInt(), left.origin)
+        speedOverride = left.speed
+        renderedFirstFrame = left.rendered
+        vodStreamReady = left.rendered
+        measuredAspect = left.aspect
+        firstFrameAnchorMs = p.currentPosition
+        buffering = p.playbackState == Player.STATE_BUFFERING
+        embeddedAudioTracks = extractEmbeddedAudioTracks(p.currentTracks)
+        embeddedSubtitles = extractEmbeddedSubtitles(p.currentTracks)
+        p.removeListener(releaseWatch)
+        p.addListener(listener)
+        player = p
+        p.playWhenReady = left.playing
+        loadOverlays(left.session)
+        startProgressLoop()
+        if (!renderedFirstFrame) startFirstFrameFallback(left.session.sessionId)
+        syncAudioService()
+        return left.session
+    }
+
+    /** Gives back what [park] kept. */
+    fun dropParked() {
+        val left = parked ?: return
+        parked = null
+        parkedExpiry?.cancel()
+        releasePlayer(left.player)
+        closeCoreSession(left.session.sessionId)
+    }
+
     /** Starts [session]. [startAtSec] overrides the session's resume point (handoff, route/quality switch). */
     fun open(
         session: PlaySession,
@@ -485,6 +557,7 @@ class PlaybackController(
         origin: MediaCard? = null,
         seekFromEndMs: Long? = null,
     ) {
+        dropParked()
         if (!switching && !endedFired) reportProgress(flush = true)
         // Media3 fixes the codec selector when the player is built.
         if (this.session.needsLegacyHevcWorkaround != session.needsLegacyHevcWorkaround ||
@@ -586,8 +659,9 @@ class PlaybackController(
         resumePlaying = true
     }
 
-    fun close() {
-        if (!switching && !endedFired) reportProgress(flush = true)
+    fun close(report: Boolean = true) {
+        dropParked()
+        if (report && !switching && !endedFired) reportProgress(flush = true)
         backgroundHold?.cancel()
         backgroundHold = null
         progressJob?.cancel()
@@ -1001,6 +1075,11 @@ class PlaybackController(
      * hold an on-demand video paused for [backgroundHoldMs] when the caller allows it (#1067).
      */
     fun suspend(backgroundHoldMs: Long = 0L) {
+        if (backgroundHoldMs <= 0) dropParked()
+        else if (parked != null) parkedExpiry = scope.launch(Dispatchers.Main) {
+            delay(backgroundHoldMs)
+            dropParked()
+        }
         if (boosted) boost(false)
         val p = player
         if (shouldKeepAliveOnSuspend()) {
@@ -1074,6 +1153,7 @@ class PlaybackController(
 
     /** Ends the hold now, as the system runs short of memory: the title opens again on [resume]. */
     fun releaseBackgroundHold() {
+        dropParked()
         val hold = backgroundHold ?: return
         hold.cancel()
         backgroundHold = null
@@ -1095,6 +1175,7 @@ class PlaybackController(
 
     /** Activity onStart: rebuild the player if a session was torn down, or keep background audio running. */
     fun resume() {
+        parkedExpiry?.cancel()
         suspendedInBackground = false
         val s = session ?: return
         val held = backgroundHold?.also { it.cancel() } != null
@@ -1154,8 +1235,13 @@ class PlaybackController(
     }
 
     fun togglePlayPause() {
-        val p = player ?: return
         val s = session
+        val p = player
+        if (p == null) {
+            // Freed in the background and left shut on return, for the feed being listened to (#1899).
+            if (s != null && !s.isLive && !switching) resolveVodAgain(resumeAtMs)
+            return
+        }
         // Play on a failed or stalled on-demand stream starts it again instead of toggling a dead
         // player (#735). A switch that failed to resolve leaves the old player stopped: not that one.
         val playerFailed = p.playerError != null || p.playbackState != Player.STATE_IDLE
@@ -1540,7 +1626,14 @@ class PlaybackController(
         p.prepare()
     }
 
-    private fun mediaSource(s: PlaySession): MediaSource = buildMediaSource(checkNotNull(client()) { "core stopped" }, s)
+    private fun mediaSource(s: PlaySession): MediaSource = buildMediaSource(checkNotNull(client()) { "core stopped" }, s, traffic)
+
+    /** What the player has downloaded, for 直播信息. */
+    internal val traffic = TrafficCounter()
+
+    /** What 直播信息 shows of the stream playing, null without a player. */
+    internal fun liveStreamState(): LiveStreamState? =
+        player?.let { liveStreamState(it, diagnostics.videoDecoder.takeIf { name -> name != "—" }.orEmpty()) }
 
     private fun loadOverlays(s: PlaySession) {
         danmaku.clear()
@@ -1913,11 +2006,18 @@ class PlaybackController(
     }
 }
 
+/**
+ * Target durations a live playlist may go without a new segment. The core cuts a room into fragments of 0.4 s, so its
+ * target is 1 s, and Media3's own 3.5 made an error of any pause of the network that outlasted the buffer (#1959).
+ * Past [LiveStallTracker]'s 12 s, which then decides.
+ */
+private const val LIVE_PLAYLIST_PATIENCE = 15.0
+
 /** The Media3 source for [s]: the main player and the live grid's extra rooms open streams alike. */
 @OptIn(UnstableApi::class)
-internal fun buildMediaSource(core: CoreClient, s: PlaySession): MediaSource {
+internal fun buildMediaSource(core: CoreClient, s: PlaySession, traffic: TrafficCounter? = null): MediaSource {
     // Streams come from the core's loopback media server: its client skips the system proxy.
-    val http = OkHttpDataSource.Factory(core.http).setDefaultRequestProperties(s.headers)
+    val http = OkHttpDataSource.Factory(core.http).setDefaultRequestProperties(s.headers).setTransferListener(traffic)
     val item = MediaItem.Builder().setUri(s.streamUrl).apply {
         when (s.streamKind) {
             StreamType.HLS -> setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -1928,7 +2028,9 @@ internal fun buildMediaSource(core: CoreClient, s: PlaySession): MediaSource {
         if (s.isLive && !s.liveDvr) setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(4_000).build())
     }.build()
     val video = when (s.streamKind) {
-        StreamType.HLS -> HlsMediaSource.Factory(http).setAllowChunklessPreparation(true).createMediaSource(item)
+        StreamType.HLS -> HlsMediaSource.Factory(http).setAllowChunklessPreparation(true)
+            .apply { if (s.isLive) setPlaylistTrackerFactory(patientPlaylistTracker(LIVE_PLAYLIST_PATIENCE)) }
+            .createMediaSource(item)
         StreamType.DASH -> DashMediaSource.Factory(http).createMediaSource(item)
         StreamType.PROGRESSIVE -> SubtitlesWaitOutLoadErrors(ProgressiveMediaSource.Factory(http).createMediaSource(item))
     }

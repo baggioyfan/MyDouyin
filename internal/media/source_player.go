@@ -6,6 +6,7 @@ import (
 	"image"
 	"io"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -20,6 +21,7 @@ type SourcePlayer struct {
 	dec                  *sourceFrames
 	bitmap               *ui.Bitmap
 	stream               func(<-chan struct{}, chan<- sourceFrame)
+	fast                 *atomic.Bool // stream's: playing at 2x or over
 	frames               chan sourceFrame
 	stop, done           chan struct{}
 	last                 time.Time
@@ -254,6 +256,9 @@ func (p *SourcePlayer) Draw(c *ui.Context) ui.Element {
 			p.pos += time.Duration(float64(max(0, now.Sub(p.last))) * p.Rate())
 		}
 		p.last = now
+		if p.fast != nil {
+			p.fast.Store(p.Rate() >= 2)
+		}
 		if p.frames == nil {
 			p.start(nil, -1)
 		}

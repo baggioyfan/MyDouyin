@@ -678,6 +678,8 @@ struct CorePlaySession: Codable, Sendable, Hashable {
     @Lenient var authorAvatar: String = ""
     /// The day a short video was posted, as "2026-12-13", and the region, as "广东" (#1467).
     @Lenient var pubTime: String = ""
+    /// When it was posted, in Unix seconds; 0 where the site gave no time.
+    @Lenient var publishedAt: Int = 0
     @Lenient var ipLabel: String = ""
     /// 抖音's words that AI made it or may have (#1685).
     @Lenient var aiNotice: String = ""
@@ -688,6 +690,10 @@ struct CorePlaySession: Codable, Sendable, Hashable {
     @Lenient var streamUrl: String = ""
     /// "hls", "dash" or "progressive".
     @Lenient var streamType: String = ""
+    /// A live room's page on its site, the CDN node its stream comes from, and "flv" or "hls" as that sends it (#1944).
+    @Lenient var webUrl: String = ""
+    @Lenient var streamHost: String = ""
+    @Lenient var streamProtocol: String = ""
     @Lenient var headers: [String: String] = [:]
     @Lenient var audioUrl: String = ""
     @Lenient var volumeGain: Double = 0
@@ -711,6 +717,30 @@ struct CorePlaySession: Codable, Sendable, Hashable {
     /// A 图文 post's pictures; `streamUrl` is the music under them.
     @Lenient var photos: [CoreSessionPhoto] = []
     @Lenient var skipSegments: [CoreSkipSegment] = []
+    /// Who is on mic in the live room, read again as it plays (`CoreLiveGuest`); "" where the platform does not tell (#1973).
+    @Lenient var liveGuestsEndpoint: String = ""
+}
+
+/// Someone on mic in a live room besides its host: `id` is the live card of their own room, "" when they are not on air,
+/// and `seat` where the picture shows them, nil where the stream does not tell.
+struct CoreLiveGuest: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var name: String = ""
+    @Lenient var authorId: String = ""
+    @Lenient var avatar: String = ""
+    var seat: CoreLiveSeat? = nil
+}
+
+/// A part of a live picture, in parts of its width and height.
+struct CoreLiveSeat: Codable, Sendable, Hashable {
+    @Lenient var x: Double = 0
+    @Lenient var y: Double = 0
+    @Lenient var w: Double = 0
+    @Lenient var h: Double = 0
+}
+
+struct CoreLiveGuestsResponse: Codable, Sendable, Hashable {
+    @Lenient var guests: [CoreLiveGuest] = []
 }
 
 /// A stretch the SponsorBlock community marked, `category` its type; 空降助手 skips those whose `action` is "skip" (#1716).
@@ -1247,6 +1277,9 @@ struct CoreSettings: Codable, Sendable, Hashable {
     @Lenient var douyinFilter = CoreDouyinFilter()
     @Lenient var autoNext: Bool = true
     @Lenient var autoNextShuffle: Bool = false
+    /// 单视频循环 (#1974), and Android's 播完暂停, which it excludes.
+    @Lenient var douyinLoopSingle: Bool = false
+    @Lenient var douyinPauseAtEnd: Bool = false
     @Lenient var danmaku: Bool = true
     @Lenient var danmakuDensity: Double = 1
     @Lenient var danmakuSize: Double = 1

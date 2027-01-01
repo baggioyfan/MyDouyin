@@ -50,6 +50,7 @@ final class SettingsViewController: UIViewController {
         case defaultSpeed
         case defaultQuality
         case autoplayNext
+        case douyinLoopSingle
         case autoNextShuffle
         case skipIntroOutro
         case loudnessNorm
@@ -62,6 +63,7 @@ final class SettingsViewController: UIViewController {
         case visibilityAndGroups
         case accountsAndProxy
         case pluginMarket
+        case hotSearch
     }
 
     private enum AboutRow: Int, CaseIterable {
@@ -490,7 +492,7 @@ final class SettingsViewController: UIViewController {
         外观主题: \(s.appearance.label) | 竖屏氛围光: \(s.oledAmbientGlow ? "开" : "关")
         当前平台: \(store.activeMode.label) (\(store.activeMode.rawValue)) | 默认启动: \(store.launchMode.label) · \(launchPageTitle(for: store.launchMode))
         平台可见: \(visibleCount)/\(allModes.count) | 新增默认隐藏: \(s.newModesDisabled ? "是" : "否")
-        播放偏好: \(formattedSpeed(s.defaultSpeed)) | 连播:\(s.autoplayNext ? "开" : "关") | 跳片头:\(s.skipIntroOutro ? "开" : "关") | 响度均衡:\(s.loudnessNorm ? "开" : "关") | 定时:\(formattedSleepTimer(s.sleepTimerMinutes))
+        播放偏好: \(formattedSpeed(s.defaultSpeed)) | 连播:\(s.autoplayNext ? "开" : "关") | 抖音单视频循环:\(s.douyinLoopSingle ? "开" : "关") | 跳片头:\(s.skipIntroOutro ? "开" : "关") | 响度均衡:\(s.loudnessNorm ? "开" : "关") | 定时:\(formattedSleepTimer(s.sleepTimerMinutes))
         弹幕字幕: 弹幕\(s.danmakuEnabled ? "开" : "关")(密度\(Int(s.danmakuDensity * 100))%/字号\(Int(s.danmakuFontScale * 100))%/透明\(Int(s.danmakuOpacity * 100))%/区域\(Int(s.danmakuArea * 100))%) | 字幕\(s.subtitlesEnabled ? "开" : "关")(双语:\(s.subtitlesBilingual ? "开" : "关"))
         网络代理: \(s.overseasProxyURL.isEmpty ? "未配置" : s.overseasProxyURL) | TVBox代理:\(s.tvboxUseProxy ? "开" : "关") | TikTok地区:\(s.tiktokRegion)
         已登录平台: \(signedInModes.isEmpty ? "无" : signedInModes)
@@ -782,12 +784,30 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 cell.configure(
                     symbol: "forward.end",
                     badgeColor: SettingsPalette.emerald,
-                    title: "自动连播下一集",
-                    subtitle: "B 站和 YouTube 接着播列表里的下一个视频",
+                    title: "连播（自动播放下一个）",
+                    subtitle: "短视频播完自动划到下一条；剧集、B 站和 YouTube 接着播下一个",
                     isOn: store.settings.autoplayNext
                 ) { [weak self] isOn in
                     self?.mutateSettingsWithoutReload {
                         self?.store.settings.autoplayNext = isOn
+                    }
+                }
+                return cell
+
+            case .douyinLoopSingle:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: SettingsSwitchCell.reuseId,
+                    for: indexPath
+                ) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "repeat.1",
+                    badgeColor: SettingsPalette.emerald,
+                    title: "单视频循环",
+                    subtitle: "抖音每条播完从头重播，不自动连播；划到下一条继续循环",
+                    isOn: store.settings.douyinLoopSingle
+                ) { [weak self] isOn in
+                    self?.mutateSettingsWithoutReload {
+                        self?.store.settings.douyinLoopSingle = isOn
                     }
                 }
                 return cell
@@ -890,6 +910,21 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 return cell
             }
 
+        case .platforms where indexPath.row == PlatformRow.hotSearch.rawValue:
+            let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSwitchCell.reuseId, for: indexPath) as! SettingsSwitchCell
+            cell.configure(
+                symbol: "magnifyingglass",
+                badgeColor: SettingsPalette.cobalt,
+                title: "隐藏搜索热搜",
+                subtitle: "所有平台的搜索页都不显示热搜",
+                isOn: store.settings.hidesHotSearch
+            ) { [weak self] isOn in
+                self?.mutateSettingsWithoutReload {
+                    self?.store.settings.hidesHotSearch = isOn
+                }
+            }
+            return cell
+
         case .platforms:
             let cell = tableView.dequeueReusableCell(
                 withIdentifier: SettingsValueCell.reuseId,
@@ -915,6 +950,8 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                         showsDisclosure: true,
                         tabularValue: true
                     )
+                case .hotSearch:
+                    break
                 case .pluginMarket:
                     cell.configure(
                         symbol: "puzzlepiece.extension",
@@ -1047,7 +1084,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             case .danmakuAndSubtitles:
                 let vc = DanmakuSubtitleSettingsViewController(store: store)
                 navigationController?.pushViewController(vc, animated: true)
-            case .autoplayNext, .autoNextShuffle, .skipIntroOutro, .loudnessNorm:
+            case .autoplayNext, .douyinLoopSingle, .autoNextShuffle, .skipIntroOutro, .loudnessNorm:
                 break
             }
 
@@ -1059,6 +1096,8 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     navigationController?.pushViewController(vc, animated: true)
                 case .accountsAndProxy:
                     router.openAccounts(highlighting: nil, from: self)
+                case .hotSearch:
+                    break
                 case .pluginMarket:
                     navigationController?.pushViewController(PluginMarketViewController(store: store, router: router), animated: true)
                 }

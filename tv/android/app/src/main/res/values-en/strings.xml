@@ -19,11 +19,18 @@
     <string name="dy_photo_failed">This picture did not load</string>
     <string name="dy_pause_at_end">Pause at end</string>
     <string name="dy_pause_at_end_hint">Douyin videos stop at their end instead of looping or going on; press play to watch again</string>
+    <string name="dy_loop_single">Loop each video</string>
+    <string name="dy_loop_single_hint">Douyin videos play over instead of going on; the next one you swipe to loops too</string>
     <string name="dy_compact_rail">Compact side buttons</string>
     <string name="dy_compact_rail_hint">Douyin keeps four buttons at the side: author, comments, React and share. Like, save and listen open from React</string>
     <string name="dy_rail_menu">React</string>
     <string name="dy_rail_menu_open">Like, save and listen</string>
     <string name="dy_posted_at">Posted %1$s</string>
+    <string name="dy_posted_now">Just now</string>
+    <string name="dy_posted_minutes">%1$d min ago</string>
+    <string name="dy_posted_hours">%1$d h ago</string>
+    <string name="dy_posted_yesterday">Yesterday %1$s</string>
+    <string name="dy_posted_days">%1$d days ago</string>
     <string name="dy_posted_from">IP location: %1$s</string>
     <string name="dy_ai_notice">Show AI-generated notice</string>
     <string name="dy_ai_notice_hint">Adds a line under the caption of videos Douyin marks as made by AI</string>
@@ -108,6 +115,10 @@
     <string name="me_dm_inbox">Inbox</string>
     <string name="me_dm_requests">Message requests</string>
     <string name="me_dm_none">Don\'t receive</string>
+    <string name="dy_same_music">Same sound</string>
+    <string name="dy_same_music_open">See posts with this sound</string>
+    <string name="dy_same_music_users">Used by %1$s</string>
+    <string name="dy_same_music_none">No playable posts with this sound</string>
     <string name="live_from_start">Play from start</string>
     <string name="live_back">Back to live</string>
 </resources>

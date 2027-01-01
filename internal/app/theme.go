@@ -216,6 +216,10 @@ func glassLook() glass.Glass {
 	return glass.Glass{Tint: tint}
 }
 
+// meta is the ink of small facts worth reading, as a video's counts and publish
+// time: under text, over muted. faint is too light for them (#1970).
+func (p palette) meta() ui.Color { return p.text.Alpha(0.74) }
+
 func (a *app) paletteFor(dark bool, mode appMode) palette {
 	if mode.isPlugin() {
 		p := onOff(dark, darkPal, lightPal)

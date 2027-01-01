@@ -81,6 +81,10 @@ var webLogins = map[Mode][]WebLogin{
 			Domains: []string{"douyu.com"}, PopupHosts: qqAndWeibo,
 			SessionCookies: []string{"acf_auth", "wan_auth37wan"},
 		},
+		{
+			Title: "PandaTV 网页登录", URL: "https://www.pandalive.co.kr/", Domains: []string{"pandalive.co.kr"},
+			SessionCookies: []string{"sessKey"}, VisitorSession: true, Proxied: true,
+		},
 	},
 	ModeRenren: {{
 		Hint: topRightLogin, URL: "https://mh.yichengwlkj.com/pc", Domains: []string{"yichengwlkj.com"},
@@ -97,7 +101,7 @@ var webLogins = map[Mode][]WebLogin{
 var signInWays = map[Mode]AuthState{
 	ModeDouyin:   {CanImport: true, MultiAccount: true}, // and by QR code while the client's web view answers
 	ModeTikTok:   {CanImport: true},
-	ModeHongguo:  {CanQR: true},
+	ModeHongguo:  {CanQR: true, MultiAccount: true},
 	ModeBili:     {CanQR: true, CanImport: true, MultiAccount: true},
 	ModeYouTube:  {CanQR: true, CanImport: true, MultiAccount: true},
 	ModeRenren:   {CanQR: true, CanImport: true},

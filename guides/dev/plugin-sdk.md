@@ -360,7 +360,7 @@ Hook 可以用具名导出，也可以放在 `export default { homeFeed, ... }` 
 | `suggest` | `suggest` | 告警 |
 | `danmaku` | `danmaku` | 告警 |
 | `ai_search` | `aiSearch` | 告警 |
-| `play_progress` | `reportPlayProgress` | 告警 |
+| `play_progress` | `reportPlayProgress` | 告警；`watchHistory` 可选 |
 | `cookie_auth`、`web_login`、`audio`、`comic_sources` | 无固定 Hook | 不检查 |
 
 `comic_sources` 是内置漫画插件管理漫源用的，普通漫画插件用 `comic` 就够。
@@ -548,6 +548,7 @@ export async function readChapter(bookId: string, itemId: string) {
 | `settingsSchema()` | `SettingsSchema` | 字段类型为 `toggle`、`select`、`text`、`password`、`button`、`list` |
 | `callAction(actionId, payload)` | `ActionResult` | `payload` 的值都是字符串。返回 `reload: true` 会清缓存并刷新 |
 | `reportPlayProgress(event)` | 无 | `event.event` 为 `start`、`progress`、`pause`、`stop` |
+| `watchHistory()` | `WatchRecord[]` | 登录账号在站点上的观看记录，最近的在前。桌面端在登录后和回到插件时并入「继续观看」，本机更新的记录和删过的记录不会被覆盖 |
 
 不支持某个调用时，抛出消息为 `ERR_UNSUPPORTED` 的错误，主程序按“没有这个功能”处理。
 
@@ -649,6 +650,7 @@ mydouyin plugin verify <dir|.zip|.mdp|id> [--probe]
 - **`official: true` 无效。** 第三方源的条目一律按非官方处理，来源地址由主程序填写。`official` 也不是 `manifest.json` 的字段，写进去 `verify` 会报错。
 - **先到先得。** 几个第三方源有相同 ID 时，排在前面的源生效。
 - **ID 要对得上。** 从市场安装时，下载到的包里的 `id` 必须与条目一致。
+- **用了 `requires` 就写进索引。** 把 `manifest.json` 的 `requires` 原样抄到条目里，再用 `minAppVersion` 写明桌面端从哪个版本起支持（如 `"0.3.46"`，见 `sdk/compat-matrix.json` 的 `since`）。旧版客户端会在下载前提示需要升级；不写的话，要下载后才会提示，而且说不出该升到哪个版本。
 - **建议填写 `sha256`。** 填了就会校验，不匹配则拒绝安装。它按压缩包计算，所以 `downloadUrl` 要指向 `.zip` 或 `.mdp`。
 
 ### 权限披露

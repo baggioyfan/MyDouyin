@@ -858,6 +858,10 @@ class PlaybackStabilityAndDiagnosticsTest {
         vm.play(PlayRequest(Mode.DOUYIN, "live:1"), live = true)
         val pb = vm.playback
         waitFor { pb.session?.sessionId == "sid-live:1-原画" }
+        // The first cut opens the room again as it was (#1959), the next steps down.
+        pb.handlePlayerError(PlaybackException("cut", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        waitFor { !pb.switching }
+        assertEquals("sid-live:1-原画", pb.session?.sessionId)
         pb.handlePlayerError(PlaybackException("cut", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
         waitFor { pb.session?.sessionId == "sid-live:1-高清" }
         assertFalse(with(pb) { pb.session.decodesInSoftware })

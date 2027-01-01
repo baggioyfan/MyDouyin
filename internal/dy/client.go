@@ -70,6 +70,13 @@ type Client struct {
 
 	appFeedMu sync.Mutex
 	appFeed   *appFeed // the App's recommendations (appfeed.go), built on first use
+
+	appCommentsMu      sync.Mutex
+	appComments        appCommentAPI // anonymous App comment reader (app_comments.go)
+	appCommentFallback atomic.Bool
+
+	musicVisitorMu    sync.Mutex
+	musicVisitorLogin login // who a music's page is read as without a login (musicVisitor)
 }
 
 const replyPageCooldown = 10 * time.Minute
@@ -205,7 +212,8 @@ func (v Video) ChapterAt(t time.Duration) (Chapter, bool) {
 	return v.Chapters[i-1], true
 }
 
-// Mention covers a byte range in Video.Desc and identifies the tagged account.
+// Mention covers a byte range in Video.Desc or User.Signature and identifies
+// the tagged account.
 type Mention struct {
 	Start, End int
 	SecUID     string
@@ -673,6 +681,21 @@ func parseLiveStreams(stream rawStreamURL) (streams []LiveStream, qualities []Qu
 		return streams[i].Name < streams[j].Name
 	})
 
+	// One stream goes by one name: hls_pull_url_map mostly gives FULL_HD1 the
+	// address of HD1, whose re-encode it is (#1959). Sorted finest first, the
+	// last of such a run has the name that does not promise more.
+	own := streams[:0]
+	for i, st := range streams {
+		if i+1 < len(streams) {
+			next := streams[i+1]
+			if st.URL == next.URL && st.FLV == next.FLV && st.OriginalFLV == next.OriginalFLV {
+				continue
+			}
+		}
+		own = append(own, st)
+	}
+	streams = own
+
 	dedup := streams[:0]
 	seen := make(map[string]int, len(streams))
 	for _, st := range streams {
@@ -1104,6 +1127,10 @@ func (c *Client) callWithLoginContext(ctx context.Context, l login, method, path
 	if extra != "" {
 		q += "&" + extra
 	}
+	isSearch := strings.Contains(path, "/search/")
+	if isSearch && l.uifid != "" && !strings.Contains(q, "uifid=") {
+		q += "&uifid=" + url.QueryEscape(l.uifid)
+	}
 	ms := l.msToken
 	if ms == "" {
 		ms = randString(107, token)
@@ -1118,7 +1145,13 @@ func (c *Client) callWithLoginContext(ctx context.Context, l login, method, path
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
 	}
 	req.Header.Set("User-Agent", ua)
-	req.Header.Set("Referer", "https://www.douyin.com/")
+	if isSearch {
+		req.Header.Set("Referer", "https://www.douyin.com/search/")
+		req.Header.Set("Accept", "application/json, text/plain, */*")
+		req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	} else {
+		req.Header.Set("Referer", "https://www.douyin.com/")
+	}
 	req.Header.Set("Cookie", l.cookie)
 	if l.uifid != "" {
 		// Douyin's gateway (ArgusSecurityPlugin) refuses a user's posts with 403
@@ -1622,20 +1655,23 @@ func (a addr) first() string {
 // it, so a mention opens the person named rather than whoever shares the
 // nickname. Its offsets count UTF-16 units of Desc, as comments' text_extra
 // do, and an offset inside a surrogate pair names no one.
-func (a *aweme) mentions() []Mention {
-	if len(a.Extra) == 0 || a.Desc == "" {
+func (a *aweme) mentions() []Mention { return mentionsIn(a.Desc, a.Extra) }
+
+// mentionsIn is the @某人 that extra marks in text, a caption or a signature.
+func mentionsIn(text string, extra []commentExtra) []Mention {
+	if len(extra) == 0 || text == "" {
 		return nil
 	}
-	offsets := make([]int, 0, len(a.Desc)+1)
-	for i, r := range a.Desc {
+	offsets := make([]int, 0, len(text)+1)
+	for i, r := range text {
 		offsets = append(offsets, i)
 		if r > 0xffff {
 			offsets = append(offsets, -1)
 		}
 	}
-	offsets = append(offsets, len(a.Desc))
+	offsets = append(offsets, len(text))
 	var out []Mention
-	for _, x := range a.Extra {
+	for _, x := range extra {
 		if x.Type != 0 || x.SecUID == "" || x.Start < 0 || x.End <= x.Start || x.End >= len(offsets) {
 			continue
 		}
@@ -1643,7 +1679,7 @@ func (a *aweme) mentions() []Mention {
 		if start < 0 || end <= start {
 			continue
 		}
-		if a.Desc[start] == '@' && strings.TrimSpace(a.Desc[start+1:end]) != "" {
+		if text[start] == '@' && strings.TrimSpace(text[start+1:end]) != "" {
 			out = append(out, Mention{Start: start, End: end, SecUID: x.SecUID})
 		}
 	}
@@ -2354,7 +2390,7 @@ const maxEmptySearchPages = 2
 func searchPager[T any](c *Client, path string, query func(offset int) string, keep func([]T) []Video) Pager[Video] {
 	offset, id, empty := 0, "", 0
 	return pager(func() ([]Video, bool, error) {
-		var r struct {
+		type searchResp struct {
 			searchStatus
 			Data    []T
 			List    []T `json:"aweme_list"` // where an author's page's search has its entries
@@ -2364,15 +2400,41 @@ func searchPager[T any](c *Client, path string, query func(offset int) string, k
 				LogID string `json:"logid"`
 			}
 		}
+		var r searchResp
 		q := query(offset)
 		if id != "" {
 			q += "&search_id=" + url.QueryEscape(id)
 		}
-		if err := c.getJSONOrPage(path, q, &r); err != nil {
+		var usedPage bool
+		var err error
+		if c.web != nil && c.onPage() {
+			usedPage = true
+			var pb []byte
+			pb, err = c.pageGet(path, q)
+			err = decodeReply(path, pb, err, &r)
+		} else {
+			usedPage, err = c.getJSONOrPageTracked(path, q, &r)
+		}
+		if !usedPage && c.web != nil && (errors.Is(err, ErrVerify) || (err == nil && r.heldBack())) {
+			// Direct Go HTTP was held back: try lightweight readSignPage before
+			// surfacing ErrVerify; pageFetch aborts cleanly if challenged too.
+			var pr searchResp
+			if pb, perr := c.pageGet(path, q); perr == nil {
+				if derr := decodeReply(path, pb, nil, &pr); derr == nil && !pr.heldBack() {
+					r = pr
+					err = nil
+					usedPage = true
+				}
+			}
+		}
+		if err != nil {
 			return nil, false, err
 		}
 		if r.heldBack() {
 			return nil, false, ErrVerify
+		}
+		if usedPage {
+			c.KeepReplyPage()
 		}
 		out := keep(append(r.Data, r.List...))
 		if len(out) == 0 {
@@ -2422,19 +2484,44 @@ func (c *Client) SearchMention(name string) (User, error) {
 }
 
 func (c *Client) searchUsers(keyword string) ([]User, bool, error) {
-	var r struct {
+	type usersResp struct {
 		searchStatus
 		HasMore json.RawMessage `json:"has_more"`
 		List    []struct {
 			U profile `json:"user_info"`
 		} `json:"user_list"`
 	}
+	var r usersResp
+	const path = "/aweme/v1/web/discover/search/"
 	q := "search_channel=aweme_user_web&search_source=normal_search&query_correct_type=1&is_filter_search=0&from_group_id=&offset=0&count=10&keyword=" + url.QueryEscape(keyword)
-	if err := c.getJSONOrPage("/aweme/v1/web/discover/search/", q, &r); err != nil {
+	var usedPage bool
+	var err error
+	if c.web != nil && c.onPage() {
+		usedPage = true
+		var pb []byte
+		pb, err = c.pageGet(path, q)
+		err = decodeReply(path, pb, err, &r)
+	} else {
+		usedPage, err = c.getJSONOrPageTracked(path, q, &r)
+	}
+	if !usedPage && c.web != nil && (errors.Is(err, ErrVerify) || (err == nil && r.heldBack())) {
+		var pr usersResp
+		if pb, perr := c.pageGet(path, q); perr == nil {
+			if derr := decodeReply(path, pb, nil, &pr); derr == nil && !pr.heldBack() {
+				r = pr
+				err = nil
+				usedPage = true
+			}
+		}
+	}
+	if err != nil {
 		return nil, false, err
 	}
 	if r.heldBack() {
 		return nil, false, ErrVerify
+	}
+	if usedPage {
+		c.KeepReplyPage()
 	}
 	out := make([]User, len(r.List))
 	for i, x := range r.List {
@@ -2496,24 +2583,35 @@ func (c *Client) ProfileContext(ctx context.Context, secUID string) (User, error
 
 // profile is an account as the profile and the user search give it.
 type profile struct {
-	SecUID       string `json:"sec_uid"`
-	Nickname     string
-	Signature    string
-	Avatar       addr `json:"avatar_thumb"`
-	Following    int  `json:"following_count"`
-	Followers    int  `json:"follower_count"`
-	Liked        int  `json:"total_favorited"`
-	Works        int  `json:"aweme_count"`
-	Saves        int  `json:"favoriting_count"`
-	UID          string
-	UniqueID     string          `json:"unique_id"`
-	ShortID      string          `json:"short_id"`
-	Place        string          `json:"ip_location"`
-	FollowStatus int             `json:"follow_status"`
-	Remark       string          `json:"remark_name"`
-	LiveStatus   int             `json:"live_status"`
-	RoomID       string          `json:"room_id_str"`
-	RoomData     json.RawMessage `json:"room_data"`
+	SecUID    string `json:"sec_uid"`
+	Nickname  string
+	Signature string
+	// The @某人 of Signature, with the sec_uid of each (read 2027-01-01, signed out).
+	SignatureExtra []commentExtra `json:"signature_extra"`
+	Avatar         addr           `json:"avatar_thumb"`
+	Following      int            `json:"following_count"`
+	Followers      int            `json:"follower_count"`
+	Liked          int            `json:"total_favorited"`
+	Works          int            `json:"aweme_count"`
+	Saves          int            `json:"favoriting_count"`
+	UID            string
+	UniqueID       string `json:"unique_id"`
+	ShortID        string `json:"short_id"`
+	Place          string `json:"ip_location"`
+	// Signed out, Douyin sends gender 0 and no province, city or school for
+	// every account, and user_age -1 for a hidden age (46 read 2027-01-01).
+	Gender           int             // 1: male, 2: female, 0: not shown
+	Age              int             `json:"user_age"`
+	Province         string          `json:"province"`
+	City             string          `json:"city"`
+	School           string          `json:"school_name"`
+	CustomVerify     string          `json:"custom_verify"`
+	EnterpriseVerify string          `json:"enterprise_verify_reason"`
+	FollowStatus     int             `json:"follow_status"`
+	Remark           string          `json:"remark_name"`
+	LiveStatus       int             `json:"live_status"`
+	RoomID           string          `json:"room_id_str"`
+	RoomData         json.RawMessage `json:"room_data"`
 }
 
 func (p profile) user() User {
@@ -2521,9 +2619,23 @@ func (p profile) user() User {
 	if handle == "" {
 		handle = p.ShortID
 	}
-	u := User{ID: p.SecUID, Name: p.Nickname, Signature: p.Signature, Avatar: p.Avatar.first(), Works: p.Works, Saves: p.Saves,
+	u := User{ID: p.SecUID, Name: p.Nickname, Signature: p.Signature, SignatureMentions: mentionsIn(p.Signature, p.SignatureExtra), Avatar: p.Avatar.first(), Works: p.Works, Saves: p.Saves,
 		Following: p.Following, Followers: p.Followers, Liked: p.Liked, UID: p.UID,
-		Handle: handle, Place: strings.TrimPrefix(p.Place, "IP属地："), FollowStatus: p.FollowStatus, Remark: strings.TrimSpace(p.Remark), OnAir: p.LiveStatus == 1}
+		Handle: handle, Place: strings.TrimPrefix(p.Place, "IP属地："), FollowStatus: p.FollowStatus, Remark: strings.TrimSpace(p.Remark), OnAir: p.LiveStatus == 1,
+		School: strings.TrimSpace(p.School), Verified: strings.TrimSpace(firstNonEmpty(p.CustomVerify, p.EnterpriseVerify))}
+	switch p.Gender {
+	case 1:
+		u.Gender = "男"
+	case 2:
+		u.Gender = "女"
+	}
+	if p.Age > 0 && p.Age <= 120 { // a birthday left at 1900 reads as 127
+		u.Age = p.Age
+	}
+	u.Region = strings.TrimSpace(p.Province)
+	if city := strings.TrimSpace(p.City); city != "" && city != u.Region { // 北京 is its own province
+		u.Region = strings.TrimPrefix(u.Region+"·"+city, "·")
+	}
 	if p.LiveStatus != 1 || len(p.RoomData) == 0 {
 		return u
 	}
@@ -2892,6 +3004,15 @@ type User struct {
 	ID, Name, Signature string // ID is the sec_uid
 	Avatar              string // the picture's address
 
+	// SignatureMentions are the @某人 in Signature, in the order Douyin lists them.
+	SignatureMentions []Mention
+
+	// What a profile shows of the person, each empty where the account hides it.
+	Gender         string // 男 or 女
+	Age            int
+	Region, School string // Region as 河南·郑州
+	Verified       string // what Douyin verified the account as
+
 	Following, Followers, Liked int    // the counts of a profile, which Self and Profile fill in
 	Works, Saves                int    // its videos and its 收藏, which the same fill in
 	UID                         string // the numeric ID, which Self and Profile fill in
@@ -3144,16 +3265,40 @@ func (c *Client) CommentsAt(videoID, target string) Pager[Comment] {
 		if cursor == 0 {
 			id = target
 		}
+		prev := cursor
 		q := fmt.Sprintf("aweme_id=%s&cursor=%d&count=20&item_type=0&insert_ids=%s&whale_cut_token=&cut_version=1&rcFT=", url.QueryEscape(videoID), cursor, url.QueryEscape(id))
 		defer func() { err = c.heldBack(err, path, q) }()
-		usedPage, err := c.getJSONOrPageTracked(path, q, &r)
-		if errors.Is(err, ErrVerify) && !usedPage && c.web != nil {
-			// As for Replies, the page may still be answered where the client is
-			// held back: only held back there too is the verification shown (#1507).
-			usedPage = true
-			var b []byte
-			b, err = c.pageGet(path, q)
-			err = decodeReply(path, b, err, &r)
+		var usedPage bool
+		if c.appCommentFallbackOn(target) {
+			// Try pure-Go direct web HTTP first; if held back or refused, switch to
+			// pure-Go anonymous App comments BEFORE spawning a heavy WebView pageGet.
+			b, directErr := c.callWithLogin(c.requestCookies(), "GET", path, q, "")
+			err = decodeReply(path, b, directErr, &r)
+			if err != nil {
+				if cs, more, ok := c.appCommentsFallback(videoID, "", prev, &cursor); ok {
+					return cs, more, nil
+				}
+				// App fallback also failed: try WebView pageGet if available, else
+				// surface the original web error (e.g. ErrVerify).
+				if c.web != nil {
+					usedPage = true
+					var pb []byte
+					pb, perr := c.pageGet(path, q)
+					if derr := decodeReply(path, pb, perr, &r); derr == nil {
+						err = nil
+					}
+				}
+			}
+		} else {
+			usedPage, err = c.getJSONOrPageTracked(path, q, &r)
+			if errors.Is(err, ErrVerify) && !usedPage && c.web != nil {
+				// As for Replies, the page may still be answered where the client is
+				// held back: only held back there too is the verification shown (#1507).
+				usedPage = true
+				var b []byte
+				b, err = c.pageGet(path, q)
+				err = decodeReply(path, b, err, &r)
+			}
 		}
 		if err != nil {
 			return nil, false, err
@@ -3187,7 +3332,7 @@ const repliesPath = "/aweme/v1/web/comment/list/reply/"
 func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 	const path = repliesPath
 	cursor := 0
-	return pager(func() (_ []Comment, _ bool, err error) {
+	fetchWeb := func() (_ []Comment, _ bool, err error) {
 		q := fmt.Sprintf("item_id=%s&comment_id=%s&cut_version=1&cursor=%d&count=20&item_type=0", url.QueryEscape(videoID), url.QueryEscape(commentID), cursor)
 		if cursor == 0 && target != "" {
 			q += "&insert_ids=" + url.QueryEscape(target)
@@ -3211,12 +3356,6 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 					if (!errors.Is(err, ErrVerify) && !gateway) || c.web == nil {
 						return nil, false, err
 					}
-					// Douyin holds back every reply the client asks once it wants
-					// its verification (2026-12-06: 6 of 6, verifyFp or not), and
-					// refuses logins lacking UIFID with 403 (#862), while giving
-					// them to the page that passed it: the page is asked, and only
-					// held back there too is it ErrVerify, the verification shown
-					// (#256, #1325). KeepReplyPage is set only once the page answers.
 					if b, err = c.pageGet(path, q); err != nil {
 						return nil, false, err
 					}
@@ -3247,7 +3386,7 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 			usedPage = true
 		}
 		if len(b) == 0 {
-			return nil, false, errors.New("抖音没给回复，可能要重新扫码登录")
+			return nil, false, errRepliesEmpty
 		}
 		var r struct {
 			status
@@ -3275,6 +3414,39 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 		more := r.HasMore != 0 && r.Cursor > cursor
 		cursor = r.Cursor
 		return out, more, nil
+	}
+	return pager(func() ([]Comment, bool, error) {
+		prev := cursor
+		if c.appCommentFallbackOn(target) {
+			// Try pure-Go direct guarded HTTP first without spawning a WebView;
+			// if guard is missing or Douyin holds it back, use pure-Go anonymous
+			// App replies BEFORE touching WebView/RefreshGuard.
+			q := fmt.Sprintf("item_id=%s&comment_id=%s&cut_version=1&cursor=%d&count=20&item_type=0", url.QueryEscape(videoID), url.QueryEscape(commentID), prev)
+			if h, herr := c.guardHeaders(path, c.now()); herr == nil {
+				if b, cerr := c.call("GET", path, q, "", h); cerr == nil && len(b) > 0 {
+					var r struct {
+						status
+						List       []comment       `json:"comments"`
+						Cursor     int             `json:"cursor"`
+						HasMore    int             `json:"has_more"`
+						VerifyData json.RawMessage `json:"verify_data"`
+					}
+					if json.Unmarshal(b, &r) == nil && !hasVerifyData(r.VerifyData) && r.Code == 0 {
+						out := make([]Comment, len(r.List))
+						for i, x := range r.List {
+							out[i] = x.comment()
+						}
+						more := r.HasMore != 0 && r.Cursor > prev
+						cursor = r.Cursor
+						return out, more, nil
+					}
+				}
+			}
+			if rs, more, ok := c.appCommentsFallback(videoID, commentID, prev, &cursor); ok {
+				return rs, more, nil
+			}
+		}
+		return fetchWeb()
 	})
 }
 

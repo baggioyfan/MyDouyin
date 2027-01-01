@@ -10,9 +10,9 @@ import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.StreamType
+import dev.margbug.mydouyin.tv.image.newFile
 import dev.margbug.mydouyin.tv.ui.VideoDownload
 import dev.margbug.mydouyin.tv.ui.commentTargetId
-import java.io.File
 import java.io.OutputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -42,8 +42,8 @@ internal fun shareUrl(source: Mode, id: String): String? {
     }
 }
 
-/** The playing item's link: the episode on screen (a Douyin mix or Bili 合集 video) before the series. */
-internal fun sessionShareUrl(s: PlaySession): String? = shareUrl(s.source, commentTargetId(s)) ?: shareUrl(s.source, s.id)
+/** The playing item's link: the page the core names, else the episode on screen (a Douyin mix or Bili 合集 video) before the series. */
+internal fun sessionShareUrl(s: PlaySession): String? = s.webUrl.ifEmpty { null } ?: shareUrl(s.source, commentTargetId(s)) ?: shareUrl(s.source, s.id)
 
 /** The system share sheet with the title and link as plain text. */
 internal fun shareIntent(title: String, url: String): Intent {
@@ -111,7 +111,7 @@ internal suspend fun saveVideo(context: Context, core: CoreClient, s: PlaySessio
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
-            val file = File(dir, "$name.$ext")
+            val file = newFile(dir, name, ext)
             try {
                 file.outputStream().use { copy(it) }
             } catch (e: Throwable) {

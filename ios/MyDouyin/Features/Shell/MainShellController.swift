@@ -255,6 +255,7 @@ final class MainShellController: UIViewController {
             return
         }
         cleanScreenChromeHidden = false
+        if tab == .search { searchController?.startClean() }
         selectedTab = tab
         if isRegularLayout == true {
             mountRegularNav(navControllers[tab.rawValue])
@@ -1263,6 +1264,7 @@ extension MainShellController: UITabBarControllerDelegate, UINavigationControlle
             pendingSameDiscoverTabAtRoot = false
             if selectedTab != tab {
                 cleanScreenChromeHidden = false
+                if tab == .search { searchController?.startClean() }
             }
             selectedTab = tab
             unifiedBottomDock.updateSelection(tab: tab, accent: Theme.accent(for: store.activeMode))

@@ -50,7 +50,7 @@ import org.robolectric.shadows.ShadowSystemClock
 @Config(sdk = [35], application = Application::class)
 class SubtitleLoadErrors1640Test {
     /** Plays sound at the pace of the clock, as a device does; Robolectric's AudioTrack takes it all at once. */
-    private class PacedSound : BaseRenderer(C.TRACK_TYPE_AUDIO) {
+    internal class PacedSound : BaseRenderer(C.TRACK_TYPE_AUDIO) {
         private val sample = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
         private var playedToUs = Long.MIN_VALUE
         private var ended = false
@@ -78,6 +78,18 @@ class SubtitleLoadErrors1640Test {
         override fun isEnded() = ended
     }
 
+    companion object {
+        internal fun pacedSoundRenderers(app: Context) = object : TvRenderersFactory(app, false, false) {
+            override fun buildAudioRenderers(
+                context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean, audioSink: AudioSink, eventHandler: Handler,
+                eventListener: AudioRendererEventListener, out: ArrayList<Renderer>,
+            ) {
+                out.add(PacedSound())
+            }
+        }
+    }
+
     /** Plays the file while the source answers its first [badGateways] requests past the cut with 502. */
     private fun play(badGateways: Int, check: (ExoPlayer, PlaybackException?) -> Unit) = MockWebServer().use { server ->
         val file = javaClass.getResourceAsStream("/subtitles-srt-ass-pgs.mkv")!!.readBytes()
@@ -99,15 +111,7 @@ class SubtitleLoadErrors1640Test {
         }
         server.start()
         val app = RuntimeEnvironment.getApplication()
-        val renderers = object : TvRenderersFactory(app, false, false) {
-            override fun buildAudioRenderers(
-                context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
-                enableDecoderFallback: Boolean, audioSink: AudioSink, eventHandler: Handler,
-                eventListener: AudioRendererEventListener, out: ArrayList<Renderer>,
-            ) {
-                out.add(PacedSound())
-            }
-        }
+        val renderers = pacedSoundRenderers(app)
         var error: PlaybackException? = null
         val player = ExoPlayer.Builder(app, renderers).build()
         player.addListener(object : Player.Listener {

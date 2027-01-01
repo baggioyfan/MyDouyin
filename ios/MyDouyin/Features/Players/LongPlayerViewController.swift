@@ -349,6 +349,21 @@ final class LongPlayerViewController: UIViewController {
         ([.bili, .youtube, .douyin, .tiktok].contains(card.source) || !card.authorToken.isEmpty) && !card.authorId.isEmpty
     }
 
+    /// The live room playing as its own session tells it: a card made from a room's address names neither host nor title (#1944).
+    private var liveRoom: MediaCard? {
+        guard isLiveMode, let room = session?.card, room.id == card.id else { return nil }
+        return room
+    }
+
+    private var shownTitle: String { liveRoom.flatMap { $0.title.isEmpty ? nil : $0.title } ?? card.title }
+
+    /// The number a live room is found by on its site, "" where it goes by a name.
+    private var liveRoomNumber: String {
+        guard isLiveMode, [.live, .bili].contains(card.source), let number = card.id.split(separator: ":").dropFirst().first,
+              number.allSatisfy({ $0.isASCII && $0.isNumber }) else { return "" }
+        return String(number)
+    }
+
     private var displayedChapters: [ChapterMarkerItem] {
         if let chapters = session?.chapters, !chapters.isEmpty { return chapters }
         if store.usesMockData, card.source == .youtube {
@@ -2260,7 +2275,7 @@ final class LongPlayerViewController: UIViewController {
     // MARK: - Stage Content Refresh
 
     private func refreshStageContent() {
-        stageTitleLabel.text = card.source.player.hidesTitle ? "" : card.title
+        stageTitleLabel.text = card.source.player.hidesTitle ? "" : shownTitle
         applyScrubberStyle()
         airPlayButton.activeTintColor = accentColor
         airPlayButton.isHidden = useGrid
@@ -2596,7 +2611,14 @@ final class LongPlayerViewController: UIViewController {
             self?.rebuildMoreMenu()
         })
 
-        if !isLiveMode {
+        if isLiveMode {
+            actions.append(UIAction(title: "直播信息", image: UIImage(systemName: "info.circle")) { [weak self] _ in
+                guard let self else { return }
+                LiveStreamInfoViewController.present(
+                    engine: self.engine, style: self.store.settings.appearance.resolvedInterfaceStyle, from: self
+                )
+            })
+        } else {
             let speeds: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
             let speedItems = speeds.map { rate in
                 UIAction(title: PlaybackMath.rateLabel(rate), state: abs(playbackSpeed - rate) < 0.05 ? .on : .off) { [weak self] _ in
@@ -2693,7 +2715,7 @@ final class LongPlayerViewController: UIViewController {
         }
 
         actions.append(UIAction(
-            title: "分享视频",
+            title: isLiveMode ? "分享直播间" : "分享视频",
             image: UIImage(systemName: "square.and.arrow.up")
         ) { [weak self] _ in
             guard let self else { return }
@@ -2960,7 +2982,7 @@ final class LongPlayerViewController: UIViewController {
             titleAttr.append(NSAttributedString(string: " "))
         }
         titleAttr.append(NSAttributedString(
-            string: titleTranslation.flatMap { $0.original == card.title && !$0.showsOriginal && store.settings.autoTranslates(card.source) ? $0.chinese : nil } ?? card.title,
+            string: titleTranslation.flatMap { $0.original == card.title && !$0.showsOriginal && store.settings.autoTranslates(card.source) ? $0.chinese : nil } ?? shownTitle,
             attributes: [
                 .font: UIFont.systemFont(ofSize: 16.5 * textScale, weight: .semibold),
                 .foregroundColor: Theme.textPrimary,
@@ -3416,7 +3438,7 @@ final class LongPlayerViewController: UIViewController {
         authorControl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         authorControl.addTarget(self, action: #selector(didTapCreatorRow), for: .touchUpInside)
 
-        let displayName = card.author.isEmpty ? (detail.studioName.isEmpty ? card.source.label : detail.studioName) : card.author
+        let displayName = liveRoom.flatMap { $0.author.isEmpty ? nil : $0.author } ?? (card.author.isEmpty ? (detail.studioName.isEmpty ? card.source.label : detail.studioName) : card.author)
         let avatar = AvatarBadgeView()
         avatar.isUserInteractionEnabled = false
         avatar.configure(
@@ -3442,7 +3464,7 @@ final class LongPlayerViewController: UIViewController {
         if !fansText.isEmpty || !videosText.isEmpty {
             authorMetaText = [fansText, videosText].filter { !$0.isEmpty }.joined(separator: "  ")
         } else if isLiveMode {
-            authorMetaText = [card.categoryTag, card.viewerCountText].filter { !$0.isEmpty }.joined(separator: " · ")
+            authorMetaText = [liveRoomNumber.isEmpty ? "" : "房间号 \(liveRoomNumber)", card.categoryTag, card.viewerCountText].filter { !$0.isEmpty }.joined(separator: " · ")
         } else {
             authorMetaText = detail.seriesMeta
         }
@@ -5390,9 +5412,14 @@ final class LongPlayerViewController: UIViewController {
         }
     }
 
+    /// Of a live room its address alone, which opens as it is where it is pasted (#1944).
+    var shareText: String {
+        let address = liveRoom == nil ? "" : session?.webURL ?? ""
+        return address.isEmpty ? "\(shownTitle) · \(card.author) (\(card.source.label))" : address
+    }
+
     private func shareCurrentMedia(from sourceView: UIView) {
-        let text = "\(card.title) · \(card.author) (\(card.source.label))"
-        let activity = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        let activity = UIActivityViewController(activityItems: [shareText], applicationActivities: nil)
         activity.popoverPresentationController?.sourceView = sourceView
         activity.popoverPresentationController?.sourceRect = sourceView.bounds
         present(activity, animated: true)
@@ -6202,7 +6229,10 @@ final class LongPlayerViewController: UIViewController {
     }
 
     @objc private func didTapCreatorRow() {
-        if supportsCreatorProfile {
+        // Of the platforms in 聚合直播, B站 alone has the host's page in the app.
+        if let host = liveRoom, card.source == .bili || card.id.hasPrefix("bilibili:"), !host.authorId.isEmpty {
+            router.openCreator(authorId: host.authorId, name: host.author, source: .bili, from: self)
+        } else if supportsCreatorProfile {
             router.openCreator(of: card, from: self)
         } else {
             didTapToggleDescription()

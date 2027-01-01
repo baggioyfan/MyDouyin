@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,19 +21,18 @@ import (
 )
 
 // web is the app's Douyin page (dy.Web), in WebKit: the user logs in there
-// by scanning its code, and writes go from it, signed and bound to this
-// device by Douyin's own scripts. Writes and pageGet start on signPage
-// (signpage.go, ~60-85 MB) with Douyin's official bdms, ucSecureConsumerSDK,
-// and DTraitSDK, and fall back to the full douyinHome page if local signing
-// material is missing or the signer does not reach ready. Login, captcha, and
-// ShareTo load the real Douyin page directly. It is let go after webIdle
-// without use, unless it shows. Its fields belong to the UI goroutine; its
+// by scanning its code, and writes and page reads go from it, signed and bound
+// to this device by Douyin's own live scripts (bdms, securitySDK, DTraitSDK).
+// Live www.douyin.com retired standalone ucSecureConsumerSDK (1.0.0.13), so
+// page() loads douyinHome directly on demand instead of a static signPage HTML
+// host. It is let go after webIdle without use, unless it shows or is kept warm
+// during a verified read window. Its fields belong to the UI goroutine; its
 // dy.Web methods are for the others.
 type web struct {
 	a        *app
 	v        *mygo.WebView
 	openFn   func(string) error // test hook overriding NewWebView
-	signOnly bool               // loaded signPage rather than a full Douyin page
+	readOnly bool               // loaded lightweight readSignPage (bdms-only) rather than full douyinHome
 	layout   bool               // laid out under the app, for a script that finds things by their place
 	idle     *time.Timer
 	idleGen  int
@@ -110,6 +110,17 @@ func (a *app) call(fn func()) {
 // user agent is Chromium's, as the view it loads in is.
 const desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+var douyinWebRules = sync.OnceValues(func() (*mygo.ContentRules, error) {
+	// The native player owns all media playback; blocking video/audio media on
+	// the hidden signing/search WebView prevents douyinHome from decoding
+	// background previews while keeping QR codes, captchas, and security SDKs intact.
+	return mygo.CompileContentRules("mydouyin-web-media", `[
+		{"trigger":{"url-filter":".*","resource-type":["media"]},"action":{"type":"block"}},
+		{"trigger":{"url-filter":"^https?://[^/]*douyinvod\\.com/"},"action":{"type":"block"}},
+		{"trigger":{"url-filter":"^https?://pull-"},"action":{"type":"block"}}
+	]`)
+})
+
 // open makes the page at url, unless there is one: there it goes to url.
 func (w *web) open(url string) error { return w.openAs(url, "") }
 
@@ -123,7 +134,7 @@ func (w *web) openAs(url, ua string) error {
 	defer w.touch()
 	if w.v != nil {
 		if url != "" {
-			w.signOnly = false
+			w.readOnly = false
 			if ua != "" {
 				// Before the navigation: the page reads it when it asks for
 				// the new document, not after it arrives.
@@ -140,14 +151,19 @@ func (w *web) openAs(url, ua string) error {
 	if w.a == nil || w.a.win == nil {
 		return errors.New("窗口还没打开")
 	}
-	v, err := newWebView(w.a.win, mygo.WebViewOptions{URL: url, Page: mygo.PageOptions{UserAgentSuffix: safariUA, UserAgent: ua, Session: w.session.Load(), PreloadScript: pointerSeenJS}})
+	pageOpts := mygo.PageOptions{UserAgentSuffix: safariUA, UserAgent: ua, Session: w.session.Load(), PreloadScript: pointerSeenJS}
+	if rules, err := douyinWebRules(); err == nil && rules != nil {
+		pageOpts.ContentRules = []*mygo.ContentRules{rules}
+	}
+	v, err := newWebView(w.a.win, mygo.WebViewOptions{URL: url, Page: pageOpts})
 	if err != nil {
 		return err
 	}
 	v.Page().SetAudioMuted(true)
 	v.Page().OnDidNavigate(func(string) { w.docs.Add(1) })
 	w.v = v
-	w.signOnly = false
+	w.readOnly = false
+	w.a.win.Invalidate()
 	return nil
 }
 
@@ -200,17 +216,15 @@ func (w *web) expire(gen int) {
 
 // commentsOnPage reports whether the comments show, logged in, while Douyin
 // takes their reads from the page that passed its verification alone
-// (dy.Client.KeepReplyPage): a page let go then has it ask again (#645). Out of
-// that window the client reads them itself, and a page kept for them costs a
-// WebContent process of 50 to 270 MB as long as the panel stays open.
+// (dy.Client.KeepReplyPage): a page let go then has it ask again (#645).
+// Search pages intentionally do not pin the WebView past webIdle so the full
+// douyinHome WebContent process (~500 MB) is freed 10s after search finishes.
 func (a *app) commentsOnPage() bool {
-	return a.sheet != nil && a.signedIn && a.c != nil && a.c.RepliesOnPage()
+	return a.sheet != nil && a.signedIn && a.c != nil && a.c.RepliesOnPage() && !a.c.AppCommentFallbackEnabled()
 }
 
 // warm makes the page before it is asked for, so that what goes through it
-// then takes a page read (0.3–0.4 s) rather than a page made anew first
-// (about 1 s more, or several when signPage falls back to the full page;
-// measured 2026-11-24).
+// then takes a page read (0.3–0.4 s) rather than a page made anew first.
 func (w *web) warm() {
 	if w.v != nil || w.closed || w.a == nil || w.a.win == nil {
 		return
@@ -218,7 +232,7 @@ func (w *web) warm() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		w.page(ctx)
+		w.page(ctx, false)
 	}()
 }
 
@@ -227,7 +241,7 @@ func (w *web) destroy() {
 		w.v.Destroy()
 		w.v = nil
 	}
-	w.signOnly = false
+	w.readOnly = false
 	w.touch()
 }
 
@@ -247,64 +261,90 @@ func (w *web) use() func() {
 	}
 }
 
-const signPageCheckJS = `
+const readSignPageCheckJS = `
 if (!location.hostname.endsWith("douyin.com") || document.readyState !== "complete") return "wait";
-if (!window.__mdSignPage) return typeof window.bdms === "object" ? "ready" : "wait";
-if (typeof window.bdms !== "object" || window.__mdSignReady !== true) return "wait";
-if (typeof window.ucSecureConsumerSDK !== "object" || typeof window.DTraitSDK === "undefined") return "fallback";
-const st = window.ucSecureConsumerSDK.getStatus && window.ucSecureConsumerSDK.getStatus();
-if (!st) return "fallback";
-if (st.state === "ready") return "ready";
-if (st.state === "starting") return "wait";
-return "fallback";
+if (typeof window.bdms !== "object") return "wait";
+if (innerWidth > 0 && innerHeight > 0) return "ready";
+return "bdms-only";
 `
 
-// fullPageCheckJS rejects the lightweight signPage so callers that navigated to
-// a full Douyin page (verify, Load, signPage fallback) wait until WebKit commits
-// the real page rather than evaluating against the dying signPage context.
+// fullPageCheckJS waits for Douyin's live bdms plus its bundled securitySDK
+// and DTraitSDK (or legacy ucSecureConsumerSDK) and a real non-zero viewport.
+// Returning "bdms-only" lets web.page bound the extra wait so a minimized window
+// or future global rename never deadlocks.
 const fullPageCheckJS = `
 if (!location.hostname.endsWith("douyin.com") || document.readyState !== "complete") return "wait";
 if (window.__mdSignPage) return "wait";
-return typeof window.bdms === "object" ? "ready" : "wait";
+if (typeof window.bdms !== "object") return "wait";
+if (innerWidth > 0 && innerHeight > 0 && ((typeof window.securitySDK === "object" && typeof window.DTraitSDK !== "undefined") || typeof window.ucSecureConsumerSDK === "object")) return "ready";
+return "bdms-only";
 `
 
-const signPageTimeout = 6 * time.Second
+const (
+	fullPageSDKWait     = 4 * time.Second
+	readSignPageTimeout = 5 * time.Second
+)
 
-// page returns the signing page once its security SDKs are ready. When no page
-// exists yet it loads signPage first, falling back to full douyinHome if the
-// lightweight host cannot initialize ticket-guard signing.
-func (w *web) page(ctx context.Context) (*mygo.Page, error) {
+// evalNeedsFullPage reports whether a dy.Web Eval script needs Douyin's full
+// douyinHome bundle (live securitySDK + DTraitSDK + localStorage keys for writes,
+// IM, guard refresh, or login/captcha checks). Read-only pageGet calls only need
+// bdms and run on lightweight readSignPage (~60-80 MB vs ~500 MB).
+func evalNeedsFullPage(js string) bool {
+	return strings.Contains(js, "window.DTraitSDK") ||
+		strings.Contains(js, "security-sdk/") ||
+		strings.Contains(js, "x-tt-verify-passport-decision") ||
+		strings.Contains(js, "/v1/message/send")
+}
+
+// page returns a Douyin page once its required security SDKs are ready.
+// When needFull is false and no page exists yet, it loads lightweight
+// readSignPage (bdms only, ~60-80 MB, 0% CPU) and falls back to full
+// douyinHome if bdms does not boot in time. When needFull is true, it loads
+// (or upgrades from readSignPage to) full douyinHome so writes carry live
+// securitySDK and DTraitSDK.
+func (w *web) page(ctx context.Context, needFull bool) (*mygo.Page, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	var p *mygo.Page
 	var err error
-	var startedSign bool
+	var startedReadOnly bool
 	var wantFull bool
 	w.a.call(func() {
 		if err = ctx.Err(); err != nil {
 			return
 		}
-		if w.v == nil {
+		switch {
+		case w.v == nil && !needFull:
 			if err = w.open(""); err == nil {
-				w.signOnly = true
-				startedSign = true
-				w.v.Page().LoadHTML(signPage, douyinHome)
+				w.readOnly = true
+				startedReadOnly = true
+				w.v.Page().LoadHTML(readSignPage, douyinHome)
 			}
+		case w.v == nil:
+			err = w.open(douyinHome)
+		case needFull && w.readOnly:
+			err = w.open(douyinHome)
 		}
 		if err == nil {
-			wantFull = !w.signOnly
+			wantFull = !w.readOnly
 			w.touch()
-			p = w.v.Page()
+			if w.v != nil {
+				p = w.v.Page()
+			}
 		}
 	})
 	if err != nil {
 		return nil, err
 	}
+	if p == nil {
+		return nil, errors.New("抖音页面没载入")
+	}
 	startAt := time.Now()
-	fallbackAt := startAt.Add(signPageTimeout)
+	fallbackAt := startAt.Add(readSignPageTimeout)
+	var bdmsReadyAt time.Time
 	for {
-		checkJS := signPageCheckJS
+		checkJS := readSignPageCheckJS
 		if wantFull {
 			checkJS = fullPageCheckJS
 		}
@@ -321,21 +361,22 @@ func (w *web) page(ctx context.Context) (*mygo.Page, error) {
 					_, _ = p.EvalContext(ctx, pointerWarmJS)
 				}
 				return p, nil
-			case "fallback":
-				if startedSign && ctx.Err() == nil {
-					startedSign = false
-					wantFull = true
-					w.a.call(func() {
-						if ctx.Err() == nil {
-							_ = w.open(douyinHome)
-						}
-					})
+			case "bdms-only":
+				if bdmsReadyAt.IsZero() {
+					bdmsReadyAt = time.Now()
+				}
+				if time.Since(bdmsReadyAt) >= fullPageSDKWait {
+					if pointerWarmJS != "" {
+						_, _ = p.EvalContext(ctx, pointerWarmJS)
+					}
+					return p, nil
 				}
 			}
 		}
-		if startedSign && time.Now().After(fallbackAt) && ctx.Err() == nil {
-			startedSign = false
+		if startedReadOnly && time.Now().After(fallbackAt) && ctx.Err() == nil {
+			startedReadOnly = false
 			wantFull = true
+			bdmsReadyAt = time.Time{}
 			w.a.call(func() {
 				if ctx.Err() == nil {
 					_ = w.open(douyinHome)
@@ -356,7 +397,7 @@ func (w *web) page(ctx context.Context) (*mygo.Page, error) {
 
 func (w *web) Eval(ctx context.Context, js string) ([]byte, error) {
 	defer w.use()()
-	p, err := w.page(ctx)
+	p, err := w.page(ctx, evalNeedsFullPage(js))
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +414,7 @@ func (w *web) evalFullPageNow(ctx context.Context, js string) ([]byte, error) {
 		switch {
 		case w.v == nil:
 			err = errors.New("抖音页面没打开")
-		case w.signOnly:
+		case w.readOnly:
 			err = errors.New("当前为轻量签名页")
 		default:
 			w.touch()
@@ -406,7 +447,7 @@ func (w *web) Load(ctx context.Context, url string, layout bool) error {
 		w.layout = layout
 		// There already, as a video's page is once its share panel opened or
 		// after one friend it went to (#134): Eval waits for it, not a reload.
-		if url != "" && w.v != nil && !w.signOnly {
+		if url != "" && w.v != nil && !w.readOnly {
 			at, _, _ := strings.Cut(w.v.Page().URL(), "?") // the page may add a query of its own
 			there = at == url
 		}
@@ -417,7 +458,7 @@ func (w *web) Load(ctx context.Context, url string, layout bool) error {
 	if err != nil || url == "" || there {
 		return err
 	}
-	_, err = w.page(ctx)
+	_, err = w.page(ctx, true)
 	return err
 }
 
@@ -1626,15 +1667,13 @@ func (a *app) liveWriteCheck(id string) {
 		}
 		took := time.Since(start)
 		if s.name == "like" {
-			var signOnly bool
 			var pid int
 			a.call(func() {
-				signOnly = a.dyWeb().signOnly
 				if a.dyWeb().v != nil {
 					pid = a.dyWeb().v.Page().ProcessID()
 				}
 			})
-			log.Printf("live write: web signOnly=%v pid=%d", signOnly, pid)
+			log.Printf("live write: web pid=%d", pid)
 		}
 		var v dy.Video
 		for range 10 { // what Douyin says of the video catches up in a few seconds

@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.margbug.mydouyin.tv.image.SaveNaming
 import dev.margbug.mydouyin.tv.BuildConfig
 import dev.margbug.mydouyin.tv.R
 import dev.margbug.mydouyin.tv.core.CoreClient
@@ -228,7 +229,7 @@ private fun settingsSubpageFor(category: SettingsCategory): SettingsSubpage? = w
 @Composable
 internal fun PhoneSettingsScreen(vm: AppViewModel) {
     val context = LocalContext.current
-    var subpage by rememberSaveable { mutableStateOf(settingsSubpageFor(vm.settingsCategory)) }
+    var subpage by rememberSaveable { mutableStateOf(vm.pendingSettingsSubpage ?: settingsSubpageFor(vm.settingsCategory)) }
     var picker by remember { mutableStateOf<SettingsPicker?>(null) }
     val listState = rememberLazyListState()
     val maintenance = remember { SettingsMaintenance(context.applicationContext) }
@@ -238,6 +239,10 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
         val target = vm.pendingSettingsCategoryFocus ?: return@LaunchedEffect
         subpage = settingsSubpageFor(target)
         vm.pendingSettingsCategoryFocus = null
+    }
+    LaunchedEffect(vm.pendingSettingsSubpage) {
+        subpage = vm.pendingSettingsSubpage ?: return@LaunchedEffect
+        vm.pendingSettingsSubpage = null
     }
 
     LaunchedEffect(vm.client) {
@@ -265,6 +270,7 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
                 SettingsSubpage.GESTURES -> PhoneQuadrantSettingsPage(vm, pop, openPicker)
                 SettingsSubpage.LOCKS -> PhonePlatformLocksPage(vm, pop)
                 SettingsSubpage.INCOGNITO -> PhoneIncognitoSourcesPage(vm, pop)
+                SettingsSubpage.SAVE_NAMING -> PhoneSaveNamingPage(vm, pop)
             }
         }
     }
@@ -447,7 +453,12 @@ private fun SettingsMainList(
                 SettingsSwitchRow(
                     PhoneIcons.Pause, stringResource(R.string.dy_pause_at_end), s.douyinPauseAtEnd,
                     subtitle = stringResource(R.string.dy_pause_at_end_hint),
-                ) { on -> set { it.copy(douyinPauseAtEnd = on) } }
+                ) { on -> set { it.withDouyinPauseAtEnd(on) } }
+                PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.Refresh, stringResource(R.string.dy_loop_single), s.douyinLoopSingle,
+                    subtitle = stringResource(R.string.dy_loop_single_hint),
+                ) { on -> set { it.withDouyinLoopSingle(on) } }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(
                     PhoneIcons.More, stringResource(R.string.dy_compact_rail), s.douyinCompactRail,
@@ -510,6 +521,11 @@ private fun SettingsMainList(
                     subtitle = "把常看的标签排到前面，不看的关掉",
                 ) { push(SettingsSubpage.TABS) }
                 PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.Search, "隐藏搜索热搜", vm.hidesHotSearch,
+                    subtitle = "所有平台的搜索页都不显示热搜",
+                ) { on -> vm.updateHidesHotSearch(on) }
+                PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.User, SettingsSubpage.ACCOUNTS.title, "$signedInCount 已登录") { push(SettingsSubpage.ACCOUNTS) }
                 PhoneHairlineDivider()
                 SettingsValueRow(
@@ -532,6 +548,15 @@ private fun SettingsMainList(
                         vm.openPluginSettings(info.id)
                     }
                 }
+            }
+        }
+
+        item(key = "group-save") {
+            PhoneSectionGroup(title = "保存到相册") {
+                SettingsValueRow(
+                    PhoneIcons.Download, SettingsSubpage.SAVE_NAMING.title, if (vm.saveNaming == SaveNaming()) "默认" else "自定义",
+                    subtitle = "视频、图片和封面的文件名格式",
+                ) { push(SettingsSubpage.SAVE_NAMING) }
             }
         }
 

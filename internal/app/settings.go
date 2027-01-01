@@ -121,6 +121,8 @@ type settings struct {
 	DyCoverPreviewMouse   bool               `json:"dyCoverPreviewMouse,omitempty"`
 	BiliDockOrder         []string           `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string           `json:"hiddenBiliDock,omitempty"`
+	BiliBarOrder          []string           `json:"biliBarOrder,omitempty"`    // the B 站 player's bar by biliBarID, nil for default (#1961)
+	HiddenBiliBar         []string           `json:"hiddenBiliBar,omitempty"`   // and what it leaves out
 	EdgeDockOff           bool               `json:"edgeDockOff,omitempty"`     // the window's left edge brings no mode dock out
 	WatchBarColor         string             `json:"watchBarColor,omitempty"`   // the watch bars' #rrggbb, "" for each mode's accent (#1724)
 	LocalFavDockOff       bool               `json:"localFavDockOff,omitempty"` // 本地收藏 hidden in the sidebars but 抖音's and B 站's, which list theirs (#1512)
@@ -242,6 +244,8 @@ type settings struct {
 	YTSubTranslate        *bool              `json:"ytSubTranslate,omitempty"`       // SubTranslate for MyYouTube, nil as YTSubtitles
 	YTSubTransOnly        bool               `json:"ytSubTransOnly,omitempty"`       // MyYouTube's 仅显示译文 (#758)
 	YTAnonymousPlay       bool               `json:"ytAnonymousPlay,omitempty"`      // 播放时携带 YouTube 登录态 is off (#1349)
+	YTLanguage            string             `json:"youtubeLanguage,omitempty"`      // YouTube 内容语言, of yt.Languages; the core's name for it (#1863)
+	YTRegion              string             `json:"youtubeRegion,omitempty"`        // YouTube 内容地区, of yt.Regions
 	AISub                 *aisub.Config      `json:"aiSub,omitempty"`                // AI 实时字幕接口与本地模型配置
 	AISubAuto             bool               `json:"aiSubAuto,omitempty"`            // 无自带字幕时自动启用 AI 字幕
 	Lang                  string             `json:"lang,omitempty"`                 // 界面语言: "" for Simplified Chinese, "zh-Hant" for Traditional (#1866), "en" for English (#228)
@@ -266,6 +270,7 @@ type settings struct {
 	BiliImmersivePanel    string         `json:"biliImmersivePanel,omitempty"` // its sidebar as last left: "open", "closed" or "" (#1732)
 	BiliWindowMode        string         `json:"biliWindowMode,omitempty"`     // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
 	BiliWheelVolumeOff    bool           `json:"biliWheelVolumeOff,omitempty"`
+	BiliKeepTopBar        bool           `json:"biliKeepTopBar,omitempty"` // the top bar and tabs stay in 网页全屏 and 沉浸 (#1957)
 	BiliPauseOnSwitch     bool           `json:"biliPauseOnSwitch,omitempty"`
 	BiliFocusMainOnReturn bool           `json:"biliFocusMainOnReturn,omitempty"`
 	BiliNoHoverPreview    bool           `json:"biliNoHoverPreview,omitempty"`
@@ -339,6 +344,7 @@ type settings struct {
 	BrowserTabsByMode      bool                 `json:"browserTabsByMode,omitempty"` // the tab bar shows one mode's tabs (#1731)
 	BrowserVideoTabs       bool                 `json:"browserVideoTabs,omitempty"`  // a click on a video opens a tab (#1731)
 	BrowserAutoPip         bool                 `json:"browserAutoPip,omitempty"`
+	BrowserPlayBehind      bool                 `json:"browserPlayBehind,omitempty"`   // tabs left play on (#1948)
 	BrowserTabOwnVolume    bool                 `json:"browserTabOwnVolume,omitempty"` // each tab its own volume; Volume is a new tab's (#1574)
 	BrowserSleepMinutes    int                  `json:"browserSleepMinutes,omitempty"`
 	BrowserDirectPreview   bool                 `json:"browserDirectPreview,omitempty"`
@@ -495,6 +501,8 @@ func (s settings) equal(other settings) bool {
 		s.PickPreview == other.PickPreview && s.DyCoverPreviewOff == other.DyCoverPreviewOff && s.DyCoverPreviewMouse == other.DyCoverPreviewMouse &&
 		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
 		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
+		slices.Equal(s.BiliBarOrder, other.BiliBarOrder) &&
+		slices.Equal(s.HiddenBiliBar, other.HiddenBiliBar) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
 		s.LocalFavDockOff == other.LocalFavDockOff &&
 		normalizeHexColor(s.WatchBarColor) == normalizeHexColor(other.WatchBarColor) &&
@@ -616,6 +624,8 @@ func (s settings) equal(other settings) bool {
 		s.YTTheater == other.YTTheater &&
 		s.YTTheaterPanel == other.YTTheaterPanel &&
 		s.YTAnonymousPlay == other.YTAnonymousPlay &&
+		s.YTLanguage == other.YTLanguage &&
+		s.YTRegion == other.YTRegion &&
 		eqAISub(s.AISub, other.AISub) &&
 		s.AISubAuto == other.AISubAuto &&
 		s.Lang == other.Lang &&
@@ -625,6 +635,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliImmersivePanel == other.BiliImmersivePanel &&
 		normalizeBiliWindowMode(s.BiliWindowMode) == normalizeBiliWindowMode(other.BiliWindowMode) &&
 		s.BiliWheelVolumeOff == other.BiliWheelVolumeOff &&
+		s.BiliKeepTopBar == other.BiliKeepTopBar &&
 		s.BiliPauseOnSwitch == other.BiliPauseOnSwitch &&
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
@@ -673,6 +684,7 @@ func (s settings) equal(other settings) bool {
 		s.BrowserTabsByMode == other.BrowserTabsByMode &&
 		s.BrowserVideoTabs == other.BrowserVideoTabs &&
 		s.BrowserAutoPip == other.BrowserAutoPip &&
+		s.BrowserPlayBehind == other.BrowserPlayBehind &&
 		s.BrowserTabOwnVolume == other.BrowserTabOwnVolume &&
 		normalizeBrowserSleepMinutes(s.BrowserSleepMinutes) == normalizeBrowserSleepMinutes(other.BrowserSleepMinutes) &&
 		s.BrowserDirectPreview == other.BrowserDirectPreview &&
@@ -989,6 +1001,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.browser.byMode = s.BrowserTabsByMode
 	a.browser.videoTabs = s.BrowserVideoTabs
 	a.browser.autoPip = s.BrowserAutoPip
+	a.browser.playBehind = s.BrowserPlayBehind
 	a.browser.ownVolume = s.BrowserTabOwnVolume
 	if load && a.settingsFile == "" { // first load only, not a backup restore
 		if a.startupVolPct > 0 {
@@ -1053,6 +1066,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 		a.setFeedGrid(s.FeedView == "grid")
 	}
 	a.biliSidebar = biliDockCatalog.parse(s.BiliDockOrder, s.HiddenBiliDock)
+	a.biliBar = biliBarCatalog.parse(s.BiliBarOrder, s.HiddenBiliBar)
 	a.hgDirect = hgDirect
 	a.hgSignerURL = strings.TrimSpace(s.HGSignerURL)
 	a.hgSignerToken = strings.TrimSpace(s.HGSignerToken)
@@ -1283,6 +1297,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.ytTheater = s.YTTheater
 	a.ytTheaterPanel = s.YTTheaterPanel
 	a.ytAnonymous.Store(s.YTAnonymousPlay)
+	a.ytSetLocale(s.YTLanguage, s.YTRegion)
 	var aiSub aisub.Config
 	if s.AISub != nil {
 		aiSub = s.AISub.Normalized()
@@ -1301,6 +1316,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.settingsSave.biliWindowMode = normalizeBiliWindowMode(s.BiliWindowMode)
 	a.settingsSave.biliFocusMainOnReturn = s.BiliFocusMainOnReturn
 	a.settingsSave.biliWheelVolumeOff = s.BiliWheelVolumeOff
+	a.settingsSave.biliKeepTopBar = s.BiliKeepTopBar
 	a.settingsSave.biliPauseOnSwitch = s.BiliPauseOnSwitch
 	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
 	a.settingsSave.biliWatchLaterReverse = s.BiliWatchLaterReverse
@@ -1402,6 +1418,7 @@ func (a *app) current() settings {
 		f := false
 		fqParaBubbles = &f
 	}
+	ytLang, ytRegion := a.ytContentLocale()
 	var aiSubCfg *aisub.Config
 	if norm := a.aiSub.cfg.Normalized(); !norm.IsZero() {
 		aiSubCfg = &norm
@@ -1411,6 +1428,7 @@ func (a *app) current() settings {
 	modeOrder, hiddenModes := a.modes.names()
 	dockOrder, hiddenDock := a.dyDock.names()
 	biliOrder, hiddenBili := a.biliSidebar.names()
+	biliBarOrder, hiddenBiliBar := a.biliBar.names()
 	compMode := a.comp.effectiveMode()
 	playbackSpeed := a.playSpeed()
 	if def := a.defaultSpeedOf(a.mode); def > 0 {
@@ -1511,6 +1529,8 @@ func (a *app) current() settings {
 		DouyinCity:            a.dyCity,
 		BiliDockOrder:         biliOrder,
 		HiddenBiliDock:        hiddenBili,
+		BiliBarOrder:          biliBarOrder,
+		HiddenBiliBar:         hiddenBiliBar,
 		EdgeDockOff:           a.dockOff,
 		LocalFavDockOff:       a.localFavDockOff,
 		WatchBarColor:         a.watchBarHex,
@@ -1639,6 +1659,8 @@ func (a *app) current() settings {
 		YTTheater:             a.ytTheater,
 		YTTheaterPanel:        a.ytTheaterPanel,
 		YTAnonymousPlay:       a.ytAnonymous.Load(),
+		YTLanguage:            ytLang,
+		YTRegion:              ytRegion,
 		AISub:                 aiSubCfg,
 		AISubAuto:             a.aiSub.autoEnable,
 		Lang:                  uiLang(),
@@ -1655,6 +1677,7 @@ func (a *app) current() settings {
 		BiliWindowMode:        a.biliWindowModeValue(),
 		BiliFocusMainOnReturn: a.settingsSave.biliFocusMainOnReturn,
 		BiliWheelVolumeOff:    a.settingsSave.biliWheelVolumeOff,
+		BiliKeepTopBar:        a.settingsSave.biliKeepTopBar,
 		BiliPauseOnSwitch:     a.settingsSave.biliPauseOnSwitch,
 		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
 		BiliWatchLaterReverse: a.settingsSave.biliWatchLaterReverse,
@@ -1706,6 +1729,7 @@ func (a *app) current() settings {
 		BrowserTabsByMode:      a.browser.byMode,
 		BrowserVideoTabs:       a.browser.videoTabs,
 		BrowserAutoPip:         a.browser.autoPip,
+		BrowserPlayBehind:      a.browser.playBehind,
 		BrowserTabOwnVolume:    a.browser.ownVolume,
 		BrowserSleepMinutes:    normalizeBrowserSleepMinutes(a.browser.sleepMinutes),
 		BrowserDirectPreview:   a.browser.dyDirectPreview,
@@ -1749,6 +1773,7 @@ type settingsWriter struct {
 	biliWindowMode        string
 	biliFocusMainOnReturn bool
 	biliWheelVolumeOff    bool
+	biliKeepTopBar        bool
 	biliPauseOnSwitch     bool
 	biliNoHoverPreview    bool
 	biliWatchLaterReverse bool
@@ -3163,6 +3188,9 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.biliWatchLayout = onOff(v == "沉浸", "immersive", "")
 				})
 			})
+			s.row("播放时保留顶栏与标签页", "网页全屏与沉浸布局播放时，搜索与账户那一行和标签栏一直显示，画面排在它们下方；全屏仍只显示视频", func() {
+				ui.Switch(c.Key("biliKeepTopBar"), &a.settingsSave.biliKeepTopBar).Label(tl("播放时保留顶栏与标签页开关"))
+			})
 			density := func(scope, key, label string) {
 				labels := make([]string, len(biliGridSpecs))
 				cur := ""
@@ -3184,6 +3212,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				density("dynamic", "biliDynamicGridDensity", "动态卡片密度选择")
 			})
 			a.biliCDNSection(s)
+			a.biliBarSettings(s)
 			s.row("视频卡片悬停预览", "鼠标停在封面上时静音播放视频片段", func() {
 				on := !a.settingsSave.biliNoHoverPreview
 				if ui.Switch(c.Key("biliHoverPreview"), &on).Label(tl("视频卡片悬停预览开关")).Changed() {
@@ -3282,6 +3311,28 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.ytAnonymous.Store(!signed)
 				}
 			})
+			lang, region := a.ytContentLocale()
+			pick := func(key, title, desc string, opts []yt.LocaleOption, code *string) {
+				s.row(title, desc, func() {
+					labels := make([]string, len(opts))
+					label := ""
+					for i, o := range opts {
+						labels[i] = o.Label
+						if o.Code == *code {
+							label = o.Label
+						}
+					}
+					if trSelect(c.Key(key), &label, labels).Width(116).Label(tl(title)).Changed() {
+						*code = opts[slices.Index(labels, label)].Code
+						a.ytSetLocale(lang, region)
+						if a.yt != nil && a.yt.home.loaded {
+							a.ytLoadHome(true)
+						}
+					}
+				})
+			}
+			pick("ytLanguage", "YouTube 内容语言", "标题和推荐使用的语言，自动为简体中文", yt.Languages, &lang)
+			pick("ytRegion", "YouTube 内容地区", "推荐内容所属的地区，自动时登录后由 YouTube 按网络位置判断", yt.Regions, &region)
 			a.ytBlockedRow(c, s.row)
 			s.row("YouTube 空降助手", "按 SponsorBlock 社区标注跳过赞助、片头片尾，各类别的处理与 B 站空降助手共用", func() {
 				if ui.Switch(c.Key("yt-sponsor"), &prefs.Sponsor).Label(tl("YouTube 空降助手开关")).Changed() {
@@ -3336,7 +3387,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				}
 			})
 			if !a.liveAnonymous {
-				s.row("七平台直播状态", a.liveAccountsSummary(), func() {
+				s.row("八平台直播状态", a.liveAccountsSummary(), func() {
 					if ui.Button(c.Key("live-manage-auth"), tl("管理直播登录")).Clicked() {
 						a.settingsOpen = false
 						a.switchMode(modeLive)
@@ -3410,6 +3461,8 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				a.startPageRow(c, s.row, m)
 				if pm.HasCapability(plugin.CapReader) {
 					s.row("书架与阅读", "首页同步书架，点书直接阅读；字号和行距在阅读页顶部调整", nil)
+				} else if pm.HasCapability(plugin.CapPlayProgress) && pm.HasCapability(plugin.CapCookieAuth) {
+					s.row("影视插件与多线路播放", "登录后同步观看进度，未登录时仅保存在本机", nil)
 				} else if pm.ID == "dongpian" || pm.HasCapability(plugin.CapAISearch) {
 					s.row("AI 智能找片与多线路解析", "支持自然语言剧情搜索、竖屏短剧直播与官方 1080P/4K + 直连备份线路切换", nil)
 				} else {
@@ -4135,6 +4188,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.setTabsOwnVolume(on)
 			}
 		})
+		a.browserPlayBehindRow(s)
 		s.row("切走播放标签时自动弹出小窗", "切换到其他标签页时，自动将当前正在播放的视频弹出为悬浮小窗", func() {
 			on := a.browser.autoPip
 			if ui.Switch(c.Key("browserAutoPip"), &on).Label(tl("切走播放标签时自动弹出小窗开关")).Changed() {
@@ -4220,7 +4274,7 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 	s.group("", func() {
 		preset := a.keyPreset()
 		note := map[keyPreset]string{
-			presetMerged: "WASD 与 ↑↓←→ 同为切换视频与快退 / 快进",
+			presetMerged: "WASD 与 ↑↓←→ 同为切换视频与快退 / 快进；长视频和直播里 ↑ / ↓ 调音量",
 			presetSplit:  "W / S 切换视频，A / D 快退 / 快进（按住 D 倍速）；↑ / ↓ 调音量，← / → 调倍速",
 			presetCustom: "已单独修改其中的键；选一个方案可整体重设",
 		}[preset]
@@ -4812,7 +4866,7 @@ func (a *app) liveAccountsSummary() string {
 	if l == nil {
 		l = a.browser.sharedML
 	}
-	return fmt.Sprintf("虎牙 / 斗鱼 / B站 / 抖音 / YouTube / Twitch / SOOP · 已登录 %d / %d 平台", a.liveLoggedInCount(l), len(liveAccountPlatforms))
+	return fmt.Sprintf("虎牙 / 斗鱼 / B站 / 抖音 / YouTube / Twitch / SOOP / PandaTV · 已登录 %d / %d 平台", a.liveLoggedInCount(l), len(liveAccountPlatforms))
 }
 
 // allAccountsRows lists all platform accounts in one place under 频道与账号.

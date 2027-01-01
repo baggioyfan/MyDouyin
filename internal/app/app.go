@@ -81,6 +81,7 @@ type slot struct {
 	lastAt    time.Duration // where the view last saw it, which a loop goes back from
 	ranOut    bool          // a seek ran into the end and looped it: watch takes it for the loop (#739)
 	reported  bool          // queued to tell Douyin it was watched (watched.go)
+	liveEntry liveEntry     // a live room's: previewed in its feed, or gone into (#1967)
 	comments  *sheet        // its comments, fetched ahead once it played a moment
 
 	clock       albumClock // a 图文 post's slideshow (album.go)
@@ -279,7 +280,9 @@ type page struct {
 	restart func() dy.Pager[dy.Video] // a root's list from the top, as refresh takes it; nil goes on with next
 	// loadedAt is when the list's first batch came since it was last
 	// emptied: shown again listStaleAfter later, it loads anew (#1010).
+	// dirty forces a reload on next entry (e.g. after liking or saving).
 	loadedAt time.Time
+	dirty    bool
 
 	// A video played from 引力场 plays over its source's list, which fetches
 	// for both (playFromOrbit); fromGen is the source's gen then: refreshed
@@ -949,6 +952,7 @@ type app struct {
 	settingsCompOpen         bool            // collapsible 客厅电视伴侣 panel
 	settingsDAVOpen          bool            // collapsible WebDAV 云同步 panel
 	settingsSponsorOpen      bool            // collapsible B 站空降助手 panel (#278)
+	settingsBiliBarOpen      bool            // collapsible MyBili 播放页底栏 panel (#1961)
 	settingsFQTTSOpen        bool            // collapsible 番茄小说听书 panel (#355)
 	sponsor                  sponsorSettings
 	settingsFile             string      // where the settings are kept, "" not to keep them
@@ -986,7 +990,8 @@ type app struct {
 	brandMenuDown         bool
 	brandMenuHover        map[string]bool // by modeGroup.key
 	quitConfirmOpen       bool
-	brandHoverAt          time.Time          // last pointer hover over brand-cluster for quick sibling tab linger
+	brandQuickOpen        bool
+	brandQuickCloseAt     time.Time
 	groupLast             map[string]appMode // the mode last used of each group, by modeGroup.key
 	modes                 modeLayout         // their order, their groups and the ones hidden from the lists (#197, #1737)
 	groupNaming           string             // what 频道顺序与显示 takes a group name for: a modeGroup.key
@@ -994,10 +999,12 @@ type app struct {
 	groupBox              ui.Handle
 	dyDock                dockLayout
 	biliSidebar           dockLayout
-	edge                  modeDock // the mode switcher out of the window's left edge
-	edgeModesOpen         bool     // the other modes listed beside a dock at the edge over a video (#890)
-	dockOff               bool     // 边缘浮窗 off: the left edge brings no dock out
-	watchBarHex           string   // the watch bars' color as #rrggbb, "" for each mode's accent (#1724)
+	biliSeasonByDate      map[int64]bool // the 合集, by id, whose order was chosen since launch: by publish time, or as B站 has it (#1965)
+	biliBar               dockLayout     // the B 站 player's bar (#1961)
+	edge                  modeDock       // the mode switcher out of the window's left edge
+	edgeModesOpen         bool           // the other modes listed beside a dock at the edge over a video (#890)
+	dockOff               bool           // 边缘浮窗 off: the left edge brings no dock out
+	watchBarHex           string         // the watch bars' color as #rrggbb, "" for each mode's accent (#1724)
 	watchBarDraft         string
 	watchBarBox           ui.Handle
 	localFavDockOff       bool                // 本地收藏 is left out of the sidebars modeDock draws
@@ -1121,6 +1128,9 @@ type app struct {
 	// ytAnonymous has MyYouTube play without its logins until YouTube wants
 	// one: 播放时携带 YouTube 登录态 off (#1349). Watch reads it off the UI thread.
 	ytAnonymous atomic.Bool
+	// ytLocale is the content language and region YouTube is asked for, read
+	// off the UI thread too (#1863).
+	ytLocale atomic.Pointer[[2]string]
 
 	newYTService  func(yt.Config) yt.Service // test hook for lazy YouTube service creation
 	openYTStream  func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
@@ -1979,6 +1989,12 @@ func (a *app) sendWrite(s *slot, busy, on *bool, n *int, send func(string, bool)
 		post(func() {
 			*busy = false
 			if err == nil {
+				switch what {
+				case "点赞":
+					a.markMineDirty("喜欢")
+				case "收藏":
+					a.markMineDirty("收藏")
+				}
 				if *on != want { // pressed again meanwhile
 					a.sendWrite(s, busy, on, n, send, what, want)
 				}
@@ -4370,6 +4386,9 @@ func (a *app) escape() {
 		a.orbit.hotOpen = false
 		return
 	}
+	if a.leaveLiveRoom() {
+		return
+	}
 	before := len(a.pages)
 	wasGridPlaying := before > 0 && a.cur().grid && a.cur().playing
 	a.back()
@@ -5159,8 +5178,32 @@ func (a *app) refresh(p *page) {
 
 // listStaleAfter is how long a list of covers is kept: shown again later, it
 // loads anew, so that 直播 drops rooms that ended long ago and 精选 and
-// 关注 show what is new (#1010).
-const listStaleAfter = 20 * time.Minute
+// 关注 show what is new (#1010). Personal mine tabs (喜欢/收藏/稍后再看) use a
+// much shorter window so changes made on Douyin Web/phone show up promptly.
+const (
+	listStaleAfter     = 20 * time.Minute
+	mineListStaleAfter = 15 * time.Second
+)
+
+func (a *app) markMineDirty(tab string) {
+	if p := a.mine[tab]; p != nil {
+		p.dirty = true
+	}
+}
+
+func (a *app) isFreshMineTab(p *page) bool {
+	if a.mine == nil || p == nil {
+		return false
+	}
+	return p == a.mine["喜欢"] || p == a.mine["收藏"] || p == a.mine["稍后再看"]
+}
+
+func (a *app) staleLimit(p *page) time.Duration {
+	if a.isFreshMineTab(p) {
+		return mineListStaleAfter
+	}
+	return listStaleAfter
+}
 
 // needsLogin tells whether p's list stopped at Douyin saying the user is not
 // signed in.
@@ -5185,8 +5228,10 @@ func (a *app) resumeSignedOutPages() {
 // and was loaded listStaleAfter ago or more; a page playing a video, as
 // 推荐 always does, is left as it is.
 func (a *app) refreshStale(p *page) {
-	if p == nil || !p.grid || p.playing || p.restart == nil || p.loadedAt.IsZero() ||
-		a.clockNow().Sub(p.loadedAt) < listStaleAfter {
+	if p == nil || !p.grid || p.playing || p.restart == nil {
+		return
+	}
+	if !p.dirty && (p.loadedAt.IsZero() || a.clockNow().Sub(p.loadedAt) < a.staleLimit(p)) {
 		return
 	}
 	a.empty(p)
@@ -5222,6 +5267,7 @@ func (a *app) empty(p *page) {
 	p.emptyBatches = 0
 	p.skipRun = 0
 	p.loadedAt = time.Time{}
+	p.dirty = false
 	for _, s := range p.list {
 		a.release(s)
 	}
@@ -5603,9 +5649,8 @@ func (a *app) prepare(s *slot) {
 			if err == nil {
 				s.lastAt, s.resume = 0, 0
 				s.seekTarget, s.seeking = resume, resume > 0 && s.live != nil
-				if s.v.Live != nil && !s.reported && !a.isTikTok() {
-					s.reported = true
-					a.recordDouyinLiveWatch(s.v)
+				if s.v.Live != nil && !a.isTikTok() && !a.livePreviewsSlot(s) {
+					a.noteLiveWatched(s)
 				}
 			}
 			if s.live != nil && s.v.Live == nil {
@@ -6379,6 +6424,7 @@ func (a *app) moveVideo(p *page, i, d int, now time.Time) {
 	if p.idx < len(p.list) {
 		p.list[p.idx].descOpen = false
 		p.list[p.idx].descScroll = ui.ScrollState{}
+		p.list[p.idx].liveEntry = livePreviewed // come back to, it is met anew
 	}
 	if p.idx < len(p.list) && i < len(p.list) {
 		a.slides++
@@ -6505,6 +6551,8 @@ func (a *app) awayPlaybackActive() bool {
 	case a.pluginPlaying():
 		p := a.activePlugin()
 		return p != nil && p.player != nil && !p.player.paused && !p.player.finished
+	case a.mode == modeLive && a.ml != nil:
+		return slices.ContainsFunc(a.ml.cells[:], func(cell *liveCell) bool { return cell.hasRoom() && cell.playbackActive() })
 	case a.mode == modeXimalaya:
 		return a.xmPlaying()
 	}
@@ -6596,6 +6644,11 @@ func (a *app) followVideo() {
 			follow(pl.pl.vp)
 			a.pluginTick(p, pl, pl.at(), pl.duration())
 		}
+	case a.mode == modeLive:
+		// Unless Live.Sync goes on taking the pictures due, a room minimized
+		// for a minute comes back all but frozen on Windows, and after some
+		// 6.5 minutes Media Foundation stops it for good (#1916).
+		a.liveTick(nil)
 	case a.mode == modeXimalaya && a.xmPlaying():
 		a.xmTick()
 	case a.isShortVideo() && !a.paused && len(a.pages) > 0:
@@ -7516,6 +7569,7 @@ func Run() error {
 	a.ttWeb.a = a
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)
+	c.EnableAppCommentFallback()
 	if cliDevDirs, _, derr := extractPluginDevArgs(filterSystemArgs(os.Args[1:])); derr == nil {
 		a.pluginDevDirs = collectPluginDevDirs(cliDevDirs)
 	} else {

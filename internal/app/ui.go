@@ -615,8 +615,10 @@ func (a *app) view(c *ui.Context) {
 			a.hgPickerKeys(c) // before ↑/↓, the seek keys and Escape, which it takes while 选集 picks
 		}
 	}
-	if step := a.playerStep(); step != nil && !modalOpen && !textFocused {
-		a.stepKeys(c, step)
+	if !modalOpen && !textFocused {
+		if step, upDown := a.playerStep(), a.upDownMode(); step != nil || upDown == pluginInputVolume {
+			a.stepKeys(c, upDown, step)
+		}
 	}
 	if a.isShortVideo() && !modalOpen && !textFocused {
 		if s := a.shownVideo(); s != nil && s.v.Live == nil && !s.v.IsAlbum() && len(s.v.Chapters) > 0 {
@@ -798,9 +800,15 @@ func (a *app) view(c *ui.Context) {
 		if chat := a.liveChat; chat != nil && chat.view != nil {
 			ui.WebView(c.Key("live-web"), chat.view).Absolute().Top(0).Left(0).Size(4, 4).ZIndex(-3)
 		}
-		if w := a.dyWeb(); w.a == a && w.v != nil && w.layout && !a.loginOpen { // the login lays it out itself
-			// Laid out for a script, under the app: the rows paint over it.
-			ui.WebView(c.Key("bg-web"), w.v).Absolute().Top(0).Left(0).Right(0).Bottom(0).ZIndex(-2)
+		if w := a.dyWeb(); w.a == a && w.v != nil && !a.loginOpen { // the login lays it out itself
+			if w.layout {
+				// Laid out for a script, under the app: the rows paint over it.
+				ui.WebView(c.Key("bg-web"), w.v).Absolute().Top(0).Left(0).Right(0).Bottom(0).ZIndex(-2)
+			} else {
+				// Keep a real desktop viewport even while hidden so Douyin's bdms
+				// never signs requests with innerWidth=0 / innerHeight=0.
+				ui.WebView(c.Key("bg-web"), w.v).Absolute().Top(0).Left(0).Size(1280, 800).Opacity(0).ZIndex(-3)
+			}
 		}
 		if a.ttWeb.v != nil && a.ttWeb.layout {
 			title := a.ttWeb.title
@@ -1764,15 +1772,14 @@ func (a *app) profileHeader(c *ui.Context, u dy.User, isSelf bool) {
 				ids = append(ids, "IP属地："+u.Place)
 			}
 			if len(ids) > 0 {
-				ui.Text(c, tl(strings.Join(ids, "   "))).FontSize(12).TextColor(pal.faint).SingleLine()
+				ui.Text(c, tl(strings.Join(ids, "   "))).FontSize(12).TextColor(pal.meta()).SingleLine()
 			}
 			if u.Signature != "" {
-				// On one line: a signature's blank lines would leave the second empty but for its ellipsis.
-				sig := strings.Join(strings.Fields(u.Signature), " ")
+				sig, mentions := signatureLine(u)
 				if a.isTikTok() {
-					ui.Text(c, tl(sig)).FontSize(12.5).TextColor(pal.faint).MaxLines(2)
+					ui.Text(c, tl(sig)).FontSize(12.5).TextColor(pal.meta()).MaxLines(2)
 				} else {
-					a.descText(c, a.cur(), nil, sig, 12.5, pal.faint, pal.strong, nil)
+					a.descText(c, a.cur(), nil, sig, 12.5, pal.meta(), pal.strong, nil, mentions...)
 				}
 			}
 		})
@@ -1824,12 +1831,12 @@ func (a *app) accountCounts(c *ui.Context, u dy.User, own bool, nameSize, numSiz
 		}
 		tab := relationTab(i)
 		if !own || tab > relFollowers {
-			ui.Row(c).Gap(4).AlignItems(ui.Baseline).Children(func() { body(pal.muted, pal.text) })
+			ui.Row(c).Gap(4).AlignItems(ui.Baseline).Children(func() { body(pal.meta(), pal.text) })
 			continue
 		}
 		b := ui.ButtonBase(c.Key("count:" + kv[0])).Row().Gap(4).AlignItems(ui.Baseline).FocusRing(false).
 			Label(tl("查看" + kv[0])).Cursor(ui.CursorPointer)
-		b.Children(func() { body(onOff(b.Hovered(), pal.text, pal.muted), onOff(b.Hovered(), pal.accent, pal.text)) })
+		b.Children(func() { body(onOff(b.Hovered(), pal.text, pal.meta()), onOff(b.Hovered(), pal.accent, pal.text)) })
 		if b.Clicked() {
 			a.openRelations(tab)
 		}
@@ -1861,7 +1868,8 @@ func (a *app) topBar(c *ui.Context, p *page) {
 			// 我的 is a root, so it names itself here and backs to the pages it
 			// was opened over; any page over it backs as usual.
 			mine := a.isMine(p) && p == a.pages[0] && a.mineFrom != nil && !(p.grid && p.playing) // a video of it plays: back to its covers first
-			if mine || len(a.pages) > 1 || p.grid && p.playing {
+			room := a.enteredLiveRoom(p)                                                          // back to its preview
+			if mine || len(a.pages) > 1 || p.grid && p.playing || room != nil {
 				if iconButton(c.Key("back"), iconBack, 18, pal.muted, "返回").Clicked() {
 					if mine {
 						a.backMine()
@@ -1885,6 +1893,8 @@ func (a *app) topBar(c *ui.Context, p *page) {
 			}
 			if mine {
 				ui.Text(c, tl("我的")).FontSize(15).FontWeight(boldWeight(600)).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
+			} else if room != nil {
+				ui.Text(c, tl(room.v.Author+"的直播")).FontSize(15).FontWeight(boldWeight(600)).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
 			} else if a.pages[0] != p || p.grid && p.playing {
 				if p.query == "" || p.plays() || a.mode != modeDouyin {
 					ui.Text(c, tl(p.title)).FontSize(15).FontWeight(boldWeight(600)).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
@@ -2498,6 +2508,12 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 			case started.mouse && s != nil && dy >= swipeDistance && dy > dx:
 				a.stepVideo(p, onOff(ev.Y < started.y, 1, -1), time.Now())
 			case started.mouse && (started.moved || max(dx, dy) >= clickSlop): // a drag
+			case s != nil && s.v.Live != nil && started.second: // the click before went into the room
+			case s != nil && a.livePreviews(p, s):
+				if !suppressed {
+					a.enterLiveRoom(s)
+					a.pictureTap = pictureTap{slot: s, nav: started.nav, at: ev.Time}
+				}
 			case s == nil || s.v.Live != nil || action == doubleNone:
 				if !suppressed {
 					a.toggle()
@@ -2833,7 +2849,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 			a.drawSeekBuffering(c, s, at)
 		}
 		if left, ok := a.tickLiveSkip(p, s, a.clockNow()); ok {
-			a.liveSkipHint(c, left)
+			a.liveSkipHint(c, left, a.livePreviews(p, s))
 		}
 		if !s.v.IsAlbum() {
 			if s.v.Live == nil {
@@ -2941,6 +2957,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 				a.controls(c, s, at, bounds.W, alpha, wantControls, controls)
 			}
 		})
+		if !a.clear && a.livePreviews(p, s) {
+			a.livePreviewButton(c, s, bounds.H, barH)
+		}
 		if a.liveFullscreenCompose {
 			a.liveFullscreenCommentInput(c, bounds.W, barH)
 		}
@@ -3832,7 +3851,7 @@ func (a *app) pipView(c *ui.Context) {
 		for _, k := range a.bound(actPlayPause).combos {
 			c.OnShortcut(k.mods, k.key, func() { toggle(); a.redraw() })
 		}
-		a.stepKeys(c, func(d int) {
+		a.stepKeys(c, a.pluginUpDown(), func(d int) {
 			if nav != nil {
 				a.pipStep(nav, d)
 			}
@@ -3946,9 +3965,12 @@ func (a *app) pipView(c *ui.Context) {
 			}
 		case bp != nil:
 			paused, title = bp.paused, biliPipTitle(bp)
+			a.videoRotation.show(bp.rotationTarget(), bp.pl.vp) // the minimized window builds no frame to
+			a.pipVideo.rotation = &a.videoRotation
 			if bp.pl.vp != nil {
 				a.pipVideo.video(c, bp.pl.vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
-				a.fitPip(bp.pl.vp.Size())
+				w, h := bp.pl.vp.Size()
+				a.fitPip(rotatedVideoSize(w, h, a.videoRotation.turns))
 			}
 			if !videoPictureReady(bp.pl.vp) { // the next part or episode loading, not nothing to play
 				a.biliPipWaiting(c, bp.video.Cover, onOff(bp.errMsg == "", "正在解析 B 站播放流…", "视频暂时无法播放"))
@@ -4099,17 +4121,22 @@ func (a *app) pipView(c *ui.Context) {
 		} else {
 			*speedOpen = false
 		}
+		qualityOpen := ui.Local(box, "pip-quality-open", func() bool { return false })
+		if bp == nil {
+			*qualityOpen = false
+		}
+		menuOpen := *speedOpen || *qualityOpen
 		picture := ui.Box(c.Key("pip-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
 			return a.pipPictureInput(ev, toggle, startPipSystemDrag)
 		})
-		if a.pipThrough.on || !box.Hovered() && !paused && !*speedOpen {
+		if a.pipThrough.on || !box.Hovered() && !paused && !menuOpen {
 			return
 		}
 		// 抖音's picture is left alone while the pointer is on its upper half, above
 		// the bar where that reaches higher (#1848).
 		bar := ui.Local(box, "pip-bar", func() ui.Handle { return ui.Handle{} })
 		h := box.Bounds().H
-		if _, y, over := box.PointerPosition(); over && a.isShortVideo() && !paused && !*speedOpen && !a.dragging && y < min(h/2, h-bar.Bounds(c).H) {
+		if _, y, over := box.PointerPosition(); over && a.isShortVideo() && !paused && !menuOpen && !a.dragging && y < min(h/2, h-bar.Bounds(c).H) {
 			picture.Cursor(ui.CursorNone)
 			return
 		}
@@ -4117,7 +4144,11 @@ func (a *app) pipView(c *ui.Context) {
 			if progress != nil {
 				progress()
 			}
-			ui.Row(c).Wrap().Padding(2, 6).GapX(4).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			// B 站's bar, with two controls more, closes up in a narrow 小窗: two
+			// rows at 240 px, where the picture is 135 high (#1981).
+			tight := bp != nil && box.Bounds().W < 280
+			gap := onOff(tight, float32(0), 4)
+			ui.Row(c).Wrap().Padding(2, onOff(tight, float32(2), 6)).GapX(gap).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				stepButton := func(key string, icon *ui.SVG, label string, can bool, d int) {
 					b := iconButton(c.Key(key), icon, 15, onOff(can, white, vid.faint), label)
 					if !can {
@@ -4137,11 +4168,17 @@ func (a *app) pipView(c *ui.Context) {
 				if step != nil {
 					stepButton("pip-next", iconNext, nextLabel, canNext, 1)
 				}
-				ui.Text(c, rawStr(tl(title)+remark)).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine().Basis(0).Grow(1).MinWidth(0)
+				if !tight {
+					ui.Text(c, rawStr(tl(title)+remark)).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine().Basis(0).Grow(1).MinWidth(0)
+				}
 				if canSpeed {
 					a.pipSpeedButton(c, bp, speedOpen)
 				}
-				ui.Row(c).Wrap().GapX(4).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				if bp != nil {
+					a.pipQualityButton(c, bp, qualityOpen)
+					a.videoRotation.button(c, rotateBarButton{key: "pip-rotate"}, true)
+				}
+				ui.Row(c).Wrap().GapX(gap).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					a.pipShapeButton(c)
 					pipPinLabel := onOff(a.pipPinned(), "取消置顶", "窗口置顶")
 					pin := iconButton(c.Key("pip-pin"), onOff(a.pipPinned(), iconPinFilled, iconPin), 16, onOff(a.pipPinned(), vid.accent, white), pipPinLabel).
@@ -4294,6 +4331,34 @@ func (a *app) pipSpeedButton(c *ui.Context, bp *biliPlayer, open *bool) {
 	})
 }
 
+// pipQualityButton is B 站's 清晰度 in 小窗's bar (#1981). What a pick has to
+// say goes over 小窗: the main window, which has the toasts, is minimized.
+func (a *app) pipQualityButton(c *ui.Context, bp *biliPlayer, open *bool) {
+	label := bp.qualityLabel()
+	b := pipChip(c.Key("pip-quality"), label, "清晰度："+label, "清晰度")
+	w, _ := c.Size()
+	opts := bp.qualityOptions()
+	const rowH = 28
+	// As many as fit between 小窗's top and the button, the rest to scroll to.
+	listH := min(float32(len(opts))*rowH, max(rowH*2, b.Bounds().Y-26))
+	a.pickerMenu(c, "pip-quality-menu", b, open, min(200, w-12), func() {
+		ui.Scroll(c.Key("pip-quality-list")).Height(listH).Children(func() {
+			for _, opt := range opts {
+				if !choice(c, biliQualityText(opt), opt.QN == bp.pb.Quality).Height(rowH).PaddingX(4).Shrink(0).Clicked() {
+					continue
+				}
+				*open = false
+				a.toast = ""
+				a.biliPickQualityFor(bp, opt)
+				if a.toast != "" {
+					*a.pipIndicator() = indicator{label: a.toast, fresh: true}
+				}
+				a.redraw()
+			}
+		})
+	})
+}
+
 func pipChip(c *ui.Context, text, label, tip string) ui.Element {
 	b := ui.ButtonBase(c).Height(22).PaddingX(7).Radius(6).Center().FocusRing(false).Label(tl(label)).Tooltip(tl(tip))
 	if b.Hovered() {
@@ -4340,7 +4405,7 @@ func (a *app) theaterSide(c *ui.Context, key string, w float32, panel func()) ui
 	// below them, so its own close button stays in reach.
 	winW, _ := a.roomSize(c)
 	top := float32(16)
-	if bar := c.TitleBar(); (!a.splitHorizontal() && bar.Right > 0) || winW-16-w < bar.Left {
+	if bar := c.TitleBar(); !a.biliKeepsTopBar() && ((!a.splitHorizontal() && bar.Right > 0) || winW-16-w < bar.Left) {
 		top = max(top, bar.Bottom+8)
 	}
 	box := ui.Row(c.Key(key)).Padding(top, 16, 16, 16).AlignItems(ui.Stretch)
@@ -4802,8 +4867,20 @@ func (a *app) fitSize(c *ui.Context, vw, vh int, sw, base float32, side theaterP
 	if vw <= 0 || vh <= 0 || winW <= 0 || winH <= 0 {
 		return nil
 	}
-	win := [2]float32{winW, winH}
-	p, gain := planFit(win, float32(vw)/float32(vh), side.w, a.contentRoom(c, win))
+	win, r := [2]float32{winW, winH}, float32(vw)/float32(vh)
+	p, gain := planFit(win, r, side.w, a.contentRoom(c, win))
+	if a.biliKeepsTopBar() { // the bar and the tabs take their part of the window (#1957)
+		chromeW, chromeH := a.browserChromeInset(c)
+		whole := [2]float32{winW + chromeW, winH + chromeH}
+		room := a.contentRoom(c, whole)
+		small, smallGain := planFit(whole, r, side.w, room)
+		chromeH += topBarHeight
+		p, gain = planFit([2]float32{winW, winH - topBarHeight}, r, side.w, [2]float32{room[0] - chromeW, room[1] - chromeH})
+		p.w, p.h = p.w+chromeW, p.h+chromeH
+		if minW, minH := a.modeMinSize(); p.w < float32(minW) || p.h < float32(minH) { // they go in a window so small
+			p, gain = small, min(gain, smallGain)
+		}
+	}
 	if gain < 8 {
 		return nil
 	}

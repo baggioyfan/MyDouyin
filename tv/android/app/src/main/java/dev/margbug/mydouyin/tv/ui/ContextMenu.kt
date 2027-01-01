@@ -37,6 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.margbug.mydouyin.tv.image.SavedPost
+import dev.margbug.mydouyin.tv.image.savedPost
 import dev.margbug.mydouyin.tv.AppActivity
 import dev.margbug.mydouyin.tv.R
 import dev.margbug.mydouyin.tv.core.InteractAction
@@ -126,10 +128,10 @@ private fun dislikeAction(vm: AppViewModel, card: MediaCard? = null) =
         vm.dislikeDouyinVideo(card)
     }
 
-private fun coverAction(vm: AppViewModel, url: String) =
+private fun coverAction(vm: AppViewModel, url: String, post: SavedPost) =
     ContextMenuAction("download_cover", "下载封面", Glyph.Download) {
         vm.closeModal()
-        vm.downloadCover(url)
+        vm.downloadCover(url, post)
     }
 
 /** [historyPicks] offers 继续观看's 批量删除, which only the TV pane has (#887). */
@@ -142,7 +144,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState, historyPi
                     vm.closeModal()
                     vm.refreshDouyinRecommend()
                 })
-                vm.sessionCoverUrl(vm.playback.session).takeIf { it.isNotBlank() }?.let { add(coverAction(vm, it)) }
+                vm.sessionCoverUrl(vm.playback.session).takeIf { it.isNotBlank() }?.let { add(coverAction(vm, it, vm.savedPost(vm.playback.session))) }
                 if (vm.canShowDouyinDislike(vm.playbackQueue?.feedKey)) add(dislikeAction(vm))
             },
         )
@@ -233,7 +235,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState, historyPi
                     vm.dismissContextMenuForAction()
                     vm.openDetail(related)
                 })
-                if (related.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(related)))
+                if (related.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(related), vm.savedPost(related)))
             })
         }
         val card = det?.card ?: detailUi?.card
@@ -285,7 +287,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState, historyPi
                     )
                 }
             }
-            if (card != null && card.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(card)))
+            if (card != null && card.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(card), vm.savedPost(card)))
             add(
                 ContextMenuAction(id = "refresh", label = "刷新详情", leading = Glyph.Refresh) {
                     vm.closeModal()
@@ -353,7 +355,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState, historyPi
                     },
                 )
             }
-            if (card.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(card)))
+            if (card.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(card), vm.savedPost(card)))
             if (cardSupportsCreatorMenu(card) && returnTo != RemoteState.CreatorSheet) {
                 add(
                     ContextMenuAction(
@@ -586,6 +588,17 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState, historyPi
     return ContextMenuUi(title = pageTitle, actions = actions)
 }
 
+/** The OK still held as an overlay takes the focus does nothing in it: only a new press picks something (#1836). */
+@Composable
+internal fun Modifier.onlyFreshOk(): Modifier {
+    var okPressedHere by remember { mutableStateOf(false) }
+    return onPreviewKeyEvent { e ->
+        if (AppActivity.remoteKeyOf(e.nativeKeyEvent.keyCode) != RemoteKey.OK) return@onPreviewKeyEvent false
+        if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) okPressedHere = true
+        !okPressedHere
+    }
+}
+
 @Composable
 internal fun ContextMenuModal(vm: AppViewModel, returnTo: RemoteState) {
     val isTv = LocalIsTv.current
@@ -593,8 +606,6 @@ internal fun ContextMenuModal(vm: AppViewModel, returnTo: RemoteState) {
     if (!isTv && returnTo !is RemoteState.ShortFeed && returnTo !is RemoteState.LongPlayer) return PhoneContextMenuSheet(vm, returnTo)
     val menu = buildContextMenu(vm, returnTo, historyPicks = isTv)
     val firstFocus = remember { FocusRequester() }
-    // The OK held to open the menu is still down as it takes the focus: only a new press picks a row (#1836).
-    var okPressedHere by remember { mutableStateOf(false) }
     OverlayFrame(TvColors.scrim, vm::closeModal) {
         Column(
             Modifier
@@ -603,18 +614,9 @@ internal fun ContextMenuModal(vm: AppViewModel, returnTo: RemoteState) {
                 .border(1.dp, TvColors.border, RoundedCornerShape(20.dp))
                 .pointerInput(Unit) { detectTapGestures {} }
                 .onPreviewKeyEvent { e ->
-                    when {
-                        e.type == KeyEventType.KeyDown && e.key == Key.Menu -> {
-                            vm.closeModal()
-                            true
-                        }
-                        AppActivity.remoteKeyOf(e.nativeKeyEvent.keyCode) == RemoteKey.OK -> {
-                            if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) okPressedHere = true
-                            !okPressedHere
-                        }
-                        else -> false
-                    }
+                    (e.type == KeyEventType.KeyDown && e.key == Key.Menu).also { if (it) vm.closeModal() }
                 }
+                .onlyFreshOk()
                 .verticalScroll(rememberScrollState())
                 .padding(if (isTv) 24.dp else 20.dp)
                 .focusRestorer(firstFocus),

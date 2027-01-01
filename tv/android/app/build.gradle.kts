@@ -84,10 +84,10 @@ android {
         buildConfig = true
     }
 
-    if (api22) {
-        sourceSets.named("main") {
-            jniLibs.setSrcDirs(listOf("build/api22-jni"))
-        }
+    sourceSets.named("main") {
+        // The two packages' Media3 differ in one constructor.
+        kotlin.srcDir(if (api22) "src/media3-api22/java" else "src/media3/java")
+        if (api22) jniLibs.setSrcDirs(listOf("build/api22-jni"))
     }
 
     packaging {
