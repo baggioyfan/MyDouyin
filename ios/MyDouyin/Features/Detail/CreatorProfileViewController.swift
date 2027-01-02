@@ -1496,7 +1496,7 @@ private final class DouyinWorksTabHeaderView: UICollectionReusableView {
 // MARK: - Douyin Edge-to-Edge Full-Bleed Work Tile
 
 @MainActor
-private final class DouyinCreatorWorkCell: UICollectionViewCell {
+final class DouyinCreatorWorkCell: UICollectionViewCell {
     static let reuseId = "DouyinCreatorWorkCell"
 
     private let artworkView = MediaArtworkView()

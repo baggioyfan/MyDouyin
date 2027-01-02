@@ -35,7 +35,13 @@ const (
 var (
 	ErrChatUnavailable  = errors.New("live: chat unavailable")
 	ErrExternalPlayback = errors.New("live: external playback required")
+	// ErrAdultLogin is a list of adult rooms a platform keeps from who is not
+	// signed in as an adult.
+	ErrAdultLogin = errors.New("需要登录并完成成人认证后才能查看 19+ 直播")
 )
+
+// AdultArea holds the 19+ rooms of the platforms that mark them (#2005).
+var AdultArea = Area{ID: "adult", Name: "19+"}
 
 func IsLivePlatform(p Platform) bool {
 	switch p {
@@ -323,6 +329,7 @@ type SearchRoom struct {
 	Online     int64     `json:"online,omitempty"`
 	OnlineText string    `json:"onlineText,omitempty"`
 	State      LiveState `json:"state"`
+	Adult      bool      `json:"adult,omitempty"` // 19+, as South Korea rates it
 }
 
 var legacyCipherSuites = sync.OnceValue(func() []uint16 {

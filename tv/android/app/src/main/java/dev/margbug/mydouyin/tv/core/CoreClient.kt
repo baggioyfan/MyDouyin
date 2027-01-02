@@ -264,8 +264,8 @@ class CoreClient(
     suspend fun postComment(mode: Mode, id: String, text: String, replyId: String? = null, replyToReplyId: String? = null): Comment =
         post(v1("modes", mode.id, "comments"), CommentPostRequest(id, text, replyId, replyToReplyId))
 
-    suspend fun likeComment(mode: Mode, id: String, commentId: String, like: Boolean): CommentLikeResult =
-        post(v1("modes", mode.id, "comments", "like"), CommentLikeRequest(id, commentId, like))
+    suspend fun likeComment(mode: Mode, id: String, commentId: String, like: Boolean, reply: Boolean = false): CommentLikeResult =
+        post(v1("modes", mode.id, "comments", "like"), CommentLikeRequest(id, commentId, like, reply))
 
     suspend fun translateTexts(mode: Mode, texts: List<String>): List<String> =
         post<CommentTranslationTexts, CommentTranslationTexts>(v1("modes", mode.id, "comments", "translate"), CommentTranslationTexts(texts)).texts

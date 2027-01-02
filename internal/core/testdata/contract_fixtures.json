@@ -447,7 +447,8 @@
   "commentLikeRequest": {
     "id": "BV1xx411c7mD",
     "commentId": "c1",
-    "like": true
+    "like": true,
+    "reply": true
   },
   "commentLikeResult": {
     "liked": true
@@ -516,6 +517,7 @@
     ],
     "nextCursor": "p2",
     "hasMore": true,
+    "canLike": true,
     "total": 26000,
     "searchWord": "行者书单"
   },

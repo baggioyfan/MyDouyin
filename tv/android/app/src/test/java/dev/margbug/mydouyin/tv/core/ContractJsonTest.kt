@@ -203,6 +203,7 @@ class ContractJsonTest {
         assertEquals(26000L, comments.total)
         assertEquals("行者书单", comments.searchWord)
         assertFalse(comments.canPost)
+        assertTrue(comments.canLike)
         assertEquals(listOf("广东", "作者"), listOf(comment.location, comment.replyTo))
         assertEquals("c0", comment.replyToReplyId)
         assertTrue(comment.liked && comment.pinned && comment.vip && comment.isAuthor && comment.translatable)

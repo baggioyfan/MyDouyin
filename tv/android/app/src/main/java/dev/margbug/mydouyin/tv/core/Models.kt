@@ -816,6 +816,8 @@ data class CommentPage(
     val hasMore: Boolean = false,
     /** Whether `POST /modes/{mode}/comments` takes a comment here. */
     val canPost: Boolean = false,
+    /** Whether `POST /modes/{mode}/comments/like` likes these comments and their replies. */
+    val canLike: Boolean = false,
     val total: Long = 0,
     /** Douyin's 大家都在搜 for the video, on the first page (#1683). */
     val searchWord: String = "",
@@ -830,9 +832,9 @@ data class CommentPostRequest(
     val replyToReplyId: String? = null,
 )
 
-/** `POST /api/v1/modes/{mode}/comments/like`: comment [commentId] under item [id]. */
+/** `POST /api/v1/modes/{mode}/comments/like`: comment [commentId] under item [id], with [reply] one in a comment's thread. */
 @Serializable
-data class CommentLikeRequest(val id: String, val commentId: String, val like: Boolean)
+data class CommentLikeRequest(val id: String, val commentId: String, val like: Boolean, val reply: Boolean = false)
 
 @Serializable
 data class CommentLikeResult(val liked: Boolean = false)

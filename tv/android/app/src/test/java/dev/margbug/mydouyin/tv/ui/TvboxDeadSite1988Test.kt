@@ -44,6 +44,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 class TvboxDeadSite1988Test {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val core = PhoneTestCore(compose)

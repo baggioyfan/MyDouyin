@@ -561,6 +561,9 @@ func (m *liveMode) directory(ctx context.Context, p live.Platform, q FeedQuery) 
 	default:
 		page, err = m.feedHot(ctx, p, id, q.Cursor)
 	}
+	if errors.Is(err, live.ErrAdultLogin) { // the tabs stay, to go back by
+		return FeedPage{Items: []MediaCard{}, Filters: filters, ItemsError: ErrNeedLogin(err.Error())}, nil
+	}
 	var said *Error
 	if live.Overseas(p) && err != nil && !errors.As(err, &said) && ctx.Err() == nil {
 		return page, ErrNeedProxy("连不上 " + livePlatformLabel(p) + "，请检查设置里的海外代理")
@@ -965,6 +968,9 @@ func (m *liveMode) searchRoomCard(r live.SearchRoom) MediaCard {
 	author := firstNonEmptyString(r.Anchor, livePlatformLabel(r.Platform)+" "+rid)
 	title := firstNonEmptyString(r.Title, author)
 	sub := strings.TrimSpace(r.Category)
+	if r.Adult {
+		sub = strings.TrimSuffix("19+ · "+sub, " · ")
+	}
 	if hot := strings.TrimSpace(r.OnlineText); hot != "" {
 		if !strings.HasSuffix(hot, "人气") {
 			hot += "人气"

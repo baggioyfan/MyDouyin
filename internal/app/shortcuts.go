@@ -98,6 +98,7 @@ const (
 	actLater
 	actAutoNext
 	actDanmaku
+	actPip
 	actHGComments
 	actBoss
 	actNotInterested
@@ -316,6 +317,8 @@ var keyActions = [actCount]keyAction{
 		}
 		a.toast = onOff(a.dmShows(a.shortMode()), "已开启弹幕", "已关闭弹幕")
 	}},
+	// Douyin's web player's key (#2036).
+	actPip: {"pip", scopeDouyin, "打开小窗 / 回到主窗口", key1(ui.KeyU), func(a *app, _ *slot) { togglePip(a) }},
 	// Shift+M as B 站's 静音, whose scope this one's leaves (#980).
 	actVideoMute:     {"videoMute", scopeAudio, "临时单视频 / 单音频静音（切换视频自动恢复）", []keyCombo{{ui.Shift, ui.KeyM}}, func(a *app, s *slot) { a.toggleActiveVideoMute(s) }},
 	actTabMute:       {"tabMute", scopeWindow, "静音 / 取消静音当前标签页（不影响其它标签页）", nil, nil},
@@ -524,7 +527,7 @@ var keyGroups = []struct {
 		{onOff(runtime.GOOS == "darwin", "⌘[ / ⌘]", "Ctrl + [ / ]"), "当前标签页后退 / 前进（另设快捷键见「窗口」的页面后退 / 前进）"},
 	}, []keyActionID{actBrowserMode, actBrowserNewTab, actBrowserCloseTab, actBrowserReopenTab, actBrowserOmnibox, actBrowserSwitcher, actBrowserSidebar, actBrowserNextTab, actBrowserPrevTab, actBrowserReload,
 		actBrowserTab1, actBrowserTab2, actBrowserTab3, actBrowserTab4, actBrowserTab5, actBrowserTab6, actBrowserTab7, actBrowserTab8, actBrowserTab9}},
-	{"抖音 / TikTok", []fixedKey{{refreshKeyName, "刷新推荐、精选、关注、直播等当前列表"}}, []keyActionID{actLike, actComments, actCommentFind, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actNotInterested, actRecommend}},
+	{"抖音 / TikTok", []fixedKey{{refreshKeyName, "刷新推荐、精选、关注、直播等当前列表"}}, []keyActionID{actLike, actComments, actCommentFind, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actPip, actNotInterested, actRecommend}},
 	{"本地视频", nil, []keyActionID{actLocalCategory, actLocalTrash}},
 	{"红果", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actHGDownload}},
 	{"哔哩哔哩", []fixedKey{{"F5", "刷新首页、动态等当前列表或搜索结果"}}, []keyActionID{
@@ -751,7 +754,7 @@ func resolveKeys(overrides map[string]string) keyBindings {
 		actBrowserSwitcher, actBrowserSidebar, actBrowserNextTab, actBrowserPrevTab, actBrowserReload,
 		actBrowserTab1, actBrowserTab2, actBrowserTab3, actBrowserTab4, actBrowserTab5, actBrowserTab6, actBrowserTab7, actBrowserTab8, actBrowserTab9,
 		actModeGroup1, actModeGroup2, actModeGroup3, actModeGroup4, actModeGroup5, actModeGroup6,
-		actWindowPin, actSeeThroughDown, actSeeThroughUp, actZoomIn, actZoomOut, actZoomReset, actPipThrough, actOpenSettings,
+		actWindowPin, actSeeThroughDown, actSeeThroughUp, actZoomIn, actZoomOut, actZoomReset, actPipThrough, actOpenSettings, actPip,
 	} {
 		act := keyActions[id]
 		if _, configured := overrides[act.id]; !configured {
@@ -1436,7 +1439,7 @@ func (a *app) seekStart() {
 // full screen in the main window, minimized behind it.
 var pipActs = map[keyActionID]bool{
 	actVolumeUp: true, actVolumeDown: true, actSpeedUp: true, actSpeedDown: true, actSpeedReset: true,
-	actClear: true, actDanmaku: true, actAutoNext: true, actVideoMute: true, actHGNextDrama: true,
+	actClear: true, actDanmaku: true, actPip: true, actAutoNext: true, actVideoMute: true, actHGNextDrama: true,
 	actRotateVideo: true, actResetRotation: true, actMirrorH: true, actMirrorV: true,
 	actBiliDanmaku: true, actBiliMute: true, actBiliPrev: true, actBiliNext: true, actBiliAutoNext: true,
 }

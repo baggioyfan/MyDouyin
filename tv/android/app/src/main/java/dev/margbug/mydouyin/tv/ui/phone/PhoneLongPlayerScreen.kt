@@ -1735,7 +1735,7 @@ private fun MoreSheet(vm: AppViewModel, s: PlaySession, card: MediaCard?, grid: 
             }
             if (s.subtitles.isNotEmpty()) SubtitleSection(vm, s)
             if (s.danmaku.supported) DanmakuSection(vm)
-            if (!s.isLive) SwitchRow("自动连播", if (s.source == Mode.BILI || s.source == Mode.YOUTUBE) "播完接着播下一集或列表里的下一个视频" else "播完自动播放下一集", vm.settings.autoplayNext) { on -> vm.updateSettings { it.copy(autoplayNext = on) } }
+            if (!s.isLive) SwitchRow("自动连播", if (s.source == Mode.BILI || s.source == Mode.YOUTUBE) "播完接着播下一集或列表里的下一个视频" else "播完自动播放下一集", vm.autoplaysNext(s.source)) { on -> vm.updateAutoplaysNext(s.source, on) }
             if (s.hasSkip || s.canSetSkip) SkipSection(vm, s)
             SwitchRow("后台听视频", "锁屏或切到后台时继续播放声音", vm.playback.backgroundVideoAudio) { on ->
                 vm.playback.backgroundVideoAudio = on

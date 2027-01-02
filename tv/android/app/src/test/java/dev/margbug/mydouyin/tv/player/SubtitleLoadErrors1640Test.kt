@@ -13,7 +13,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.DecoderInputBuffer
-import androidx.media3.exoplayer.BaseRenderer
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RendererCapabilities
@@ -50,7 +49,7 @@ import org.robolectric.shadows.ShadowSystemClock
 @Config(sdk = [35], application = Application::class)
 class SubtitleLoadErrors1640Test {
     /** Plays sound at the pace of the clock, as a device does; Robolectric's AudioTrack takes it all at once. */
-    internal class PacedSound : BaseRenderer(C.TRACK_TYPE_AUDIO) {
+    internal class PacedSound : TestAudioRenderer() {
         private val sample = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL)
         private var playedToUs = Long.MIN_VALUE
         private var ended = false
@@ -59,7 +58,7 @@ class SubtitleLoadErrors1640Test {
         override fun supportsFormat(format: Format) =
             RendererCapabilities.create(if (MimeTypes.isAudio(format.sampleMimeType)) C.FORMAT_HANDLED else C.FORMAT_UNSUPPORTED_TYPE)
 
-        override fun onPositionReset(positionUs: Long, joining: Boolean, sampleStreamIsResetToKeyFrame: Boolean) {
+        override fun resetPlaybackPosition() {
             playedToUs = Long.MIN_VALUE
             ended = false
         }

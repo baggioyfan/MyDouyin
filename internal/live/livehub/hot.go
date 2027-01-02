@@ -193,7 +193,7 @@ func (h *Hub) noteReach(p live.Platform, err error) {
 	h.reachMu.Lock()
 	defer h.reachMu.Unlock()
 	delete(h.downUntil, p)
-	if err != nil && !errors.Is(err, context.Canceled) {
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, live.ErrAdultLogin) {
 		h.downUntil[p] = time.Now().Add(unreachableFor)
 	}
 }

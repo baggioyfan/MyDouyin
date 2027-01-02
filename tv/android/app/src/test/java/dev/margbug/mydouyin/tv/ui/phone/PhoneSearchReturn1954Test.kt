@@ -216,4 +216,34 @@ class PhoneSearchReturn1954Test {
         assertEquals("剑来", vm.search.text)
         compose.onNodeWithText("结果0").assertIsDisplayed()
     }
+
+    /** #2026: with 搜索默认范围 on the platform, the tab starts in the one browsed; 全部 is a chip away, and off by default. */
+    @Test fun theTabStartsInThePlatformBrowsedWhenAskedTo() {
+        open(Mode.BILI)
+        fun tab() {
+            compose.runMain { vm.showPage(Page.FEED); vm.selectShellTab(ShellTab.SEARCH) }
+            compose.idleMain()
+        }
+        tab()
+        assertNull(vm.search.lockedMode)
+
+        compose.runMain { searchScopePicker(vm).onSelect("mode") }
+        tab()
+        assertEquals(Mode.BILI, vm.search.lockedMode)
+        compose.saveUiCapture("2026-android-search-bili")
+        compose.onNodeWithText("全部").performClick()
+        compose.idleMain()
+        assertNull(vm.search.lockedMode)
+        compose.runMain { vm.selectShellTab(ShellTab.SEARCH) }
+        assertNull("tapped again, it stays in 全部", vm.search.lockedMode)
+
+        compose.runMain { vm.chooseMode(Mode.DOUYIN) }
+        tab()
+        assertEquals(Mode.DOUYIN, vm.search.lockedMode)
+        assertEquals("mode", searchScopePicker(vm).selected)
+
+        compose.runMain { searchScopePicker(vm).onSelect("all") }
+        tab()
+        assertNull(vm.search.lockedMode)
+    }
 }

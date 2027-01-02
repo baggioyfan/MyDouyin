@@ -443,6 +443,9 @@ func (a *app) view(c *ui.Context) {
 	}
 	defer a.holdSettings()()
 	a.beginMenus(&a.menus)
+	if a.theater && !a.biliKeepsTopBar() { // no top bar to hang the download dock from; the user's own full-screen window has one (#1544)
+		a.dl.floatOpen = false
+	}
 	if want := a.paletteFor(a.effectiveIsDark(), a.mode); pal.dark != want.dark || pal.accent != want.accent {
 		pal = want
 	}
@@ -3482,25 +3485,46 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 		compact := !single && widths[0] > 0 && need > inner
 		// Reserve the core controls first. Allocate the remaining DIP in priority
 		// order, independent of the order in which the buttons are drawn.
-		space := w - 280
+		// English labels are longer than the Chinese ones.
+		label := func(zh, en float32) float32 { return onOff(uiEnglish.Load(), en, zh) }
+		space := w - label(280, 320)
+		if gap > 2 { // the wider gaps
+			space -= 10
+		}
 		chapters := w >= 440
 		if chapters && len(s.v.Chapters) > 0 {
-			space -= chapterBarNeed(w)
+			space -= chapterBarCompactNeed
 		}
 		reserve := func(width float32) bool {
 			space -= width
 			return space >= 0
 		}
+		// The folder button's room is kept with 清屏 on or off: pressing 清屏
+		// leaves the rest of the bar where it is.
 		if _, ok := a.shortVideoBookmarkItem(s); single && ok {
 			space -= barFolderNeed
 		}
 		showClock := reserve(110)
 		rotate := reserve(50)
-		picture := reserve(155)
-		danmaku := reserve(85)
-		fieldWidth := min(260, max(144, w*0.2))
+		danmaku := reserve(label(85, 115))
+		fullField, togglesNeed := min(260, max(144, w*0.2)), label(80, 125)
+		if ordered {
+			togglesNeed = label(155, 215)
+		}
+		fieldWidth := fullField
+		if left := space - gap - togglesNeed; left >= 128 { // a shorter field lets 倒序 and 清屏 in
+			fieldWidth = min(fieldWidth, left)
+		}
 		input := reserve(fieldWidth + gap)
-		toggles := reserve(onOff(ordered, float32(240), 170))
+		toggles := reserve(togglesNeed)
+		autoNext := reserve(label(80, 105))
+		picture := reserve(label(155, 180))
+		// 清屏 hides the rail with its 收藏, so the folder button is on the bar
+		// then (#1367); else it goes into 更多 along with 画面 and 字幕 (#2028).
+		folder := a.clear || picture
+		if single && !folder {
+			fieldWidth = min(fullField, fieldWidth+barFolderNeed)
+		}
 		fitDirect := reserve(fit.width())
 		extras := reserve(160)
 		var extra []func()
@@ -3620,14 +3644,16 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			// measured too narrow to wrap; one DIP keeps it off the filled bottom line.
 			ui.Box(c).MinWidth(1).Grow(1)
 			groups[2] = group("toggle-group").Children(func() {
-				place(toggles, func() {
-					if !live {
+				if !live {
+					place(autoNext, func() {
 						next := toggleChip(c.Key("next"), "连播", a.autoNext)
 						a.keyBadge(c, next, actAutoNext)
 						if next.Clicked() {
 							a.autoNext = !a.autoNext
 						}
-					}
+					})
+				}
+				place(toggles, func() {
 					if !live && ordered && toggleChip(c.Key("reverse"), "倒序", a.reverseNext).Clicked() {
 						a.reverseNext = !a.reverseNext
 					}
@@ -3653,7 +3679,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 				if !live {
 					a.speedMenu(c)
 				}
-				a.barFolderButton(c, s)
+				place(folder, func() { a.barFolderButton(c, s) })
 				place(extras, func() {
 					if !live && !a.isTikTok() && !local { // 稍后再看 is Douyin's own
 						on := a.later[s.v.ID]
@@ -3667,7 +3693,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 						}
 					}
 					pip := onOff(a.pipOn, "关闭小窗", "小窗")
-					if iconButton(c.Key("pip"), iconPip, 17, onOff(a.pipOn, vid.accent, white), pip).Tooltip(tl(pip)).Clicked() {
+					pipBtn := iconButton(c.Key("pip"), iconPip, 17, onOff(a.pipOn, vid.accent, white), pip).Tooltip(tl(pip))
+					a.keyBadge(c, pipBtn, actPip)
+					if pipBtn.Clicked() {
 						a.setPip(!a.pipOn)
 					}
 					stealth := onOff(a.stealth.on, "关闭隐身模式", "隐身模式")
@@ -6149,7 +6177,7 @@ func (a *app) sheetContent(c *ui.Context, sh *sheet, panelW float32) {
 			a.subtitlePanel(c, "dy-subs")
 		default:
 			if t == sheetTabMix {
-				a.mixHead(c, sh)
+				a.mixHead(c, sh, panelW)
 			}
 			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 				listFoot(c)
@@ -6675,7 +6703,7 @@ func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32)
 			w, h = float32(bw)*s, float32(bh)*s
 		}
 		b := ui.ButtonBase(c.Key(fmt.Sprint("pic", i))).Size(w, h).Radius(8).Clip().Background(pal.hover).Margin(2, 0, 0, 0).FocusRing(false).Label(tl("查看评论图片"))
-		a.commentPicThumbMenu(b, cm, i)
+		a.commentPicThumbMenu(b, sh.v.Desc, cm, i)
 		b.Children(func() {
 			switch {
 			case player != nil:
@@ -6685,7 +6713,7 @@ func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32)
 			}
 		})
 		if b.Clicked() {
-			a.openCommentPicViewer(a.img, cm.Pics, i, commentPicSaveBase(cm.ID, i))
+			a.openCommentPicViewer(a.img, cm.Pics, i, sh.v.Desc, cm.ID)
 		}
 	}
 }
@@ -6765,10 +6793,10 @@ func (a *app) searchPromptBar(c *ui.Context, p dy.SearchPrompt) {
 	})
 }
 
-// mixHead tops 合集: the series' name, collect toggle, how far it has come,
+// mixHead tops 合集: the series' name, which way 连播 goes through it, collect toggle, how far it has come,
 // how many episodes remain unwatched, and, opened near a late episode, the way
 // to its first.
-func (a *app) mixHead(c *ui.Context, sh *sheet) {
+func (a *app) mixHead(c *ui.Context, sh *sheet, panelW float32) {
 	m, f := sh.v.Mix, sh.feed(sheetTabMix)
 	a.syncMixWatchedFromHub(sh.v)
 	vs, _, _, _ := f.videos()
@@ -6777,6 +6805,7 @@ func (a *app) mixHead(c *ui.Context, sh *sheet) {
 		title := onOff(m.Name != "", "合集 · "+m.Name, "合集")
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tl(title)).FontSize(15).FontWeight(boldWeight(700)).TextColor(pal.strong).SingleLine().Grow(1).MinWidth(0)
+			a.mixOrderButton(c, panelW < 400)
 			a.mixCollectButton(c, "mix-collect", m.ID, func() { a.toggleMixCollectFromVideo(sh.v) })
 			if !a.isTikTok() && a.c != nil && m.ID != "" && ui.Link(c.Key("mix-download"), tl("缓存全部"), "").FontSize(13).TextColor(commentLinkInk()).Shrink(0).Clicked() {
 				pager := a.c.MixVideos(m.ID)

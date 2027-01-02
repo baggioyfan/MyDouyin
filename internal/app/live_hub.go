@@ -1164,7 +1164,7 @@ func (l *liveApp) service() liveService {
 
 func (a *app) liveHasFollowAccount(l *liveApp) bool {
 	return slices.ContainsFunc(liveAccountPlatforms, func(p livepkg.Platform) bool {
-		return (!livepkg.Overseas(p) || p == livepkg.PlatformPandaTV) && a.livePlatformLoggedIn(l, p)
+		return a.livePlatformLoggedIn(l, p)
 	})
 }
 
@@ -2328,6 +2328,9 @@ func (a *app) liveDiscoverRow(c *ui.Context, l *liveApp, rm livepkg.SearchRoom) 
 
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					if rm.Adult {
+						liveAdultBadge(c)
+					}
 					rawText(c, firstNonEmptyStr(rm.Anchor, rm.Title)).FontSize(12.5).FontWeight(boldWeight(600)).
 						TextColor(onOff(isLive || playing, pal.strong, pal.muted)).
 						SingleLine().Grow(1).Shrink(1).MinWidth(0)

@@ -637,6 +637,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     /// Synchronizes active mode/channel from `AppStore` when switched externally (e.g. shortcuts / deep links).
     func syncWithStoreIfNeeded(animated: Bool = false) {
+        guard isViewLoaded else { return } // viewDidLoad reads the store itself
         let currentMode = store.activeMode
         let currentChannelId = store.activeChannelId(for: currentMode, among: channels)
         if renderedMode != currentMode || renderedChannelId != currentChannelId {

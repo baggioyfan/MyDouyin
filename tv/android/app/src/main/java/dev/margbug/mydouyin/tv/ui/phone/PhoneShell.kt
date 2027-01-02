@@ -138,10 +138,6 @@ internal enum class ShellTab(val label: String, val icon: ImageVector) {
     SETTINGS("设置", PhoneIcons.Settings),
 }
 
-/** The tabs shown: 我的 goes with the platforms it is of, once all are hidden. */
-internal val AppViewModel.shellTabs: List<ShellTab>
-    get() = if (myPageModes.isEmpty()) ShellTab.entries - ShellTab.ME else ShellTab.entries
-
 internal fun AppViewModel.activeShellTab(): ShellTab = when (page) {
     Page.FEED -> ShellTab.DISCOVER
     Page.SEARCH -> ShellTab.SEARCH
@@ -150,7 +146,7 @@ internal fun AppViewModel.activeShellTab(): ShellTab = when (page) {
     Page.SETTINGS, Page.COMPANION -> ShellTab.SETTINGS
 }
 
-/** Selecting a tab. The 搜索 tab never locks search to a mode, and starts clean when come to from another (#1954). */
+/** Selecting a tab. The 搜索 tab starts clean when come to from another (#1954), in 搜索默认范围 (#2026). */
 internal fun AppViewModel.selectShellTab(tab: ShellTab) = when (tab) {
     ShellTab.DISCOVER -> showPage(Page.FEED)
     ShellTab.SEARCH -> openSearchTab()
@@ -593,7 +589,7 @@ private fun PhoneFloatingDock(
     val haptics = rememberPhoneHaptics()
     val audioSession = vm.backgroundAudio.session
     val active = vm.activeShellTab()
-    val tabs = vm.shellTabs
+    val tabs = ShellTab.entries
 
     DockSurface(
         glass = vm.liquidGlassDock,

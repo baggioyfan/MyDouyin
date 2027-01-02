@@ -303,6 +303,8 @@ func TestShortCommentImages(t *testing.T) {
 }
 
 type fakeDYAPI struct {
+	commentLikes    []string
+	commentLikeErr  error
 	watched         []string
 	watchedErr      error
 	chats           []dy.Chat
@@ -325,6 +327,7 @@ type fakeDYAPI struct {
 	selfCalls       int
 	followingPages  map[string][][]dy.User
 	followingErr    error
+	followerPages   map[string][][]dy.User
 	likedPages      map[string][][]dy.Video
 	likedErr        error
 	collectedPages  [][]dy.Video
@@ -348,6 +351,8 @@ type fakeDYAPI struct {
 	music           dy.Music
 	musicErr        error
 	musicPages      [][]dy.Video
+	musicReads      int
+	relatedPages    map[string][][]dy.Video
 
 	published []dy.PublishCommentReq
 
@@ -444,6 +449,10 @@ func (f *fakeDYAPI) Following(secUID string) dy.Pager[dy.User] {
 	return sliceUserPager(f.followingPages[secUID], f.followingErr)
 }
 
+func (f *fakeDYAPI) Followers(secUID string) dy.Pager[dy.User] {
+	return sliceUserPager(f.followerPages[secUID], nil)
+}
+
 func (f *fakeDYAPI) Liked(secUID string) dy.Pager[dy.Video] {
 	return slicePager(f.likedPages[secUID], f.likedErr)
 }
@@ -451,7 +460,11 @@ func (f *fakeDYAPI) Liked(secUID string) dy.Pager[dy.Video] {
 func (f *fakeDYAPI) CollectedMixes() dy.Pager[dy.CollectedMix] { return nil }
 func (f *fakeDYAPI) MixVideos(string) dy.Pager[dy.Video]       { return slicePager(nil, nil) }
 func (f *fakeDYAPI) MusicInfo(string) (dy.Music, int64, error) { return f.music, 240316, f.musicErr }
-func (f *fakeDYAPI) MusicVideos(string) dy.Pager[dy.Video]     { return slicePager(f.musicPages, nil) }
+func (f *fakeDYAPI) MusicVideos(string) dy.Pager[dy.Video] {
+	next := slicePager(f.musicPages, nil)
+	return func() ([]dy.Video, error) { f.musicReads++; return next() }
+}
+func (f *fakeDYAPI) Related(id string) dy.Pager[dy.Video] { return slicePager(f.relatedPages[id], nil) }
 
 func (f *fakeDYAPI) Collected() dy.Pager[dy.Video] {
 	return slicePager(f.collectedPages, f.collectedErr)
@@ -520,6 +533,11 @@ func (f *fakeDYAPI) PostsFrom(secUID string, _ int64) dy.Pager[dy.Video] { retur
 
 func (f *fakeDYAPI) PostsNewer(string, int64, int64, int64) func() ([]dy.Video, bool, error) {
 	return func() ([]dy.Video, bool, error) { return nil, false, nil }
+}
+
+func (f *fakeDYAPI) SetCommentLiked(videoID, cid string, reply, on bool) error {
+	f.commentLikes = append(f.commentLikes, fmt.Sprint(videoID, " ", cid, " reply=", reply, " on=", on))
+	return f.commentLikeErr
 }
 
 func (f *fakeDYAPI) SetFollowed(uid, secUID string, on bool) (int, error) {
@@ -988,11 +1006,13 @@ func (f *tracingDYAPI) FollowLive() ([]dy.Video, error)           { return nil, 
 func (f *tracingDYAPI) History() dy.Pager[dy.Video]               { return slicePager(nil, nil) }
 func (f *tracingDYAPI) Self() (dy.User, error)                    { return dy.User{}, errors.New("unused") }
 func (f *tracingDYAPI) Following(string) dy.Pager[dy.User]        { return sliceUserPager(nil, nil) }
+func (f *tracingDYAPI) Followers(string) dy.Pager[dy.User]        { return sliceUserPager(nil, nil) }
 func (f *tracingDYAPI) Liked(string) dy.Pager[dy.Video]           { return slicePager(nil, nil) }
 func (f *tracingDYAPI) CollectedMixes() dy.Pager[dy.CollectedMix] { return nil }
 func (f *tracingDYAPI) MixVideos(string) dy.Pager[dy.Video]       { return slicePager(nil, nil) }
 func (f *tracingDYAPI) MusicInfo(string) (dy.Music, int64, error) { return dy.Music{}, 0, nil }
 func (f *tracingDYAPI) MusicVideos(string) dy.Pager[dy.Video]     { return slicePager(nil, nil) }
+func (f *tracingDYAPI) Related(string) dy.Pager[dy.Video]         { return slicePager(nil, nil) }
 func (f *tracingDYAPI) Collected() dy.Pager[dy.Video]             { return slicePager(nil, nil) }
 func (f *tracingDYAPI) WatchLater() dy.Pager[dy.Video]            { return slicePager(nil, nil) }
 func (f *tracingDYAPI) MyPosts(string) dy.Pager[dy.Video]         { return slicePager(nil, nil) }
@@ -1011,6 +1031,7 @@ func (f *tracingDYAPI) PostsFrom(secUID string, _ int64) dy.Pager[dy.Video] { re
 func (f *tracingDYAPI) PostsNewer(string, int64, int64, int64) func() ([]dy.Video, bool, error) {
 	return nil
 }
+func (f *tracingDYAPI) SetCommentLiked(string, string, bool, bool) error { return nil }
 func (f *tracingDYAPI) SetFollowed(string, string, bool) (int, error) {
 	return 0, errors.New("unused")
 }

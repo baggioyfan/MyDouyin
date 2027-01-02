@@ -114,6 +114,9 @@ struct MediaCard: Hashable, Sendable {
     /// What a followed 红果 drama or 出品方 has new since the user last opened it: "有新季", "更新至45集" (#1578), "上新2部" (#1707).
     var updateText: String { extra["update"]?.stringValue ?? "" }
 
+    /// The music of a 抖音 post, "" where it is not known (#1886).
+    var musicId: String { source == .douyin ? extra["musicId"]?.stringValue ?? "" : "" }
+
     /// A work of the same IP, as 红果 lists them (#1626).
     var isSameIP: Bool { extra["adaptationKind"]?.stringValue == "same_ip" }
 
@@ -678,6 +681,8 @@ struct PagedCommentResult: Hashable, Sendable {
     let nextCursor: String
     let hasMore: Bool
     var canPost: Bool = false
+    /// Whether the site takes a like for these comments and their replies; without it the hearts only count.
+    var canLike: Bool = false
     var totalCount: Int = 0
     var searchWord: String = ""
 }
@@ -965,6 +970,14 @@ enum DouyinOrient: String, CaseIterable, Sendable {
     }
 }
 
+/// 搜索默认范围 (#2026): where a search starts when 搜索 is come to from another tab.
+enum SearchScope: String, CaseIterable, Sendable {
+    case all
+    case currentMode
+
+    var title: String { self == .all ? "全局搜索" : "当前所在平台" }
+}
+
 /// 默认清晰度 (#1577): the quality videos and live rooms start in. The raw value is the label the core matches, "" for
 /// each platform's own pick.
 enum DefaultQuality: String, CaseIterable, Sendable {
@@ -994,19 +1007,31 @@ struct AppSettings: Hashable, Sendable {
     var hidesShortCaption: Bool = false
     /// 红果隐藏进度条: no progress bar over a drama but while it is paused (#1711). Kept by the app, not the core.
     var hidesHongguoProgress: Bool = false
+    /// 暂停时显示居中播放图标: off, a paused short video or drama is the picture alone (#1960). Kept by the app, not the core.
+    var showsPauseIcon: Bool = true
     /// B 站's home leaves out the banner, whose videos join the grid, and 继续观看; no platform's 热搜 shows in search
     /// (#1956). Kept by the app, not the core.
     var hidesBiliBanner: Bool = false
     var hidesBiliResume: Bool = false
     var hidesHotSearch: Bool = false
+    /// Kept by the app, not the core.
+    var searchScope: SearchScope = .currentMode
     /// 左滑进入作者主页 over 抖音's videos; off, sideways drags there scrub (#1689). Kept by the app, not the core.
     var leftSwipeOpensAuthor: Bool = true
     var defaultMode: ModeID = .douyin
     var autoplayNext: Bool = true
+    /// `autoplayNext` for 红果's dramas, a switch of its own (#2027). Kept by the app, not the core.
+    var dramaAutoplayNext: Bool = true
     /// 随机连播: `autoplayNext` picks the next B 站 or YouTube video of a list at random, not in order (#1742).
     var autoNextShuffle: Bool = false
     /// 单视频循环: each 抖音 video plays over until swiped past, whatever `autoplayNext` is (#1974).
     var douyinLoopSingle: Bool = false
+    /// Whether what ends in `mode` goes on to the next.
+    func autoplaysNext(in mode: ModeID) -> Bool { mode.content == .drama ? dramaAutoplayNext : autoplayNext }
+
+    mutating func setAutoplaysNext(_ on: Bool, in mode: ModeID) {
+        if mode.content == .drama { dramaAutoplayNext = on } else { autoplayNext = on }
+    }
     var skipIntroOutro: Bool = true
     var loudnessNorm: Bool = true
     var defaultSpeed: Float = 1.0

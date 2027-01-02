@@ -450,6 +450,7 @@ type app struct {
 	sheet                     *sheet // the comments open beside the video, or nil
 	group                     groupPreview
 	picViewer                 picViewer
+	savedPics                 map[string]int // comment pictures saved this run, by title (commentPicName)
 	liveChat                  *liveRoomView
 	liveChatHidden            bool // Douyin room preference, independent of clear and theater modes
 	liveFullscreenCompose     bool // the live comment composer floating over fullscreen video (#1637)
@@ -541,6 +542,7 @@ type app struct {
 	tabPages             map[int]*page // 精选's tabs opened, kept as they were scrolled
 	hiddenPickTabs       []int
 	settingsPickTabsOpen bool
+	settingsModeLookOpen bool // 按应用设置主题
 
 	notes           *notes // the notifications open beside the page, or nil
 	unread          int
@@ -1042,6 +1044,8 @@ type app struct {
 	pluginAutoUpdate      bool
 	pluginInputPrefs      map[string]pluginInputPrefs
 	pluginThemes          map[string]string
+	modeThemes            map[string]string // the built-in modes' own "light" or "dark", by appMode.String (#2011)
+	modeAccents           map[string]string // and their own accents, each of modeAccentPresets
 	appliedThemeSource    mygo.ThemeSource
 	appliedThemeSourceSet bool
 	pluginMarketItems     []plugin.MarketItem
@@ -2851,6 +2855,20 @@ var showMainFromTray func(*app)
 
 func init() { showMainFromTray = (*app).showFromTray }
 
+// togglePip is 小窗's key: it opens 小窗, and from it goes back to the main
+// window as Escape does (#2036). Wired in init() for the same cycle.
+var togglePip func(*app)
+
+func init() {
+	togglePip = func(a *app) {
+		if a.pipOn {
+			a.leavePip()
+			return
+		}
+		a.setPip(true)
+	}
+}
+
 // showMain brings the main window back up, minimized or in the tray or not.
 func (a *app) showMain() {
 	if a.inTray && !a.bossHidden {
@@ -4443,11 +4461,15 @@ func (a *app) autoStep(p *page) int {
 		}
 		return i - p.idx
 	}
-	return onOff(a.reverseNext && p.ordered(), -1, 1)
+	return onOff(a.reverseNext && (p.ordered() || a.mixBeside(p)), -1, 1)
 }
 
 // hasAutoNext reports whether p has a video for 连播 to go to next.
 func (a *app) hasAutoNext(p *page) bool {
+	if a.reverseNext && a.mixBeside(p) {
+		vs, _, _, _ := a.sheet.feed(sheetTabMix).videos()
+		return workIndex(vs, a.sheet.v.ID) != 0
+	}
 	i := p.idx + a.autoStep(p)
 	if i < 0 && p.worksFeed != nil && p.worksFeed.page == p && p.worksFeed.canLoadNewer() {
 		return true
@@ -6692,7 +6714,7 @@ func (a *app) advanceAfterFrame(p *page, s *slot) {
 			return
 		}
 		d := a.autoStep(p)
-		if p.idx+d < 0 && (p.worksFeed == nil || p.worksFeed.page != p || !p.worksFeed.canLoadNewer()) { // 倒序连播 at the top: the video plays again
+		if d < 0 && !a.hasAutoNext(p) { // 倒序连播 at the top: the video plays again
 			a.toast = "倒序连播已到第一个视频"
 			return
 		}

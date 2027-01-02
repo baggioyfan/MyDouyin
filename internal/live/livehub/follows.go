@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"slices"
-	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -31,18 +30,16 @@ func (h *Hub) AccountFollows(ctx context.Context, skip ...live.Platform) []live.
 		{live.PlatformBili, h.biliFollows},
 		{live.PlatformDouyin, h.douyinFollows},
 	}
-	if h.pandatv != nil && h.pandatv.Cookies != nil && h.pandatv.Cookies() != "" {
-		asks = append(asks, source{live.PlatformPandaTV, h.pandatv.AccountFollows})
-	}
-	// Desktop-only providers opt into account sync when registered.
-	var desktop []live.Platform
+	// The other providers opt into account sync by having AccountFollows: the
+	// overseas ones, and desktop-only ones when registered.
+	var others []live.Platform
 	for platform := range h.providers {
-		if live.IsDesktopOnly(platform) {
-			desktop = append(desktop, platform)
+		if live.Overseas(platform) || live.IsDesktopOnly(platform) {
+			others = append(others, platform)
 		}
 	}
-	sort.Slice(desktop, func(i, j int) bool { return desktop[i] < desktop[j] })
-	for _, platform := range desktop {
+	slices.Sort(others)
+	for _, platform := range others {
 		if provider, ok := h.providers[platform].(interface {
 			AccountFollows(context.Context) live.AccountFollows
 		}); ok {

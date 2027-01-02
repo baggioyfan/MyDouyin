@@ -112,6 +112,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(page.items.first?.images, ["https://example.com/comment.jpg"])
         XCTAssertEqual(page.items.first?.replies.first?.images, ["https://example.com/reply.jpg"])
         XCTAssertEqual(page.items.first?.location, "广东")
+        XCTAssertTrue(page.canLike)
         XCTAssertEqual(page.items.first?.pinned, true)
         XCTAssertEqual(page.items.first?.level, 6)
         XCTAssertEqual(page.items.first?.vip, true)
@@ -1204,7 +1205,8 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     /// Answers requests to `path` with this reply instead of the default one; `path?cursor=x` answers
-    /// only those for that page, `path?id=x` and `path?item=x` only those naming that id, and `path?remote=false` only those for no site.
+    /// only those for that page, `path?id=x` and `path?item=x` only those naming that id, and `path?remote=false` only those for no site;
+    /// `path?channel=x&filter=y` only a feed's for that channel and filter.
     static func route(_ path: String, _ status: Int, _ body: Data) {
         state.withLock { $0.routes[path] = (status, body) }
     }
@@ -1240,7 +1242,8 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
             state.captured.append(Captured(request: request, body: body))
             let local = path + "?remote=" + (query.first { $0.name == "remote" }?.value ?? "")
             let item = path + "?item=" + (query.first { $0.name == "item" }?.value ?? "")
-            let route = [named, page, local, item].first { state.routes[$0] != nil } ?? path
+            let feed = path + "?channel=" + (query.first { $0.name == "channel" }?.value ?? "") + "&filter=" + (query.first { $0.name == "filter" }?.value ?? "")
+            let route = [named, page, local, item, feed].first { state.routes[$0] != nil } ?? path
             let (status, data) = state.routes[route] ?? (state.status, state.body)
             return (status, data, state.delays[route] ?? 0)
         }

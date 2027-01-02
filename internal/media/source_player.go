@@ -212,15 +212,31 @@ func (p *SourcePlayer) Seek(at time.Duration) {
 }
 
 func (p *SourcePlayer) Close() {
+	if p.halt() {
+		p.VideoPlayer.Close()
+	}
+}
+
+// Detach is VideoPlayer's, which knows nothing of the reader: left running, the
+// built-in decoder kept the lock its own Close waits for, and each episode
+// closed stayed in memory and held up quitting (#1997).
+func (p *SourcePlayer) Detach() func() {
+	p.halt()
+	return p.VideoPlayer.Detach()
+}
+
+// halt ends the reader's goroutine, which the decoder's Close waits for, and
+// reports whether p was still open.
+func (p *SourcePlayer) halt() bool {
 	if p.closed {
-		return
+		return false
 	}
 	p.closed = true
 	if p.stop != nil {
 		close(p.stop)
 		p.dec.done = p.done
 	}
-	p.VideoPlayer.Close()
+	return true
 }
 
 // CurrentImage borrows the presented Source Reader frame on the UI thread.
@@ -317,9 +333,10 @@ func sourceReaderCandidate(vod bool, proxyURL string, opts StreamOptions) bool {
 	return codec == "" || strings.HasPrefix(codec, "avc1") || strings.HasPrefix(codec, "avc3")
 }
 
-// sourceReaderRejection reports a codec Media Foundation rejected.
+// sourceReaderRejection reports a codec Media Foundation rejected, or a stream
+// its decoder found invalid once it read it (MF_E_INVALID_FORMAT, #2021).
 func sourceReaderRejection(err error) bool {
-	return hasHRESULT(err, "0xc00d5212", "0xc00d36b4")
+	return hasHRESULT(err, "0xc00d5212", "0xc00d36b4", "0xc00d3e8c")
 }
 
 // readerRecovers reports a Media Engine failure the Source Reader recovers

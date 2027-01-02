@@ -276,11 +276,13 @@ type Emote struct {
 }
 
 // CommentLikeRequest is POST /modes/{mode}/comments/like: comment
-// CommentID under the item ID.
+// CommentID under the item ID. Reply tells it is a reply in a comment's
+// thread, which Douyin likes apart from a top-level comment.
 type CommentLikeRequest struct {
 	ID        string `json:"id"`
 	CommentID string `json:"commentId"`
 	Like      bool   `json:"like"`
+	Reply     bool   `json:"reply,omitempty"`
 }
 
 // CommentTranslation is the body of POST /modes/{mode}/comments/translate,
@@ -312,7 +314,10 @@ type CommentPage struct {
 	NextCursor string    `json:"nextCursor"`
 	HasMore    bool      `json:"hasMore"`
 	// CanPost is whether POST /modes/{mode}/comments takes a comment here.
-	CanPost bool  `json:"canPost,omitempty"`
+	CanPost bool `json:"canPost,omitempty"`
+	// CanLike is whether POST /modes/{mode}/comments/like likes these comments
+	// and their replies; without it a client shows the count and no button.
+	CanLike bool  `json:"canLike,omitempty"`
 	Total   int64 `json:"total,omitempty"`
 	// SearchWord is what Douyin suggests searching atop a video's comments
 	// (大家都在搜), on the first page; "" when it suggests nothing.

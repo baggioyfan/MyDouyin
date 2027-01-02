@@ -138,8 +138,9 @@ class PhoneLiveInfo1944Test {
             add(OkHttpNetworkFetcherFactory(callFactory = { http }))
             add(BitmapFactoryDecoder.Factory())
         }.build()
+        val fillsScreen = mutableStateOf(false)
         compose.setContent {
-            CompositionLocalProvider(LocalIsTv provides false, LocalFillsScreen provides mutableStateOf(false), LocalImageLoader provides loader) {
+            CompositionLocalProvider(LocalIsTv provides false, LocalFillsScreen provides fillsScreen, LocalImageLoader provides loader) {
                 MyDouyinTvTheme(Color(0xFF10B981)) {
                     (vm.remote as? RemoteState.LongPlayer)?.let { LongPlayerScreen(vm, it) }
                 }

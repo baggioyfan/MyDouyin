@@ -174,10 +174,11 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
 
         setupSearchHeader()
         setupCollectionView()
+        target = defaultTarget // the platform may have changed since the app opened
         updateTargetControls()
         updateResultTabControls()
         rebuildSections()
-        loadHot(for: [target.mode ?? store.activeMode])
+        loadHot(for: target.mode.map { [$0] } ?? platformModes.filter(hasHotSearch))
 
         observeUserInterfaceStyleChange { vc in
             vc.updateSearchPillChrome(focused: vc.searchTextField.isFirstResponder)
@@ -403,6 +404,11 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
     /// declaring `search`), in the app's group order.
     private var platformModes: [ModeID] {
         store.visibleGroups.flatMap { store.visibleModes(in: $0) }.filter(\.supportsSearch)
+    }
+
+    /// 搜索默认范围 (#2026); 全部 on a platform without a search.
+    private var defaultTarget: SearchTarget {
+        store.settings.searchScope == .all || !platformModes.contains(store.activeMode) ? .all : .platform(store.activeMode)
     }
 
     private func hasHotSearch(_ mode: ModeID) -> Bool {
@@ -1236,10 +1242,12 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
         applyQuery(trimmed, commitRecent: true)
     }
 
-    /// Search come to from another tab starts blank (#1954). A page opened from the results still covers them, and going
-    /// back from it finds them as they were.
+    /// Search come to from another tab starts blank (#1954) and in 搜索默认范围. A page opened from the results still
+    /// covers them, and going back from it finds them as they were.
     func startClean() {
-        guard isViewLoaded, navigationController?.topViewController === self, !currentQuery.isEmpty else { return }
+        guard isViewLoaded, navigationController?.topViewController === self else { return }
+        selectTarget(defaultTarget, search: false)
+        guard !currentQuery.isEmpty else { return }
         suggestTask?.cancel()
         suggestions = []
         didTapClear()

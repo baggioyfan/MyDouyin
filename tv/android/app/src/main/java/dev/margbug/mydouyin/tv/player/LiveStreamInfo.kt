@@ -152,22 +152,42 @@ private fun protocolLabel(protocol: String): String? = when (protocol) {
 private fun bitrateOf(f: Format): Long? = listOf(f.averageBitrate, f.peakBitrate).firstOrNull { it > 0 }?.toLong()
 
 /** As "H.265 / HEVC (hvc1.1.6.L120)". */
-private fun codecLabel(mime: String?, codecs: String?): String? {
+@OptIn(UnstableApi::class)
+private fun codecLabel(mime: String?, codecs: String?, compact: Boolean = false): String? {
     val name = when (mime) {
         null, "" -> return codecs?.takeIf { it.isNotBlank() }
-        MimeTypes.VIDEO_H264 -> "H.264 / AVC"
-        MimeTypes.VIDEO_H265 -> "H.265 / HEVC"
+        MimeTypes.VIDEO_H264 -> if (compact) "H.264" else "H.264 / AVC"
+        MimeTypes.VIDEO_H265 -> if (compact) "HEVC" else "H.265 / HEVC"
         MimeTypes.VIDEO_AV1 -> "AV1"
         MimeTypes.VIDEO_VP9 -> "VP9"
         MimeTypes.AUDIO_AAC -> "AAC"
         MimeTypes.AUDIO_MPEG -> "MP3"
         MimeTypes.AUDIO_MPEG_L2 -> "MP2"
         MimeTypes.AUDIO_AC3 -> "AC-3"
-        MimeTypes.AUDIO_E_AC3 -> "E-AC-3"
+        MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "E-AC-3"
+        MimeTypes.AUDIO_DTS -> "DTS"
+        MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+        MimeTypes.AUDIO_DTS_EXPRESS -> "DTS Express"
+        MimeTypes.AUDIO_TRUEHD -> "TrueHD"
         MimeTypes.AUDIO_OPUS -> "Opus"
-        else -> mime.substringAfter('/').uppercase(Locale.ROOT)
+        else -> if (compact) return null else mime.substringAfter('/').uppercase(Locale.ROOT)
     }
     return if (codecs.isNullOrBlank()) name else "$name ($codecs)"
+}
+
+@OptIn(UnstableApi::class)
+internal fun tvMediaInfo(video: Format?, audio: Format?): String {
+    fun codec(format: Format): String? {
+        val mime = format.sampleMimeType ?: MimeTypes.getMediaMimeType(format.codecs)
+        return codecLabel(mime, null, compact = true)
+    }
+    return buildList {
+        if (video != null) {
+            if (video.width > 0 && video.height > 0) add("${video.width}×${video.height}")
+            codec(video)?.let(::add)
+        }
+        audio?.let(::codec)?.let(::add)
+    }.joinToString(" · ")
 }
 
 private fun channelLabel(count: Int): String = when (count) {

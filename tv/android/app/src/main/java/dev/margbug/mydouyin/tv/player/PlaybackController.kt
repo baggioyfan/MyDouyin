@@ -307,6 +307,17 @@ class PlaybackController(
     private var behindLiveWindowRecoveries = 0
     private var lastBehindLiveWindowAtMs = Long.MIN_VALUE
 
+    /** Told at every change of [controllablePlaying] or of what plays. */
+    var onTransportChanged: () -> Unit = {}
+
+    /** Whether the player plays or is about to; null when a headset has nothing here to play or pause. */
+    val controllablePlaying: Boolean?
+        get() {
+            val p = player
+            if (p == null || session == null || heldInBackground) return null
+            return error == null && p.playbackState != Player.STATE_ENDED && p.playWhenReady
+        }
+
     private val serviceBridge = object : AudioPlaybackService.ControlBridge {
         override fun togglePlayPause() = this@PlaybackController.togglePlayPause()
         override fun stopFromNotification() = this@PlaybackController.stopFromNotification()
@@ -708,6 +719,7 @@ class PlaybackController(
         vodRetryAtMs = null
         vodStreamRecoveryKey = null
         vodStreamRecoveries.clear()
+        onTransportChanged()
     }
 
     internal fun resetLiveRecovery() {
@@ -1117,6 +1129,7 @@ class PlaybackController(
         firstFrameJob = null
         closeLive()
         closeCoreSession()
+        onTransportChanged()
     }
 
     /**
@@ -1149,6 +1162,7 @@ class PlaybackController(
             diagnostics.record("background_hold_expired")
             releaseForBackground()
         }
+        onTransportChanged()
     }
 
     /** Ends the hold now, as the system runs short of memory: the title opens again on [resume]. */
@@ -1333,6 +1347,7 @@ class PlaybackController(
             }
         }
         stopAudioService()
+        onTransportChanged()
     }
 
     internal fun shouldRunAudioService(): Boolean {
@@ -1346,6 +1361,7 @@ class PlaybackController(
     }
 
     private fun syncAudioService() {
+        onTransportChanged()
         val s = session
         if (s == null || !shouldRunAudioService()) {
             stopAudioService()

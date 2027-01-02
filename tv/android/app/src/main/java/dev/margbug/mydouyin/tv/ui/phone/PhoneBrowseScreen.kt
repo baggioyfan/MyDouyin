@@ -972,7 +972,7 @@ internal fun PhoneCardActionSheet(vm: AppViewModel, target: CardMenuTarget, onDi
     val tokens = MyDouyinColors.current
     val collected = vm.isCardCollected(card)
     val actions = phoneCardActionsFor(
-        card, vm.canShowDouyinDislike(target.feedKey), fromHistory = vm.page == Page.HISTORY && target.feedKey == null || vm.isHongguoRecent(target.feedKey),
+        card, vm.canShowDouyinDislike(target.feedKey), fromHistory = (vm.page == Page.HISTORY || vm.page == Page.ME) && target.feedKey == null || vm.isHongguoRecent(target.feedKey),
         youtubeRecommended = vm.page != Page.HISTORY && vm.canHideYouTube(card, target.feedKey),
         youtubeHistory = card.source == Mode.YOUTUBE && vm.isYouTubeHistory(target.list),
         fanqieRecent = card.source == Mode.FANQIE && target.feedKey == vm.feedKey(Mode.FANQIE, "recent"),

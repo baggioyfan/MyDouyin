@@ -125,6 +125,7 @@ import dev.margbug.mydouyin.tv.player.DanmakuLayer
 import dev.margbug.mydouyin.tv.player.FeedPoolEntry
 import dev.margbug.mydouyin.tv.player.PhoneFeedPlayerPool
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.player.PlayerStatus
 import dev.margbug.mydouyin.tv.player.SHORT_SLIDE_NEIGHBOR_TAG
 import dev.margbug.mydouyin.tv.player.ShortSlide
 import dev.margbug.mydouyin.tv.player.SidewaysZone
@@ -635,6 +636,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 vm, live,
                 onPause = playPause,
                 tapTogglesControls = douyinLandscape || !clean && tapOnlyShowsControls(hidden, session, vm.settings.doubleTapLike),
+                middlePauses = session?.isShortDrama == true && !hidden && !clean,
                 onToggleControls = {
                     if (douyinLandscape) {
                         landscapeControls = if (clean || controlsHidden) LandscapeControls.ALL else LandscapeControls.TURN_ONLY
@@ -693,7 +695,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 onClick = playPause,
                 modifier = Modifier.align(Alignment.Center).alpha(controlsOpacity),
             )
-        } else if (userPaused && !listening && !inPip) {
+        } else if (userPaused && vm.pauseIconShown && !listening && !inPip) {
             PhoneIcon(PhoneIcons.Play, "已暂停", Modifier.align(Alignment.Center).size(64.dp), tint = Color(0xCCFFFFFF))
         }
         scrubMs?.let { target ->
@@ -965,6 +967,11 @@ private fun StageGestures(
     onPause: () -> Unit,
     /** Whether a single tap shows or hides the controls rather than pausing: Douyin in landscape (#1080), [tapOnlyShowsControls]. */
     tapTogglesControls: Boolean,
+    /**
+     * Whether a single tap in the middle, where the triangle comes up, pauses whatever 暂停手势 is: a drama with its
+     * controls showing (#2030, iOS). Hidden, they come back first. One anywhere plays a paused drama on.
+     */
+    middlePauses: Boolean,
     onToggleControls: () -> Unit,
     onLike: (Offset) -> Unit,
     quadrant: QuadrantActions,
@@ -991,14 +998,18 @@ private fun StageGestures(
     val tapToPause by rememberUpdatedState(vm.settings.tapToPause)
     val doubleTapLikes by rememberUpdatedState(vm.settings.doubleTapLike)
     val singleTapToggles by rememberUpdatedState(tapTogglesControls)
+    val pausesMiddle by rememberUpdatedState(middlePauses)
     val prevEpisode = previousEpisodeInfo(pb.session)
     Box(
         modifier.pointerInput(pb, live) {
             var boosted = false
+            fun isStageMiddle(at: Offset): Boolean = with(60.dp.toPx()) { abs(at.x - size.width / 2f) < this && abs(at.y - size.height / 2f) < this }
             fun tapped(double: Boolean, at: Offset) {
                 if (double && bound.run(gestures.resolve(QuadrantGesture.DOUBLE_TAP, at, size), at)) return
                 val actions = pb.session?.actions
-                val action = if (!double && singleTapToggles) StageTap.TOGGLE_CONTROLS else shortFeedTap(double, tapToPause, live, canLike = actions?.canLike == true, likes = doubleTapLikes)
+                val pausedDrama = pb.session?.isShortDrama == true && pb.player?.playWhenReady == false
+                val action = if (!double && (pausedDrama || pausesMiddle && isStageMiddle(at))) StageTap.PLAY_PAUSE
+                else if (!double && singleTapToggles) StageTap.TOGGLE_CONTROLS else shortFeedTap(double, tapToPause, live, canLike = actions?.canLike == true, likes = doubleTapLikes)
                 when (action) {
                     StageTap.PLAY_PAUSE -> pause()
                     StageTap.TOGGLE_CONTROLS -> toggleControls()
@@ -1173,6 +1184,10 @@ private fun ShortBottomChrome(
                         session.douyinMix?.let { MixBar(it, swipes) { host.openDrawer(ShortDrawerTab.MIX) } }
                     }
                 }
+                // Out of the caption, which 隐藏作者与标题 takes away (iOS).
+                if (mode == ShortCellMode.DRAMA_RECOMMEND) {
+                    WholeDramaButton(maxOf(session.episodes.size, card?.totalEpisodes ?: 0), swipes.alpha(controlsOpacity), vm::openCurrentPlayerDetail)
+                }
             }
             // 红果's session counts no comments: read the episode's total once the viewer has stayed on it.
             val episode = if (session.source == Mode.HONGGUO) commentTargetId(session) else null
@@ -1222,6 +1237,10 @@ private fun ShortBottomChrome(
             )
         }
         if (drama) {
+            // Turned to landscape, the header has it (#882).
+            if (LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE) {
+                PlayerStatus(onVideo(PhoneTypography.meta.copy(fontSize = 13.sp)), Modifier.padding(top = 2.dp, bottom = 4.dp).alpha(controlsOpacity))
+            }
             DramaBar(
                 session = session,
                 embedded = host.embedded,
@@ -1262,6 +1281,25 @@ private fun DramaCaption(vm: AppViewModel, session: PlaySession, card: MediaCard
         val meta = dramaMetaLine(session.drama)
         if (meta.isNotEmpty()) PhoneText(meta, style = onVideo(PhoneTypography.meta.copy(fontSize = 13.sp)).copy(color = Color(0xB8FFFFFF)), maxLines = 1)
         ExpandableCaption((card?.extra?.get("abstract") as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { session.description }, swipes)
+    }
+}
+
+/** 看完整, as on the desktop (#251) and iOS: 刷剧's way to the drama's own page (#2031). */
+@Composable
+private fun WholeDramaButton(episodes: Int, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x5C000000)).clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        PhoneIcon(PhoneIcons.Play, null, Modifier.size(14.dp), tint = Color.White)
+        PhoneText(
+            if (episodes > 1) "看完整 · 共 $episodes 集 ›" else "看完整 ›",
+            style = PhoneTypography.meta.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+            color = Color.White,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1680,8 +1718,8 @@ private fun moreActions(
         if (mode.forVideo(vm.playback.isLandscapeVideo) != mode) vm.showToast("铺满裁剪只用于竖屏视频，横屏视频仍完整显示")
     },
     onToggleClean = toggleClean,
-    autoplayNext = vm.settings.autoplayNext.takeIf { session.isShortDrama && vm.swipeStepsEpisodes },
-    onAutoplayNext = { enabled -> vm.updateSettings { it.copy(autoplayNext = enabled) } },
+    autoplayNext = vm.autoplaysNext(session.source).takeIf { session.isShortDrama && vm.swipeStepsEpisodes },
+    onAutoplayNext = { enabled -> vm.updateAutoplaysNext(session.source, enabled) },
     pauseAtEnd = vm.settings.douyinPauseAtEnd.takeIf { session.source == Mode.DOUYIN && !session.isLive },
     onPauseAtEnd = { enabled -> vm.updateSettings { it.withDouyinPauseAtEnd(enabled) } },
     loopSingle = vm.settings.douyinLoopSingle.takeIf { session.source == Mode.DOUYIN && !session.isLive },

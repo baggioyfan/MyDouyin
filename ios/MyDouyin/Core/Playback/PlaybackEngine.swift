@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import MediaPlayer
 import UIKit
 
 /// Timing rules shared by the video and audio players, kept pure so tests can pin them.
@@ -160,6 +161,8 @@ final class PlaybackEngine: NSObject {
 
     let videoView = PlayerVideoView()
     var onStateChange: ((PlaybackState) -> Void)?
+    /// A headset's pause (true) or play, for a screen that keeps its own; without it the engine does it.
+    var onMediaKey: ((_ paused: Bool) -> Void)?
     /// The stream ended, or reached the outro the core marked.
     var onEnded: (() -> Void)?
     /// Called when the user taps restore on a Picture in Picture window.
@@ -197,6 +200,7 @@ final class PlaybackEngine: NSObject {
             if state != oldValue {
                 updateBackgroundPlaybackRegistration()
                 onStateChange?(state)
+                if state.session == nil { MediaKeys.shared.drop(self) } else if !isMuted { MediaKeys.shared.update(self) }
             }
         }
     }
@@ -1057,6 +1061,7 @@ final class PlaybackEngine: NSObject {
         ) else {
             return
         }
+        MediaKeys.shared.leaveScreen(self)
         player.pause()
         if wasPlayingBeforeBackground {
             reportProgress(flush: true)
@@ -1081,6 +1086,7 @@ final class PlaybackEngine: NSObject {
     }
 
     private func handleWillEnterForeground() {
+        MediaKeys.shared.returnToScreen(self)
         isAppInactive = false
         pausedForInactive = false
         let shouldResume = wasPlayingBeforeBackground
@@ -1339,6 +1345,7 @@ final class PlaybackEngine: NSObject {
             }
         }
         state.currentSec = target
+        MediaKeys.shared.publishNowPlaying()
     }
 
     func setRate(_ newRate: Float) {
@@ -1685,5 +1692,30 @@ extension PlaybackEngine: AVPictureInPictureControllerDelegate {
                 finish(true)
             }
         }
+    }
+}
+
+extension PlaybackEngine: MediaKeyTarget {
+    var mediaKeysPlaying: Bool { state.isPlaying }
+
+    var mediaKeyInfo: [String: Any] {
+        guard let session = state.session else { return [:] }
+        let card = session.card
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: card.title.isEmpty ? card.author : card.title,
+            MPMediaItemPropertyArtist: card.author,
+            MPMediaItemPropertyAlbumTitle: card.source.label,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+            MPNowPlayingInfoPropertyIsLiveStream: card.isLive,
+        ]
+        if !card.isLive {
+            info[MPMediaItemPropertyPlaybackDuration] = state.durationSec
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = state.currentSec
+        }
+        return info
+    }
+
+    func mediaKey(play: Bool) {
+        if let onMediaKey { onMediaKey(!play) } else if play { self.play() } else { pause() }
     }
 }

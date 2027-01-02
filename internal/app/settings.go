@@ -358,6 +358,8 @@ type settings struct {
 
 	PluginInputPrefs map[string]pluginInputPrefs `json:"pluginInputPrefs,omitempty"`
 	PluginThemes     map[string]string           `json:"pluginThemes,omitempty"` // per-plugin theme override: "light" or "dark"; absent means follow global (#1326)
+	ModeThemes       map[string]string           `json:"modeThemes,omitempty"`   // the same for the built-in modes, by appMode.String (#2011)
+	ModeAccents      map[string]string           `json:"modeAccents,omitempty"`  // the built-in modes' own #rrggbb; absent means the mode's (#2011)
 
 	// HiddenDocks are the entries hidden in the sidebars of the plugins and of
 	// every mode but 抖音 and B 站, by appMode.String (#1540).
@@ -473,6 +475,8 @@ func (s settings) equal(other settings) bool {
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
 		maps.Equal(normalizePluginInputPrefs(s.PluginInputPrefs), normalizePluginInputPrefs(other.PluginInputPrefs)) &&
 		maps.Equal(normalizePluginThemes(s.PluginThemes), normalizePluginThemes(other.PluginThemes)) &&
+		maps.Equal(normalizeModeThemes(s.ModeThemes), normalizeModeThemes(other.ModeThemes)) &&
+		maps.Equal(normalizeModeAccents(s.ModeAccents), normalizeModeAccents(other.ModeAccents)) &&
 		s.VolumeStepPercent == other.VolumeStepPercent &&
 		s.WheelVolumeStepPct == other.WheelVolumeStepPct &&
 		s.VolumeStepsRev == other.VolumeStepsRev &&
@@ -986,6 +990,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.pluginAutoUpdate = s.PluginAutoUpdate
 	a.pluginInputPrefs = normalizePluginInputPrefs(s.PluginInputPrefs)
 	a.pluginThemes = normalizePluginThemes(s.PluginThemes)
+	a.modeThemes, a.modeAccents = normalizeModeThemes(s.ModeThemes), normalizeModeAccents(s.ModeAccents)
 	// Restoring tabs can create MyLive players.
 	a.startupVolPct = max(0, min(100, s.StartupVolumePct))
 	a.platformVolumeMemory = s.PlatformVolumeMemory
@@ -1719,6 +1724,8 @@ func (a *app) current() settings {
 		PluginAutoUpdate:       a.pluginAutoUpdate,
 		PluginInputPrefs:       normalizePluginInputPrefs(a.pluginInputPrefs),
 		PluginThemes:           normalizePluginThemes(a.pluginThemes),
+		ModeThemes:             normalizeModeThemes(a.modeThemes),
+		ModeAccents:            normalizeModeAccents(a.modeAccents),
 		BrowserMode:            a.browser.on,
 		BrowserTabLayout:       onOff(a.browserLayout() == browserTabsTop, "", string(a.browserLayout())),
 		BrowserTabOpenPosition: onOff(a.browserTabOpenPosition() == browserTabsAfterActive, "", string(a.browserTabOpenPosition())),
@@ -3953,6 +3960,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.applyThemeSource()
 			})
 		})
+		a.modeLookRows(s)
 		s.row("界面语言 · Language", "界面菜单与提示文字语言", func() {
 			langSegmented(c)
 		})

@@ -47,12 +47,14 @@ type dyAPI interface {
 	History() dy.Pager[dy.Video]
 	Self() (dy.User, error)
 	Following(secUID string) dy.Pager[dy.User]
+	Followers(secUID string) dy.Pager[dy.User]
 	Liked(secUID string) dy.Pager[dy.Video]
 	Collected() dy.Pager[dy.Video]
 	CollectedMixes() dy.Pager[dy.CollectedMix]
 	MixVideos(string) dy.Pager[dy.Video]
 	MusicInfo(musicID string) (dy.Music, int64, error)
 	MusicVideos(musicID string) dy.Pager[dy.Video]
+	Related(videoID string) dy.Pager[dy.Video]
 	WatchLater() dy.Pager[dy.Video]
 	MyPosts(secUID string) dy.Pager[dy.Video]
 	LiveRoom(ctx context.Context, webRID string) (dy.Video, error)
@@ -68,6 +70,7 @@ type dyAPI interface {
 	SetFollowed(uid, secUID string, on bool) (int, error)
 	Watched(id, authorUID string, awemeType int) error
 	PublishComment(req dy.PublishCommentReq) (dy.Comment, error)
+	SetCommentLiked(videoID, cid string, reply, on bool) error
 	Chats() ([]dy.Chat, error)
 	ShareFriends() ([]dy.Sharee, error)
 	ShareTo(v dy.Video, to dy.Sharee, dry bool) error
@@ -130,6 +133,7 @@ type dyMode struct {
 	base
 	e         *env
 	c         *dy.Client
+	music     musicShelf
 	testAPI   dyAPI
 	qrEval    func(ctx context.Context, pageURL, js string) (WebResult, error)
 	pages     *cursorPages[dy.Video]
@@ -144,6 +148,7 @@ type dyMode struct {
 	account        string
 	selfSecUID     string
 	selfAvatar     string
+	onAir          []dy.Video // the rooms of those followed, as 关注 of 我的 last opened
 	cookieFileInfo os.FileInfo
 	cookieSignedIn bool
 	qr             dyQRSession
@@ -387,12 +392,21 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		return m.mixFeed(ctx, id)
 	}
 	if id, ok := strings.CutPrefix(q.Channel, "music:"); ok {
-		return m.musicFeed(ctx, id, q.Cursor)
+		return m.musicFeed(ctx, id, q.Cursor, q.Filter.Get("sort") == "new", q.Filter.Get("q"))
+	}
+	if id, ok := strings.CutPrefix(q.Channel, "related:"); ok {
+		return m.relatedFeed(ctx, id, q.Cursor)
 	}
 	if q.Channel == "mine" {
 		return m.mineFeed(ctx, q)
 	}
 	if tab, ok := strings.CutPrefix(q.Channel, "me:"); ok { // the phone's own page (#1702)
+		switch tab {
+		case "following", "followers":
+			return m.myPeople(ctx, tab, q.Cursor)
+		case "history":
+			return m.Feed(ctx, FeedQuery{Channel: "history", Cursor: q.Cursor})
+		}
 		page, err := m.mineFeed(ctx, FeedQuery{Cursor: q.Cursor, Filter: url.Values{"tab": {tab}}})
 		page.Filters = nil
 		return page, err
@@ -1377,47 +1391,6 @@ func (m *dyMode) mixFeed(ctx context.Context, id string) (FeedPage, error) {
 	return FeedPage{Items: mix.cards}, nil
 }
 
-// musicFeed is the feed channel music:<id> (#1886): the posts that use a music,
-// its card with extra["users"] as the first page's hero. A music that cannot
-// be told of still lists its posts.
-func (m *dyMode) musicFeed(ctx context.Context, id, cursor string) (FeedPage, error) {
-	if id == "" {
-		return FeedPage{}, errBadRequest("缺少音乐 ID")
-	}
-	type info struct {
-		music dy.Music
-		users int64
-		err   error
-	}
-	told := make(chan info, 1)
-	if cursor == "" {
-		go func() {
-			mu, users, err := m.api().MusicInfo(id)
-			told <- info{mu, users, err}
-		}()
-	}
-	cards, next, err := m.collectVideoPages(ctx, "music:"+id, cursor, func() dy.Pager[dy.Video] { return m.api().MusicVideos(id) }, 1, 3)
-	if err != nil {
-		return FeedPage{}, dyErr(err)
-	}
-	page := FeedPage{Items: cards, NextCursor: next, HasMore: next != ""}
-	if cursor != "" {
-		return page, nil
-	}
-	select {
-	case <-ctx.Done():
-		return FeedPage{}, ctx.Err()
-	case in := <-told:
-		if in.err != nil {
-			log.Printf("core: douyin music %s: %v", id, in.err)
-			break
-		}
-		page.Hero = &MediaCard{Source: ModeDouyin, ID: "music:" + id, Title: in.music.Title, Author: in.music.Author,
-			Cover: m.e.ImageURL(ModeDouyin, in.music.Cover), CoverFormat: "auto", Aspect: Aspect9x16, Extra: map[string]any{"users": in.users}}
-	}
-	return page, nil
-}
-
 func (m *dyMode) mix(ctx context.Context, id string) (dyMix, error) {
 	if id == "" {
 		return dyMix{}, errBadRequest("缺少合集 ID")
@@ -1650,7 +1623,7 @@ func (m *dyMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 	out := shortComments(m.e, ModeDouyin, cs, next)
 	_, emojiMap := m.loadEmojis()
 	attachDouyinCommentSegments(m.e, ModeDouyin, out.Items, emojiMap)
-	out.CanPost = true
+	out.CanPost, out.CanLike = true, true
 	if v, ok := m.videos.get(id); ok && v.Comments > 0 {
 		out.Total = int64(v.Comments)
 	}
@@ -1667,6 +1640,16 @@ func (m *dyMode) CommentReplies(ctx context.Context, id, replyID, cursor string)
 	_, emojiMap := m.loadEmojis()
 	attachDouyinCommentSegments(m.e, ModeDouyin, out.Items, emojiMap)
 	return out, nil
+}
+
+func (m *dyMode) LikeComment(_ context.Context, req CommentLikeRequest) error {
+	if !m.signedIn() {
+		return ErrNeedLogin("登录抖音后才能给评论点赞")
+	}
+	if err := m.api().SetCommentLiked(req.ID, req.CommentID, req.Reply, req.Like); err != nil {
+		return m.writeErr(err)
+	}
+	return nil
 }
 
 func (m *dyMode) PostComment(_ context.Context, req CommentPostRequest) (Comment, error) {

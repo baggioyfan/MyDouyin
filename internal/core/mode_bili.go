@@ -1234,6 +1234,8 @@ func (b *biliMode) Comments(ctx context.Context, id, cursor string) (CommentPage
 		// Signed out, the box stays: posting asks to sign in first.
 		CanPost: p.PostBarred == "" || !b.service().LoggedIn(), Total: p.Total,
 	}
+	_, likesDynamics := b.service().(bili.DynamicCommentInteractions)
+	out.CanLike = commentType == 1 || likesDynamics
 	for _, c := range p.Items {
 		out.Items = append(out.Items, b.comment(c, ownerMID))
 	}
