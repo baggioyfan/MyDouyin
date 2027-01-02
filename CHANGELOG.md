@@ -1,5 +1,9 @@
 # 更新说明
 
+## 0.3.47.2
+
+- **手机端 WebDAV 云同步调整节奏与文件名**：不再每播放一集就上传一次；改为每 15 分钟兜底同步一次，并在退出播放器、离开应用/切后台时各同步一次（内容没变不发请求）。同步文件改用手机端专属名 `mydouyin-mobile-sync.json`、`mydouyin-mobile-fanqie-shelf.json`、`mydouyin-mobile-fanqie-sources.json`，不再读写桌面端的 `mydouyin-sync.json`、`mydouyin-fanqie-shelf.json`、`mydouyin-fanqie-sources.json`；首次同步会自动读取旧文件名迁移数据，桌面端也不再运行手机端云同步。
+
 ## 0.3.47.1
 
 - 跟上上游 **0.3.46 / 0.3.47 / Mobile v0.4.25 / v0.4.26**：合并上游 111 个提交（至 `eb5125c8`）。主要内容：MyLive 聚合直播录制、六/九宫格、独立窗与 PandaTV，七大平台真实分类分区，虎牙官方签名与斗鱼多端口弹幕修复；抖音多账号标签页、链接直达与直播弹幕补齐；插件能力协商（`hostFeatures`）与内置「看剧AI」；繁體中文；YouTube DVR 回看、内容语言与地区；Android 平板横屏左右分栏与歌词；抖音「我的」主页与同城；红果家庭多账号；B 站合集按发布时间重排、播放页底栏「选集」自定义；B 站小窗换清晰度；抖音相对时间与 IP 属地等。

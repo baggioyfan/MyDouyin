@@ -345,7 +345,10 @@ func (a *app) mobileView(c *ui.Context) {
 	// once, on a handset -- the preview's window is not a phone's session.
 	if !mobSuspend && mobileDevice() && a.win != nil {
 		mobSuspend = true
-		mygo.Power.OnSuspend(a.mobilePauseInBackground)
+		mygo.Power.OnSuspend(func() {
+			a.mobilePauseInBackground()
+			a.mobileSyncOnExit()
+		})
 	}
 	// The frame is drawn upright and stays upright, as a short-video app's is:
 	// the player's 横屏 switch is the one thing that turns it, and that asks

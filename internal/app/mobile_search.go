@@ -99,9 +99,9 @@ func (a *app) mobileSearchRun() {
 		a.redraw()
 		return
 	}
-	// Whatever the source, a search lands in the log and owes the folder a
-	// round; the debounced queue folds bursts into one.
-	a.mobileSyncQueue()
+	// Whatever the source, a search lands in the log; the cloud round takes
+	// it on its 15-minute or exit pass, not one request per word.
+	a.mobileSyncChanged()
 	if mobSearch.mode == modeTVBox {
 		a.mobileTVSearchStart(q)
 		a.redraw()

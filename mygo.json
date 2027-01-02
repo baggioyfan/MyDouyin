@@ -1,12 +1,12 @@
 {
   "name": "MyDouyin",
   "identifier": "dev.margbug.mydouyin",
-  "version": "0.3.47.1",
+  "version": "0.3.47.2",
   "out": "build.noindex",
   "android": {
     "keystore": "signing/release.keystore",
     "keyAlias": "fqapp",
-    "versionCode": 347001
+    "versionCode": 347002
   },
   "macos": {
     "minimumSystemVersion": "13.0"

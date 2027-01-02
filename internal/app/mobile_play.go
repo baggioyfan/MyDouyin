@@ -862,6 +862,9 @@ func (a *app) mobilePlayClose() {
 		hist.Progress, hist.Duration = at, dur
 		a.recordItem(hist)
 	}
+	// The history just written goes up now, once per exit instead of once per
+	// episode; the 15-minute fallback covers a player never closed.
+	a.mobileSyncOnExit()
 	if release != nil {
 		release()
 	}

@@ -101,7 +101,7 @@ func (a *app) recordItem(it hub.Item) {
 	a.hub.Record(it)
 	a.hubRev++
 	a.hubLast = it
-	a.mobileSyncQueue()
+	a.mobileSyncChanged()
 	a.companionHistoryChanged()
 	a.syncChanged()
 }
